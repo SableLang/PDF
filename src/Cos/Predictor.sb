@@ -1,0 +1,295 @@
+module Pdf.Cos
+
+// The predictors of LZWDecode and FlateDecode (ISO 32000-1 7.4.4.4, Table
+// 8): 1 none; 2 TIFF predictor 2, horizontal differencing of each
+// component, at every bit depth; 10 to 15 PNG's, each row starting with
+// its own type byte (None 0, Sub 1, Up 2, Average 3, Paeth 4) whatever
+// value of 10 to 15 the dictionary names. A row is
+// ceil(Colors × BitsPerComponent × Columns / 8) bytes; a short last row is
+// decoded as far as it goes, with a warning.
+//
+// Encoding, 10 to 14 write their own type on every row, and 15 the type
+// whose row's bytes, as signed, sum to the least (libpng's heuristic).
+@derive(Equatable, Debug)
+struct Predictor: Sendable {
+    let predictor: Int
+    let colors: Int
+    let bitsPerComponent: Int
+    let columns: Int
+
+    static let identity = Predictor(predictor: 1, colors: 1, bitsPerComponent: 8, columns: 1)
+
+    init(predictor: Int, colors: Int, bitsPerComponent: Int, columns: Int) {
+        self.predictor = predictor
+        self.colors = colors
+        self.bitsPerComponent = bitsPerComponent
+        self.columns = columns
+    }
+
+    // The parameters of a filter's `/DecodeParms`, or none's, checked:
+    // Colors up to 256 (DeviceN's 32 and more) and Columns up to 2^24, so
+    // that a row's size cannot overflow.
+    static fn read(_ parameters: CosDictionary?, resolver: (any CosResolver)?) throws(FilterError) -> Predictor {
+        guard let parameters = parameters else {
+            return Predictor.identity
+        }
+
+        let predictor = try integer(parameters, "Predictor", 1, resolver)
+        if predictor != 1 && predictor != 2 && (predictor < 10 || predictor > 15) {
+            throw FilterError.BadParameters("/Predictor \(predictor) is none of 1, 2 and 10 to 15")
+        }
+
+        let colors = try integer(parameters, "Colors", 1, resolver)
+        if colors < 1 || colors > 256 {
+            throw FilterError.BadParameters("/Colors \(colors) is not from 1 to 256")
+        }
+
+        let bits = try integer(parameters, "BitsPerComponent", 8, resolver)
+        if bits != 1 && bits != 2 && bits != 4 && bits != 8 && bits != 16 {
+            throw FilterError.BadParameters("/BitsPerComponent \(bits) is none of 1, 2, 4, 8 and 16")
+        }
+
+        let columns = try integer(parameters, "Columns", 1, resolver)
+        if columns < 1 || columns > 1 << 24 {
+            throw FilterError.BadParameters("/Columns \(columns) is not from 1 to 2^24")
+        }
+
+        return Predictor(predictor: predictor, colors: colors, bitsPerComponent: bits, columns: columns)
+    }
+
+    // An integer parameter, or its default where it is absent or null.
+    static fn integer(_ parameters: CosDictionary, _ key: String, _ fallback: Int, _ resolver: (any CosResolver)?) throws(FilterError) -> Int {
+        guard let value = parameters.resolved(CosName(key), resolver: resolver) else {
+            return fallback
+        }
+
+        if value == .Null {
+            return fallback
+        }
+
+        guard let integer = value.intValue else {
+            throw FilterError.BadParameters("/\(key) is not an integer")
+        }
+
+        return integer
+    }
+
+    var isNone: Bool => predictor == 1
+
+    // The bytes of a row, without PNG's type byte.
+    var rowLength: Int => (colors * bitsPerComponent * columns + 7) / 8
+
+    // The bytes of a pixel, at least one: how far back Sub and Paeth look.
+    var pixelLength: Int => (colors * bitsPerComponent + 7) / 8
+
+    fn decode(_ input: U8[:], report: inout FilterReport) -> U8[>..] {
+        if predictor == 1 {
+            return input.toArray()
+        }
+
+        if predictor == 2 {
+            return tiff(input, encoding: false, report: &report)
+        }
+
+        let row = rowLength
+        let bpp = pixelLength
+        var output: U8[>..] = []
+        output.reserveCapacity(input.count)
+        var above = U8[>..](repeating: 0, count: row)
+        var current = U8[>..](repeating: 0, count: row)
+        var at = 0
+        while at < input.count {
+            let type = input[at]
+            at += 1
+            var n = input.count - at
+            if n >= row {
+                n = row
+            } else {
+                report.warn("the last row is \(n) bytes of \(row)")
+            }
+
+            if type > 4 {
+                report.fail("a row of PNG predictor type \(type)")
+                return output
+            }
+
+            for i in 0..<n {
+                let raw = input[at + i]
+                let left = i >= bpp ? current[i - bpp] : 0
+                let up = above[i]
+                let corner = i >= bpp ? above[i - bpp] : 0
+                current[i] = match type {
+                    case 0 => raw
+                    case 1 => raw &+ left
+                    case 2 => raw &+ up
+                    case 3 => raw &+ ((((left as Int) + (up as Int)) / 2) as U8)
+                    case _ => raw &+ Predictor.paeth(left, up, corner)
+                }
+            }
+
+            output.append(contentsOf: current[0..<n])
+            at += n
+            let swap = above
+            above = current
+            current = swap
+        }
+
+        return output
+    }
+
+    fn encode(_ input: U8[:]) -> U8[>..] {
+        if predictor == 1 {
+            return input.toArray()
+        }
+
+        var unused = FilterReport()
+        if predictor == 2 {
+            return tiff(input, encoding: true, report: &unused)
+        }
+
+        let row = rowLength
+        let bpp = pixelLength
+        var output: U8[>..] = []
+        output.reserveCapacity(input.count + input.count / row + 1)
+        var at = 0
+        var candidate = U8[>..](repeating: 0, count: row)
+        var best = U8[>..](repeating: 0, count: row)
+        while at < input.count {
+            let n = input.count - at < row ? input.count - at : row
+            var chosen = predictor - 10
+            if predictor == 15 {
+                var least = Int.max
+                for type in 0..<5 {
+                    let cost = encodeRow(input, at, n, row, bpp, type, &candidate)
+                    if cost < least {
+                        least = cost
+                        chosen = type
+                        let swap = best
+                        best = candidate
+                        candidate = swap
+                    }
+                }
+            } else {
+                _ = encodeRow(input, at, n, row, bpp, chosen, &best)
+            }
+
+            output.append(chosen as U8)
+            output.append(contentsOf: best[0..<n])
+            at += n
+        }
+
+        return output
+    }
+
+    // A row of so many bytes at `at` as the type predicts it, into `out`:
+    // the sum of its bytes as signed, its cost.
+    fn encodeRow(_ input: U8[:], _ at: Int, _ n: Int, _ row: Int, _ bpp: Int, _ type: Int, _ target: inout U8[>..]) -> Int {
+        var cost = 0
+        for i in 0..<n {
+            let raw = input[at + i]
+            let left = i >= bpp ? input[at + i - bpp] : 0
+            let up = at >= row ? input[at + i - row] : 0
+            let corner = i >= bpp && at >= row ? input[at + i - bpp - row] : 0
+            let value = match type {
+                case 0 => raw
+                case 1 => raw &- left
+                case 2 => raw &- up
+                case 3 => raw &- ((((left as Int) + (up as Int)) / 2) as U8)
+                case _ => raw &- Predictor.paeth(left, up, corner)
+            }
+
+            target[i] = value
+            cost += value < 128 ? value as Int : 256 - (value as Int)
+        }
+
+        return cost
+    }
+
+    // PNG's Paeth predictor: of left, up and the corner, the nearest to
+    // left + up - corner, ties going in that order.
+    static fn paeth(_ a: U8, _ b: U8, _ c: U8) -> U8 {
+        let p = (a as Int) + (b as Int) - (c as Int)
+        let pa = p > (a as Int) ? p - (a as Int) : (a as Int) - p
+        let pb = p > (b as Int) ? p - (b as Int) : (b as Int) - p
+        let pc = p > (c as Int) ? p - (c as Int) : (c as Int) - p
+        if pa <= pb && pa <= pc {
+            return a
+        }
+
+        return pb <= pc ? b : c
+    }
+
+    // TIFF predictor 2 (TIFF 6.0 section 14): each sample after the first
+    // pixel of a row the difference from the same component of the pixel
+    // before, modulo 2^BitsPerComponent. A short last row is worked as far
+    // as its whole samples go.
+    fn tiff(_ input: U8[:], encoding: Bool, report: inout FilterReport) -> U8[>..] {
+        var output = input.toArray()
+        let row = rowLength
+        let samples = colors * columns
+        let mask = (1 << bitsPerComponent) - 1
+        var at = 0
+        while at < output.count {
+            var count = samples
+            if output.count - at < row {
+                report.warn("the last row is \(output.count - at) bytes of \(row)")
+                count = (output.count - at) * 8 / bitsPerComponent
+            }
+
+            if encoding {
+                var k = count - 1
+                while k >= colors {
+                    let value = (sample(output, at, k) - sample(output, at, k - colors)) & mask
+                    setSample(&output, at, k, value)
+                    k -= 1
+                }
+            } else {
+                var k = colors
+                while k < count {
+                    let value = (sample(output, at, k) + sample(output, at, k - colors)) & mask
+                    setSample(&output, at, k, value)
+                    k += 1
+                }
+            }
+
+            at += row
+        }
+
+        return output
+    }
+
+    // The k-th sample of the row at `at`: 16-bit ones big-endian, smaller
+    // ones packed from the most significant bit.
+    fn sample(_ bytes: U8[>..], _ at: Int, _ k: Int) -> Int {
+        if bitsPerComponent == 16 {
+            return (bytes[at + 2 * k] as Int) << 8 | (bytes[at + 2 * k + 1] as Int)
+        }
+
+        if bitsPerComponent == 8 {
+            return bytes[at + k] as Int
+        }
+
+        let bit = k * bitsPerComponent
+        let shift = 8 - bitsPerComponent - bit % 8
+        return ((bytes[at + bit / 8] as Int) >> shift) & ((1 << bitsPerComponent) - 1)
+    }
+
+    fn setSample(_ bytes: inout U8[>..], _ at: Int, _ k: Int, _ value: Int) {
+        if bitsPerComponent == 16 {
+            bytes[at + 2 * k] = (value >> 8) as U8
+            bytes[at + 2 * k + 1] = (value & 0xFF) as U8
+            return
+        }
+
+        if bitsPerComponent == 8 {
+            bytes[at + k] = value as U8
+            return
+        }
+
+        let bit = k * bitsPerComponent
+        let shift = 8 - bitsPerComponent - bit % 8
+        let mask = ((1 << bitsPerComponent) - 1) << shift
+        let byte = bytes[at + bit / 8] as Int
+        bytes[at + bit / 8] = ((byte & ~mask) | (value << shift)) as U8
+    }
+}

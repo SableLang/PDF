@@ -1,0 +1,181 @@
+module LzwCodecTests
+
+// LZWDecode (ISO 32000-1 7.4.4.2), through FilterChain: the standard's
+// example, libtiff's encoding of 6,000 bytes (which fills the table and
+// clears it), EarlyChange, a full table without Clear-Table, damage and
+// bombs.
+
+import Sable.Testing
+import Sable.IO
+import Pdf.Cos
+
+fn lzw(earlyChange: Int? = none) -> FilterChain {
+    guard let early = earlyChange else {
+        return try! FilterChain([.Lzw])
+    }
+
+    var parameters = CosDictionary()
+    parameters.set(CosName("EarlyChange"), .Integer(early as I64))
+    return try! FilterChain([.Lzw], parameters: [parameters])
+}
+
+// Codes packed most significant bit first at the widths a decoder with
+// EarlyChange 1 reads them, as it adds a string for every code but the
+// first after Clear-Table.
+fn pack(_ codes: Int[>..]) -> U8[>..] {
+    var result: U8[>..] = []
+    var bits = 0
+    var held = 0
+    var next = 258
+    var fresh = true
+    for code in codes {
+        let n = next + 1
+        let width = n >= 2048 ? 12 : (n >= 1024 ? 11 : (n >= 512 ? 10 : 9))
+        bits = (bits << width) | code
+        held += width
+        while held >= 8 {
+            result.append(((bits >> (held - 8)) & 0xFF) as U8)
+            held -= 8
+        }
+
+        bits = bits & ((1 << held) - 1)
+        if code == 256 {
+            next = 258
+            fresh = true
+        } else if fresh {
+            fresh = false
+        } else if next < 4096 {
+            next += 1
+        }
+    }
+
+    if held > 0 {
+        result.append(((bits << (8 - held)) & 0xFF) as U8)
+    }
+
+    return result
+}
+
+// The bytes libtiff was given: a linear congruential sequence, every
+// third byte a slow count, so that some strings repeat.
+fn libtiffInput() -> U8[>..] {
+    var x = 7
+    var result: U8[>..] = []
+    for i in 0..<6000 {
+        x = (x * 1103515245 + 12345) % 2147483648
+        result.append(i % 3 != 0 ? ((x >> 16) & 0xFF) as U8 : ((i / 50) % 256) as U8)
+    }
+
+    return result
+}
+
+@test
+fn theStandardsExampleEncodesAndDecodes() throws {
+    // ISO 32000-1 7.4.4.2: 45 45 45 45 45 65 45 45 45 66 is
+    // 256 45 258 258 65 259 66 257.
+    let input = "-----A---B".utf8.toArray()
+    let encoded: U8[>..] = [0x80, 0x0B, 0x60, 0x50, 0x22, 0x0C, 0x0C, 0x85, 0x01]
+    expect(try lzw().encode(input) == encoded)
+    expect(try lzw().decode(encoded) == input)
+    expect(pack([256, 45, 258, 258, 65, 259, 66, 257]) == encoded)
+}
+
+@test
+fn libtiffsEncodingDecodes() throws {
+    let encoded = try File.readBytes("tests/data/filters/lzw-libtiff-6000.bin")
+    expect(try lzw().decode(encoded) == libtiffInput())
+}
+
+@test
+fn theWidthGrowsOneCodeEarlyOrNot() throws {
+    let input = libtiffInput()
+    let early = try lzw().encode(input)
+    let late = try lzw(earlyChange: 0).encode(input)
+    expect(early != late)
+    expect(try lzw().decode(early) == input)
+    expect(try lzw(earlyChange: 0).decode(late) == input)
+    expect(try lzw(earlyChange: 1).decode(early) == input)
+    var warnings: FilterWarning[>..] = []
+    expect(try lzw(earlyChange: 0).decode(early, warnings: &warnings) != input)
+}
+
+@test
+fn aFullTableWithoutClearKeepsTwelveBitCodes() throws {
+    // 65, then 65 again and again: each adds a string, until the table is
+    // full at 4096; then B and C at 12 bits.
+    var codes: Int[>..] = [256, 65]
+    for _ in 0..<3900 {
+        codes.append(65)
+    }
+
+    codes.append(66)
+    codes.append(67)
+    codes.append(257)
+    var expected = U8[>..](repeating: 65, count: 3901)
+    expected.append(66)
+    expected.append(67)
+    expect(try lzw().decode(pack(codes)) == expected)
+}
+
+@test
+fn theDataMayEndWithoutEod() throws {
+    expect(try lzw().decode(pack([256, 72, 73])) == [72, 73])
+    expect(try lzw().decode([]) == [])
+}
+
+@test
+fn clearTableStartsAgain() throws {
+    expect(try lzw().decode(pack([256, 65, 66, 258, 256, 67, 258, 257])) == [65, 66, 65, 66, 67, 67, 67])
+}
+
+@test
+fn aCodeNotInTheTableIsCorrupt() throws {
+    expectThrows(FilterError.Corrupt(.Lzw, "the code 300 is not in the table, whose next is 259")) {
+        _ = try lzw().decode(pack([256, 65, 66, 300, 257]))
+    }
+
+    expectThrows(FilterError.Corrupt(.Lzw, "the first code after Clear-Table is 258")) {
+        _ = try lzw().decode(pack([256, 258, 257]))
+    }
+
+    var warnings: FilterWarning[>..] = []
+    expect(try lzw().decode(pack([256, 65, 66, 300, 257]), warnings: &warnings) == [65, 66])
+    expect(warnings.count == 1)
+}
+
+@test
+fn badEarlyChangeIsRefused() {
+    var parameters = CosDictionary()
+    parameters.set(CosName("EarlyChange"), .Integer(2))
+    expectThrows(FilterError.BadParameters("/EarlyChange 2 is neither 0 nor 1")) {
+        _ = try FilterChain([.Lzw], parameters: [parameters])
+    }
+}
+
+@test
+fn randomBytesRoundTrip() {
+    forAll { (data: U8[>..]) in
+        expect(try! lzw().decode(try! lzw().encode(data)) == data)
+        expect(try! lzw(earlyChange: 0).decode(try! lzw(earlyChange: 0).encode(data)) == data)
+    }
+
+    forAll(Gen<U8>.number(in: 0...3).array(count: 0...20000), cases: 20) { data in
+        expect(try! lzw().decode(try! lzw().encode(data)) == data)
+        expect(try! lzw(earlyChange: 0).decode(try! lzw(earlyChange: 0).encode(data)) == data)
+    }
+}
+
+@test
+fn aBombStopsAtTheLimit() throws {
+    let bomb = try lzw().encode(U8[>..](repeating: 0, count: 4 << 20))
+    expect(bomb.count < 16 << 10)
+    expectThrows(FilterError.TooLarge) {
+        _ = try lzw().decode(bomb, limits: FilterLimits(maximumLength: 1 << 20))
+    }
+
+    expectThrows(FilterError.TooLarge) {
+        _ = try lzw().decode(bomb, limits: FilterLimits(maximumRatio: 100, ratioThreshold: 1 << 16))
+    }
+
+    expect(try lzw().decode(bomb).count == 4 << 20)
+}

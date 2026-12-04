@@ -1,0 +1,113 @@
+module FlateCodecTests
+
+// FlateDecode (ISO 32000-1 7.4.4), through FilterChain: zlib data, a
+// wrong or missing Adler-32 and raw deflate as warnings, damage keeping
+// what came before it, and bombs.
+
+import Sable.Testing
+import Sable.IO.Compression
+import Pdf.Cos
+
+fn flate() -> FilterChain => try! FilterChain([.Flate])
+
+fn text(_ count: Int) -> U8[>..] {
+    var result: U8[>..] = []
+    for i in 0..<count {
+        result.append((0x41 + (i * 7) % 26) as U8)
+    }
+
+    return result
+}
+
+@test
+fn zlibDataDecodes() throws {
+    let data = text(5000)
+    expect(try flate().decode(Zlib.compress(data, level: 9)) == data)
+    expect(try flate().encode(data) == Zlib.compress(data, level: 3))
+    expect(try flate().encode(data, compressionLevel: 9) == Zlib.compress(data, level: 9))
+}
+
+@test
+fn aWrongAdlerIsAWarning() throws {
+    let data = text(300)
+    var encoded = Zlib.compress(data)
+    encoded[encoded.count - 1] = encoded[encoded.count - 1] ^ 1
+    var warnings: FilterWarning[>..] = []
+    expect(try flate().decode(encoded, warnings: &warnings) == data)
+    expect(warnings == [FilterWarning(filter: .Flate, message: "the Adler-32 checksum is wrong")])
+    expect(try flate().decode(encoded) == data)
+}
+
+@test
+fn aMissingAdlerIsAWarning() throws {
+    let data = text(300)
+    let encoded = Zlib.compress(data)
+    var warnings: FilterWarning[>..] = []
+    expect(try flate().decode(encoded[0..<encoded.count - 3], warnings: &warnings) == data)
+    expect(warnings == [FilterWarning(filter: .Flate, message: "the data has no Adler-32 checksum")])
+}
+
+@test
+fn rawDeflateIsAcceptedWithAWarning() throws {
+    let data = text(300)
+    var warnings: FilterWarning[>..] = []
+    expect(try flate().decode(Deflate.compress(data), warnings: &warnings) == data)
+    expect(warnings == [FilterWarning(filter: .Flate, message: "the data has no zlib header, and is read as raw deflate")])
+}
+
+@test
+fn anEmptyStreamIsEmptyWithAWarning() throws {
+    var warnings: FilterWarning[>..] = []
+    expect(try flate().decode([], warnings: &warnings) == [])
+    expect(warnings.count == 1)
+}
+
+@test
+fn truncatedDataKeepsWhatWasDecoded() throws {
+    let data = text(200000)
+    let encoded = Zlib.compress(data, level: 0)
+    expectThrows(FilterError.Corrupt(.Flate, "the data ends before the deflate stream does")) {
+        _ = try flate().decode(encoded[0..<encoded.count / 2])
+    }
+
+    var warnings: FilterWarning[>..] = []
+    let partial = try flate().decode(encoded[0..<encoded.count / 2], warnings: &warnings)
+    expect(partial.count > 0 && partial.count < data.count)
+    expect(partial == data[0..<partial.count].toArray())
+    expect(warnings == [FilterWarning(filter: .Flate, message: "the data is corrupt: the data ends before the deflate stream does")])
+}
+
+@test
+fn damagedDataIsCorrupt() throws {
+    var warnings: FilterWarning[>..] = []
+    _ = try flate().decode([0x78, 0x9C, 0xFF, 0xFF, 0xFF], warnings: &warnings)
+    expect(warnings.count == 1 && warnings[0].message.hasPrefix("the data is corrupt: "))
+    expectThrows(FilterError.Corrupt(.Flate, "the zlib header asks for a preset dictionary")) {
+        _ = try flate().decode([0x78, 0xBB, 0, 0, 0, 1, 3, 0])
+    }
+}
+
+@test
+fn aBombStopsAtTheLimit() throws {
+    let bomb = Zlib.compress(U8[>..](repeating: 0, count: 8 << 20), level: 9)
+    expect(bomb.count < 16 << 10)
+    expectThrows(FilterError.TooLarge) {
+        _ = try flate().decode(bomb, limits: FilterLimits(maximumLength: 1 << 20))
+    }
+
+    expectThrows(FilterError.TooLarge) {
+        _ = try flate().decode(bomb, limits: FilterLimits(maximumRatio: 100, ratioThreshold: 1 << 16))
+    }
+
+    var warnings: FilterWarning[>..] = []
+    expectThrows(FilterError.TooLarge) {
+        _ = try flate().decode(bomb, limits: FilterLimits(maximumLength: 1 << 20), warnings: &warnings)
+    }
+}
+
+@test
+fn randomBytesRoundTrip() {
+    forAll { (data: U8[>..]) in
+        expect(try! flate().decode(try! flate().encode(data)) == data)
+    }
+}

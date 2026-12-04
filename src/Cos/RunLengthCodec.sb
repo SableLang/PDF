@@ -1,0 +1,96 @@
+module Pdf.Cos
+
+// RunLengthDecode (ISO 32000-1 7.4.5): a length byte 0 to 127 is followed
+// by that many bytes and one more, copied; 129 to 255 by one byte,
+// repeated 257 less it times; 128 is the end of the data. Unlike TIFF's
+// PackBits, where 128 is no operation.
+//
+// Written here until Sable has a public run-length codec (#10,
+// Rikarin/Sable#562).
+struct RunLengthCodec {
+    static fn decode(_ input: U8[:], budget: Int, report: inout FilterReport) throws(FilterError) -> U8[>..] {
+        var output: U8[>..] = []
+        output.reserveCapacity(input.count)
+        var i = 0
+        while i < input.count {
+            let length = input[i] as Int
+            i += 1
+            if length == 128 {
+                return output
+            }
+
+            if length < 128 {
+                let n = length + 1
+                if output.count + n > budget {
+                    throw FilterError.TooLarge
+                }
+
+                if i + n > input.count {
+                    output.append(contentsOf: input[i..<input.count])
+                    report.fail("the data ends inside a run of \(n) bytes")
+                    return output
+                }
+
+                output.append(contentsOf: input[i..<i + n])
+                i += n
+            } else {
+                let n = 257 - length
+                if output.count + n > budget {
+                    throw FilterError.TooLarge
+                }
+
+                if i >= input.count {
+                    report.fail("the data ends before the byte of a run")
+                    return output
+                }
+
+                output.append(repeating: input[i], count: n)
+                i += 1
+            }
+        }
+
+        report.warn("the data ends without the end-of-data byte 128")
+        return output
+    }
+
+    // Runs of 2 to 128 equal bytes as repeats, the rest as literals of up
+    // to 128, then 128.
+    static fn encode(_ input: U8[:]) -> U8[>..] {
+        var output: U8[>..] = []
+        output.reserveCapacity(input.count + input.count / 128 + 2)
+        var literal = 0
+        var i = 0
+        while i < input.count {
+            var run = 1
+            while i + run < input.count && run < 128 && input[i + run] == input[i] {
+                run += 1
+            }
+
+            if run >= 2 {
+                flush(input, from: i - literal, count: literal, into: &output)
+                literal = 0
+                output.append((257 - run) as U8)
+                output.append(input[i])
+                i += run
+            } else {
+                literal += 1
+                i += 1
+                if literal == 128 {
+                    flush(input, from: i - literal, count: literal, into: &output)
+                    literal = 0
+                }
+            }
+        }
+
+        flush(input, from: i - literal, count: literal, into: &output)
+        output.append(128)
+        return output
+    }
+
+    static fn flush(_ input: U8[:], from start: Int, count: Int, into output: inout U8[>..]) {
+        if count > 0 {
+            output.append((count - 1) as U8)
+            output.append(contentsOf: input[start..<start + count])
+        }
+    }
+}

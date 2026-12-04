@@ -1,0 +1,21 @@
+module FilterErrorTests
+
+// FilterError: what each case says.
+
+import Sable.Testing
+import Pdf.Cos
+
+@test
+fn eachErrorSaysWhatWentWrong() {
+    expect(FilterError.Corrupt(.Lzw, "the code 999 is not in the table").description() == "LZWDecode data is corrupt: the code 999 is not in the table")
+    expect(FilterError.Unsupported("JBIG2Decode is passed through").description() == "unsupported: JBIG2Decode is passed through")
+    expect(FilterError.TooLarge.description() == "the decoded stream would be larger than the limits allow")
+    expect(FilterError.BadParameters("/Colors 0 is not from 1 to 256").description() == "bad filter parameters: /Colors 0 is not from 1 to 256")
+}
+
+@test
+fn errorsCompareByCaseAndPayload() {
+    expect(FilterError.Corrupt(.Flate, "a") == FilterError.Corrupt(.Flate, "a"))
+    expect(FilterError.Corrupt(.Flate, "a") != FilterError.Corrupt(.Lzw, "a"))
+    expect(FilterError.TooLarge != FilterError.Unsupported("a"))
+}

@@ -1,0 +1,40 @@
+module Pdf.Cos
+
+/// Something wrong with a stream that did not stop it from being decoded:
+/// a Flate stream with a wrong Adler-32, data that ends without its
+/// end-of-data marker, a short last row of a predictor; or, decoding
+/// leniently, the corruption where a filter stopped and what it had made
+/// before it was kept.
+///
+/// ```sable
+/// var dictionary = CosDictionary()
+/// dictionary.set(CosName.Filter, .name("ASCIIHexDecode"))
+/// let chain = try! FilterChain(dictionary: dictionary)
+/// var warnings: FilterWarning[>..] = []
+/// let data = try! chain.decode("414".utf8.toArray(), warnings: &warnings)
+/// assert(data == [0x41, 0x40])
+/// assert(warnings[0].description() == "ASCIIHexDecode: the data ends without >")
+/// ```
+@derive(Equatable, Debug)
+public struct FilterWarning: Sendable {
+    /// The filter it is about, or none for the stream as a whole.
+    public let filter: StandardFilter?
+
+    /// What is wrong.
+    public let message: String
+
+    /// The warning about the filter.
+    public init(filter: StandardFilter?, message: String) {
+        self.filter = filter
+        self.message = message
+    }
+
+    /// The filter's name, if there is one, and what is wrong.
+    public fn description() -> String {
+        if let filter = filter {
+            return "\(filter.name.text): \(message)"
+        }
+
+        return message
+    }
+}

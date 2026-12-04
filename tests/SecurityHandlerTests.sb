@@ -1,0 +1,92 @@
+module SecurityHandlerTests
+
+// SecurityHandler: a Crypt filter's named crypt filter is the xor's,
+// Identity passes the bytes, and a Crypt filter is first in its chain.
+
+import Sable.Testing
+import Pdf.Cos
+
+// XORs with a byte, naming the filter it was asked for.
+final class Xor: SecurityHandler {
+    var asked: CosName[>..] = []
+
+    fn decrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[>..] {
+        asked.append(cryptFilter)
+        var result: U8[>..] = []
+        for byte in data {
+            result.append(byte ^ 0x5A)
+        }
+
+        return result
+    }
+
+    fn encrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[>..] {
+        return try decrypt(data, cryptFilter: cryptFilter)
+    }
+}
+
+fn crypt(_ name: String?) -> CosDictionary {
+    var parameters = CosDictionary()
+    parameters.set(CosName.Type, .name("CryptFilterDecodeParms"))
+    if let name = name {
+        parameters.set(CosName("Name"), .name(name))
+    }
+
+    return parameters
+}
+
+@test
+fn identityPassesTheBytesWithoutAHandler() throws {
+    let chain = try FilterChain([.Crypt], parameters: [crypt(none)])
+    expect(try chain.decode([1, 2, 3]) == [1, 2, 3])
+    expect(try chain.encode([1, 2, 3]) == [1, 2, 3])
+    let named = try FilterChain([.Crypt], parameters: [crypt("Identity")])
+    expect(try named.decode([4]) == [4])
+}
+
+@test
+fn aNamedCryptFilterIsTheHandlers() throws {
+    let xor = Xor()
+    var dictionary = CosDictionary()
+    var filters = CosArray()
+    filters.append(.name("Crypt"))
+    filters.append(.name("ASCIIHexDecode"))
+    var parameters = CosArray()
+    parameters.append(.Dictionary(crypt("StdCF")))
+    parameters.append(.Null)
+    dictionary.set(CosName.Filter, .Array(filters))
+    dictionary.set(CosName.DecodeParms, .Array(parameters))
+    let chain = try FilterChain(dictionary: dictionary)
+    let encoded = try chain.encode("hi".utf8.toArray(), security: xor)
+    expect(encoded != "6869>".utf8.toArray())
+    expect(try chain.decode(encoded, security: xor) == "hi".utf8.toArray())
+    expect(xor.asked == [CosName("StdCF"), CosName("StdCF")])
+}
+
+@test
+fn aNamedCryptFilterWithoutAHandlerIsUnsupported() throws {
+    let chain = try FilterChain([.Crypt], parameters: [crypt("StdCF")])
+    expectThrows(FilterError.Unsupported("the crypt filter /StdCF needs the document's security handler")) {
+        _ = try chain.decode([1])
+    }
+
+    expectThrows(FilterError.Unsupported("the crypt filter /StdCF needs the document's security handler")) {
+        _ = try chain.encode([1])
+    }
+}
+
+@test
+fn aCryptFilterIsFirst() {
+    expectThrows(FilterError.BadParameters("a Crypt filter is not the first of its chain")) {
+        _ = try FilterChain([.Flate, .Crypt])
+    }
+}
+
+@test
+fn itsNameIsAName() {
+    var parameters = CosDictionary()
+    parameters.set(CosName("Name"), .Integer(1))
+    expectThrows(FilterError.BadParameters("/Name is not a name")) {
+        _ = try FilterChain([.Crypt], parameters: [parameters])
+    }
+}

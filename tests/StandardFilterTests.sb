@@ -1,0 +1,52 @@
+module StandardFilterTests
+
+// StandardFilter: the names of ISO 32000-1 Table 6, the abbreviations of
+// 8.9.7 Table 94, and which filters are decoded and encoded.
+
+import Sable.Testing
+import Pdf.Cos
+
+@test(arguments: [
+    (StandardFilter.AsciiHex, "ASCIIHexDecode", "AHx"),
+    (StandardFilter.Ascii85, "ASCII85Decode", "A85"),
+    (StandardFilter.Lzw, "LZWDecode", "LZW"),
+    (StandardFilter.Flate, "FlateDecode", "Fl"),
+    (StandardFilter.RunLength, "RunLengthDecode", "RL"),
+    (StandardFilter.CcittFax, "CCITTFaxDecode", "CCF"),
+    (StandardFilter.Dct, "DCTDecode", "DCT"),
+])
+fn eachFilterHasItsNameAndAbbreviation(_ filter: StandardFilter, _ name: String, _ abbreviation: String) {
+    expect(filter.name == CosName(name))
+    expect(filter.abbreviation == CosName(abbreviation))
+    expect(StandardFilter.named(CosName(name)) == filter)
+    expect(StandardFilter.named(CosName(name), inlineImage: true) == filter)
+    expect(StandardFilter.named(CosName(abbreviation), inlineImage: true) == filter)
+    expect(StandardFilter.named(CosName(abbreviation)) == none)
+}
+
+@test
+fn jbig2JpxAndCryptHaveNoAbbreviation() {
+    expect(StandardFilter.Jbig2.name == CosName("JBIG2Decode"))
+    expect(StandardFilter.Jpx.name == CosName("JPXDecode"))
+    expect(StandardFilter.Crypt.name == CosName("Crypt"))
+    expect(StandardFilter.Jbig2.abbreviation == none)
+    expect(StandardFilter.Jpx.abbreviation == none)
+    expect(StandardFilter.Crypt.abbreviation == none)
+}
+
+@test
+fn anUnknownNameIsNoFilter() {
+    expect(StandardFilter.named(CosName("BrotliDecode")) == none)
+    expect(StandardFilter.named(CosName("flatedecode")) == none)
+}
+
+@test
+fn theImageOnlyFiltersAreNeitherDecodedNorEncoded() {
+    for filter in StandardFilter.all {
+        let passedThrough = filter == .CcittFax || filter == .Jbig2 || filter == .Jpx
+        expect(filter.canDecode == !passedThrough)
+        expect(filter.canEncode == !(passedThrough || filter == .Dct))
+    }
+
+    expect(StandardFilter.all.count == 10)
+}

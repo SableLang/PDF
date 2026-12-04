@@ -1,0 +1,432 @@
+module FilterChainTests
+
+// FilterChain: /Filter and /DecodeParms read (ISO 32000-1 7.3.8.2, 7.4),
+// chains of several filters, inline images' abbreviations (8.9.7),
+// external streams, the filters passed through, the limits, and fuzz
+// targets that decode anything.
+
+import Sable.Testing
+import Sable.IO
+import Sable.IO.Compression
+import Pdf.Cos
+
+fn bytes(_ text: String) -> U8[>..] => text.utf8.toArray()
+
+fn names(_ list: String[>..]) -> CosObject {
+    var array = CosArray()
+    for name in list {
+        array.append(.name(name))
+    }
+
+    return .Array(array)
+}
+
+fn predictor(_ value: Int, columns: Int) -> CosDictionary {
+    var parameters = CosDictionary()
+    parameters.set(CosName("Predictor"), .Integer(value as I64))
+    parameters.set(CosName("Columns"), .Integer(columns as I64))
+    return parameters
+}
+
+// Every object of a table, by number.
+final class Objects: CosResolver {
+    var objects: [Int: CosObject] = [:]
+
+    fn resolve(_ reference: ObjectReference) -> CosObject? {
+        return objects[reference.number]
+    }
+}
+
+@test
+fn noFilterIsTheDataAsItIs() throws {
+    let chain = try FilterChain(dictionary: CosDictionary())
+    expect(chain.isEmpty && chain.canDecode && chain.filters == [])
+    expect(try chain.decode([1, 2, 3]) == [1, 2, 3])
+    expect(try chain.encode([1, 2, 3]) == [1, 2, 3])
+}
+
+@test
+fn aChainOfTwoDecodesInOrderAndEncodesInReverse() throws {
+    var dictionary = CosDictionary()
+    dictionary.set(CosName.Filter, names(["ASCIIHexDecode", "FlateDecode"]))
+    let chain = try FilterChain(dictionary: dictionary)
+    let data = bytes("q 1 0 0 1 0 0 cm Q q 1 0 0 1 0 0 cm Q")
+    let encoded = try chain.encode(data)
+    expect(encoded == try FilterChain([.AsciiHex]).encode(Zlib.compress(data, level: 3)))
+    expect(try chain.decode(encoded) == data)
+}
+
+@test
+fn aChainOfThreeWithNullParametersDecodes() throws {
+    var dictionary = CosDictionary()
+    dictionary.set(CosName.Filter, names(["ASCII85Decode", "RunLengthDecode", "FlateDecode"]))
+    var parameters = CosArray()
+    parameters.append(.Null)
+    parameters.append(.Null)
+    parameters.append(.Dictionary(predictor(12, columns: 4)))
+    dictionary.set(CosName.DecodeParms, .Array(parameters))
+    let chain = try FilterChain(dictionary: dictionary)
+    expect(chain.filters == [.Ascii85, .RunLength, .Flate])
+    expect(chain.parameters[0] == none && chain.parameters[2] == predictor(12, columns: 4))
+    var data: U8[>..] = []
+    for i in 0..<400 {
+        data.append((i / 10) as U8)
+    }
+
+    let encoded = try chain.encode(data)
+    expect(try chain.decode(encoded) == data)
+    // Decoded by hand, filter by filter, as the chain does.
+    let runs = try FilterChain([.Ascii85]).decode(encoded)
+    let flate = try FilterChain([.RunLength]).decode(runs)
+    expect(try FilterChain([.Flate], parameters: [predictor(12, columns: 4)]).decode(flate) == data)
+}
+
+@test
+fn oneFilterMayBeInAnArrayWithItsDictionary() throws {
+    var dictionary = CosDictionary()
+    dictionary.set(CosName.Filter, names(["FlateDecode"]))
+    dictionary.set(CosName.DecodeParms, .Dictionary(predictor(12, columns: 2)))
+    let chain = try FilterChain(dictionary: dictionary)
+    expect(chain.parameters == [predictor(12, columns: 2)])
+}
+
+@test
+fn inlineImagesAbbreviateNamesAndKeys() throws {
+    var image = CosDictionary()
+    image.set(CosName("F"), names(["A85", "Fl"]))
+    var parameters = CosArray()
+    parameters.append(.Null)
+    parameters.append(.Dictionary(predictor(15, columns: 3)))
+    image.set(CosName("DP"), .Array(parameters))
+    let chain = try FilterChain(dictionary: image, inlineImage: true)
+    expect(chain.filters == [.Ascii85, .Flate])
+    expect(!chain.isExternal)
+    let data: U8[>..] = [1, 2, 3, 4, 5, 6]
+    expect(try chain.decode(try chain.encode(data)) == data)
+
+    let abbreviated: (String, StandardFilter)[>..] = [("AHx", .AsciiHex), ("LZW", .Lzw), ("RL", .RunLength), ("CCF", .CcittFax), ("DCT", .Dct)]
+    for (abbreviation, filter) in abbreviated {
+        var one = CosDictionary()
+        one.set(CosName.Filter, .name(abbreviation))
+        expect(try FilterChain(dictionary: one, inlineImage: true).filters == [filter])
+        expectThrows(FilterError.Unsupported("the filter /\(abbreviation) is none of the standard filters")) {
+            _ = try FilterChain(dictionary: one)
+        }
+    }
+}
+
+@test
+fn referencesAreFollowed() throws {
+    let objects = Objects()
+    objects.objects[5] = .name("FlateDecode")
+    objects.objects[6] = .Dictionary(predictor(12, columns: 2))
+    objects.objects[7] = .Integer(2)
+    var filters = CosArray()
+    filters.append(.Reference(ObjectReference(number: 5)))
+    var dictionary = CosDictionary()
+    dictionary.set(CosName.Filter, .Array(filters))
+    dictionary.set(CosName.DecodeParms, .Reference(ObjectReference(number: 6)))
+    let chain = try FilterChain(dictionary: dictionary, resolver: objects)
+    expect(chain.filters == [.Flate])
+    var parameters = CosDictionary()
+    parameters.set(CosName("Predictor"), .Integer(12))
+    parameters.set(CosName("Columns"), .Reference(ObjectReference(number: 7)))
+    let indirect = try FilterChain([.Flate], parameters: [parameters], resolver: objects)
+    expect(try indirect.decode(try chain.encode([1, 2, 3, 4])) == [1, 2, 3, 4])
+}
+
+@test
+fn malformedChainsAreRefused() {
+    var dictionary = CosDictionary()
+    dictionary.set(CosName.Filter, .Integer(1))
+    expectThrows(FilterError.BadParameters("/Filter is neither a name nor an array")) {
+        _ = try FilterChain(dictionary: dictionary)
+    }
+
+    var array = CosArray()
+    array.append(.Integer(1))
+    dictionary.set(CosName.Filter, .Array(array))
+    expectThrows(FilterError.BadParameters("/Filter holds what is not a name")) {
+        _ = try FilterChain(dictionary: dictionary)
+    }
+
+    dictionary.set(CosName.Filter, names(["FlateDecode", "ASCIIHexDecode"]))
+    dictionary.set(CosName.DecodeParms, .Dictionary(CosDictionary()))
+    expectThrows(FilterError.BadParameters("/DecodeParms is one dictionary for 2 filters")) {
+        _ = try FilterChain(dictionary: dictionary)
+    }
+
+    var parameters = CosArray()
+    parameters.append(.Null)
+    dictionary.set(CosName.DecodeParms, .Array(parameters))
+    expectThrows(FilterError.BadParameters("/DecodeParms has 1 entries for 2 filters")) {
+        _ = try FilterChain(dictionary: dictionary)
+    }
+
+    parameters.append(.Integer(3))
+    dictionary.set(CosName.DecodeParms, .Array(parameters))
+    expectThrows(FilterError.BadParameters("/DecodeParms holds what is neither a dictionary nor null")) {
+        _ = try FilterChain(dictionary: dictionary)
+    }
+
+    dictionary.set(CosName.DecodeParms, .Integer(3))
+    expectThrows(FilterError.BadParameters("/DecodeParms is neither a dictionary, an array nor null")) {
+        _ = try FilterChain(dictionary: dictionary)
+    }
+
+    expectThrows(FilterError.BadParameters("/DecodeParms has 1 entries for 2 filters")) {
+        _ = try FilterChain([.Flate, .AsciiHex], parameters: [none])
+    }
+}
+
+@test
+fn anUnknownFilterIsUnsupported() {
+    var dictionary = CosDictionary()
+    dictionary.set(CosName.Filter, .name("BrotliDecode"))
+    expectThrows(FilterError.Unsupported("the filter /BrotliDecode is none of the standard filters")) {
+        _ = try FilterChain(dictionary: dictionary)
+    }
+
+    let stream = CosStream(dictionary: dictionary, data: [1], state: .Encoded)
+    expectThrows(FilterError.Unsupported("the filter /BrotliDecode is none of the standard filters")) {
+        _ = try stream.decodedData()
+    }
+}
+
+@test
+fn chainsAreAtMostEightLong() throws {
+    let nine = StandardFilter[>..](repeating: .AsciiHex, count: 9)
+    expectThrows(FilterError.BadParameters("a chain of 9 filters, past the limit of 8")) {
+        _ = try FilterChain(nine)
+    }
+
+    var dictionary = CosDictionary()
+    dictionary.set(CosName.Filter, names(String[>..](repeating: "ASCIIHexDecode", count: 9)))
+    expectThrows(FilterError.BadParameters("a chain of 9 filters, past the limit of 8")) {
+        _ = try FilterChain(dictionary: dictionary)
+    }
+
+    let eight = try FilterChain(StandardFilter[>..](repeating: .AsciiHex, count: 8))
+    expect(try eight.decode(try eight.encode([7])) == [7])
+}
+
+@test
+fn theImageFiltersArePassedThroughAndRefuseToDecode() throws {
+    for name in ["CCITTFaxDecode", "JBIG2Decode", "JPXDecode"] {
+        var dictionary = CosDictionary()
+        dictionary.set(CosName.Filter, .name(name))
+        let chain = try FilterChain(dictionary: dictionary)
+        expect(!chain.canDecode)
+        expectThrows(FilterError.Unsupported("\(name) is passed through, never decoded")) {
+            _ = try chain.decode([1, 2, 3])
+        }
+
+        var warnings: FilterWarning[>..] = []
+        expectThrows(FilterError.Unsupported("\(name) is passed through, never decoded")) {
+            _ = try chain.decode([1, 2, 3], warnings: &warnings)
+        }
+
+        expectThrows(FilterError.Unsupported("\(name) cannot be encoded here")) {
+            _ = try chain.encode([1, 2, 3])
+        }
+    }
+
+    var dictionary = CosDictionary()
+    dictionary.set(CosName.Filter, names(["FlateDecode", "JBIG2Decode"]))
+    expect(!(try FilterChain(dictionary: dictionary)).canDecode)
+}
+
+@test
+fn passedThroughStreamsAreWrittenUnchanged() throws {
+    // A CCITT image as an operation copies it: its bytes and parameters as
+    // they were.
+    var parameters = CosDictionary()
+    parameters.set(CosName("K"), .Integer(-1))
+    parameters.set(CosName("Columns"), .Integer(1728))
+    parameters.set(CosName("BlackIs1"), .Boolean(true))
+    var dictionary = CosDictionary()
+    dictionary.set(CosName.Filter, .name("CCITTFaxDecode"))
+    dictionary.set(CosName.DecodeParms, .Dictionary(parameters))
+    let data: U8[>..] = [0x26, 0xA0, 0x00, 0x10, 0x01, 0x00, 0x10, 0x01]
+    let chain = try FilterChain(dictionary: dictionary)
+    expect(chain.parameters == [parameters])
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: true))
+    let reference = try writer.reserve()
+    try writer.writeStream(CosStream(dictionary: dictionary, data: data, state: .Encoded), as: reference)
+    try writer.finish(root: reference, info: none)
+    let file = writer.sink.bytes
+    let text = String.fromUtf8Lossy(file)
+    expect(text.contains("<</Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 1728/BlackIs1 true>>/Length 8>>\nstream\n"))
+    var found = false
+    var i = 0
+    while i + data.count <= file.count {
+        if file[i..<i + data.count].toArray() == data {
+            found = true
+        }
+
+        i += 1
+    }
+
+    expect(found)
+}
+
+@test
+fn passedThroughParametersAreChecked() {
+    var parameters = CosDictionary()
+    parameters.set(CosName("K"), .name("G4"))
+    expectThrows(FilterError.BadParameters("/K is not an integer")) {
+        _ = try FilterChain([.CcittFax], parameters: [parameters])
+    }
+
+    parameters = CosDictionary()
+    parameters.set(CosName("BlackIs1"), .Integer(1))
+    expectThrows(FilterError.BadParameters("/BlackIs1 is not a boolean")) {
+        _ = try FilterChain([.CcittFax], parameters: [parameters])
+    }
+
+    parameters = CosDictionary()
+    parameters.set(CosName("JBIG2Globals"), .Integer(1))
+    expectThrows(FilterError.BadParameters("/JBIG2Globals is not a stream")) {
+        _ = try FilterChain([.Jbig2], parameters: [parameters])
+    }
+
+    parameters.set(CosName("JBIG2Globals"), .Reference(ObjectReference(number: 9)))
+    let chain = try! FilterChain([.Jbig2], parameters: [parameters])
+    expect(chain.parameters[0]?.get(CosName("JBIG2Globals")) == .Reference(ObjectReference(number: 9)))
+}
+
+@test
+fn anExternalStreamIsTakenAsEmpty() throws {
+    var dictionary = CosDictionary()
+    dictionary.set(CosName.F, .text("data.bin"))
+    dictionary.set(CosName.Filter, .name("FlateDecode"))
+    let chain = try FilterChain(dictionary: dictionary)
+    expect(chain.isExternal)
+    var warnings: FilterWarning[>..] = []
+    expect(try chain.decode([1, 2, 3], warnings: &warnings) == [])
+    expect(warnings == [FilterWarning(filter: none, message: "the stream's data is in an external file, which is not supported: it is taken as empty")])
+}
+
+@test
+fn theBudgetCoversTheWholeChain() throws {
+    // Two filters, each within the budget alone: the second's output is
+    // held to the budget of the stream's encoded size.
+    let chain = try FilterChain([.RunLength, .Flate])
+    let encoded = try chain.encode(U8[>..](repeating: 0, count: 100000))
+    expectThrows(FilterError.TooLarge) {
+        _ = try chain.decode(encoded, limits: FilterLimits(maximumRatio: 2, ratioThreshold: 1000))
+    }
+
+    expect(try chain.decode(encoded).count == 100000)
+}
+
+@test
+fn writeSetsFilterAndDecodeParms() throws {
+    var dictionary = CosDictionary()
+    dictionary.set(CosName.Filter, .name("LZWDecode"))
+    try FilterChain([]).write(to: &dictionary)
+    expect(dictionary.isEmpty)
+
+    try FilterChain([.Flate], parameters: [predictor(12, columns: 5)]).write(to: &dictionary)
+    expect(dictionary.name(CosName.Filter) == CosName.FlateDecode)
+    expect(dictionary.dictionary(CosName.DecodeParms) == predictor(12, columns: 5))
+
+    try FilterChain([.AsciiHex, .Flate], parameters: [none, predictor(12, columns: 5)]).write(to: &dictionary)
+    var encoder = CosEncoder()
+    try encoder.dictionary(dictionary)
+    expect(encoder.text == "<</Filter[/ASCIIHexDecode/FlateDecode]/DecodeParms[null<</Predictor 12/Columns 5>>]>>")
+    let back = try FilterChain(dictionary: dictionary)
+    expect(back == (try FilterChain([.AsciiHex, .Flate], parameters: [none, predictor(12, columns: 5)])))
+
+    try FilterChain([.Flate]).write(to: &dictionary)
+    expect(!dictionary.contains(CosName.DecodeParms))
+}
+
+@test
+fn aStreamDecodesItsData() throws {
+    var dictionary = CosDictionary()
+    dictionary.set(CosName.Filter, .name("FlateDecode"))
+    let encoded = CosStream(dictionary: dictionary, data: Zlib.compress(bytes("BT ET")), state: .Encoded)
+    expect(try encoded.decodedData() == bytes("BT ET"))
+    let decoded = CosStream(dictionary: dictionary, data: bytes("BT ET"))
+    expect(try decoded.decodedData() == bytes("BT ET"))
+}
+
+@test
+fn damageInOneFilterIsPassedOnLeniently() throws {
+    // The hex is cut short by a bad byte; what came before it is inflated
+    // as far as it goes.
+    let chain = try FilterChain([.AsciiHex, .Flate])
+    var encoded = try chain.encode(bytes("a line of text, and another line of text"))
+    encoded[encoded.count - 4] = 0x47
+    var warnings: FilterWarning[>..] = []
+    _ = try chain.decode(encoded, warnings: &warnings)
+    expect(warnings.count >= 2)
+    expect(warnings[0].filter == .AsciiHex)
+    expectThrows(FilterError.self) {
+        _ = try chain.decode(encoded)
+    }
+}
+
+// Every filter decodes anything, leniently, with small limits, and stops
+// with a warning or an error, never a trap.
+fn decodeEverything(_ data: U8[:]) {
+    let limits = FilterLimits(maximumLength: 1 << 20, maximumRatio: 100, ratioThreshold: 1 << 16)
+    for filter in StandardFilter.all {
+        if !filter.canDecode || filter == .Crypt {
+            continue
+        }
+
+        var warnings: FilterWarning[>..] = []
+        _ = try? FilterChain([filter]).decode(data, limits: limits, warnings: &warnings)
+    }
+
+    for predictor in [2, 10, 15] {
+        for bits in [1, 8, 16] {
+            var parameters = CosDictionary()
+            parameters.set(CosName("Predictor"), .Integer(predictor as I64))
+            parameters.set(CosName("BitsPerComponent"), .Integer(bits as I64))
+            parameters.set(CosName("Colors"), .Integer(3))
+            parameters.set(CosName("Columns"), .Integer(5))
+            var warnings: FilterWarning[>..] = []
+            _ = try? FilterChain([.Flate], parameters: [parameters]).decode(data, limits: limits, warnings: &warnings)
+            _ = try? FilterChain([.Lzw], parameters: [parameters]).decode(data, limits: limits, warnings: &warnings)
+        }
+    }
+}
+
+@fuzz
+fn decodeAnyBytes(_ data: U8[:]) {
+    decodeEverything(data)
+}
+
+// The same, starting from valid encodings with a byte changed.
+@fuzz
+fn decodeDamagedEncodings(_ data: U8[>..], _ at: U16, _ byte: U8) {
+    for filter in [StandardFilter.AsciiHex, .Ascii85, .Lzw, .Flate, .RunLength] {
+        var encoded = try! FilterChain([filter]).encode(data)
+        if !encoded.isEmpty {
+            encoded[(at as Int) % encoded.count] = byte
+        }
+
+        decodeEverything(encoded)
+    }
+}
+
+@test
+fn randomAndDamagedBytesNeverTrap() {
+    forAll { (data: U8[>..]) in
+        decodeEverything(data)
+    }
+
+    forAll { (data: U8[>..], at: U16, byte: U8) in
+        for filter in [StandardFilter.AsciiHex, .Ascii85, .Lzw, .Flate, .RunLength] {
+            var encoded = try! FilterChain([filter]).encode(data)
+            if !encoded.isEmpty {
+                encoded[(at as Int) % encoded.count] = byte
+            }
+
+            decodeEverything(encoded)
+        }
+    }
+}

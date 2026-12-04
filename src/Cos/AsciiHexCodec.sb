@@ -1,0 +1,70 @@
+module Pdf.Cos
+
+import Sable.Text
+
+// ASCIIHexDecode (ISO 32000-1 7.4.2): pairs of hexadecimal digits, either
+// case; white space ignored; `>` the end of the data; an odd final digit
+// taken as followed by 0. Any other byte is corrupt. The digits are
+// checked here and decoded by `Sable.Text.Hex`.
+struct AsciiHexCodec {
+    static fn decode(_ input: U8[:], budget: Int, report: inout FilterReport) throws(FilterError) -> U8[>..] {
+        var digits: U8[>..] = []
+        digits.reserveCapacity(input.count + 1)
+        var ended = false
+        var i = 0
+        while i < input.count {
+            let byte = input[i]
+            if byte == 0x3E {
+                ended = true
+                break
+            }
+
+            if !isWhiteSpace(byte) {
+                if !isHexDigit(byte) {
+                    report.fail("the byte \(byte) at \(i) is no hexadecimal digit")
+                    break
+                }
+
+                digits.append(byte)
+            }
+
+            i += 1
+        }
+
+        if !ended && report.corrupt == none {
+            report.warn("the data ends without >")
+        }
+
+        if digits.count % 2 == 1 {
+            digits.append(0x30)
+        }
+
+        if digits.count / 2 > budget {
+            throw FilterError.TooLarge
+        }
+
+        do {
+            return try Hex.decode(bytes: digits)
+        } catch {
+            report.fail(error.description())
+            return []
+        }
+    }
+
+    static fn encode(_ input: U8[:]) -> U8[>..] {
+        var buffer = ByteBuffer()
+        buffer.reserveCapacity(input.count * 2 + 1)
+        Hex.encode(input, into: &buffer, uppercase: true)
+        buffer.writeU8(0x3E)
+        return buffer.takeBytes()
+    }
+
+    // NUL, tab, line feed, form feed, carriage return and space (7.2.3).
+    static fn isWhiteSpace(_ byte: U8) -> Bool {
+        return byte == 0x20 || byte == 0x0A || byte == 0x0D || byte == 0x09 || byte == 0x0C || byte == 0x00
+    }
+
+    static fn isHexDigit(_ byte: U8) -> Bool {
+        return (byte >= 0x30 && byte <= 0x39) || (byte >= 0x41 && byte <= 0x46) || (byte >= 0x61 && byte <= 0x66)
+    }
+}

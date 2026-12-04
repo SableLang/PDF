@@ -1,0 +1,44 @@
+module Pdf.Cos
+
+/// Why a stream's bytes could not be decoded or encoded.
+///
+/// A stream whose chain cannot be read (an unknown filter, parameters of
+/// the wrong type) or decoded (a filter passed through, data too large) is
+/// kept encoded: an operation copying it needs only its bytes, and asking
+/// for its decoded form is the error that names the problem.
+///
+/// ```sable
+/// var dictionary = CosDictionary()
+/// dictionary.set(CosName.Filter, .name("JPXDecode"))
+/// let chain = try! FilterChain(dictionary: dictionary)
+/// do {
+///     _ = try chain.decode([0, 0, 0, 12])
+///     assert(false)
+/// } catch {
+///     assert(error == .Unsupported("JPXDecode is passed through, never decoded"))
+/// }
+/// ```
+@derive(Equatable, Debug)
+public union FilterError: Error {
+    /// The data is damaged: the filter, and what is wrong.
+    Corrupt(StandardFilter, String)
+
+    /// A filter, or a use of one, the library does not support: what.
+    Unsupported(String)
+
+    /// Decoding would make more than the limits allow.
+    TooLarge
+
+    /// `/Filter` or `/DecodeParms` is malformed: what is wrong.
+    BadParameters(String)
+
+    /// What went wrong, in a sentence.
+    public fn description() -> String {
+        return match self {
+            case .Corrupt(let filter, let what) => "\(filter.name.text) data is corrupt: \(what)"
+            case .Unsupported(let what)         => "unsupported: \(what)"
+            case .TooLarge                      => "the decoded stream would be larger than the limits allow"
+            case .BadParameters(let what)       => "bad filter parameters: \(what)"
+        }
+    }
+}

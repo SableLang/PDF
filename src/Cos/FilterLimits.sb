@@ -1,0 +1,57 @@
+module Pdf.Cos
+
+import Sable.IO.Compression
+
+/// How large a stream may decode to, since a PDF is untrusted input and a
+/// few kilobytes of Flate or LZW can decode to gigabytes. A stream's
+/// decoded bytes, after any filter of its chain, may be no more than
+/// `maximumLength`, nor more than `maximumRatio` times its encoded size
+/// beyond the first `ratioThreshold` bytes. Past either, decoding stops
+/// with `FilterError.TooLarge` and the stream stays encoded.
+///
+/// ```sable
+/// let limits = FilterLimits()
+/// assert(limits.maximumLength == 1 << 30)
+/// assert(limits.maximumDecodedLength(encodedLength: 10) == (64 << 20) + 10_000)
+/// assert(FilterLimits(maximumLength: 100).maximumDecodedLength(encodedLength: 10) == 100)
+/// ```
+@derive(Equatable, Debug)
+public struct FilterLimits: Sendable {
+    /// The most bytes a stream may decode to: 1 GiB by default.
+    public var maximumLength: Int
+
+    /// The most bytes it may decode to for each encoded byte, beyond the
+    /// threshold: 1,000 by default.
+    public var maximumRatio: Int
+
+    /// How many bytes it may decode to whatever its encoded size: 64 MiB by
+    /// default.
+    public var ratioThreshold: Int
+
+    /// The limits, each given or its default.
+    public init(maximumLength: Int = 1 << 30, maximumRatio: Int = 1000, ratioThreshold: Int = 64 << 20) {
+        precondition(maximumLength >= 0 && maximumRatio > 0 && ratioThreshold >= 0, "limits of \(maximumLength) bytes, \(maximumRatio) to one past \(ratioThreshold)")
+        self.maximumLength = maximumLength
+        self.maximumRatio = maximumRatio
+        self.ratioThreshold = ratioThreshold
+    }
+
+    /// No limits at all: for data the caller made.
+    public static var unlimited: FilterLimits => FilterLimits(maximumLength: Int.max, maximumRatio: Int.max, ratioThreshold: Int.max)
+
+    /// The most bytes a stream of so many encoded bytes may decode to.
+    public fn maximumDecodedLength(encodedLength: Int) -> Int {
+        let room = Int.max - ratioThreshold
+        var byRatio = Int.max
+        if encodedLength == 0 || maximumRatio <= room / encodedLength {
+            byRatio = ratioThreshold + encodedLength * maximumRatio
+        }
+
+        return byRatio < maximumLength ? byRatio : maximumLength
+    }
+
+    /// The same, as what `Sable.IO.Compression` decodes with.
+    public fn decompressionLimits(encodedLength: Int) -> DecompressionLimits {
+        return DecompressionLimits(maximumLength: maximumDecodedLength(encodedLength: encodedLength))
+    }
+}

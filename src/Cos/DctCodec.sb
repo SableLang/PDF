@@ -1,0 +1,143 @@
+module Pdf.Cos
+
+import Sable.Drawing
+
+// DCTDecode (ISO 32000-1 7.4.8), decoded only when a caller asks, through
+// `Sable.Drawing.Jpeg.decode`: the samples, a byte a component, row by
+// row. Grey and three-component JPEGs are decoded; a three-component one
+// is converted from YCbCr where `ColorTransform` (1 by default) or an
+// Adobe APP14 marker, which overrides it, says so.
+//
+// Sable's decoder chooses the colour transform by its own reading of the
+// markers and gives RGB only (#8, Rikarin/Sable#558): so a JPEG for which
+// PDF's rule and Sable's disagree, and a four-component (CMYK or YCCK) one,
+// whose samples PDF wants as they are, are `Unsupported` here. The marker
+// scan below is the bounded walk #8 names as the workaround until
+// `ImageInfo` gives a JPEG's components and Adobe transform.
+struct DctCodec {
+    static fn decode(_ input: U8[:], colorTransform: Int?, budget: Int, report: inout FilterReport) throws(FilterError) -> U8[>..] {
+        let header = DctCodec.scan(input)
+        guard let components = header.components else {
+            report.fail("no frame header")
+            return []
+        }
+
+        if components != 1 && components != 3 {
+            throw FilterError.Unsupported("DCTDecode of a JPEG of \(components) components: Sable's decoder gives RGB only (#8)")
+        }
+
+        if components == 3 {
+            // PDF's rule: the Adobe marker's transform if there is one, else
+            // ColorTransform. Sable's: JFIF, or the Adobe transform, or
+            // else the component identifiers R, G, B.
+            var pdf = (colorTransform ?? 1) != 0
+            var sable = !header.rgbIdentifiers
+            if let transform = header.adobeTransform {
+                pdf = transform != 0
+                sable = transform != 0
+            }
+
+            if header.jfif {
+                sable = true
+            }
+
+            if pdf != sable {
+                throw FilterError.Unsupported("DCTDecode with a colour transform Sable's decoder does not apply as ColorTransform says (#8)")
+            }
+        }
+
+        let limits = ImageLimits(maximumBytes: budget)
+        var output: U8[>..] = []
+        do {
+            if components == 1 {
+                let image = try Jpeg.decode(input, limits: limits, applyOrientation: false) as Image<L8>
+                output.reserveCapacity(image.width * image.height)
+                for y in 0..<image.height {
+                    for pixel in image.row(y) {
+                        output.append(pixel.value)
+                    }
+                }
+            } else {
+                let image = try Jpeg.decode(input, limits: limits, applyOrientation: false) as Image<Rgb8>
+                output.reserveCapacity(image.width * image.height * 3)
+                for y in 0..<image.height {
+                    for pixel in image.row(y) {
+                        output.append(pixel.r)
+                        output.append(pixel.g)
+                        output.append(pixel.b)
+                    }
+                }
+            }
+        } catch {
+            match error {
+                case .TooLarge(_, _)        => throw FilterError.TooLarge
+                case .Unsupported(let what) => throw FilterError.Unsupported("DCTDecode: \(what)")
+                case _                      => report.fail(error.description())
+            }
+        }
+
+        if output.count > budget {
+            throw FilterError.TooLarge
+        }
+
+        return output
+    }
+
+    // What the markers before the first scan say: the frame's component
+    // count, whether there is a JFIF marker, the Adobe marker's transform,
+    // and whether the components are identified R, G and B. Bounded by
+    // the data: each step moves past a marker or ends.
+    struct Header {
+        var components: Int? = none
+        var jfif: Bool = false
+        var adobeTransform: Int? = none
+        var rgbIdentifiers: Bool = false
+    }
+
+    static fn scan(_ data: U8[:]) -> Header {
+        var header = Header()
+        if data.count < 4 || data[0] != 0xFF || data[1] != 0xD8 {
+            return header
+        }
+
+        var at = 2
+        while at + 4 <= data.count {
+            if data[at] != 0xFF {
+                return header
+            }
+
+            let marker = data[at + 1]
+            if marker == 0xFF {
+                at += 1
+                continue
+            }
+
+            if marker == 0xDA || marker == 0xD9 {
+                return header
+            }
+
+            let length = (data[at + 2] as Int) << 8 | (data[at + 3] as Int)
+            if length < 2 || at + 2 + length > data.count {
+                return header
+            }
+
+            let body = at + 4
+            let size = length - 2
+            if marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC && size >= 6 {
+                let count = data[body + 5] as Int
+                header.components = count
+                if count == 3 && size >= 6 + 9 {
+                    header.rgbIdentifiers = data[body + 6] == 0x52 && data[body + 9] == 0x47 && data[body + 12] == 0x42
+                }
+            } else if marker == 0xE0 && size >= 5 && data[body] == 0x4A && data[body + 1] == 0x46 && data[body + 2] == 0x49 && data[body + 3] == 0x46 && data[body + 4] == 0 {
+                header.jfif = true
+            } else if marker == 0xEE && size >= 12 && data[body] == 0x41 && data[body + 1] == 0x64 && data[body + 2] == 0x6F && data[body + 3] == 0x62 && data[body + 4] == 0x65 {
+                header.adobeTransform = data[body + 11] as Int
+            }
+
+            at += 2 + length
+        }
+
+        return header
+    }
+}

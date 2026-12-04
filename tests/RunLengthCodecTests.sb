@@ -1,0 +1,71 @@
+module RunLengthCodecTests
+
+// RunLengthDecode (ISO 32000-1 7.4.5), through FilterChain: 128 is the
+// end, not PackBits' no-operation.
+
+import Sable.Testing
+import Pdf.Cos
+
+fn chain() -> FilterChain => try! FilterChain([.RunLength])
+
+@test
+fn literalsAndRepeatsDecode() throws {
+    expect(try chain().decode([2, 1, 2, 3, 253, 9, 128]) == [1, 2, 3, 9, 9, 9, 9])
+    expect(try chain().decode([129, 7, 128]) == U8[>..](repeating: 7, count: 128))
+    expect(try chain().decode([128, 0, 5]) == [])
+}
+
+@test
+fn runsAreRepeatsAndTheRestLiterals() throws {
+    expect(try chain().encode([1, 2, 3, 9, 9, 9, 9]) == [2, 1, 2, 3, 253, 9, 128])
+    expect(try chain().encode([]) == [128])
+    var long = U8[>..](repeating: 4, count: 130)
+    expect(try chain().encode(long) == [129, 4, 255, 4, 128])
+    long = []
+    for i in 0..<130 {
+        long.append((i % 2) as U8)
+    }
+
+    let encoded = try chain().encode(long)
+    expect(encoded[0] == 127 && encoded[129] == 1 && encoded.count == 1 + 128 + 1 + 2 + 1)
+}
+
+@test
+fn aMissingEndIsAWarning() throws {
+    var warnings: FilterWarning[>..] = []
+    expect(try chain().decode([0, 65], warnings: &warnings) == [65])
+    expect(warnings == [FilterWarning(filter: .RunLength, message: "the data ends without the end-of-data byte 128")])
+}
+
+@test
+fn aTruncatedRunIsCorrupt() throws {
+    expectThrows(FilterError.Corrupt(.RunLength, "the data ends before the byte of a run")) {
+        _ = try chain().decode([0, 65, 250])
+    }
+
+    var warnings: FilterWarning[>..] = []
+    expect(try chain().decode([0, 65, 3, 66], warnings: &warnings) == [65, 66])
+    expect(warnings[0].message == "the data is corrupt: the data ends inside a run of 4 bytes")
+}
+
+@test
+fn randomBytesRoundTrip() {
+    forAll { (data: U8[>..]) in
+        expect(try! chain().decode(try! chain().encode(data)) == data)
+    }
+
+    forAll(Gen<U8>.number(in: 0...2).array(count: 0...600)) { data in
+        expect(try! chain().decode(try! chain().encode(data)) == data)
+    }
+}
+
+@test
+fn itIsBoundedByTheLimits() {
+    expectThrows(FilterError.TooLarge) {
+        _ = try chain().decode([129, 0, 129, 0, 128], limits: FilterLimits(maximumLength: 200))
+    }
+
+    expectThrows(FilterError.TooLarge) {
+        _ = try chain().decode([127], limits: FilterLimits(maximumLength: 10))
+    }
+}

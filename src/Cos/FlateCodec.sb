@@ -1,0 +1,85 @@
+module Pdf.Cos
+
+import Sable.IO.Compression
+import Sable.IO.Hashing
+
+// FlateDecode (ISO 32000-1 7.4.4): zlib's format (RFC 1950). The deflate
+// data is decompressed here a piece at a time into one buffer, so that the
+// bytes decoded before damage are kept, and the Adler-32 checked after it:
+// a missing or wrong one is a warning when the data is otherwise complete,
+// since many writers get it wrong and qpdf tolerates it. Raw deflate,
+// without the zlib header, is accepted with a warning.
+struct FlateCodec {
+    static fn decode(_ input: U8[:], budget: Int, report: inout FilterReport) throws(FilterError) -> U8[>..] {
+        if input.isEmpty {
+            report.warn("the stream is empty")
+            return []
+        }
+
+        var start = 0
+        var zlib = false
+        if input.count >= 2 {
+            let cmf = input[0] as Int
+            let flg = input[1] as Int
+            if (cmf & 0x0F) == 8 && (cmf >> 4) <= 7 && (cmf * 256 + flg) % 31 == 0 {
+                if (flg & 0x20) != 0 {
+                    report.fail("the zlib header asks for a preset dictionary")
+                    return []
+                }
+
+                zlib = true
+                start = 2
+            }
+        }
+
+        if !zlib {
+            report.warn("the data has no zlib header, and is read as raw deflate")
+        }
+
+        let decoder = DeflateDecoder(limits: DecompressionLimits(maximumLength: budget))
+        var output = ByteBuffer()
+        var at = start
+        var finished = false
+        while at < input.count && !finished {
+            let end = input.count - at > 65536 ? at + 65536 : input.count
+            do {
+                let step = try decoder.decompress(input[at..<end], into: &output, limit: Int.max)
+                at += step.consumed
+                finished = step.status == .Finished
+                if step.consumed == 0 && !finished {
+                    break
+                }
+            } catch {
+                if error == .LimitExceeded {
+                    throw FilterError.TooLarge
+                }
+
+                report.fail(error.description())
+                return output.takeBytes()
+            }
+        }
+
+        let data = output.takeBytes()
+        if !finished {
+            report.fail("the data ends before the deflate stream does")
+            return data
+        }
+
+        if zlib {
+            if input.count - at < 4 {
+                report.warn("the data has no Adler-32 checksum")
+            } else {
+                let stored = (input[at] as U32) << 24 | (input[at + 1] as U32) << 16 | (input[at + 2] as U32) << 8 | (input[at + 3] as U32)
+                if stored != Adler32.hash(data) {
+                    report.warn("the Adler-32 checksum is wrong")
+                }
+            }
+        }
+
+        return data
+    }
+
+    static fn encode(_ input: U8[:], level: Int) -> U8[>..] {
+        return Zlib.compress(input, level: level)
+    }
+}

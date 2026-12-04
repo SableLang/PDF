@@ -1,0 +1,194 @@
+module Pdf.Cos
+
+// LZWDecode (ISO 32000-1 7.4.4.2): codes of 9 to 12 bits, most significant
+// bit first; 0 to 255 the bytes, 256 Clear-Table, 257 the end of the data,
+// 258 on the strings added as they are met. With `EarlyChange` 1, the
+// default, the width grows one code early, as TIFF's does; with 0 it does
+// not. A table that fills at 4096 codes without Clear-Table keeps its
+// codes and its width of 12, as readers do.
+//
+// Written here until Sable has a public LZW of PDF's kind (#10,
+// Rikarin/Sable#562): TIFF's in Sable.Drawing needs the decoded size in
+// advance, and GIF's is least significant bit first.
+struct LzwCodec {
+    static fn decode(_ input: U8[:], earlyChange: Bool, budget: Int, report: inout FilterReport) throws(FilterError) -> U8[>..] {
+        let early = earlyChange ? 1 : 0
+        // Each code's string: the code before it, its last byte, its first
+        // byte and its length. The bytes are their own codes.
+        var parent = Int[>..](repeating: -1, count: 4096)
+        var last = U8[>..](repeating: 0, count: 4096)
+        var first = U8[>..](repeating: 0, count: 4096)
+        var length = Int[>..](repeating: 1, count: 4096)
+        for code in 0..<256 {
+            last[code] = code as U8
+            first[code] = code as U8
+        }
+
+        var output: U8[>..] = []
+        output.reserveCapacity(input.count * 2)
+        var next = 258
+        var previous = -1
+        var bits: U64 = 0
+        var held = 0
+        var at = 0
+        while true {
+            let width = LzwCodec.width(next, early)
+            while held < width && at < input.count {
+                bits = (bits << 8) | (input[at] as U64)
+                held += 8
+                at += 1
+            }
+
+            if held < width {
+                return output
+            }
+
+            let code = ((bits >> ((held - width) as U64)) & ((1 << (width as U64)) - 1)) as Int
+            held -= width
+            bits = bits & ((1 << (held as U64)) - 1)
+            if code == 256 {
+                next = 258
+                previous = -1
+                continue
+            }
+
+            if code == 257 {
+                return output
+            }
+
+            if previous < 0 {
+                if code > 255 {
+                    report.fail("the first code after Clear-Table is \(code)")
+                    return output
+                }
+
+                if output.count + 1 > budget {
+                    throw FilterError.TooLarge
+                }
+
+                output.append(code as U8)
+                previous = code
+                continue
+            }
+
+            if code > next || (code == next && next >= 4096) {
+                report.fail("the code \(code) is not in the table, whose next is \(next)")
+                return output
+            }
+
+            // The string of a code the table has not yet, `next`, is the
+            // previous one's and its own first byte.
+            let head = code < next ? first[code] : first[previous]
+            if next < 4096 {
+                parent[next] = previous
+                last[next] = head
+                first[next] = first[previous]
+                length[next] = length[previous] + 1
+                next += 1
+            }
+
+            let n = length[code]
+            if output.count + n > budget {
+                throw FilterError.TooLarge
+            }
+
+            let start = output.count
+            output.append(repeating: 0, count: n)
+            var c = code
+            var k = start + n - 1
+            while k >= start {
+                output[k] = last[c]
+                c = parent[c]
+                k -= 1
+            }
+
+            previous = code
+        }
+    }
+
+    // Starting with Clear-Table, and again whenever the table is full.
+    static fn encode(_ input: U8[:], earlyChange: Bool) -> U8[>..] {
+        let early = earlyChange ? 1 : 0
+        var output: U8[>..] = []
+        output.reserveCapacity(input.count + 8)
+        var bits: U64 = 0
+        var held = 0
+        var table: [Int: Int] = [:]
+        var next = 258
+        // The decoder's next code, one behind the encoder's: it adds a
+        // string on reading the code after the one it starts with.
+        var decoderNext = 258
+        var first = true
+        put(256, LzwCodec.width(decoderNext, early), &output, &bits, &held)
+        var current = -1
+        for byte in input {
+            if current < 0 {
+                current = byte as Int
+                continue
+            }
+
+            let key = (current << 8) | (byte as Int)
+            if let code = table[key] {
+                current = code
+                continue
+            }
+
+            put(current, LzwCodec.width(decoderNext, early), &output, &bits, &held)
+            if first {
+                first = false
+            } else {
+                decoderNext += 1
+            }
+
+            table[key] = next
+            next += 1
+            current = byte as Int
+            if next == 4096 {
+                put(256, LzwCodec.width(decoderNext, early), &output, &bits, &held)
+                table = [:]
+                next = 258
+                decoderNext = 258
+                first = true
+            }
+        }
+
+        if current >= 0 {
+            put(current, LzwCodec.width(decoderNext, early), &output, &bits, &held)
+            if !first {
+                decoderNext += 1
+            }
+        }
+
+        put(257, LzwCodec.width(decoderNext, early), &output, &bits, &held)
+        if held > 0 {
+            output.append(((bits << ((8 - held) as U64)) & 0xFF) as U8)
+        }
+
+        return output
+    }
+
+    // The width of the code read when the next to be added is `next`.
+    static fn width(_ next: Int, _ early: Int) -> Int {
+        let n = next + early
+        if n >= 2048 {
+            return 12
+        }
+
+        if n >= 1024 {
+            return 11
+        }
+
+        return n >= 512 ? 10 : 9
+    }
+
+    static fn put(_ code: Int, _ width: Int, _ output: inout U8[>..], _ bits: inout U64, _ held: inout Int) {
+        bits = (bits << (width as U64)) | (code as U64)
+        held += width
+        while held >= 8 {
+            output.append(((bits >> ((held - 8) as U64)) & 0xFF) as U8)
+            held -= 8
+        }
+
+        bits = bits & ((1 << (held as U64)) - 1)
+    }
+}

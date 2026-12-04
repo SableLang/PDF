@@ -1,0 +1,22 @@
+module Pdf.Cos
+
+// What one filter's decoder says besides its bytes: the warnings it
+// recorded, and, where the data is damaged, what is wrong, the bytes
+// decoded before it being what the decoder returns. Too large is thrown,
+// not reported: it leaves the stream encoded.
+struct FilterReport {
+    var warnings: String[>..] = []
+    var corrupt: String? = none
+
+    init() { }
+
+    mutating fn warn(_ what: String) {
+        warnings.append(what)
+    }
+
+    mutating fn fail(_ what: String) {
+        if corrupt == none {
+            corrupt = what
+        }
+    }
+}
