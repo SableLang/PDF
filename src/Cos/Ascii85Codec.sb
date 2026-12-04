@@ -1,0 +1,151 @@
+module Pdf.Cos
+
+// ASCII85Decode (ISO 32000-1 7.4.3): four bytes as five characters `!` to
+// `u`, base 85, most significant first; `z` for four zero bytes, only
+// between groups; a final group of n bytes as n + 1 characters; `~>` the
+// end of the data; white space ignored. Adobe's PostScript prefix `<~` is
+// accepted at the start, and never written.
+//
+// Written here until Sable has a public ASCII85 (#10, Rikarin/Sable#562).
+struct Ascii85Codec {
+    static fn decode(_ input: U8[:], budget: Int, report: inout FilterReport) throws(FilterError) -> U8[>..] {
+        var output: U8[>..] = []
+        output.reserveCapacity(input.count / 5 * 4 + 4)
+        var group: U64 = 0
+        var count = 0
+        var ended = false
+        var i = 0
+        while i < input.count && AsciiHexCodec.isWhiteSpace(input[i]) {
+            i += 1
+        }
+
+        if i + 1 < input.count && input[i] == 0x3C && input[i + 1] == 0x7E {
+            i += 2
+        }
+
+        while i < input.count {
+            let byte = input[i]
+            i += 1
+            if AsciiHexCodec.isWhiteSpace(byte) {
+                continue
+            }
+
+            if byte == 0x7E {
+                while i < input.count && AsciiHexCodec.isWhiteSpace(input[i]) {
+                    i += 1
+                }
+
+                if i >= input.count || input[i] != 0x3E {
+                    report.warn("~ is not followed by >")
+                }
+
+                ended = true
+                break
+            }
+
+            if byte == 0x7A {
+                if count != 0 {
+                    report.fail("z inside a group, at \(i - 1)")
+                    return output
+                }
+
+                if output.count + 4 > budget {
+                    throw FilterError.TooLarge
+                }
+
+                output.append(contentsOf: [0, 0, 0, 0])
+                continue
+            }
+
+            if byte < 0x21 || byte > 0x75 {
+                report.fail("the byte \(byte) at \(i - 1) is no base-85 digit")
+                return output
+            }
+
+            group = group * 85 + ((byte - 0x21) as U64)
+            count += 1
+            if count == 5 {
+                if group > 0xFFFF_FFFF {
+                    report.fail("a group past 2^32 - 1, at \(i - 5)")
+                    return output
+                }
+
+                if output.count + 4 > budget {
+                    throw FilterError.TooLarge
+                }
+
+                append(group, bytes: 4, to: &output)
+                group = 0
+                count = 0
+            }
+        }
+
+        if !ended {
+            report.warn("the data ends without ~>")
+        }
+
+        if count == 1 {
+            report.fail("a final group of one character")
+        } else if count > 1 {
+            var padded = count
+            while padded < 5 {
+                group = group * 85 + 84
+                padded += 1
+            }
+
+            if group > 0xFFFF_FFFF {
+                report.fail("a final group past 2^32 - 1")
+            } else {
+                if output.count + count - 1 > budget {
+                    throw FilterError.TooLarge
+                }
+
+                append(group, bytes: count - 1, to: &output)
+            }
+        }
+
+        return output
+    }
+
+    static fn encode(_ input: U8[:]) -> U8[>..] {
+        var output: U8[>..] = []
+        output.reserveCapacity(input.count / 4 * 5 + 7)
+        var i = 0
+        while i < input.count {
+            let n = input.count - i < 4 ? input.count - i : 4
+            var group: U64 = 0
+            for k in 0..<4 {
+                group = group << 8
+                if k < n {
+                    group = group | (input[i + k] as U64)
+                }
+            }
+
+            if n == 4 && group == 0 {
+                output.append(0x7A)
+            } else {
+                var digits: U8[>..] = [0, 0, 0, 0, 0]
+                var k = 4
+                while k >= 0 {
+                    digits[k] = ((group % 85) as U8) + 0x21
+                    group = group / 85
+                    k -= 1
+                }
+
+                output.append(contentsOf: digits[0..<n + 1])
+            }
+
+            i += n
+        }
+
+        output.append(contentsOf: [0x7E, 0x3E])
+        return output
+    }
+
+    // The first so many bytes of a group, most significant first.
+    static fn append(_ group: U64, bytes: Int, to output: inout U8[>..]) {
+        for k in 0..<bytes {
+            output.append(((group >> ((24 - 8 * k) as U64)) & 0xFF) as U8)
+        }
+    }
+}

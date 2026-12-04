@@ -1,0 +1,178 @@
+module PredictorTests
+
+// The predictors of LZWDecode and FlateDecode (ISO 32000-1 7.4.4.4),
+// through FilterChain: PNG images' data as libpng's writers filtered it
+// (through Pillow), every PNG type and TIFF predictor 2 at bit depths 1,
+// 2, 4, 8 and 16 with Colors 1 to 4, short rows and bad parameters.
+
+import Sable.Testing
+import Sable.IO
+import Sable.IO.Compression
+import Pdf.Cos
+
+fn parameters(_ predictor: Int, colors: Int = 1, bits: Int = 8, columns: Int = 1) -> CosDictionary {
+    var parameters = CosDictionary()
+    parameters.set(CosName("Predictor"), .Integer(predictor as I64))
+    parameters.set(CosName("Colors"), .Integer(colors as I64))
+    parameters.set(CosName("BitsPerComponent"), .Integer(bits as I64))
+    parameters.set(CosName("Columns"), .Integer(columns as I64))
+    return parameters
+}
+
+fn chain(_ predictor: Int, colors: Int = 1, bits: Int = 8, columns: Int = 1, filter: StandardFilter = .Flate) -> FilterChain {
+    return try! FilterChain([filter], parameters: [parameters(predictor, colors: colors, bits: bits, columns: columns)])
+}
+
+// Bytes made of a seed: a linear congruential sequence.
+fn noise(_ count: Int, seed: Int) -> U8[>..] {
+    var x = seed
+    var result: U8[>..] = []
+    for _ in 0..<count {
+        x = (x * 1103515245 + 12345) % 2147483648
+        result.append(((x >> 16) & 0xFF) as U8)
+    }
+
+    return result
+}
+
+@test(arguments: [
+    ("rgb8-17x9", 3, 8, 17),
+    ("rgba8-13x7", 4, 8, 13),
+    ("la8-11x6", 2, 8, 11),
+    ("grey16-9x5", 1, 16, 9),
+    ("bilevel-21x6", 1, 1, 21),
+])
+fn pngImageDataDecodes(_ name: String, _ colors: Int, _ bits: Int, _ columns: Int) throws {
+    let encoded = try File.readBytes("tests/data/filters/png-\(name).zlib")
+    let raw = try File.readBytes("tests/data/filters/png-\(name).raw")
+    expect(try chain(15, colors: colors, bits: bits, columns: columns).decode(encoded) == raw)
+    expect(try chain(10, colors: colors, bits: bits, columns: columns).decode(encoded) == raw)
+}
+
+@test
+fn eachPngTypeDecodesByHand() throws {
+    // Two rows of two one-byte pixels: None, then Sub, Up, Average, Paeth.
+    let c = chain(10, columns: 2, filter: .Flate)
+    expect(try c.decode(Zlib.compress([0, 10, 20, 1, 5, 5])) == [10, 20, 5, 10])
+    expect(try c.decode(Zlib.compress([0, 10, 20, 2, 5, 5])) == [10, 20, 15, 25])
+    expect(try c.decode(Zlib.compress([0, 10, 20, 3, 5, 5])) == [10, 20, 10, 20])
+    // Paeth: a = 0, b = 10, c = 0 gives b; then a = 15, b = 20, c = 10:
+    // p = 25, nearest b.
+    expect(try c.decode(Zlib.compress([0, 10, 20, 4, 5, 5])) == [10, 20, 15, 25])
+    expect(try c.decode(Zlib.compress([0, 250, 20, 1, 10, 0])) == [250, 20, 10, 10])
+}
+
+@test
+fn eachPngTypeRoundTripsAtEveryDepth() {
+    for bits in [1, 2, 4, 8, 16] {
+        for colors in 1...4 {
+            for predictor in 10...15 {
+                let columns = 7
+                let data = noise(((colors * bits * columns + 7) / 8) * 5, seed: bits * 100 + colors * 10 + predictor)
+                let c = chain(predictor, colors: colors, bits: bits, columns: columns)
+                let encoded = try! c.encode(data)
+                expect(try! c.decode(encoded) == data, "PNG \(predictor) at \(bits) bits, \(colors) colours")
+                let lzw = chain(predictor, colors: colors, bits: bits, columns: columns, filter: .Lzw)
+                expect(try! lzw.decode(try! lzw.encode(data)) == data)
+            }
+        }
+    }
+}
+
+@test
+fn eachRowHasItsOwnType() throws {
+    // Predictor 12 says Up, but the rows say None and Sub.
+    let c = chain(12, columns: 2)
+    expect(try c.decode(Zlib.compress([0, 1, 2, 1, 1, 1])) == [1, 2, 1, 2])
+    let up = try Zlib.decompress(try c.encode([1, 2, 3, 4, 5, 6]))
+    expect(up == [2, 1, 2, 2, 2, 2, 2, 2, 2])
+}
+
+@test
+fn bestPerRowChoosesTheCheapest() throws {
+    // A ramp: Sub makes it all ones; the second row equal to the first:
+    // Up makes it zeros.
+    let c = chain(15, columns: 8)
+    let data: U8[>..] = [10, 11, 12, 13, 14, 15, 16, 17, 10, 11, 12, 13, 14, 15, 16, 17]
+    let filtered = try Zlib.decompress(try c.encode(data))
+    expect(filtered[0] == 1 && filtered[9] == 2)
+    expect(try c.decode(try c.encode(data)) == data)
+}
+
+@test
+fn tiffPredictorDecodesByHand() throws {
+    expect(try chain(2, columns: 4).decode(Zlib.compress([1, 1, 1, 1, 5, 255, 0, 2])) == [1, 2, 3, 4, 5, 4, 4, 6])
+    expect(try chain(2, colors: 2, columns: 2).decode(Zlib.compress([1, 2, 3, 4])) == [1, 2, 4, 6])
+    // One bit: 1, then 1 + 1 = 0, then 0 + 1 = 1, ...
+    expect(try chain(2, bits: 1, columns: 8).decode(Zlib.compress([0xFF])) == [0xAA])
+    expect(try chain(2, bits: 4, columns: 2).decode(Zlib.compress([0x9A])) == [0x93])
+    expect(try chain(2, bits: 16, columns: 2).decode(Zlib.compress([0, 1, 0xFF, 0xFF])) == [0, 1, 0, 0])
+}
+
+@test
+fn tiffPredictorRoundTripsAtEveryDepth() {
+    for bits in [1, 2, 4, 8, 16] {
+        for colors in 1...4 {
+            let columns = 5
+            let data = noise(((colors * bits * columns + 7) / 8) * 4, seed: bits * 10 + colors)
+            let c = chain(2, colors: colors, bits: bits, columns: columns)
+            expect(try! c.decode(try! c.encode(data)) == data, "TIFF at \(bits) bits, \(colors) colours")
+        }
+    }
+}
+
+@test
+fn aShortLastRowDecodesAsFarAsItGoes() throws {
+    var warnings: FilterWarning[>..] = []
+    let png = try chain(10, columns: 3).decode(Zlib.compress([0, 1, 2, 3, 1, 4, 4]), warnings: &warnings)
+    expect(png == [1, 2, 3, 4, 8])
+    expect(warnings == [FilterWarning(filter: .Flate, message: "the last row is 2 bytes of 3")])
+    warnings = []
+    let tiff = try chain(2, columns: 3).decode(Zlib.compress([1, 1, 1, 4, 4]), warnings: &warnings)
+    expect(tiff == [1, 2, 3, 4, 8])
+    expect(warnings.count == 1)
+}
+
+@test
+fn anUnknownPngTypeIsCorrupt() throws {
+    expectThrows(FilterError.Corrupt(.Flate, "a row of PNG predictor type 5")) {
+        _ = try chain(10, columns: 1).decode(Zlib.compress([0, 1, 5, 1]))
+    }
+
+    var warnings: FilterWarning[>..] = []
+    expect(try chain(10, columns: 1).decode(Zlib.compress([0, 1, 5, 1]), warnings: &warnings) == [1])
+}
+
+@test(arguments: [
+    ("Predictor", 3, "/Predictor 3 is none of 1, 2 and 10 to 15"),
+    ("Colors", 0, "/Colors 0 is not from 1 to 256"),
+    ("BitsPerComponent", 3, "/BitsPerComponent 3 is none of 1, 2, 4, 8 and 16"),
+    ("Columns", 0, "/Columns 0 is not from 1 to 2^24"),
+])
+fn badParametersAreRefused(_ key: String, _ value: Int, _ what: String) {
+    var p = parameters(10)
+    p.set(CosName(key), .Integer(value as I64))
+    expectThrows(FilterError.BadParameters(what)) {
+        _ = try FilterChain([.Flate], parameters: [p])
+    }
+}
+
+@test
+fn aParameterOfTheWrongTypeIsRefused() {
+    var p = CosDictionary()
+    p.set(CosName("Predictor"), .name("PNG"))
+    expectThrows(FilterError.BadParameters("/Predictor is not an integer")) {
+        _ = try FilterChain([.Flate], parameters: [p])
+    }
+
+    p = CosDictionary()
+    p.set(CosName("Predictor"), .Null)
+    expect((try? FilterChain([.Flate], parameters: [p])) != none)
+}
+
+@test
+fn predictorOneIsNone() throws {
+    let c = chain(1, columns: 4)
+    expect(try c.encode([1, 2, 3]) == Zlib.compress([1, 2, 3], level: 3))
+    expect(try c.decode(Zlib.compress([1, 2, 3])) == [1, 2, 3])
+}

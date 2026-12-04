@@ -1,0 +1,111 @@
+module DctCodecTests
+
+// DCTDecode (ISO 32000-1 7.4.8), through FilterChain: decoded on request
+// by Sable's JPEG decoder, grey and RGB; ColorTransform; what Sable's
+// decoder cannot give (#8); damage and limits.
+
+import Sable.Testing
+import Sable.Drawing
+import Pdf.Cos
+
+fn grey() -> Image<L8> => Image<L8>(width: 16, height: 8) { (x, y) in L8(value: (x * 16 + y) as U8) }
+
+fn colour() -> Image<Rgb8> => Image<Rgb8>(width: 8, height: 8) { (x, y) in Rgb8(r: (x * 30) as U8, g: (y * 30) as U8, b: 128) }
+
+fn dct(colorTransform: Int? = none) -> FilterChain {
+    guard let transform = colorTransform else {
+        return try! FilterChain([.Dct])
+    }
+
+    var parameters = CosDictionary()
+    parameters.set(CosName("ColorTransform"), .Integer(transform as I64))
+    return try! FilterChain([.Dct], parameters: [parameters])
+}
+
+@test
+fn aGreyJpegDecodesToItsSamples() throws {
+    let jpeg = Jpeg.encode(grey(), quality: 90)
+    let samples = try dct().decode(jpeg)
+    let expected = try Jpeg.decode(jpeg, applyOrientation: false) as Image<L8>
+    expect(samples.count == 16 * 8)
+    expect(samples[3 * 16 + 5] == expected[5, 3].value)
+}
+
+@test
+fn anRgbJpegDecodesToItsSamples() throws {
+    let jpeg = Jpeg.encode(colour(), quality: 90)
+    let samples = try dct().decode(jpeg)
+    let expected = try Jpeg.decode(jpeg, applyOrientation: false) as Image<Rgb8>
+    expect(samples.count == 8 * 8 * 3)
+    expect(samples[(2 * 8 + 6) * 3 + 1] == expected[6, 2].g)
+    expect(try dct(colorTransform: 1).decode(jpeg) == samples)
+}
+
+@test
+fn aTransformSablesDecoderWouldNotApplyIsUnsupported() {
+    // A JFIF file is YCbCr to Sable's decoder; ColorTransform 0 says the
+    // samples are RGB as they are.
+    let jpeg = Jpeg.encode(colour(), quality: 90)
+    expectThrows(FilterError.Unsupported("DCTDecode with a colour transform Sable's decoder does not apply as ColorTransform says (#8)")) {
+        _ = try dct(colorTransform: 0).decode(jpeg)
+    }
+}
+
+@test
+fn aFourComponentJpegIsUnsupported() {
+    // A frame header of four components, and no more.
+    let jpeg: U8[>..] = [0xFF, 0xD8, 0xFF, 0xC0, 0, 20, 8, 0, 8, 0, 8, 4, 1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0, 4, 0x11, 0, 0xFF, 0xD9]
+    expectThrows(FilterError.Unsupported("DCTDecode of a JPEG of 4 components: Sable's decoder gives RGB only (#8)")) {
+        _ = try dct().decode(jpeg)
+    }
+}
+
+@test
+fn anAdobeMarkerOverridesColorTransform() throws {
+    // An Adobe APP14 marker with transform 1 put after SOI: YCbCr, as
+    // ColorTransform 0 would not say.
+    let jpeg = Jpeg.encode(colour(), quality: 90)
+    var marked: U8[>..] = [0xFF, 0xD8, 0xFF, 0xEE, 0, 14, 0x41, 0x64, 0x6F, 0x62, 0x65, 0, 100, 0, 0, 0, 0, 1]
+    marked.append(contentsOf: jpeg[2..<jpeg.count])
+    expect(try dct(colorTransform: 0).decode(marked) == try dct().decode(jpeg))
+}
+
+@test
+fn damageIsCorrupt() {
+    expectThrows(FilterError.Corrupt(.Dct, "no frame header")) {
+        _ = try dct().decode([0xFF, 0xD8, 0xFF, 0xD9])
+    }
+
+    expectThrows(FilterError.Corrupt(.Dct, "no frame header")) {
+        _ = try dct().decode([1, 2, 3])
+    }
+
+    let jpeg = Jpeg.encode(grey())
+    var warnings: FilterWarning[>..] = []
+    _ = try! dct().decode(jpeg[0..<jpeg.count / 2], warnings: &warnings)
+    expect(warnings.count >= 1 && warnings[warnings.count - 1].message.hasPrefix("the data is corrupt"))
+}
+
+@test
+fn itIsBoundedByTheLimits() {
+    let jpeg = Jpeg.encode(grey())
+    expectThrows(FilterError.TooLarge) {
+        _ = try dct().decode(jpeg, limits: FilterLimits(maximumLength: 64))
+    }
+}
+
+@test
+fn itIsNotEncodedHere() {
+    expectThrows(FilterError.Unsupported("DCTDecode cannot be encoded here")) {
+        _ = try dct().encode([1, 2, 3])
+    }
+}
+
+@test
+fn colorTransformIsZeroOrOne() {
+    var parameters = CosDictionary()
+    parameters.set(CosName("ColorTransform"), .Integer(2))
+    expectThrows(FilterError.BadParameters("/ColorTransform 2 is neither 0 nor 1")) {
+        _ = try FilterChain([.Dct], parameters: [parameters])
+    }
+}

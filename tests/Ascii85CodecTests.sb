@@ -1,0 +1,108 @@
+module Ascii85CodecTests
+
+// ASCII85Decode (ISO 32000-1 7.4.3), through FilterChain: Adobe's vectors
+// (the PostScript Language Reference's and the familiar "Man is
+// distinguished"), z, partial groups, the end marker and damage.
+
+import Sable.Testing
+import Pdf.Cos
+
+fn bytes(_ text: String) -> U8[>..] => text.utf8.toArray()
+
+fn decode(_ text: String) throws(FilterError) -> U8[>..] {
+    return try FilterChain([.Ascii85]).decode(bytes(text))
+}
+
+fn encode(_ data: U8[:]) -> String {
+    return String.fromUtf8Lossy(try! FilterChain([.Ascii85]).encode(data))
+}
+
+@test(arguments: [
+    ("Man ", "9jqo^~>"),
+    ("Man is distinguished", "9jqo^BlbD-BleB1DJ+*+F(f,q~>"),
+    (".", "/c~>"),
+    ("sure.", "F*2M7/c~>"),
+    ("", "~>"),
+])
+fn adobesVectorsEncodeAndDecode(_ text: String, _ encoded: String) throws {
+    expect(encode(bytes(text)) == encoded)
+    expect(try decode(encoded) == bytes(text))
+}
+
+@test
+fn fourZeroBytesAreZ() throws {
+    expect(encode([0, 0, 0, 0]) == "z~>")
+    expect(encode([0, 0, 0, 0, 1]) == "z!<~>")
+    expect(encode([0, 0, 0]) == "!!!!~>")
+    expect(try decode("zz!<~>") == [0, 0, 0, 0, 0, 0, 0, 0, 1])
+    expect(encode([0xFF, 0xFF, 0xFF, 0xFF]) == "s8W-!~>")
+}
+
+@test
+fn whiteSpaceAndTheAdobePrefixAreIgnored() throws {
+    expect(try decode(" <~9jq\no^ ~>") == bytes("Man "))
+    expect(try decode("9jqo^~ >") == bytes("Man "))
+}
+
+@test
+fn whatFollowsTheEndIsIgnored() throws {
+    expect(try decode("/c~>junk") == bytes("."))
+}
+
+@test
+fn aMissingOrBrokenEndIsAWarning() throws {
+    let chain = try FilterChain([.Ascii85])
+    var warnings: FilterWarning[>..] = []
+    expect(try chain.decode(bytes("9jqo^"), warnings: &warnings) == bytes("Man "))
+    expect(warnings == [FilterWarning(filter: .Ascii85, message: "the data ends without ~>")])
+    warnings = []
+    expect(try chain.decode(bytes("9jqo^~"), warnings: &warnings) == bytes("Man "))
+    expect(warnings == [FilterWarning(filter: .Ascii85, message: "~ is not followed by >")])
+}
+
+@test(arguments: [
+    ("9jzqo^~>", "z inside a group, at 2"),
+    ("9jqo^v~>", "the byte 118 at 5 is no base-85 digit"),
+    ("s8W-\"~>", "a group past 2^32 - 1, at 0"),
+    ("9jqo^9~>", "a final group of one character"),
+    ("uuu~>", "a final group past 2^32 - 1"),
+])
+fn damageIsCorrupt(_ text: String, _ what: String) {
+    expectThrows(FilterError.Corrupt(.Ascii85, what)) {
+        _ = try decode(text)
+    }
+}
+
+@test
+fn damageKeepsWhatCameBeforeIt() throws {
+    var warnings: FilterWarning[>..] = []
+    let data = try FilterChain([.Ascii85]).decode(bytes("9jqo^9jz~>"), warnings: &warnings)
+    expect(data == bytes("Man "))
+    expect(warnings == [FilterWarning(filter: .Ascii85, message: "the data is corrupt: z inside a group, at 7")])
+}
+
+@test
+fn randomBytesRoundTrip() {
+    forAll { (data: U8[>..]) in
+        expect(try! decode(encode(data)) == data)
+    }
+
+    forAll(Gen<U8>.number(in: 0...1).array(count: 0...64)) { data in
+        expect(try! decode(encode(data)) == data)
+    }
+}
+
+@test
+fn itIsBoundedByTheLimits() {
+    expectThrows(FilterError.TooLarge) {
+        _ = try FilterChain([.Ascii85]).decode(bytes("zzz~>"), limits: FilterLimits(maximumLength: 8))
+    }
+
+    expectThrows(FilterError.TooLarge) {
+        _ = try FilterChain([.Ascii85]).decode(bytes("9jqo^9jqo^~>"), limits: FilterLimits(maximumLength: 6))
+    }
+
+    expectThrows(FilterError.TooLarge) {
+        _ = try FilterChain([.Ascii85]).decode(bytes("9jqo^/c~>"), limits: FilterLimits(maximumLength: 4))
+    }
+}

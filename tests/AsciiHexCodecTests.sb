@@ -1,0 +1,74 @@
+module AsciiHexCodecTests
+
+// ASCIIHexDecode (ISO 32000-1 7.4.2), through FilterChain.
+
+import Sable.Testing
+import Pdf.Cos
+
+fn bytes(_ text: String) -> U8[>..] => text.utf8.toArray()
+
+@test
+fn digitsOfEitherCaseAndWhiteSpaceDecode() throws {
+    let chain = try FilterChain([.AsciiHex])
+    expect(try chain.decode(bytes("48 65\n6c\t6C 6f>")) == bytes("Hello"))
+    expect(try chain.decode(bytes("aBcD>")) == [0xAB, 0xCD])
+    expect(try chain.decode(bytes(">")) == [])
+}
+
+@test
+fn anOddFinalDigitIsFollowedByZero() throws {
+    // ISO 32000-1 7.4.2's example: 7 is taken as 70.
+    let chain = try FilterChain([.AsciiHex])
+    expect(try chain.decode(bytes("901FA>")) == [0x90, 0x1F, 0xA0])
+    expect(try chain.decode(bytes("7>")) == [0x70])
+}
+
+@test
+fn whatFollowsTheEndIsIgnored() throws {
+    let chain = try FilterChain([.AsciiHex])
+    expect(try chain.decode(bytes("41>42 not hex")) == [0x41])
+}
+
+@test
+fn anyOtherByteIsCorrupt() throws {
+    let chain = try FilterChain([.AsciiHex])
+    expectThrows(FilterError.Corrupt(.AsciiHex, "the byte 71 at 2 is no hexadecimal digit")) {
+        _ = try chain.decode(bytes("41G2>"))
+    }
+
+    var warnings: FilterWarning[>..] = []
+    expect(try chain.decode(bytes("4142zz>"), warnings: &warnings) == [0x41, 0x42])
+    expect(warnings == [FilterWarning(filter: .AsciiHex, message: "the data is corrupt: the byte 122 at 4 is no hexadecimal digit")])
+}
+
+@test
+fn aMissingEndIsAWarning() throws {
+    let chain = try FilterChain([.AsciiHex])
+    var warnings: FilterWarning[>..] = []
+    expect(try chain.decode(bytes("4142"), warnings: &warnings) == [0x41, 0x42])
+    expect(warnings.count == 1 && warnings[0].message == "the data ends without >")
+    expect(try chain.decode(bytes("4142")) == [0x41, 0x42])
+}
+
+@test
+fn itEncodesInUppercaseWithTheEnd() throws {
+    let chain = try FilterChain([.AsciiHex])
+    expect(try chain.encode([0x00, 0xAB, 0x7F]) == bytes("00AB7F>"))
+    expect(try chain.encode([]) == bytes(">"))
+}
+
+@test
+fn randomBytesRoundTrip() {
+    forAll { (data: U8[>..]) in
+        let chain = try! FilterChain([.AsciiHex])
+        expect(try! chain.decode(try! chain.encode(data)) == data)
+    }
+}
+
+@test
+fn itIsBoundedByTheLimits() throws {
+    let chain = try FilterChain([.AsciiHex])
+    expectThrows(FilterError.TooLarge) {
+        _ = try chain.decode(bytes("414243>"), limits: FilterLimits(maximumLength: 2))
+    }
+}

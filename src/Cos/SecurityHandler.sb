@@ -1,0 +1,39 @@
+module Pdf.Cos
+
+/// What decrypts and encrypts a stream's data with a named crypt filter
+/// (ISO 32000-1 7.4.10, 7.6.5): the document's security handler (#15),
+/// bound to the object whose stream it is, since the key depends on the
+/// object's number.
+///
+/// A `Crypt` filter in a stream's chain is the first (7.4.10); its `/Name`
+/// names the crypt filter, `Identity` by default, which passes the bytes
+/// through and needs no handler.
+///
+/// ```sable
+/// struct Inverting: SecurityHandler {
+///     fn decrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[>..] {
+///         var result: U8[>..] = []
+///         for byte in data {
+///             result.append(~byte)
+///         }
+///
+///         return result
+///     }
+///
+///     fn encrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[>..] {
+///         return try decrypt(data, cryptFilter: cryptFilter)
+///     }
+/// }
+///
+/// var parameters = CosDictionary()
+/// parameters.set(CosName("Name"), .name("StdCF"))
+/// let chain = try! FilterChain([.Crypt], parameters: [parameters])
+/// assert(try! chain.decode([0xFF, 0xFE], security: Inverting()) == [0, 1])
+/// ```
+public protocol SecurityHandler {
+    /// The data decrypted with the named crypt filter.
+    fn decrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[>..]
+
+    /// The data encrypted with the named crypt filter.
+    fn encrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[>..]
+}

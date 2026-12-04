@@ -1,0 +1,129 @@
+module Pdf.Cos
+
+/// The ten standard filters of ISO 32000-1 7.4 (Table 6), by which a
+/// stream's bytes are encoded.
+///
+/// The library decodes and encodes the general-purpose ones (ASCII hex and
+/// base-85, LZW, Flate and run-length), decodes `DCTDecode` on request
+/// through Sable's JPEG decoder, and passes the image-only ones
+/// (`CCITTFaxDecode`, `JBIG2Decode`, `JPXDecode`) through without decoding:
+/// viewers draw them, and the library never writes them. `Crypt` is the
+/// stream's own crypt filter (7.4.10), decoded by the document's security
+/// handler.
+///
+/// ```sable
+/// assert(StandardFilter.named(CosName("FlateDecode")) == .Flate)
+/// assert(StandardFilter.named(CosName("Fl")) == none)
+/// assert(StandardFilter.named(CosName("Fl"), inlineImage: true) == .Flate)
+/// assert(StandardFilter.Lzw.name == CosName("LZWDecode"))
+/// assert(!StandardFilter.Jpx.canDecode && StandardFilter.Dct.canDecode)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public enum StandardFilter: Sendable {
+    /// `ASCIIHexDecode` (7.4.2): two hexadecimal digits a byte.
+    AsciiHex
+
+    /// `ASCII85Decode` (7.4.3): five characters for four bytes.
+    Ascii85
+
+    /// `LZWDecode` (7.4.4): Lempel-Ziv-Welch, with an optional predictor.
+    Lzw
+
+    /// `FlateDecode` (7.4.4): zlib's deflate, with an optional predictor.
+    Flate
+
+    /// `RunLengthDecode` (7.4.5): runs of equal bytes and literals.
+    RunLength
+
+    /// `CCITTFaxDecode` (7.4.6): Group 3 or 4 fax, never decoded here.
+    CcittFax
+
+    /// `JBIG2Decode` (7.4.7): bilevel images, never decoded here.
+    Jbig2
+
+    /// `DCTDecode` (7.4.8): baseline and progressive JPEG.
+    Dct
+
+    /// `JPXDecode` (7.4.9): JPEG 2000, never decoded here.
+    Jpx
+
+    /// `Crypt` (7.4.10): the stream's own crypt filter.
+    Crypt
+
+    /// The filter's name in a stream's `/Filter`.
+    public var name: CosName {
+        get {
+            return match self {
+                case .AsciiHex  => CosName("ASCIIHexDecode")
+                case .Ascii85   => CosName("ASCII85Decode")
+                case .Lzw       => CosName("LZWDecode")
+                case .Flate     => CosName.FlateDecode
+                case .RunLength => CosName("RunLengthDecode")
+                case .CcittFax  => CosName("CCITTFaxDecode")
+                case .Jbig2     => CosName("JBIG2Decode")
+                case .Dct       => CosName.DCTDecode
+                case .Jpx       => CosName("JPXDecode")
+                case .Crypt     => CosName("Crypt")
+            }
+        }
+    }
+
+    /// The name an inline image may give it instead (8.9.7, Table 94), or
+    /// none: JBIG2, JPX and Crypt have no abbreviation.
+    public var abbreviation: CosName? {
+        get {
+            return match self {
+                case .AsciiHex  => CosName("AHx")
+                case .Ascii85   => CosName("A85")
+                case .Lzw       => CosName("LZW")
+                case .Flate     => CosName("Fl")
+                case .RunLength => CosName("RL")
+                case .CcittFax  => CosName("CCF")
+                case .Dct       => CosName("DCT")
+                case _          => none
+            }
+        }
+    }
+
+    /// Whether the library can decode it: all but CCITT fax, JBIG2 and
+    /// JPEG 2000, which it passes through.
+    public var canDecode: Bool {
+        get {
+            return match self {
+                case .CcittFax, .Jbig2, .Jpx => false
+                case _                       => true
+            }
+        }
+    }
+
+    /// Whether the library can encode it: the general-purpose filters, and
+    /// `Crypt` through a security handler.
+    public var canEncode: Bool {
+        get {
+            return match self {
+                case .CcittFax, .Jbig2, .Jpx, .Dct => false
+                case _                             => true
+            }
+        }
+    }
+
+    /// Every standard filter, in the order of ISO 32000-1 Table 6.
+    public static let all: StandardFilter[>..] = [.AsciiHex, .Ascii85, .Lzw, .Flate, .RunLength, .CcittFax, .Jbig2, .Dct, .Jpx, .Crypt]
+
+    /// The filter of a name, or none for a name of no standard filter. The
+    /// abbreviations are accepted only in an inline image (8.9.7), where
+    /// the content-stream parser asks with `inlineImage`.
+    public static fn named(_ name: CosName, inlineImage: Bool = false) -> StandardFilter? {
+        for filter in StandardFilter.all {
+            if filter.name == name {
+                return filter
+            }
+
+            if inlineImage, let abbreviation = filter.abbreviation, abbreviation == name {
+                return filter
+            }
+        }
+
+        return none
+    }
+}

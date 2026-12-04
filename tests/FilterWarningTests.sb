@@ -1,0 +1,20 @@
+module FilterWarningTests
+
+// FilterWarning: a fault that did not stop decoding.
+
+import Sable.Testing
+import Pdf.Cos
+
+@test
+fn aWarningNamesItsFilter() {
+    let warning = FilterWarning(filter: .Flate, message: "the Adler-32 checksum is wrong")
+    expect(warning.description() == "FlateDecode: the Adler-32 checksum is wrong")
+    expect(warning.filter == .Flate)
+}
+
+@test
+fn aWarningOfTheStreamNamesNone() {
+    let warning = FilterWarning(filter: none, message: "external")
+    expect(warning.description() == "external")
+    expect(warning != FilterWarning(filter: .Lzw, message: "external"))
+}

@@ -36,4 +36,22 @@ public struct CosStream: Sendable {
         self.state = state
         self.compression = compression
     }
+
+    /// The data as its users read it: as it is when it is decoded, and
+    /// through the chain its dictionary names when it is encoded, strictly
+    /// (`FilterChain.decode(_:limits:security:)`).
+    ///
+    /// ```sable
+    /// var dictionary = CosDictionary()
+    /// dictionary.set(CosName.Filter, .name("ASCIIHexDecode"))
+    /// let stream = CosStream(dictionary: dictionary, data: "30206D>".utf8.toArray(), state: .Encoded)
+    /// assert(try! stream.decodedData() == "0 m".utf8.toArray())
+    /// ```
+    public fn decodedData(limits: FilterLimits = FilterLimits(), security: (any SecurityHandler)? = none, resolver: (any CosResolver)? = none) throws(FilterError) -> U8[>..] {
+        if state == .Decoded {
+            return data
+        }
+
+        return try FilterChain(dictionary: dictionary, resolver: resolver).decode(data, limits: limits, security: security)
+    }
 }

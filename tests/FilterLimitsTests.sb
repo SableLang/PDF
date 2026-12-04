@@ -1,0 +1,46 @@
+module FilterLimitsTests
+
+// FilterLimits: 1 GiB, and 1,000 to one past 64 MiB, by default.
+
+import Sable.Testing
+import Sable.IO.Compression
+import Pdf.Cos
+
+@test
+fn theDefaultsAreTheIssues() {
+    let limits = FilterLimits()
+    expect(limits.maximumLength == 1 << 30)
+    expect(limits.maximumRatio == 1000)
+    expect(limits.ratioThreshold == 64 << 20)
+}
+
+@test
+fn theRatioCountsBeyondTheThreshold() {
+    let limits = FilterLimits(maximumLength: Int.max, maximumRatio: 10, ratioThreshold: 100)
+    expect(limits.maximumDecodedLength(encodedLength: 0) == 100)
+    expect(limits.maximumDecodedLength(encodedLength: 7) == 170)
+}
+
+@test
+fn theLengthCapsTheRatio() {
+    let limits = FilterLimits()
+    expect(limits.maximumDecodedLength(encodedLength: 1 << 30) == 1 << 30)
+    expect(limits.maximumDecodedLength(encodedLength: 1000) == (64 << 20) + 1_000_000)
+}
+
+@test
+fn unlimitedNeverOverflows() {
+    let limits = FilterLimits.unlimited
+    expect(limits.maximumDecodedLength(encodedLength: 0) == Int.max)
+    expect(limits.maximumDecodedLength(encodedLength: 1 << 40) == Int.max)
+    expect(FilterLimits(maximumRatio: Int.max).maximumDecodedLength(encodedLength: 3) == 1 << 30)
+}
+
+@test
+fn theyAreGivenToSableAsDecompressionLimits() {
+    let limits = FilterLimits(maximumLength: 500).decompressionLimits(encodedLength: 10)
+    expect(limits.maximumLength == 500)
+    expectThrows(CompressionError.LimitExceeded) {
+        _ = try Zlib.decompress(Zlib.compress(U8[>..](repeating: 0, count: 501)), limits: limits)
+    }
+}

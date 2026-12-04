@@ -1,0 +1,454 @@
+module Pdf.Cos
+
+/// The filters a stream's bytes are encoded by, in the order they are
+/// decoded, with their parameters (ISO 32000-1 7.3.8.2, 7.4): what a
+/// stream's `/Filter` and `/DecodeParms` say.
+///
+/// `/Filter` is a name or an array of names; `/DecodeParms` a dictionary,
+/// `null`, or an array as long as `/Filter` whose entries may be `null`.
+/// Decoding applies the filters in order, encoding in reverse. A chain is
+/// at most eight filters long (real files use three at most); a `Crypt`
+/// filter, if there is one, is the first (7.4.10).
+///
+/// A chain that cannot be read — an unknown filter, a `/DecodeParms` of
+/// the wrong length, a parameter of the wrong type — is
+/// `FilterError.Unsupported` or `.BadParameters` when it is made: the
+/// stream stays encoded, which is all an operation copying it needs. One
+/// with CCITT fax, JBIG2 or JPEG 2000 is read, and refuses to decode
+/// (`canDecode` is false).
+///
+/// Decoding is bounded by `FilterLimits`: past them it stops with
+/// `FilterError.TooLarge`. `decode(_:limits:security:)` is strict, and a
+/// damaged stream is `FilterError.Corrupt`; given somewhere to put
+/// warnings, `decode(_:limits:security:warnings:)` is lenient: what a
+/// damaged filter decoded before the damage is kept and passed on, and the
+/// damage is a warning, as are lesser faults in both (a wrong Adler-32, a
+/// missing end-of-data marker, a short last predictor row).
+///
+/// ```sable
+/// var dictionary = CosDictionary()
+/// var filters = CosArray()
+/// filters.append(.name("ASCII85Decode"))
+/// filters.append(.name("FlateDecode"))
+/// dictionary.set(CosName.Filter, .Array(filters))
+/// let chain = try! FilterChain(dictionary: dictionary)
+/// assert(chain.filters == [.Ascii85, .Flate])
+///
+/// let text = "BT /F1 12 Tf (Hello) Tj ET".utf8.toArray()
+/// let encoded = try! chain.encode(text)
+/// assert(encoded.count < 2 * text.count && encoded[encoded.count - 1] == 0x3E)
+/// assert(try! chain.decode(encoded) == text)
+/// ```
+@derive(Equatable, Debug)
+public struct FilterChain: Sendable {
+    var stages: FilterStage[>..]
+
+    /// Whether the stream's data is in an external file (`/F`, 7.3.8.2),
+    /// which is not supported: its data is taken as empty, with a warning.
+    /// ISO 19005-2 forbids such streams, and the writer never makes one.
+    public let isExternal: Bool
+
+    /// The most filters a chain may have.
+    public static let maximumFilters = 8
+
+    /// The chain of the filters, each with its parameters (`parameters` is
+    /// empty, or as long as `filters`), checked as a stream's would be.
+    ///
+    /// ```sable
+    /// var parameters = CosDictionary()
+    /// parameters.set(CosName("Predictor"), .Integer(12))
+    /// parameters.set(CosName("Columns"), .Integer(3))
+    /// let chain = try! FilterChain([.Flate], parameters: [parameters])
+    /// let rows: U8[>..] = [1, 2, 3, 1, 2, 4, 9, 9, 9]
+    /// assert(try! chain.decode(try! chain.encode(rows)) == rows)
+    /// ```
+    public init(_ filters: StandardFilter[>..], parameters: CosDictionary?[>..] = [], resolver: (any CosResolver)? = none) throws(FilterError) {
+        if filters.count > FilterChain.maximumFilters {
+            throw FilterError.BadParameters("a chain of \(filters.count) filters, past the limit of \(FilterChain.maximumFilters)")
+        }
+
+        if !parameters.isEmpty && parameters.count != filters.count {
+            throw FilterError.BadParameters("/DecodeParms has \(parameters.count) entries for \(filters.count) filters")
+        }
+
+        var stages: FilterStage[>..] = []
+        var i = 0
+        while i < filters.count {
+            if filters[i] == .Crypt && i != 0 {
+                throw FilterError.BadParameters("a Crypt filter is not the first of its chain")
+            }
+
+            stages.append(try FilterStage(filters[i], parameters.isEmpty ? none : parameters[i], resolver: resolver))
+            i += 1
+        }
+
+        self.stages = stages
+        self.isExternal = false
+    }
+
+    /// The chain a stream's dictionary names in `/Filter` and
+    /// `/DecodeParms`, or an inline image's (8.9.7), which may spell them
+    /// `/F` and `/DP` and abbreviate the filters' names (`AHx`, `A85`,
+    /// `LZW`, `Fl`, `RL`, `CCF`, `DCT`): only there, where the
+    /// content-stream parser asks with `inlineImage`. A stream with `/F` is
+    /// external.
+    ///
+    /// ```sable
+    /// var image = CosDictionary()
+    /// image.set(CosName("F"), .name("AHx"))
+    /// let chain = try! FilterChain(dictionary: image, inlineImage: true)
+    /// assert(chain.filters == [.AsciiHex])
+    /// assert(try! chain.decode("48 69>".utf8.toArray()) == [0x48, 0x69])
+    /// ```
+    public init(dictionary: CosDictionary, inlineImage: Bool = false, resolver: (any CosResolver)? = none) throws(FilterError) {
+        var filterValue = dictionary.resolved(CosName.Filter, resolver: resolver)
+        var parametersValue = dictionary.resolved(CosName.DecodeParms, resolver: resolver)
+        if inlineImage {
+            if filterValue == none {
+                filterValue = dictionary.resolved(CosName("F"), resolver: resolver)
+            }
+
+            if parametersValue == none {
+                parametersValue = dictionary.resolved(CosName("DP"), resolver: resolver)
+            }
+        }
+
+        var names: CosName[>..] = []
+        match filterValue ?? .Null {
+            case .Null           => { }
+            case .Name(let name) => names.append(name)
+            case .Array(let array) => {
+                if array.count > FilterChain.maximumFilters {
+                    throw FilterError.BadParameters("a chain of \(array.count) filters, past the limit of \(FilterChain.maximumFilters)")
+                }
+
+                for element in array.elements {
+                    guard let name = element.resolved(resolver).nameValue else {
+                        throw FilterError.BadParameters("/Filter holds what is not a name")
+                    }
+
+                    names.append(name)
+                }
+            }
+            case _ => throw FilterError.BadParameters("/Filter is neither a name nor an array")
+        }
+
+        var parameters: CosDictionary?[>..] = []
+        match parametersValue ?? .Null {
+            case .Null => { }
+            case .Dictionary(let value) => {
+                if names.count != 1 {
+                    throw FilterError.BadParameters("/DecodeParms is one dictionary for \(names.count) filters")
+                }
+
+                parameters.append(value)
+            }
+            case .Array(let array) => {
+                if array.count != names.count {
+                    throw FilterError.BadParameters("/DecodeParms has \(array.count) entries for \(names.count) filters")
+                }
+
+                for element in array.elements {
+                    match element.resolved(resolver) {
+                        case .Null                  => parameters.append(none)
+                        case .Dictionary(let value) => parameters.append(value)
+                        case _                      => throw FilterError.BadParameters("/DecodeParms holds what is neither a dictionary nor null")
+                    }
+                }
+            }
+            case _ => throw FilterError.BadParameters("/DecodeParms is neither a dictionary, an array nor null")
+        }
+
+        var filters: StandardFilter[>..] = []
+        for name in names {
+            guard let filter = StandardFilter.named(name, inlineImage: inlineImage) else {
+                throw FilterError.Unsupported("the filter /\(name.text) is none of the standard filters")
+            }
+
+            filters.append(filter)
+        }
+
+        try self.init(filters, parameters: parameters, resolver: resolver)
+        self.isExternal = !inlineImage && dictionary.contains(CosName.F)
+    }
+
+    /// The filters, in the order they are decoded.
+    public var filters: StandardFilter[>..] {
+        get {
+            var filters: StandardFilter[>..] = []
+            for stage in stages {
+                filters.append(stage.filter)
+            }
+
+            return filters
+        }
+    }
+
+    /// Each filter's parameters, or none.
+    public var parameters: CosDictionary?[>..] {
+        get {
+            var parameters: CosDictionary?[>..] = []
+            for stage in stages {
+                parameters.append(stage.parameters)
+            }
+
+            return parameters
+        }
+    }
+
+    /// Whether there are no filters: the data is as it is read.
+    public var isEmpty: Bool => stages.isEmpty
+
+    /// Whether the library can decode the chain: false when it has CCITT
+    /// fax, JBIG2 or JPEG 2000, which are passed through.
+    public var canDecode: Bool {
+        get {
+            for stage in stages {
+                if !stage.filter.canDecode {
+                    return false
+                }
+            }
+
+            return true
+        }
+    }
+
+    /// The data decoded, strictly: damage is `FilterError.Corrupt`; lesser
+    /// faults are let pass.
+    public fn decode(_ encoded: U8[:], limits: FilterLimits = FilterLimits(), security: (any SecurityHandler)? = none) throws(FilterError) -> U8[>..] {
+        var warnings: FilterWarning[>..] = []
+        return try run(encoded, limits, security, &warnings, strict: true)
+    }
+
+    /// The data decoded, leniently: where a filter meets damage, what it
+    /// decoded before it is kept and passed on, and the damage is a
+    /// warning, as lesser faults are.
+    ///
+    /// ```sable
+    /// let chain = try! FilterChain([.RunLength])
+    /// var warnings: FilterWarning[>..] = []
+    /// let data = try! chain.decode([2, 65, 66], warnings: &warnings)
+    /// assert(data == [65, 66])
+    /// assert(warnings[0].message == "the data is corrupt: the data ends inside a run of 3 bytes")
+    /// ```
+    public fn decode(_ encoded: U8[:], limits: FilterLimits = FilterLimits(), security: (any SecurityHandler)? = none, warnings: inout FilterWarning[>..]) throws(FilterError) -> U8[>..] {
+        return try run(encoded, limits, security, &warnings, strict: false)
+    }
+
+    /// The data encoded, by each filter from the last to the first: Flate
+    /// at the compression level given (3, QuestPDF's, by default), after its
+    /// predictor if it has one. CCITT fax, JBIG2, JPEG 2000 and DCT cannot
+    /// be encoded here (`FilterError.Unsupported`): a JPEG is made by
+    /// `Sable.Drawing.Jpeg.encode` and written as an encoded stream.
+    public fn encode(_ decoded: U8[:], compressionLevel: Int = 3, security: (any SecurityHandler)? = none) throws(FilterError) -> U8[>..] {
+        var data = decoded.toArray()
+        var i = stages.count - 1
+        while i >= 0 {
+            data = try stages[i].encode(data, compressionLevel, security)
+            i -= 1
+        }
+
+        return data
+    }
+
+    /// `/Filter` and `/DecodeParms` set in a stream's dictionary as the
+    /// chain says: a name and a dictionary for one filter, arrays for more,
+    /// `/DecodeParms` left out when no filter has parameters; both removed
+    /// for no filter.
+    ///
+    /// ```sable
+    /// let chain = try! FilterChain([.Ascii85, .Flate])
+    /// var dictionary = CosDictionary()
+    /// chain.write(to: &dictionary)
+    /// var encoder = CosEncoder()
+    /// try! encoder.dictionary(dictionary)
+    /// assert(encoder.text == "<</Filter[/ASCII85Decode/FlateDecode]>>")
+    /// ```
+    public fn write(to dictionary: inout CosDictionary) {
+        dictionary.remove(CosName.Filter)
+        dictionary.remove(CosName.DecodeParms)
+        if stages.isEmpty {
+            return
+        }
+
+        var hasParameters = false
+        for stage in stages {
+            if stage.parameters != none {
+                hasParameters = true
+            }
+        }
+
+        if stages.count == 1 {
+            dictionary.set(CosName.Filter, .Name(stages[0].filter.name))
+            if let parameters = stages[0].parameters {
+                dictionary.set(CosName.DecodeParms, .Dictionary(parameters))
+            }
+
+            return
+        }
+
+        var names = CosArray()
+        var parameters = CosArray()
+        for stage in stages {
+            names.append(.Name(stage.filter.name))
+            if let value = stage.parameters {
+                parameters.append(.Dictionary(value))
+            } else {
+                parameters.append(.Null)
+            }
+        }
+
+        dictionary.set(CosName.Filter, .Array(names))
+        if hasParameters {
+            dictionary.set(CosName.DecodeParms, .Array(parameters))
+        }
+    }
+
+    fn run(_ encoded: U8[:], _ limits: FilterLimits, _ security: (any SecurityHandler)?, _ warnings: inout FilterWarning[>..], strict: Bool) throws(FilterError) -> U8[>..] {
+        for stage in stages {
+            if !stage.filter.canDecode {
+                throw FilterError.Unsupported("\(stage.filter.name.text) is passed through, never decoded")
+            }
+        }
+
+        if isExternal {
+            warnings.append(FilterWarning(filter: none, message: "the stream's data is in an external file, which is not supported: it is taken as empty"))
+            return []
+        }
+
+        let budget = limits.maximumDecodedLength(encodedLength: encoded.count)
+        var data = encoded.toArray()
+        for stage in stages {
+            var report = FilterReport()
+            data = try stage.decode(data, budget, security, &report)
+            for warning in report.warnings {
+                warnings.append(FilterWarning(filter: stage.filter, message: warning))
+            }
+
+            if let what = report.corrupt {
+                if strict {
+                    throw FilterError.Corrupt(stage.filter, what)
+                }
+
+                warnings.append(FilterWarning(filter: stage.filter, message: "the data is corrupt: \(what)"))
+            }
+        }
+
+        return data
+    }
+}
+
+// One filter of a chain, its parameters read and checked once.
+@derive(Equatable, Debug)
+struct FilterStage: Sendable {
+    let filter: StandardFilter
+    let parameters: CosDictionary?
+    let predictor: Predictor
+    let earlyChange: Bool
+    let colorTransform: Int?
+    let cryptFilter: CosName
+
+    init(_ filter: StandardFilter, _ parameters: CosDictionary?, resolver: (any CosResolver)?) throws(FilterError) {
+        self.filter = filter
+        self.parameters = parameters
+        var predictor = Predictor.identity
+        var earlyChange = true
+        var colorTransform: Int? = none
+        var cryptFilter = CosName("Identity")
+        if let parameters = parameters {
+            match filter {
+                case .Lzw, .Flate => {
+                    predictor = try Predictor.read(parameters, resolver: resolver)
+                    if filter == .Lzw {
+                        let early = try Predictor.integer(parameters, "EarlyChange", 1, resolver)
+                        if early != 0 && early != 1 {
+                            throw FilterError.BadParameters("/EarlyChange \(early) is neither 0 nor 1")
+                        }
+
+                        earlyChange = early == 1
+                    }
+                }
+                case .Dct => {
+                    if parameters.contains(CosName("ColorTransform")) {
+                        let transform = try Predictor.integer(parameters, "ColorTransform", 1, resolver)
+                        if transform != 0 && transform != 1 {
+                            throw FilterError.BadParameters("/ColorTransform \(transform) is neither 0 nor 1")
+                        }
+
+                        colorTransform = transform
+                    }
+                }
+                case .CcittFax => {
+                    for key in ["K", "Columns", "Rows", "DamagedRowsBeforeError"] {
+                        _ = try Predictor.integer(parameters, key, 0, resolver)
+                    }
+
+                    for key in ["EndOfLine", "EncodedByteAlign", "EndOfBlock", "BlackIs1"] {
+                        if let value = parameters.resolved(CosName(key), resolver: resolver), value != .Null, value.boolValue == none {
+                            throw FilterError.BadParameters("/\(key) is not a boolean")
+                        }
+                    }
+                }
+                case .Jbig2 => {
+                    if let value = parameters.get(CosName("JBIG2Globals")), value != .Null {
+                        if value.referenceValue == none && value.streamValue == none {
+                            throw FilterError.BadParameters("/JBIG2Globals is not a stream")
+                        }
+                    }
+                }
+                case .Crypt => {
+                    if let value = parameters.resolved(CosName("Name"), resolver: resolver), value != .Null {
+                        guard let name = value.nameValue else {
+                            throw FilterError.BadParameters("/Name is not a name")
+                        }
+
+                        cryptFilter = name
+                    }
+                }
+                case _ => { }
+            }
+        }
+
+        self.predictor = predictor
+        self.earlyChange = earlyChange
+        self.colorTransform = colorTransform
+        self.cryptFilter = cryptFilter
+    }
+
+    fn decode(_ data: U8[:], _ budget: Int, _ security: (any SecurityHandler)?, _ report: inout FilterReport) throws(FilterError) -> U8[>..] {
+        return match filter {
+            case .AsciiHex  => try AsciiHexCodec.decode(data, budget: budget, report: &report)
+            case .Ascii85   => try Ascii85Codec.decode(data, budget: budget, report: &report)
+            case .Lzw       => predictor.decode(try LzwCodec.decode(data, earlyChange: earlyChange, budget: budget, report: &report), report: &report)
+            case .Flate     => predictor.decode(try FlateCodec.decode(data, budget: budget, report: &report), report: &report)
+            case .RunLength => try RunLengthCodec.decode(data, budget: budget, report: &report)
+            case .Dct       => try DctCodec.decode(data, colorTransform: colorTransform, budget: budget, report: &report)
+            case .Crypt     => try crypt(data, security, decrypting: true)
+            case _          => throw FilterError.Unsupported("\(filter.name.text) is passed through, never decoded")
+        }
+    }
+
+    fn encode(_ data: U8[:], _ level: Int, _ security: (any SecurityHandler)?) throws(FilterError) -> U8[>..] {
+        return match filter {
+            case .AsciiHex  => AsciiHexCodec.encode(data)
+            case .Ascii85   => Ascii85Codec.encode(data)
+            case .Lzw       => LzwCodec.encode(predictor.encode(data), earlyChange: earlyChange)
+            case .Flate     => FlateCodec.encode(predictor.encode(data), level: level)
+            case .RunLength => RunLengthCodec.encode(data)
+            case .Crypt     => try crypt(data, security, decrypting: false)
+            case _          => throw FilterError.Unsupported("\(filter.name.text) cannot be encoded here")
+        }
+    }
+
+    fn crypt(_ data: U8[:], _ security: (any SecurityHandler)?, decrypting: Bool) throws(FilterError) -> U8[>..] {
+        if cryptFilter == CosName("Identity") {
+            return data.toArray()
+        }
+
+        guard let security = security else {
+            throw FilterError.Unsupported("the crypt filter /\(cryptFilter.text) needs the document's security handler")
+        }
+
+        return decrypting ? try security.decrypt(data, cryptFilter: cryptFilter) : try security.encrypt(data, cryptFilter: cryptFilter)
+    }
+}
