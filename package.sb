@@ -1,0 +1,46 @@
+import Sable.Build
+
+// The PDF library as a package: documents composed in code and laid out page
+// by page, after QuestPDF's API, and the PDF format beneath them written,
+// read and edited in Sable, with nothing but the Sable toolchain (#1).
+//
+// Every module is listed with its tier, so the compiler reports a core module
+// that imports an extension one (S3239). The core is the library; the
+// extensions are what is built on it for tests and for previewing.
+//
+// `publish` stays false until the modules are more than their seeds.
+
+let manifest = Package {
+    name: "pdf",
+    version: "0.1.0",
+    edition: 2027,
+    description: "PDF documents composed in code and laid out page by page, and the PDF format written, read and edited, in Sable.",
+    license: "Apache-2.0",
+    repository: "https://github.com/SableLang/PDF",
+    readme: "README.md",
+    keywords: ["pdf", "document", "layout", "report", "invoice"],
+    publish: false,
+    targets: [
+        .library(path: "src/lib.sb"),
+    ],
+    modules: [
+        .core("Pdf"),
+        .core("Pdf.Layout"),
+        .core("Pdf.Text"),
+        .core("Pdf.Canvas"),
+        .core("Pdf.Svg"),
+        .core("Pdf.Cos"),
+        .core("Pdf.Security"),
+        .core("Pdf.Content"),
+        .core("Pdf.Fonts"),
+        .core("Pdf.Images"),
+        .core("Pdf.Tagging"),
+        .core("Pdf.Interactive"),
+        .core("Pdf.Metadata"),
+        .core("Pdf.Conformance"),
+        .core("Pdf.Operations"),
+        .extension("Pdf.Testing"),
+        .extension("Pdf.Companion"),
+    ],
+    dependencies: [],
+}
