@@ -1,0 +1,1345 @@
+module CosParserTests
+
+// CosParser, through CosDocument.parse: the file structure of ISO 32000-2
+// 7.5 — headers with bytes before them, cross-reference tables with 19-
+// and 21-byte entries, cross-reference streams and object streams as
+// producers write them, hybrid files, incremental updates with objects
+// replaced and freed, /Prev loops — streams with wrong lengths, objects
+// with no endobj, repair of files whose cross-reference data is broken,
+// page trees that loop or miscount, encrypted files; round trips through
+// CosWriter and CosDocument.write (#11); and fuzz targets. Every fixture
+// is made here, by hand or by the library.
+
+import Sable.Testing
+import Sable.IO
+import Sable.Process
+import Pdf.Cos
+
+fn bytes(_ text: String) -> U8[>..] => text.utf8.toArray()
+
+fn text(_ data: U8[:]) -> String => String.fromUtf8Lossy(data)
+
+// The bytes with the first run of `old` changed to `new`.
+fn replaced(_ data: U8[>..], _ old: String, _ new: String) -> U8[>..] {
+    let pattern = bytes(old)
+    var i = 0
+    while i + pattern.count <= data.count {
+        if data[i..<i + pattern.count].toArray() == pattern {
+            var result = data[0..<i].toArray()
+            result.append(utf8: new)
+            result.append(contentsOf: data[i + pattern.count..<data.count])
+            return result
+        }
+
+        i += 1
+    }
+
+    return data
+}
+
+fn reference(_ number: Int, _ generation: Int = 0) -> ObjectReference {
+    return ObjectReference(number: number, generation: generation)
+}
+
+fn messages(_ document: CosDocument) -> String[>..] {
+    var list: String[>..] = []
+    for warning in document.warnings {
+        list.append(warning.message)
+    }
+
+    return list
+}
+
+// A file built by hand: objects at offsets it counts, and cross-reference
+// sections of either kind over them.
+struct Builder {
+    var data: U8[>..]
+    var offsets: [Int: Int]
+    var lastSection: Int
+
+    init(header: String = "%PDF-1.7\n") {
+        self.data = header.utf8.toArray()
+        self.offsets = [:]
+        self.lastSection = -1
+    }
+
+    mutating fn raw(_ text: String) {
+        data.append(utf8: text)
+    }
+
+    mutating fn object(_ number: Int, _ body: String, generation: Int = 0) {
+        offsets[number] = data.count
+        data.append(utf8: "\(number) \(generation) obj\n\(body)\nendobj\n")
+    }
+
+    mutating fn stream(_ number: Int, _ dictionary: String, _ content: U8[>..]) {
+        offsets[number] = data.count
+        data.append(utf8: "\(number) 0 obj\n<<\(dictionary)/Length \(content.count)>>\nstream\n")
+        data.append(contentsOf: content)
+        data.append(utf8: "\nendstream\nendobj\n")
+    }
+
+    // A table of the entries, each its own subsection run, an entry `none`
+    // free; its trailer; and startxref.
+    mutating fn table(_ entries: (Int, Int?)[>..], trailer: String, entryEnd: String = "\r\n") {
+        let at = data.count
+        data.append(utf8: "xref\n")
+        var i = 0
+        while i < entries.count {
+            var j = i
+            while j + 1 < entries.count && entries[j + 1].0 == entries[j].0 + 1 {
+                j += 1
+            }
+
+            data.append(utf8: "\(entries[i].0) \(j - i + 1)\n")
+            var k = i
+            while k <= j {
+                if let offset = entries[k].1 {
+                    data.append(utf8: "\(offset:010) 00000 n\(entryEnd)")
+                } else {
+                    data.append(utf8: "0000000000 00001 f\(entryEnd)")
+                }
+
+                k += 1
+            }
+
+            i = j + 1
+        }
+
+        let previous = lastSection >= 0 ? "/Prev \(lastSection)" : ""
+        data.append(utf8: "trailer\n<<\(trailer)\(previous)>>\nstartxref\n\(at)\n%%EOF\n")
+        lastSection = at
+    }
+
+    // A table of every object so far, from 0.
+    mutating fn fullTable(trailer: String, entryEnd: String = "\r\n") {
+        var highest = 0
+        for (number, _) in offsets {
+            if number > highest {
+                highest = number
+            }
+        }
+
+        var entries: (Int, Int?)[>..] = [(0, none)]
+        var number = 1
+        while number <= highest {
+            entries.append((number, offsets[number]))
+            number += 1
+        }
+
+        table(entries, trailer: trailer, entryEnd: entryEnd)
+    }
+
+    // A cross-reference stream (7.5.8) as object `number` of the entries
+    // (type, field 2, field 3) from 0, widths 1 4 2, Flate-compressed with
+    // the PNG Up predictor as most producers write it; and startxref.
+    mutating fn xrefStream(_ number: Int, _ entries: (Int, Int, Int)[>..], trailer: String, first: Int = 0, compress: Bool = true) {
+        var rows: U8[>..] = []
+        for (type, second, third) in entries {
+            rows.append(type as U8)
+            rows.append((second >> 24 & 0xFF) as U8)
+            rows.append((second >> 16 & 0xFF) as U8)
+            rows.append((second >> 8 & 0xFF) as U8)
+            rows.append((second & 0xFF) as U8)
+            rows.append((third >> 8 & 0xFF) as U8)
+            rows.append((third & 0xFF) as U8)
+        }
+
+        let at = data.count
+        let previous = lastSection >= 0 ? "/Prev \(lastSection)" : ""
+        let index = "/Index[\(first) \(entries.count)]"
+        if compress {
+            var parameters = CosDictionary()
+            parameters.set(CosName("Predictor"), .Integer(12))
+            parameters.set(CosName("Columns"), .Integer(7))
+            let encoded = try! FilterChain([.Flate], parameters: [parameters]).encode(rows)
+            stream(number, "/Type/XRef/W[1 4 2]\(index)/Filter/FlateDecode/DecodeParms<</Predictor 12/Columns 7>>\(trailer)\(previous)", encoded)
+        } else {
+            stream(number, "/Type/XRef/W[1 4 2]\(index)\(trailer)\(previous)", rows)
+        }
+
+        data.append(utf8: "startxref\n\(at)\n%%EOF\n")
+        lastSection = at
+    }
+}
+
+// An object stream's data (7.5.7): the pairs, then the objects.
+fn objectStream(_ members: (Int, String)[>..]) -> (U8[>..], Int) {
+    var pairs = ""
+    var body = ""
+    for (number, object) in members {
+        pairs += "\(number) \(body.utf8.count) "
+        body += object + "\n"
+    }
+
+    return (bytes(pairs + body), pairs.utf8.count)
+}
+
+let catalog = "<</Type/Catalog/Pages 2 0 R>>"
+let pages = "<</Type/Pages/Kids[3 0 R]/Count 1>>"
+let page = "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<<>>/Contents 4 0 R>>"
+
+// The plain file: a catalog, a page tree of one page, its contents.
+fn plain(header: String = "%PDF-1.7\n", entryEnd: String = "\r\n") -> Builder {
+    var builder = Builder(header: header)
+    builder.object(1, catalog)
+    builder.object(2, pages)
+    builder.object(3, page)
+    builder.stream(4, "", bytes("0 0 m 100 100 l S"))
+    builder.fullTable(trailer: "/Size 5/Root 1 0 R", entryEnd: entryEnd)
+    return builder
+}
+
+fn strict() -> ParseOptions => ParseOptions(repair: false)
+
+// MARK: Files as they should be
+
+@test
+fn aPlainFileIsReadWithoutWarnings() throws {
+    let document = try CosDocument.parse(plain().data, options: strict())
+    expect(document.warnings.isEmpty, "\(messages(document))")
+    expect(document.version == .V1_7)
+    expect(document.objects.count == 4)
+    expect(document.catalog?.name(CosName.Type) == CosName.Catalog)
+    expect(document.trailer.int(CosName.Size) == 5)
+    expect(document.pages.count == 1)
+    expect(document.pages[0].reference == reference(3))
+    expect(!document.isLinearized)
+    expect(!document.isEncrypted)
+    let contents = document.resolve(reference(4))!.streamValue!
+    expect(contents.state == .Encoded)
+    expect(try contents.decodedData() == bytes("0 0 m 100 100 l S"))
+}
+
+@test(arguments: ["1.0", "1.4", "1.5", "1.7", "2.0"])
+fn theHeaderGivesTheVersion(_ version: String) throws {
+    let document = try CosDocument.parse(plain(header: "%PDF-\(version)\n%\u{E2}\u{E3}\n").data, options: strict())
+    expect(document.version.text == version)
+}
+
+@test
+fn theCatalogsVersionWinsWhereItIsLater() throws {
+    var builder = Builder(header: "%PDF-1.4\n")
+    builder.object(1, "<</Type/Catalog/Pages 2 0 R/Version/1.7/Extensions<</ADBE<</BaseVersion/1.7/ExtensionLevel 3>>>>>>")
+    builder.object(2, "<</Type/Pages/Kids[]/Count 0>>")
+    builder.fullTable(trailer: "/Size 3/Root 1 0 R")
+    let document = try CosDocument.parse(builder.data)
+    expect(document.version == .V1_7)
+    expect(document.adobeExtensionLevel == 3)
+}
+
+@test
+fn anEarlierOrBadCatalogVersionIsNotTaken() throws {
+    var builder = Builder(header: "%PDF-1.6\n")
+    builder.object(1, "<</Type/Catalog/Pages 2 0 R/Version/1.2>>")
+    builder.object(2, "<</Type/Pages/Kids[]/Count 0>>")
+    builder.fullTable(trailer: "/Size 3/Root 1 0 R")
+    expect(try CosDocument.parse(builder.data).version == .V1_6)
+
+    var bad = Builder(header: "%PDF-1.6\n")
+    bad.object(1, "<</Type/Catalog/Pages 2 0 R/Version/9.9>>")
+    bad.object(2, "<</Type/Pages/Kids[]/Count 0>>")
+    bad.fullTable(trailer: "/Size 3/Root 1 0 R")
+    let document = try CosDocument.parse(bad.data)
+    expect(document.version == .V1_6)
+    expect(messages(document) == ["the catalog's /Version /9.9 is no version of PDF; ignored"])
+}
+
+@test
+fn theTrailerGivesTheIdentifierAndTheInfo() throws {
+    var builder = Builder()
+    builder.object(1, catalog)
+    builder.object(2, "<</Type/Pages/Kids[]/Count 0>>")
+    builder.object(3, "<</Title(T)>>")
+    builder.fullTable(trailer: "/Size 4/Root 1 0 R/Info 3 0 R/ID[<0102><0304>]")
+    let document = try CosDocument.parse(builder.data, options: strict())
+    expect(document.info?.string(CosName.Title)?.textValue == "T")
+    let (first, second) = document.fileIdentifier!
+    expect(first == [1, 2] && second == [3, 4])
+    expect(CosDocument().fileIdentifier == none)
+}
+
+@test
+fn aStreamsIndirectLengthIsResolved() throws {
+    var builder = Builder()
+    builder.object(1, catalog)
+    builder.object(2, "<</Type/Pages/Kids[]/Count 0>>")
+    builder.offsets[3] = builder.data.count
+    builder.raw("3 0 obj\n<</Length 4 0 R>>\nstream\r\nabcdef\r\nendstream\nendobj\n")
+    builder.object(4, "6")
+    builder.fullTable(trailer: "/Size 5/Root 1 0 R")
+    let document = try CosDocument.parse(builder.data, options: strict())
+    expect(document.warnings.isEmpty, "\(messages(document))")
+    expect(document.resolve(reference(3))!.streamValue!.data == bytes("abcdef"))
+}
+
+@test
+fn objectsOfOtherGenerationsKeepThem() throws {
+    var builder = Builder()
+    builder.object(1, "<</Type/Catalog/Pages 2 3 R>>")
+    builder.offsets[2] = builder.data.count
+    builder.raw("2 3 obj\n<</Type/Pages/Kids[]/Count 0>>\nendobj\n")
+    let at = builder.data.count
+    builder.raw("xref\n0 3\n0000000000 65535 f\r\n\(builder.offsets[1]!:010) 00000 n\r\n\(builder.offsets[2]!:010) 00003 n\r\ntrailer\n<</Size 3/Root 1 0 R>>\nstartxref\n\(at)\n%%EOF\n")
+    let document = try CosDocument.parse(builder.data, options: strict())
+    expect(document.resolve(reference(2, 3)) != none)
+    expect(document.catalog?.dictionary(CosName.Pages, resolver: document)?.int(CosName.Count) == 0)
+}
+
+// MARK: The header and the end
+
+@test
+fn bytesBeforeTheHeaderShiftTheOffsets() throws {
+    // A file whose offsets count from its header, after 7 bytes some tool
+    // put before it.
+    var shifted: U8[>..] = bytes("GARBAGE")
+    shifted.append(contentsOf: plain().data)
+    let document = try CosDocument.parse(shifted, options: strict())
+    expect(document.objects.count == 4)
+    expect(messages(document) == ["7 bytes come before the %PDF- header", "offsets count from the %PDF- header, not from the start of the file"])
+
+    // And one whose offsets count from the start of the file, as they
+    // should.
+    var builder = Builder(header: "JUNK%PDF-1.7\n")
+    builder.object(1, catalog)
+    builder.object(2, pages)
+    builder.object(3, page)
+    builder.stream(4, "", bytes("q Q"))
+    builder.fullTable(trailer: "/Size 5/Root 1 0 R")
+    let counted = try CosDocument.parse(builder.data, options: strict())
+    expect(messages(counted) == ["4 bytes come before the %PDF- header"])
+}
+
+@test
+fn aFileWithNoHeaderIsReadWithAWarning() throws {
+    let document = try CosDocument.parse(plain(header: "% no header\n").data)
+    expect(document.objects.count == 4)
+    expect(messages(document) == ["there is no %PDF- header in the first 1024 bytes"])
+}
+
+@test
+fn aHeaderOfNoVersionIsReadAs1_7() throws {
+    let document = try CosDocument.parse(plain(header: "%PDF-9.x\n").data)
+    expect(document.version == .V1_7)
+    expect(messages(document) == ["the header names version '9.', which is none; read as 1.7"])
+}
+
+@test
+fn bytesAfterEofAreIgnored() throws {
+    var builder = plain()
+    builder.raw("\n\n% trailing junk a tool appended\n")
+    expect(try CosDocument.parse(builder.data, options: strict()).warnings.isEmpty)
+}
+
+// MARK: Cross-reference tables
+
+@test(arguments: [" \n", "\r\n", " \r", "\n", "\r", " \r\n"])
+fn entriesOf19To21BytesAreRead(_ end: String) throws {
+    let document = try CosDocument.parse(plain(entryEnd: end).data, options: strict())
+    expect(document.objects.count == 4)
+    let length = 18 + end.utf8.count
+    if length == 20 {
+        expect(document.warnings.isEmpty)
+    } else {
+        expect(messages(document) == ["a cross-reference entry is \(length) bytes, not 20"])
+    }
+}
+
+@test
+fn aSubsectionThatStatesTooManyEntriesIsCut() throws {
+    var builder = Builder()
+    builder.object(1, catalog)
+    builder.object(2, "<</Type/Pages/Kids[]/Count 0>>")
+    let at = builder.data.count
+    builder.raw("xref\n0 3\n0000000000 65535 f\r\n\(builder.offsets[1]!:010) 00000 n\r\n\(builder.offsets[2]!:010) 00000 n\r\n")
+    builder.raw("3 1000000000\ntrailer\n<</Size 3/Root 1 0 R>>\nstartxref\n\(at)\n%%EOF\n")
+    let document = try CosDocument.parse(builder.data, options: strict())
+    expect(messages(document) == ["a subsection states 1000000000 entries but has 0"])
+}
+
+@test
+fn anEntryInUseAtOffset0IsFree() throws {
+    var builder = Builder()
+    builder.object(1, catalog)
+    builder.object(2, "<</Type/Pages/Kids[]/Count 0>>")
+    builder.table([(0, none), (1, builder.offsets[1]), (2, builder.offsets[2]), (3, 0)], trailer: "/Size 4/Root 1 0 R")
+    let document = try CosDocument.parse(builder.data, options: strict())
+    expect(document.objects.count == 2)
+    expect(messages(document) == ["object 3 is in use at offset 0; read as free"])
+}
+
+// MARK: Incremental updates
+
+// The plain file updated: object 3 replaced, object 4 freed, object 5 new.
+fn updated() -> Builder {
+    var builder = plain()
+    builder.object(3, "<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<<>>/Contents 5 0 R>>")
+    builder.stream(5, "", bytes("1 0 0 RG"))
+    builder.table([(0, none), (3, builder.offsets[3]), (4, none), (5, builder.offsets[5])], trailer: "/Size 6/Root 1 0 R")
+    return builder
+}
+
+@test
+fn theNewestEntryOfEachObjectWins() throws {
+    let document = try CosDocument.parse(updated().data, options: strict())
+    expect(document.warnings.isEmpty, "\(messages(document))")
+    expect(document.pages[0].mediaBox[2] == .Integer(595))
+    expect(document.resolve(reference(4)) == none)
+    expect(document.resolve(reference(5))!.streamValue!.data == bytes("1 0 0 RG"))
+    expect(document.objects.count == 4)
+    expect(!document.trailer.contains(CosName.Prev))
+}
+
+@test
+fn aSecondUpdateFreesAndRestores() throws {
+    var builder = updated()
+    builder.object(4, "(back again)")
+    builder.table([(4, builder.offsets[4]), (5, none)], trailer: "/Size 6/Root 1 0 R")
+    let document = try CosDocument.parse(builder.data, options: strict())
+    expect(document.resolve(reference(4)) == .String(CosString(bytes: bytes("back again"))))
+    expect(document.resolve(reference(5)) == none)
+}
+
+@test
+fn aPrevThatLoopsIsStopped() throws {
+    // The original section's /Prev points at the update, which points back.
+    var builder = Builder()
+    builder.object(1, catalog)
+    builder.object(2, pages)
+    builder.object(3, page)
+    builder.stream(4, "", bytes("q Q"))
+    builder.fullTable(trailer: "/Size 5/Root 1 0 R/Prev 00000000")
+    builder.object(3, "<</Type/Page/Parent 2 0 R/MediaBox[0 0 5 5]>>")
+    builder.table([(3, builder.offsets[3])], trailer: "/Size 5/Root 1 0 R")
+    let update = builder.lastSection
+    let looped = replaced(builder.data, "/Prev 00000000", "/Prev \(update:08)")
+    let document = try CosDocument.parse(looped, options: strict())
+    expect(messages(document) == ["/Prev leads back to the section at offset \(update); the chain stops there"])
+    expect(document.pages[0].mediaBox[2] == .Integer(5))
+    expect(document.objects.count == 4)
+}
+
+@test
+fn aPrevPastTheFileIsDamage() {
+    var builder = plain()
+    builder.object(3, page)
+    let at = builder.data.count
+    builder.raw("xref\n3 1\n\(builder.offsets[3]!:010) 00000 n\r\ntrailer\n<</Size 5/Root 1 0 R/Prev 99999999>>\nstartxref\n\(at)\n%%EOF\n")
+    expectThrows(saying: "the file is damaged at offset \(at): /Prev is not an offset in the file") {
+        _ = try CosDocument.parse(builder.data, options: strict())
+    }
+
+    let repaired = try! CosDocument.parse(builder.data)
+    expect(repaired.objects.count == 4)
+}
+
+@test
+fn anOlderTrailerFillsWhatTheNewerOneLost() throws {
+    var builder = plain()
+    builder.object(3, page)
+    builder.table([(3, builder.offsets[3])], trailer: "/Size 5")
+    let document = try CosDocument.parse(builder.data, options: strict())
+    expect(document.catalog != none)
+}
+
+// MARK: Cross-reference streams and object streams
+
+// A PDF 1.5 file as most producers write one: the page tree and the
+// catalog in an object stream, the contents in the file, and a compressed
+// cross-reference stream.
+fn compressed(compress: Bool = true) -> Builder {
+    var builder = Builder(header: "%PDF-1.5\n")
+    let (contents, first) = objectStream([(1, catalog), (2, pages), (3, page)])
+    builder.stream(5, "/Type/ObjStm/N 3/First \(first)", contents)
+    builder.stream(4, "", bytes("0 0 m 1 1 l S"))
+    let entries: (Int, Int, Int)[>..] = [
+        (0, 0, 65535),
+        (2, 5, 0),
+        (2, 5, 1),
+        (2, 5, 2),
+        (1, builder.offsets[4]!, 0),
+        (1, builder.offsets[5]!, 0),
+        (1, builder.data.count, 0),
+    ]
+    builder.xrefStream(6, entries, trailer: "/Size 7/Root 1 0 R/ID[<AA><BB>]", compress: compress)
+    return builder
+}
+
+@test(arguments: [true, false])
+fn crossReferenceStreamsAndObjectStreamsAreRead(_ compress: Bool) throws {
+    let document = try CosDocument.parse(compressed(compress: compress).data, options: strict())
+    expect(document.warnings.isEmpty, "\(messages(document))")
+    // The object stream and the cross-reference stream are structure, and
+    // left out.
+    expect(document.objects.count == 4)
+    expect(document.resolve(reference(5)) == none)
+    expect(document.resolve(reference(6)) == none)
+    expect(document.pages.count == 1)
+    expect(document.pages[0].mediaBox[3] == .Integer(792))
+    // The trailer is the stream's dictionary, without what only the
+    // cross-reference data needs.
+    expect(document.trailer.keys == [CosName.Size, CosName.Root, CosName.ID])
+}
+
+@test
+fn anObjectStreamIsFoundByNumberWhereItsIndexIsWrong() throws {
+    var builder = Builder(header: "%PDF-1.5\n")
+    let (contents, first) = objectStream([(1, catalog), (2, "<</Type/Pages/Kids[]/Count 0>>")])
+    builder.stream(3, "/Type/ObjStm/N 2/First \(first)", contents)
+    builder.xrefStream(4, [(0, 0, 65535), (2, 3, 7), (2, 3, 0), (1, builder.offsets[3]!, 0), (1, builder.data.count, 0)], trailer: "/Size 5/Root 1 0 R")
+    let document = try CosDocument.parse(builder.data, options: strict())
+    expect(document.catalog != none)
+    expect(document.resolve(reference(2))?.dictionaryValue?.name(CosName.Type) == CosName.Pages)
+}
+
+@test
+fn anObjectStreamThatStatesTooMuchIsCut() throws {
+    var builder = Builder(header: "%PDF-1.5\n")
+    let (contents, first) = objectStream([(1, catalog), (2, "<</Type/Pages/Kids[]/Count 0>>")])
+    builder.stream(3, "/Type/ObjStm/N 100000/First \(first)", contents)
+    builder.xrefStream(4, [(0, 0, 65535), (2, 3, 0), (2, 3, 1), (1, builder.offsets[3]!, 0), (1, builder.data.count, 0)], trailer: "/Size 5/Root 1 0 R")
+    let document = try CosDocument.parse(builder.data, options: strict())
+    expect(document.catalog != none)
+    expect(!document.warnings.isEmpty)
+}
+
+@test
+fn aCrossReferenceStreamThatStatesTooManyEntriesIsCut() throws {
+    var builder = Builder(header: "%PDF-1.5\n")
+    builder.object(1, catalog)
+    builder.object(2, "<</Type/Pages/Kids[]/Count 0>>")
+    let at = builder.data.count
+    var rows: U8[>..] = []
+    for (type, offset) in [(0, 0), (1, builder.offsets[1]!), (1, builder.offsets[2]!), (1, at)] {
+        rows.append(contentsOf: [type as U8, 0, 0, (offset >> 8) as U8, (offset & 0xFF) as U8, 0, 0])
+    }
+
+    builder.stream(3, "/Type/XRef/W[1 4 2]/Size 4/Index[0 4000000]/Root 1 0 R", rows)
+    builder.raw("startxref\n\(at)\n%%EOF\n")
+    let document = try CosDocument.parse(builder.data, options: strict())
+    expect(document.catalog != none)
+    expect(messages(document) == ["a cross-reference stream states 4000000 entries where its data holds 4"])
+}
+
+@test
+fn offsetsAndNumbersPastWhatIsThereDoNotTrap() {
+    // An object stream whose offset is the largest I64, a cross-reference
+    // stream whose /Index starts at the largest number and whose offsets
+    // are 8 bytes of FF, and a shifted header.
+    var builder = Builder(header: "JUNK%PDF-1.5\n")
+    let (contents, first) = objectStream([(1, catalog), (2, "<</Type/Pages/Kids[]/Count 0>>")])
+    var hostile = contents
+    hostile.append(utf8: " ")
+    builder.stream(3, "/Type/ObjStm/N 3/First \(first)", replaced(hostile, "2 ", "9223372036854775807 9223372036854775807 2 "))
+    let at = builder.data.count
+    var rows: U8[>..] = []
+    rows.append(contentsOf: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    rows.append(contentsOf: [2, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0])
+    rows.append(contentsOf: [2, 0, 0, 0, 0, 0, 0, 0, 3, 0, 1])
+    rows.append(contentsOf: [1, 0, 0, 0, 0, 0, 0, (builder.offsets[3]! >> 8) as U8, (builder.offsets[3]! & 0xFF) as U8, 0, 0])
+    rows.append(contentsOf: [1, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0])
+    rows.append(contentsOf: [1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0])
+    builder.stream(4, "/Type/XRef/W[1 8 2]/Size 5/Index[0 5 2147483647 1]/Root 1 0 R", rows)
+    builder.raw("startxref\n\(at)\n%%EOF\n")
+    // Read or refused, but never a trap.
+    _ = try? CosDocument.parse(builder.data)
+    _ = try? CosDocument.parse(builder.data, options: strict())
+}
+
+@test
+fn hybridFilesReadTheHiddenStreamBeforePrev() throws {
+    // A table that has the catalog and contents in use and the page tree
+    // free; /XRefStm places the page tree and the page in an object stream
+    // (7.5.8.4).
+    var builder = Builder(header: "%PDF-1.5\n")
+    builder.object(1, catalog)
+    builder.stream(4, "", bytes("q Q"))
+    let (contents, first) = objectStream([(2, pages), (3, page)])
+    builder.stream(5, "/Type/ObjStm/N 2/First \(first)", contents)
+    let hidden = builder.data.count
+    var rows: U8[>..] = []
+    for (type, second, third) in [(2, 5, 0), (2, 5, 1)] {
+        rows.append(contentsOf: [type as U8, 0, 0, 0, second as U8, 0, third as U8])
+    }
+
+    builder.stream(6, "/Type/XRef/W[1 4 2]/Size 7/Index[2 2]", rows)
+    builder.table([(0, none), (1, builder.offsets[1]), (2, none), (3, none), (4, builder.offsets[4]), (5, builder.offsets[5]), (6, builder.offsets[6])], trailer: "/Size 7/Root 1 0 R/XRefStm \(hidden)")
+    let document = try CosDocument.parse(builder.data, options: strict())
+    expect(document.warnings.isEmpty, "\(messages(document))")
+    expect(document.pages.count == 1)
+    expect(!document.trailer.contains(CosName("XRefStm")))
+
+    // A reader of PDF 1.4 sees no pages there; so does one whose /XRefStm
+    // is wrong.
+    let broken = replaced(builder.data, "/XRefStm \(hidden)", "/XRefStm 1\(hidden)")
+    let older = try CosDocument.parse(broken)
+    expect(messages(older).contains("/XRefStm names no cross-reference stream; it is ignored"))
+}
+
+@test
+fn anUpdateOfAFileWithStreamsUsesATable() throws {
+    var builder = compressed()
+    builder.object(3, "<</Type/Page/Parent 2 0 R/MediaBox[0 0 10 10]>>")
+    builder.table([(3, builder.offsets[3])], trailer: "/Size 7/Root 1 0 R")
+    let document = try CosDocument.parse(builder.data, options: strict())
+    expect(document.pages[0].mediaBox[2] == .Integer(10))
+}
+
+@test
+fn aLinearizedFileIsReadAsAnOrdinaryOne() throws {
+    var builder = Builder()
+    builder.object(7, "<</Linearized 1/L 1000/O 3/E 100/N 1/T 900/H[0 0]>>")
+    builder.object(1, catalog)
+    builder.object(2, pages)
+    builder.object(3, "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>")
+    // The first page's section, then the rest, as Annex F lays them out;
+    // here, with the main section last, pointing at the first-page one.
+    builder.table([(0, none), (7, builder.offsets[7])], trailer: "/Size 8")
+    builder.table([(1, builder.offsets[1]), (2, builder.offsets[2]), (3, builder.offsets[3])], trailer: "/Size 8/Root 1 0 R")
+    let document = try CosDocument.parse(builder.data, options: strict())
+    expect(document.isLinearized)
+    expect(document.pages.count == 1)
+}
+
+// MARK: Streams and objects that are damaged
+
+fn withObject3(_ body: String) -> U8[>..] {
+    var builder = Builder()
+    builder.object(1, catalog)
+    builder.object(2, "<</Type/Pages/Kids[]/Count 0>>")
+    builder.offsets[3] = builder.data.count
+    builder.raw(body)
+    builder.object(4, "(after)")
+    builder.fullTable(trailer: "/Size 5/Root 1 0 R")
+    return builder.data
+}
+
+@test(arguments: [
+    ("3 0 obj\n<</Length 3>>\nstream\nabcdef\nendstream\nendobj\n", "/Length is 3, but endstream is not there; the data runs to endstream"),
+    ("3 0 obj\n<</Length 30>>\nstream\nabcdef\nendstream\nendobj\n", "/Length is 30, but endstream is not there; the data runs to endstream"),
+    ("3 0 obj\n<</Length 9999999>>\nstream\nabcdef\nendstream\nendobj\n", "/Length is 9999999, past the end of the file; the data runs to endstream"),
+    ("3 0 obj\n<<>>\nstream\nabcdef\r\nendstream\nendobj\n", "the stream has no /Length; the data runs to endstream"),
+    ("3 0 obj\n<</Length 5 0 R>>\nstream\nabcdef\nendstream\nendobj\n", "the stream has no /Length; the data runs to endstream"),
+])
+fn aWrongLengthIsFoundByEndstream(_ body: String, _ warning: String) throws {
+    let document = try CosDocument.parse(withObject3(body), options: strict())
+    expect(document.resolve(reference(3))!.streamValue!.data == bytes("abcdef"))
+    expect(messages(document) == [warning])
+    expect(document.resolve(reference(4)) == .String(CosString(bytes: bytes("after"))))
+}
+
+@test
+fn aStreamWithALoneCrIsRead() throws {
+    let document = try CosDocument.parse(withObject3("3 0 obj\n<</Length 6>>\nstream\rabcdef\nendstream\nendobj\n"), options: strict())
+    expect(document.resolve(reference(3))!.streamValue!.data == bytes("abcdef"))
+    expect(messages(document) == ["stream is followed by CR alone, not CR LF or LF"])
+}
+
+@test
+fn aStreamWithSpacesBeforeItsEndOfLineIsRead() throws {
+    let document = try CosDocument.parse(withObject3("3 0 obj\n<</Length 6>>\nstream  \r\nabcdef\nendstream\nendobj\n"), options: strict())
+    expect(document.resolve(reference(3))!.streamValue!.data == bytes("abcdef"))
+    expect(messages(document) == ["stream is not followed by an end of line"])
+}
+
+@test
+fn aStreamWithNoEndstreamRunsToEndobj() throws {
+    let document = try CosDocument.parse(withObject3("3 0 obj\n<<>>\nstream\nabcdef\nendobj\n"), options: strict())
+    expect(document.resolve(reference(3))!.streamValue!.data == bytes("abcdef\n"))
+    expect(messages(document).contains("the stream has no endstream"))
+}
+
+@test
+fn aLengthThatNamesItselfIsNull() throws {
+    let document = try CosDocument.parse(withObject3("3 0 obj\n<</Length 3 0 R>>\nstream\nabcdef\nendstream\nendobj\n"), options: strict())
+    expect(document.resolve(reference(3))!.streamValue!.data == bytes("abcdef"))
+    expect(messages(document).contains("object 3 is needed to read itself; read as null"))
+}
+
+@test
+fn aMissingEndobjIsTolerated() throws {
+    let document = try CosDocument.parse(withObject3("3 0 obj\n[1 2 3]\n"), options: strict())
+    expect(document.resolve(reference(3)) == .Array(CosArray([.Integer(1), .Integer(2), .Integer(3)])))
+    expect(messages(document) == ["the object has no endobj"])
+    expect(document.warnings[0].objectNumber == 3)
+}
+
+@test
+fn aStreamWithAMissingEndobjIsTolerated() throws {
+    let document = try CosDocument.parse(withObject3("3 0 obj\n<</Length 3>>\nstream\nabc\nendstream\n"), options: strict())
+    expect(document.resolve(reference(3))!.streamValue!.data == bytes("abc"))
+    expect(messages(document) == ["the object has no endobj"])
+}
+
+@test
+fn anObjectOfAnotherNumberIsReadWithAWarning() throws {
+    let document = try CosDocument.parse(withObject3("9 1 obj\n(three)\nendobj\n"), options: strict())
+    expect(document.resolve(reference(3)) == .String(CosString(bytes: bytes("three"))))
+    expect(messages(document) == ["the object at offset \(document.warnings[0].offset) is 9 1, not 3 0 as the cross-reference data says; read as 3 0"])
+}
+
+@test(arguments: [
+    ("<</A 1/B>>", "the key /B has no value; dropped"),
+    ("<</A 1 2/B 3>>", "a token where a dictionary key should be; dropped"),
+    ("<</A 1[2]/B 3>>", "an array where a dictionary key should be; dropped"),
+    ("<</A 1/A 2/B 3>>", "the key /A is given twice; the last value is kept"),
+    ("<</A 1/C endobj", "a dictionary is not closed"),
+    ("<</A 1/B 3/C ]>>", "the key /C has ']' for a value, which is no object; dropped"),
+])
+fn damagedDictionariesAreReadAsQpdfReadsThem(_ body: String, _ warning: String) throws {
+    let document = try CosDocument.parse(withObject3("3 0 obj\n\(body)\nendobj\n"), options: strict())
+    let dictionary = document.resolve(reference(3))!.dictionaryValue!
+    expect(messages(document).contains(warning), "\(messages(document))")
+    expect(dictionary.int(CosName("A")) != none)
+}
+
+@test
+fn anArrayNotClosedEndsAtItsObject() throws {
+    let document = try CosDocument.parse(withObject3("3 0 obj\n[1 2\nendobj\n"), options: strict())
+    expect(document.resolve(reference(3)) == .Array(CosArray([.Integer(1), .Integer(2)])))
+    expect(messages(document) == ["an array is not closed"])
+}
+
+@test
+fn anObjectThatIsNoObjectIsNull() throws {
+    let document = try CosDocument.parse(withObject3("3 0 obj\nfoo\nendobj\n"), options: strict())
+    expect(document.resolve(reference(3)) == .Null)
+    expect(document.resolve(reference(4)) != none)
+}
+
+@test
+fn streamAfterNoDictionaryIsDropped() throws {
+    let document = try CosDocument.parse(withObject3("3 0 obj\n[1]\nstream\nabc\nendstream\nendobj\n"), options: strict())
+    expect(document.resolve(reference(3)) == .Array(CosArray([.Integer(1)])))
+    expect(messages(document).contains("stream follows an object that is not a dictionary"))
+}
+
+@test
+fn nestingIsBoundedAt500() throws {
+    var deep = ""
+    var i = 0
+    while i < 499 {
+        deep += "["
+        i += 1
+    }
+
+    deep += "1"
+    i = 0
+    while i < 499 {
+        deep += "]"
+        i += 1
+    }
+
+    let fine = try CosDocument.parse(withObject3("3 0 obj\n\(deep)\nendobj\n"), options: strict())
+    expect(fine.warnings.isEmpty)
+    expect(fine.resolve(reference(3))?.arrayValue != none)
+
+    let tooDeep = try CosDocument.parse(withObject3("3 0 obj\n[<<\(deep)>>]\nendobj\n"), options: strict())
+    expect(tooDeep.resolve(reference(3)) == .Null)
+    expect(messages(tooDeep) == ["arrays and dictionaries nest deeper than 500; the object is read as null"])
+    expect(tooDeep.resolve(reference(4)) == .String(CosString(bytes: bytes("after"))))
+
+    let shallow = try CosDocument.parse(withObject3("3 0 obj\n[[[1]]]\nendobj\n"), options: ParseOptions(repair: false, maximumDepth: 2))
+    expect(shallow.resolve(reference(3)) == .Null)
+}
+
+@test
+fn literalAndHexadecimalStringsNotClosedEndWithTheData() throws {
+    var builder = Builder()
+    builder.object(1, catalog)
+    builder.object(2, "<</Type/Pages/Kids[]/Count 0>>")
+    builder.fullTable(trailer: "/Size 3/Root 1 0 R")
+    var literal = builder.data
+    literal.append(utf8: "3 0 obj (never closed")
+    let document = try CosDocument.parse(literal)
+    expect(document.catalog != none)
+
+    var hexadecimal = builder.data
+    hexadecimal.append(utf8: "trailer <</X <41 4")
+    expect(try CosDocument.parse(hexadecimal).catalog != none)
+}
+
+// MARK: Repair
+
+@test
+fn aBrokenTableIsRebuilt() throws {
+    // Every offset of the table three bytes off: they hold no object.
+    var builder = Builder()
+    builder.object(1, catalog)
+    builder.object(2, pages)
+    builder.object(3, page)
+    builder.stream(4, "", bytes("0 0 m"))
+    var entries: (Int, Int?)[>..] = [(0, none)]
+    for number in [1, 2, 3, 4] {
+        let offset: Int? = builder.offsets[number]! + 3
+        entries.append((number, offset))
+    }
+
+    builder.table(entries, trailer: "/Size 5/Root 1 0 R")
+    let broken = builder.data
+    expectThrows(saying: "the file is damaged at offset \(builder.offsets[1]! + 3): the entry for object 1 gives offset \(builder.offsets[1]! + 3), which holds no object") {
+        _ = try CosDocument.parse(broken, options: strict())
+    }
+
+    let document = try CosDocument.parse(broken)
+    expect(document.objects.count == 4)
+    expect(document.pages.count == 1)
+    expect(messages(document) == ["the cross-reference data is damaged (the entry for object 1 gives offset \(builder.offsets[1]! + 3), which holds no object); the file was rebuilt from its objects"])
+}
+
+@test
+fn aFileWithNoTableIsRebuiltFromTheLastDefinitions() throws {
+    var builder = Builder()
+    builder.object(1, catalog)
+    builder.object(2, pages)
+    builder.object(3, page)
+    builder.stream(4, "", bytes("0 0 m"))
+    // An update with no table: object 3 defined again, later.
+    builder.object(3, "<</Type/Page/Parent 2 0 R/MediaBox[0 0 1 1]>>")
+    builder.raw("trailer\n<</Root 1 0 R>>\n%%EOF\n")
+    let document = try CosDocument.parse(builder.data)
+    expect(document.pages[0].mediaBox[2] == .Integer(1))
+    expect(messages(document) == ["the cross-reference data is damaged (there is no startxref); the file was rebuilt from its objects"])
+}
+
+@test
+fn repairSkipsWhatIsInsideStreams() throws {
+    var builder = Builder()
+    builder.object(1, catalog)
+    builder.object(2, pages)
+    builder.object(3, page)
+    // Stream data that looks like an object: not one.
+    builder.stream(4, "", bytes("1 0 obj\n<</Type/Fake>>\nendobj\n"))
+    builder.raw("trailer\n<</Root 1 0 R>>\n%%EOF\n")
+    let document = try CosDocument.parse(builder.data)
+    expect(document.catalog?.name(CosName.Type) == CosName.Catalog)
+}
+
+@test
+fn repairFindsTheCatalogWhereNoTrailerNamesIt() throws {
+    var builder = Builder()
+    builder.object(1, pages)
+    builder.object(2, "<</Type/Page/Parent 1 0 R/MediaBox[0 0 612 792]>>")
+    builder.object(3, "<</Type/Catalog/Pages 1 0 R>>")
+    let document = try CosDocument.parse(builder.data)
+    expect(document.catalog != none)
+    expect(document.trailer.get(CosName.Root) == .Reference(reference(3)))
+    expect(messages(document).contains("no trailer names the catalog; object 3 of /Type /Catalog is taken"))
+}
+
+@test
+fn repairReadsObjectStreamsAndCrossReferenceStreamDictionaries() throws {
+    var builder = compressed()
+    // The startxref offset broken: the file is scanned, and the objects in
+    // the object stream are found through it.
+    builder.data = replaced(builder.data, "startxref\n", "startxref\n9")
+    let document = try CosDocument.parse(builder.data)
+    expect(document.pages.count == 1)
+    expect(document.fileIdentifier != none)
+}
+
+@test
+fn aTrailerWithNoRootIsRepaired() throws {
+    var builder = Builder()
+    builder.object(1, catalog)
+    builder.object(2, "<</Type/Pages/Kids[]/Count 0>>")
+    builder.fullTable(trailer: "/Size 3")
+    expectThrows(saying: "the file is damaged at offset \(builder.data.count): the trailer has no /Root") {
+        _ = try CosDocument.parse(builder.data, options: strict())
+    }
+
+    expect(try CosDocument.parse(builder.data).catalog != none)
+}
+
+@test
+fn aRootThatIsNoDictionaryIsRepaired() throws {
+    var builder = Builder()
+    builder.object(1, catalog)
+    builder.object(2, "<</Type/Pages/Kids[]/Count 0>>")
+    builder.object(3, "42")
+    builder.fullTable(trailer: "/Size 4/Root 3 0 R")
+    expectThrows(saying: "the file has no document catalog") {
+        _ = try CosDocument.parse(builder.data, options: strict())
+    }
+
+    let document = try CosDocument.parse(builder.data)
+    expect(document.trailer.get(CosName.Root) == .Reference(reference(1)))
+}
+
+@test
+fn anObjectInAStreamTheDataDoesNotPlaceIsDamage() throws {
+    var builder = Builder(header: "%PDF-1.5\n")
+    builder.object(1, catalog)
+    builder.object(2, "<</Type/Pages/Kids[]/Count 0>>")
+    builder.xrefStream(3, [(0, 0, 65535), (1, builder.offsets[1]!, 0), (1, builder.offsets[2]!, 0), (1, builder.data.count, 0), (2, 9, 0)], trailer: "/Size 5/Root 1 0 R")
+    expectThrows(saying: "the file is damaged at offset 0: object 4 is in object stream 9, which the cross-reference data does not place") {
+        _ = try CosDocument.parse(builder.data, options: strict())
+    }
+}
+
+// MARK: What cannot be read
+
+@test
+fn whatIsNoPdfIsNotPdf() {
+    expectThrows(saying: "the data is not a PDF file: it has no %PDF- header and no objects") {
+        _ = try CosDocument.parse(bytes("Hello, world"))
+    }
+
+    expectThrows(saying: "the data is not a PDF file: it has no %PDF- header and no objects") {
+        _ = try CosDocument.parse([])
+    }
+
+    expectThrows(saying: "the data is not a PDF file: it has no %PDF- header and no objects") {
+        _ = try CosDocument.parse(bytes("Hello, world"), options: strict())
+    }
+}
+
+@test
+fn aFileWithNoCatalogHasNoCatalog() {
+    expectThrows(saying: "the file has no document catalog") {
+        _ = try CosDocument.parse(bytes("%PDF-1.7\n"))
+    }
+
+    expectThrows(saying: "the file has no document catalog") {
+        _ = try CosDocument.parse(bytes("%PDF-1.7\n1 0 obj\n<</Type/Pages>>\nendobj\n"))
+    }
+}
+
+@test
+fn anEncryptedFileIsRefusedUntilDecryptionIsThere() {
+    var builder = plain()
+    builder.object(5, "<</Filter/Standard/V 2/R 3/O<00>/U<00>/P -4>>")
+    builder.table([(5, builder.offsets[5])], trailer: "/Size 6/Root 1 0 R/Encrypt 5 0 R/ID[<01><01>]")
+    expectThrows(saying: "the file is encrypted, and decrypting it is not supported yet (#15)") {
+        _ = try CosDocument.parse(builder.data)
+    }
+
+    var publicKey = plain()
+    publicKey.object(5, "<</Filter/Adobe.PubSec/V 4>>")
+    publicKey.table([(5, publicKey.offsets[5])], trailer: "/Size 6/Root 1 0 R/Encrypt 5 0 R")
+    expectThrows(saying: "the file is encrypted with the security handler /Adobe.PubSec, which is not supported") {
+        _ = try CosDocument.parse(publicKey.data)
+    }
+}
+
+@test
+fn tooManyObjectsAreTooLarge() {
+    expectThrows(saying: "the file is too large: more than 2 objects") {
+        _ = try CosDocument.parse(plain().data, options: ParseOptions(maximumObjects: 2))
+    }
+
+    var builder = Builder()
+    builder.object(1, catalog)
+    builder.object(2, pages)
+    builder.object(3, page)
+    expectThrows(saying: "the file is too large: more than 2 objects") {
+        _ = try CosDocument.parse(builder.data, options: ParseOptions(maximumObjects: 2))
+    }
+}
+
+@test
+fn aFileIsOpenedFromItsPath() throws {
+    let directory = "target/cos-parser-tests"
+    try Directory.create(directory, recursive: true)
+    let path = "\(directory)/plain.pdf"
+    try File.writeBytes(path, plain().data)
+    let document = try CosDocument.open(path)
+    expect(document.pages.count == 1)
+
+    expectThrows("a file that is not there") {
+        _ = try CosDocument.open("\(directory)/not-there.pdf")
+    }
+
+    let text = "\(directory)/not-a-pdf.txt"
+    try File.writeBytes(text, bytes("Hello, world"))
+    expectThrows(saying: "the data is not a PDF file: it has no %PDF- header and no objects") {
+        _ = try CosDocument.open(text)
+    }
+}
+
+@test
+fn anIdentifierThatIsNotTwoStringsIsNone() {
+    var document = CosDocument()
+    document.trailer.set(CosName.ID, .Array(CosArray([.Integer(1), .Integer(2)])))
+    expect(document.fileIdentifier == none)
+    document.trailer.set(CosName.ID, .Array(CosArray([.String(CosString.binary([1]))])))
+    expect(document.fileIdentifier == none)
+}
+
+// MARK: Page trees
+
+fn tree(_ bodies: String[>..]) -> CosDocument {
+    var builder = Builder()
+    var number = 1
+    for body in bodies {
+        builder.object(number, body)
+        number += 1
+    }
+
+    builder.fullTable(trailer: "/Size \(number)/Root 1 0 R")
+    return try! CosDocument.parse(builder.data, options: strict())
+}
+
+@test
+fn aWrongCountIsCorrected() {
+    let document = tree([
+        "<</Type/Catalog/Pages 2 0 R>>",
+        "<</Type/Pages/Kids[3 0 R 4 0 R]/Count 7/MediaBox[0 0 10 10]>>",
+        "<</Type/Page/Parent 2 0 R>>",
+        "<</Type/Page/Parent 2 0 R>>",
+    ])
+    expect(messages(document) == ["/Count is 7, but 2 pages are under the node; corrected"])
+    expect(document.warnings[0].objectNumber == 2)
+    expect(document.resolve(reference(2))?.dictionaryValue?.int(CosName.Count) == 2)
+    expect(document.pages.count == 2)
+}
+
+@test
+fn aPageTreeThatLoopsIsReportedAndSkipped() {
+    let document = tree([
+        "<</Type/Catalog/Pages 2 0 R>>",
+        "<</Type/Pages/Kids[3 0 R 4 0 R 3 0 R]/Count 2/MediaBox[0 0 10 10]>>",
+        "<</Type/Page/Parent 2 0 R>>",
+        "<</Type/Pages/Parent 2 0 R/Kids[2 0 R]/Count 0>>",
+    ])
+    expect(messages(document) == [
+        "the page tree reaches object 2 a second time; skipped",
+        "the page tree reaches object 3 a second time; skipped",
+        "/Count is 2, but 1 pages are under the node; corrected",
+    ])
+    expect(document.pages.count == 1)
+}
+
+@test
+fn inheritedAttributesAreResolved() {
+    let document = tree([
+        "<</Type/Catalog/Pages 2 0 R>>",
+        "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox 4 0 R/Rotate 5 0 R/Resources<</Font<<>>>>/CropBox[1 1 9 9]>>",
+        "<</Type/Page/Parent 2 0 R>>",
+        "[0 0 300 400]",
+        "180",
+    ])
+    expect(document.warnings.isEmpty)
+    let view = document.pages[0]
+    expect(view.mediaBox == CosArray.numbers([0.0, 0, 300, 400]))
+    expect(view.rotate == 180)
+    expect(view.resources?.contains(CosName.Font) == true)
+    expect(view.cropBox?[2] == .Integer(9))
+    expect(view.dictionary.count == 2)
+}
+
+@test
+fn aPageWithNoMediaBoxIsLetter() {
+    let document = tree([
+        "<</Type/Catalog/Pages 2 0 R>>",
+        "<</Type/Pages/Kids[3 0 R 4 0 R]/Count 1>>",
+        "<</Type/Page/Parent 2 0 R>>",
+        "(not a node)",
+    ])
+    expect(messages(document) == ["a node of the page tree is no dictionary; skipped", "the page has no /MediaBox; US Letter is taken"] || messages(document) == ["the page has no /MediaBox; US Letter is taken", "a node of the page tree is no dictionary; skipped"])
+    expect(document.pages[0].mediaBox == PageView.letter)
+}
+
+@test
+fn aNodeWithNoCountGetsOne() {
+    let document = tree([
+        "<</Type/Catalog/Pages 2 0 R>>",
+        "<</Type/Pages/Kids[3 0 R]/MediaBox[0 0 1 1]>>",
+        "<</Type/Page/Parent 2 0 R>>",
+    ])
+    expect(messages(document) == ["/Count is missing, but 1 pages are under the node; corrected"])
+    expect(document.resolve(reference(2))?.dictionaryValue?.int(CosName.Count) == 1)
+}
+
+// MARK: Round trips (#11)
+
+// Every type of object, as CosWriterTests writes them: strings of every
+// byte in both forms, names of every byte but 0, text needing UTF-16BE.
+fn everyType() -> CosDictionary {
+    var all: U8[>..] = []
+    var byte = 0
+    while byte < 256 {
+        all.append(byte as U8)
+        byte += 1
+    }
+
+    var names = CosArray()
+    byte = 1
+    while byte < 256 {
+        names.append(.Name(CosName(bytes: [byte as U8, 0x41])))
+        byte += 1
+    }
+
+    var everything = CosDictionary()
+    everything.set(CosName("Null"), .Array(CosArray([.Null])))
+    everything.set(CosName("True"), .Boolean(true))
+    everything.set(CosName("False"), .Boolean(false))
+    everything.set(CosName("Integers"), .Array(CosArray([.Integer(0), .Integer(-1), .Integer(2147483647), .Integer(-2147483648)])))
+    everything.set(CosName("Reals"), .Array(CosArray([.Real(0.5), .Real(-0.25), .Real(123456.75), .Real(0.000123)])))
+    everything.set(CosName("Literal"), .String(CosString(bytes: all, form: .Literal)))
+    everything.set(CosName("Hexadecimal"), .String(CosString(bytes: all, form: .Hexadecimal)))
+    everything.set(CosName("Empty"), .String(CosString(bytes: [])))
+    everything.set(CosName("Text"), .text("Ωmega — “quoted” 😀"))
+    everything.set(CosName("Names"), .Array(names))
+    everything.set(CosName("Nested"), .Array(CosArray([.Array(CosArray([.Dictionary(CosDictionary())]))])))
+    everything.set(CosName("Reference"), .Reference(reference(3)))
+    return everything
+}
+
+// What a parsed stream is equal to: its dictionary without what the
+// writer sets, and its decoded data.
+fn comparable(_ object: CosObject) -> CosObject {
+    guard let stream = object.streamValue else {
+        return object
+    }
+
+    var dictionary = stream.dictionary
+    dictionary.remove(CosName.Length)
+    dictionary.remove(CosName.Filter)
+    dictionary.remove(CosName.DecodeParms)
+    let decoded = try! stream.decodedData()
+    return .Stream(CosStream(dictionary: dictionary, data: decoded))
+}
+
+@test(arguments: [true, false])
+fn whatTheWriterWritesIsReadBackAsTheSameObjects(_ compress: Bool) throws {
+    var objects: [ObjectReference: CosObject] = [:]
+    var root = CosDictionary()
+    root.set(CosName.Type, .Name(CosName.Catalog))
+    root.set(CosName.Pages, .Reference(reference(2)))
+    root.set(CosName("Everything"), .Dictionary(everyType()))
+    objects[reference(1)] = .Dictionary(root)
+
+    var tree = CosDictionary()
+    tree.set(CosName.Type, .Name(CosName.Pages))
+    tree.set(CosName.Kids, .Array(CosArray([.Reference(reference(3))])))
+    tree.set(CosName.Count, .Integer(1))
+    objects[reference(2)] = .Dictionary(tree)
+
+    var leaf = CosDictionary()
+    leaf.set(CosName.Type, .Name(CosName.Page))
+    leaf.set(CosName.Parent, .Reference(reference(2)))
+    leaf.set(CosName.MediaBox, .Array(CosArray.numbers([0.0, 0, 612, 792])))
+    leaf.set(CosName.Contents, .Reference(reference(4)))
+    objects[reference(3)] = .Dictionary(leaf)
+
+    var streamDictionary = CosDictionary()
+    streamDictionary.set(CosName("Custom"), .name("Kept"))
+    objects[reference(4)] = .Stream(CosStream(dictionary: streamDictionary, data: bytes("0 0 m 612 792 l S\n")))
+    objects[reference(5)] = .Integer(42)
+    objects[reference(6)] = .Null
+
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: compress))
+    var number = 1
+    while number <= 6 {
+        _ = try writer.reserve()
+        number += 1
+    }
+
+    number = 1
+    while number <= 6 {
+        try writer.write(objects[reference(number)]!, as: reference(number))
+        number += 1
+    }
+
+    try writer.finish(root: reference(1), info: none)
+    let document = try CosDocument.parse(writer.sink.bytes, options: strict())
+    expect(document.warnings.isEmpty, "\(messages(document))")
+    expect(document.objects.count == 6)
+    number = 1
+    while number <= 6 {
+        let read = document.resolve(reference(number))!
+        expect(comparable(read) == objects[reference(number)]!, "object \(number)")
+        number += 1
+    }
+
+    let streamRead = document.resolve(reference(4))!.streamValue!
+    expect(streamRead.dictionary.contains(CosName.Filter) == compress)
+}
+
+@test
+fn randomRealsReadBackAsTheSameF32() {
+    forAll(Gen<U32>.number(in: (0 as U32)...U32.max), cases: 2000) { (bits: U32) in
+        let value = F32.fromBits(bits)
+        if !value.isFinite || value.abs() > 3.403e38 || value.abs() < 0.000001 {
+            return
+        }
+
+        var encoder = CosEncoder()
+        try encoder.real(value)
+        var builder = Builder()
+        builder.object(1, catalog)
+        builder.object(2, "<</Type/Pages/Kids[]/Count 0>>")
+        builder.object(3, encoder.text)
+        builder.fullTable(trailer: "/Size 4/Root 1 0 R")
+        let document = try CosDocument.parse(builder.data, options: strict())
+        let read = document.resolve(reference(3))!.numberValue!
+        expect(F32(read) == value, "\(value) is written \(encoder.text) and read \(read)")
+    }
+}
+
+@test(arguments: [true, false])
+fn aDocumentWrittenReadAndWrittenAgainIsTheSameFile(_ compress: Bool) throws {
+    var document = CosDocument()
+    var root = CosDictionary()
+    root.set(CosName.Type, .Name(CosName.Catalog))
+    root.set(CosName("Everything"), .Dictionary(everyType()))
+    let pageReference = reference(3)
+    var tree = CosDictionary()
+    tree.set(CosName.Type, .Name(CosName.Pages))
+    tree.set(CosName.Kids, .Array(CosArray([.Reference(pageReference)])))
+    tree.set(CosName.Count, .Integer(1))
+    document.set(.Dictionary(tree), at: reference(2))
+    root.set(CosName.Pages, .Reference(reference(2)))
+    document.set(.Dictionary(root), at: reference(1))
+    var leaf = CosDictionary()
+    leaf.set(CosName.Type, .Name(CosName.Page))
+    leaf.set(CosName.Parent, .Reference(reference(2)))
+    leaf.set(CosName.MediaBox, .Array(CosArray.numbers([0.0, 0, 612, 792])))
+    leaf.set(CosName.Contents, .Reference(reference(4)))
+    document.set(.Dictionary(leaf), at: pageReference)
+    document.set(.Stream(CosStream(data: bytes("BT /F1 12 Tf (Hi) Tj ET"))), at: reference(4))
+    var info = CosDictionary()
+    info.set(CosName.Title, .text("Round trip"))
+    document.set(.Dictionary(info), at: reference(5))
+    document.trailer.set(CosName.Root, .Reference(reference(1)))
+    document.trailer.set(CosName.Info, .Reference(reference(5)))
+
+    var first = MemoryStream()
+    try document.write(to: &first, options: CosWriteOptions(compress: compress))
+    let parsed = try CosDocument.parse(first.bytes, options: strict())
+    expect(parsed.warnings.isEmpty, "\(messages(parsed))")
+    var second = MemoryStream()
+    try parsed.write(to: &second, options: CosWriteOptions(compress: compress))
+    expect(first.bytes == second.bytes)
+    expect(parsed.info?.string(CosName.Title)?.textValue == "Round trip")
+}
+
+// MARK: qpdf (#4)
+
+fn qpdfIsInstalled() -> Bool {
+    if let completed = try? Process.run("qpdf", ["--version"]) {
+        return completed.succeeded
+    }
+
+    return false
+}
+
+// A file whose cross-reference table's offsets are all three bytes off.
+fn brokenTable() -> U8[>..] {
+    var builder = Builder()
+    builder.object(1, catalog)
+    builder.object(2, pages)
+    builder.object(3, page)
+    builder.stream(4, "", bytes("0 0 m"))
+    var entries: (Int, Int?)[>..] = [(0, none)]
+    for number in [1, 2, 3, 4] {
+        let offset: Int? = builder.offsets[number]! + 3
+        entries.append((number, offset))
+    }
+
+    builder.table(entries, trailer: "/Size 5/Root 1 0 R")
+    return builder.data
+}
+
+@test
+fn qpdfAgreesWithTheWarnings() throws {
+    try skip(if: !qpdfIsInstalled(), "qpdf is not installed; CI installs it and runs this check")
+    let directory = "target/cos-parser-tests"
+    try Directory.create(directory, recursive: true)
+    let fixtures: (String, U8[>..])[>..] = [
+        ("plain.pdf", plain().data),
+        ("updated.pdf", updated().data),
+        ("streams.pdf", compressed().data),
+        ("streams-uncompressed.pdf", compressed(compress: false).data),
+        ("broken-table.pdf", brokenTable()),
+        ("wrong-length.pdf", replaced(plain().data, "/Length 17", "/Length 12")),
+        ("no-endobj.pdf", replaced(plain().data, ">>\nendobj\n2 0 obj", ">>\n     \n2 0 obj")),
+    ]
+
+    for (name, data) in fixtures {
+        let path = "\(directory)/\(name)"
+        try File.writeBytes(path, data)
+        let document = try CosDocument.parse(data)
+        let completed = try Process.run("qpdf", ["--check", path])
+        expect(completed.succeeded == document.warnings.isEmpty, "\(name): qpdf says \(completed.output) \(completed.errors); the parser \(messages(document))")
+    }
+}
+
+// MARK: Fuzzing
+
+// Small limits, so that what a fuzzer finds is found fast.
+fn fuzzOptions(repair: Bool) -> ParseOptions {
+    return ParseOptions(repair: repair, maximumDepth: 64, maximumObjects: 4096, filterLimits: FilterLimits(maximumLength: 1 << 20, maximumRatio: 100, ratioThreshold: 1 << 16))
+}
+
+// Whatever the bytes, the parser gives a document or an error, and what
+// it gives can be walked and written.
+fn parseEverything(_ data: U8[>..]) {
+    for repair in [true, false] {
+        if let document = try? CosDocument.parse(data, options: fuzzOptions(repair: repair)) {
+            _ = document.pages
+            _ = document.fileIdentifier
+            _ = document.adobeExtensionLevel
+            var sink = MemoryStream()
+            _ = try? document.write(to: &sink, options: CosWriteOptions(compress: false))
+        }
+    }
+}
+
+fn seeds() -> U8[>..][>..] {
+    return [plain().data, updated().data, compressed().data, compressed(compress: false).data, withObject3("3 0 obj\n<</Length 3>>\nstream\nabcdef\nendstream\nendobj\n")]
+}
+
+@fuzz
+fn parseAnyBytes(_ data: U8[>..]) {
+    parseEverything(data)
+}
+
+// Valid files with bytes changed, and cut short.
+@fuzz
+fn parseDamagedFiles(_ which: U8, _ at: U16, _ byte: U8, _ cut: U16) {
+    let all = seeds()
+    var data = all[(which as Int) % all.count]
+    data[(at as Int) % data.count] = byte
+    parseEverything(data)
+    let keep = (cut as Int) % (data.count + 1)
+    parseEverything(data[0..<keep].toArray())
+}
+
+// Bytes after a header, so that repair scans them.
+@fuzz
+fn repairAnyBytes(_ data: U8[>..]) {
+    var file = bytes("%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n")
+    file.append(contentsOf: data)
+    parseEverything(file)
+}
+
+@test
+fn randomAndDamagedBytesNeverTrap() {
+    forAll { (data: U8[>..]) in
+        parseEverything(data)
+        var file = bytes("%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n")
+        file.append(contentsOf: data)
+        parseEverything(file)
+    }
+
+    let all = seeds()
+    forAll(cases: 300) { (which: U8, at: U16, byte: U8) in
+        var data = all[(which as Int) % all.count]
+        data[(at as Int) % data.count] = byte
+        parseEverything(data)
+        parseEverything(data[0..<(at as Int) % (data.count + 1)].toArray())
+    }
+}
+
+@test
+fn everySeedCutShortIsReadOrRefused() {
+    for seed in seeds() {
+        var keep = 0
+        while keep <= seed.count {
+            parseEverything(seed[0..<keep].toArray())
+            keep += 7
+        }
+    }
+}

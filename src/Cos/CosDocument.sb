@@ -25,9 +25,9 @@ import Sable.IO
 /// catalog.set(CosName.Pages, .Reference(pagesReference))
 /// document.trailer.set(CosName.Root, .Reference(document.add(.Dictionary(catalog))))
 ///
-/// let leaves = try! document.pages()
+/// let leaves = document.pages
 /// assert(leaves.count == 1)
-/// assert(leaves[0].array(CosName.MediaBox)?.count == 4)
+/// assert(leaves[0].mediaBox.count == 4)
 ///
 /// var file = MemoryStream()
 /// try! document.write(to: &file, options: CosWriteOptions(compress: false))
@@ -42,8 +42,17 @@ public struct CosDocument: CosResolver, Sendable {
     /// had.
     public var trailer: CosDictionary
 
-    /// The version the file's header named.
+    /// The version the file's header named, or its catalog's `/Version`
+    /// where that is later (7.7.2).
     public var version: PdfVersion
+
+    /// What the parser read past, in the order it was found: none for a
+    /// document made in memory.
+    public var warnings: ParseWarning[>..]
+
+    /// Whether the file the document was read from is linearised: its
+    /// first object is a linearization dictionary (Annex F).
+    public var isLinearized: Bool
 
     // The highest object number in use.
     var highest: Int
@@ -53,6 +62,8 @@ public struct CosDocument: CosResolver, Sendable {
         self.objects = [:]
         self.trailer = CosDictionary()
         self.version = version
+        self.warnings = []
+        self.isLinearized = false
         self.highest = 0
     }
 
@@ -89,42 +100,60 @@ public struct CosDocument: CosResolver, Sendable {
     /// The document information dictionary (14.3.3), `/Info`, or none.
     public var info: CosDictionary? => trailer.dictionary(CosName.Info, resolver: self)
 
-    /// The leaves of the page tree (7.7.3), in order, each with the
+    /// The pages of the page tree (7.7.3), in order, each with the
     /// attributes it inherits from the nodes above it — `/Resources`,
-    /// `/MediaBox`, `/CropBox` and `/Rotate` (7.7.3.4) — set where it has
-    /// none of its own.
+    /// `/MediaBox`, `/CropBox` and `/Rotate` (7.7.3.4) — where it has none
+    /// of its own.
     ///
     /// The tree is walked to a depth of 256 at most and through each node
-    /// once, so a tree that loops or is too deep is `CosError.Invalid`
-    /// rather than a hang.
-    public fn pages() throws(CosError) -> CosDictionary[>..] {
-        var leaves: CosDictionary[>..] = []
-        guard let root = catalog?.get(CosName.Pages) else {
-            return leaves
+    /// once: a node reached a second time (a loop, or a page in two places)
+    /// is skipped, as qpdf skips it, and so is what is deeper. The parser
+    /// warns of each when it reads the file.
+    public var pages: PageView[>..] {
+        get {
+            var warnings: ParseWarning[>..] = []
+            var corrections: (ObjectReference, Int)[>..] = []
+            return walkPages(warnings: &warnings, corrections: &corrections)
         }
-
-        var seen: [ObjectReference: Bool] = [:]
-        try collect(root, inherited: CosDictionary(), depth: 0, seen: &seen, into: &leaves)
-        return leaves
     }
 
     static let inheritable: CosName[>..] = [CosName.Resources, CosName.MediaBox, CosName.CropBox, CosName.Rotate]
 
-    fn collect(_ node: CosObject, inherited: CosDictionary, depth: Int, seen: inout [ObjectReference: Bool], into leaves: inout CosDictionary[>..]) throws(CosError) {
-        if depth > 256 {
-            throw CosError.Invalid(what: "the page tree is deeper than 256")
+    // The pages, with a warning for each node skipped, each `/Count` that
+    // is wrong and each page with no media box; and the `/Count` each node
+    // whose count is wrong should have.
+    fn walkPages(warnings: inout ParseWarning[>..], corrections: inout (ObjectReference, Int)[>..]) -> PageView[>..] {
+        var views: PageView[>..] = []
+        guard let root = catalog?.get(CosName.Pages) else {
+            return views
         }
 
-        if let reference = node.referenceValue {
+        var seen: [ObjectReference: Bool] = [:]
+        _ = walk(root, inherited: CosDictionary(), depth: 0, seen: &seen, views: &views, warnings: &warnings, corrections: &corrections)
+        return views
+    }
+
+    // The node walked; how many pages are under it.
+    fn walk(_ node: CosObject, inherited: CosDictionary, depth: Int, seen: inout [ObjectReference: Bool], views: inout PageView[>..], warnings: inout ParseWarning[>..], corrections: inout (ObjectReference, Int)[>..]) -> Int {
+        let reference = node.referenceValue
+        let number = reference?.number
+        if depth > 256 {
+            warnings.append(ParseWarning(offset: 0, objectNumber: number, message: "the page tree is deeper than 256; what is below is skipped"))
+            return 0
+        }
+
+        if let reference = reference {
             if seen[reference] != none {
-                throw CosError.Invalid(what: "the page tree reaches object \(reference.number) twice")
+                warnings.append(ParseWarning(offset: 0, objectNumber: number, message: "the page tree reaches object \(reference.number) a second time; skipped"))
+                return 0
             }
 
             seen[reference] = true
         }
 
         guard let dictionary = node.resolved(self).dictionaryValue else {
-            return
+            warnings.append(ParseWarning(offset: 0, objectNumber: number, message: "a node of the page tree is no dictionary; skipped"))
+            return 0
         }
 
         var attributes = inherited
@@ -134,22 +163,36 @@ public struct CosDocument: CosResolver, Sendable {
             }
         }
 
-        if let kids = dictionary.array(CosName.Kids, resolver: self), dictionary.name(CosName.Type, resolver: self) != CosName.Page {
-            for kid in kids.elements {
-                try collect(kid, inherited: attributes, depth: depth + 1, seen: &seen, into: &leaves)
+        let type = dictionary.name(CosName.Type, resolver: self)
+        if type != CosName.Page && (type == CosName.Pages || dictionary.contains(CosName.Kids)) {
+            var count = 0
+            if let kids = dictionary.array(CosName.Kids, resolver: self) {
+                for kid in kids.elements {
+                    count += walk(kid, inherited: attributes, depth: depth + 1, seen: &seen, views: &views, warnings: &warnings, corrections: &corrections)
+                }
             }
 
-            return
-        }
-
-        var leaf = dictionary
-        for key in CosDocument.inheritable {
-            if !leaf.contains(key), let value = attributes.get(key) {
-                leaf.set(key, value)
+            let stated = dictionary.int(CosName.Count, resolver: self)
+            if stated != count {
+                let said = stated == none ? "missing" : "\(stated!)"
+                warnings.append(ParseWarning(offset: 0, objectNumber: number, message: "/Count is \(said), but \(count) pages are under the node; corrected"))
+                if let reference = reference {
+                    corrections.append((reference, count))
+                }
             }
+
+            return count
         }
 
-        leaves.append(leaf)
+        var mediaBox = attributes.array(CosName.MediaBox, resolver: self)
+        if mediaBox == none {
+            warnings.append(ParseWarning(offset: 0, objectNumber: number, message: "the page has no /MediaBox; US Letter is taken"))
+            mediaBox = PageView.letter
+        }
+
+        let rotate = attributes.int(CosName.Rotate, resolver: self) ?? 0
+        views.append(PageView(reference: reference, dictionary: dictionary, resources: attributes.dictionary(CosName.Resources, resolver: self), mediaBox: mediaBox!, cropBox: attributes.array(CosName.CropBox, resolver: self), rotate: rotate))
+        return 1
     }
 
     /// The document written whole through a `CosWriter`, its objects

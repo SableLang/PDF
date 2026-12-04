@@ -1,0 +1,41 @@
+module Pdf.Cos
+
+/// Something wrong with a file that the parser read past: a tolerance of
+/// ISO 32000-2 7.2–7.7 that real files need — a `/Length` that does not
+/// land on `endstream`, a dictionary key that is not a name, a `/Prev`
+/// that loops, a page tree whose `/Count` is wrong — or a repair of the
+/// whole file. `CosDocument.warnings` holds them in the order they were
+/// found.
+///
+/// ```sable
+/// let warning = ParseWarning(offset: 120, objectNumber: 4, message: "/Length is 10, but endstream is not there")
+/// assert(warning.description() == "object 4, offset 120: /Length is 10, but endstream is not there")
+/// assert(ParseWarning(offset: 0, message: "no %PDF- header").description() == "offset 0: no %PDF- header")
+/// ```
+@derive(Equatable, Debug)
+public struct ParseWarning: Sendable {
+    /// The byte offset in the file where it was found.
+    public let offset: Int
+
+    /// The number of the object it is about, or none.
+    public let objectNumber: Int?
+
+    /// What is wrong, and what the parser did about it.
+    public let message: String
+
+    /// The warning about the bytes at the offset.
+    public init(offset: Int, objectNumber: Int? = none, message: String) {
+        self.offset = offset
+        self.objectNumber = objectNumber
+        self.message = message
+    }
+
+    /// Where it is and what is wrong, in a line.
+    public fn description() -> String {
+        if let number = objectNumber {
+            return "object \(number), offset \(offset): \(message)"
+        }
+
+        return "offset \(offset): \(message)"
+    }
+}

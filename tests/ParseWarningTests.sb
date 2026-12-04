@@ -1,0 +1,39 @@
+module ParseWarningTests
+
+// ParseWarning: where a tolerance was needed, about which object, and
+// what was done.
+
+import Sable.Testing
+import Pdf.Cos
+
+@test
+fn aWarningSaysWhereAndWhat() {
+    let warning = ParseWarning(offset: 7, objectNumber: 12, message: "the object has no endobj")
+    expect(warning.offset == 7)
+    expect(warning.objectNumber == 12)
+    expect(warning.description() == "object 12, offset 7: the object has no endobj")
+}
+
+@test
+fn aWarningAboutNoObjectSaysOnlyWhere() {
+    let warning = ParseWarning(offset: 0, message: "7 bytes come before the %PDF- header")
+    expect(warning.objectNumber == none)
+    expect(warning.description() == "offset 0: 7 bytes come before the %PDF- header")
+}
+
+@test
+fn warningsAreEqualByWhatTheySay() {
+    expect(ParseWarning(offset: 1, message: "a") == ParseWarning(offset: 1, message: "a"))
+    expect(ParseWarning(offset: 1, message: "a") != ParseWarning(offset: 2, message: "a"))
+    expect(ParseWarning(offset: 1, objectNumber: 3, message: "a") != ParseWarning(offset: 1, message: "a"))
+}
+
+@test
+fn aParsedFileGivesItsWarningsWithTheirObjects() throws {
+    let file = "%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[]/Count 0/Kids[]>>\nendobj\ntrailer\n<</Root 1 0 R>>\n"
+    let document = try CosDocument.parse(file.utf8.toArray())
+    let duplicate = document.warnings[document.warnings.count - 1]
+    expect(duplicate.objectNumber == 2)
+    expect(duplicate.message == "the key /Kids is given twice; the last value is kept")
+    expect(file.utf8.toArray()[duplicate.offset] == 0x2F)
+}

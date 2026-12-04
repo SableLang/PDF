@@ -1,0 +1,40 @@
+module Pdf.Cos
+
+// One token of a PDF file (ISO 32000-2 7.2): what `CosLexer` reads and
+// `CosParser` builds objects from.
+@derive(Equatable, Debug)
+union CosToken {
+    // An integer (7.3.3).
+    Integer(I64)
+
+    // A real (7.3.3).
+    Real(F64)
+
+    // A literal or hexadecimal string (7.3.4).
+    String(CosString)
+
+    // A name (7.3.5).
+    Name(CosName)
+
+    // `[` and `]`.
+    ArrayStart
+    ArrayEnd
+
+    // `<<` and `>>`.
+    DictionaryStart
+    DictionaryEnd
+
+    // `{` and `}`, which only PostScript calculator functions have (7.10.5).
+    BraceStart
+    BraceEnd
+
+    // A run of regular characters that is not a number: `true`, `obj`,
+    // `R`, `xref`, or anything else.
+    Keyword(Sable.Core.String)
+
+    // A delimiter where none can stand: `)` or a lone `>`.
+    Stray(U8)
+
+    // The end of the data.
+    End
+}

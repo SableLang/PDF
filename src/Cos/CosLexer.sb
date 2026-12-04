@@ -1,0 +1,459 @@
+module Pdf.Cos
+
+// The bytes of a file read token by token (ISO 32000-2 7.2), as leniently
+// as qpdf reads them: what is not quite PDF is read as the nearest thing
+// that is, with a warning.
+//
+// Every read is bounded by the data: a string, a name or a comment that is
+// not closed ends where the data does. Nothing here recurses.
+struct CosLexer {
+    let data: U8[>..]
+    var position: Int
+    var warnings: ParseWarning[>..]
+
+    // The object being read, for the warnings, or none.
+    var objectNumber: Int?
+
+    init(_ data: U8[>..], position: Int = 0, objectNumber: Int? = none) {
+        self.data = data
+        self.position = position
+        self.warnings = []
+        self.objectNumber = objectNumber
+    }
+
+    var atEnd: Bool => position >= data.count
+
+    // Where the lexer is, and how many warnings it has, to come back to.
+    var mark: (Int, Int) => (position, warnings.count)
+
+    // Back where `mark` was, the warnings since dropped.
+    mutating fn reset(_ mark: (Int, Int)) {
+        position = mark.0
+        while warnings.count > mark.1 {
+            _ = warnings.removeLast()
+        }
+    }
+
+    mutating fn warn(_ message: String, at offset: Int) {
+        warnings.append(ParseWarning(offset: offset, objectNumber: objectNumber, message: message))
+    }
+
+    // White space (7.2.3): NUL, HT, LF, FF, CR and SP.
+    static fn isSpace(_ byte: U8) -> Bool {
+        return byte == 0x20 || byte == 0x0A || byte == 0x0D || byte == 0x09 || byte == 0x0C || byte == 0x00
+    }
+
+    // The delimiters (7.2.3): ( ) < > [ ] { } / %.
+    static fn isDelimiter(_ byte: U8) -> Bool {
+        return match byte {
+            case 0x28, 0x29, 0x3C, 0x3E, 0x5B, 0x5D, 0x7B, 0x7D, 0x2F, 0x25 => true
+            case _                                                          => false
+        }
+    }
+
+    // Neither white space nor a delimiter.
+    static fn isRegular(_ byte: U8) -> Bool {
+        return !isSpace(byte) && !isDelimiter(byte)
+    }
+
+    static fn isDigit(_ byte: U8) -> Bool {
+        return byte >= 0x30 && byte <= 0x39
+    }
+
+    static fn hexValue(_ byte: U8) -> U8? {
+        if byte >= 0x30 && byte <= 0x39 {
+            return byte - 0x30
+        }
+
+        if byte >= 0x41 && byte <= 0x46 {
+            return byte - 0x41 + 10
+        }
+
+        if byte >= 0x61 && byte <= 0x66 {
+            return byte - 0x61 + 10
+        }
+
+        return none
+    }
+
+    // White space and comments (7.2.4) skipped.
+    mutating fn skipSpace() {
+        while position < data.count {
+            let byte = data[position]
+            if CosLexer.isSpace(byte) {
+                position += 1
+            } else if byte == 0x25 {
+                while position < data.count && data[position] != 0x0A && data[position] != 0x0D {
+                    position += 1
+                }
+            } else {
+                return
+            }
+        }
+    }
+
+    // An end of line skipped, if one is here: CR LF, LF or CR.
+    mutating fn skipEndOfLine() {
+        if position < data.count && data[position] == 0x0D {
+            position += 1
+        }
+
+        if position < data.count && data[position] == 0x0A {
+            position += 1
+        }
+    }
+
+    // Whether the bytes at the offset are the text, followed by no regular
+    // character.
+    fn holds(_ text: String, at offset: Int) -> Bool {
+        let bytes = text.utf8.toArray()
+        if offset < 0 || offset + bytes.count > data.count {
+            return false
+        }
+
+        var i = 0
+        while i < bytes.count {
+            if data[offset + i] != bytes[i] {
+                return false
+            }
+
+            i += 1
+        }
+
+        let after = offset + bytes.count
+        return after >= data.count || !CosLexer.isRegular(data[after])
+    }
+
+    // The next token, after white space and comments.
+    mutating fn next() -> CosToken {
+        skipSpace()
+        if position >= data.count {
+            return .End
+        }
+
+        let start = position
+        let byte = data[position]
+        match byte {
+            case 0x5B => {
+                position += 1
+                return .ArrayStart
+            }
+            case 0x5D => {
+                position += 1
+                return .ArrayEnd
+            }
+            case 0x7B => {
+                position += 1
+                return .BraceStart
+            }
+            case 0x7D => {
+                position += 1
+                return .BraceEnd
+            }
+            case 0x2F => return .Name(name())
+            case 0x28 => return .String(literal())
+            case 0x29 => {
+                position += 1
+                return .Stray(byte)
+            }
+            case 0x3C => {
+                if position + 1 < data.count && data[position + 1] == 0x3C {
+                    position += 2
+                    return .DictionaryStart
+                }
+
+                return .String(hexadecimal())
+            }
+            case 0x3E => {
+                if position + 1 < data.count && data[position + 1] == 0x3E {
+                    position += 2
+                    return .DictionaryEnd
+                }
+
+                position += 1
+                return .Stray(byte)
+            }
+            case _ => {
+                while position < data.count && CosLexer.isRegular(data[position]) {
+                    position += 1
+                }
+
+                if let number = number(from: start, to: position) {
+                    return number
+                }
+
+                // No keyword is 32 bytes long, so a longer run is kept no
+                // longer, and is still none of them.
+                let end = position - start > 32 ? start + 32 : position
+                return .Keyword(String.fromUtf8Lossy(data[start..<end]))
+            }
+        }
+    }
+
+    // A number (7.3.3) of the run, or none if it is no number. As qpdf
+    // reads them: signs repeated (`--5` is −5) and a run of signs and
+    // points with no digit (`-`, `.`) are 0, each with a warning; an
+    // integer past what an I64 holds saturates, and so does a real past
+    // what PDF's reals hold, with a warning.
+    mutating fn number(from start: Int, to end: Int) -> CosToken? {
+        var i = start
+        var negative = false
+        var signs = 0
+        while i < end && (data[i] == 0x2B || data[i] == 0x2D) {
+            if data[i] == 0x2D {
+                negative = true
+            }
+
+            signs += 1
+            i += 1
+        }
+
+        var point = false
+        var digits = 0
+        var j = i
+        while j < end {
+            let byte = data[j]
+            if CosLexer.isDigit(byte) {
+                digits += 1
+            } else if byte == 0x2E && !point {
+                point = true
+            } else {
+                return none
+            }
+
+            j += 1
+        }
+
+        if signs == 0 && !point && digits == 0 {
+            return none
+        }
+
+        if signs > 1 {
+            warn("'\(String.fromUtf8Lossy(data[start..<end]))' has more than one sign; read as \(negative ? "negative" : "positive")", at: start)
+        }
+
+        if digits == 0 {
+            warn("'\(String.fromUtf8Lossy(data[start..<end]))' has no digits; read as 0", at: start)
+            return point ? .Real(0) : .Integer(0)
+        }
+
+        if !point {
+            var value: I64 = 0
+            var k = i
+            while k < end {
+                let (times, over) = value.overflowingMul(10)
+                let (sum, carry) = times.overflowingAdd((data[k] - 0x30) as I64)
+                if over || carry {
+                    warn("the integer \(String.fromUtf8Lossy(data[start..<end])) is past what 64 bits hold; read as the largest", at: start)
+                    return .Integer(negative ? I64.min : I64.max)
+                }
+
+                value = sum
+                k += 1
+            }
+
+            return .Integer(negative ? -value : value)
+        }
+
+        // The whole part without its leading zeros, and the fraction to 20
+        // digits, which is more than an F64 keeps.
+        var whole: U8[>..] = []
+        var fraction: U8[>..] = []
+        var inFraction = false
+        var k = i
+        while k < end {
+            let byte = data[k]
+            if byte == 0x2E {
+                inFraction = true
+            } else if inFraction {
+                if fraction.count < 20 {
+                    fraction.append(byte)
+                }
+            } else if !(whole.isEmpty && byte == 0x30) {
+                whole.append(byte)
+            }
+
+            k += 1
+        }
+
+        let limit = CosLimits.Pdf.maxReal
+        if whole.count > 39 {
+            warn("the real \(String.fromUtf8Lossy(data[start..<end])) is past what PDF's reals hold; read as the largest", at: start)
+            return .Real(negative ? -limit : limit)
+        }
+
+        var text: U8[>..] = []
+        if negative {
+            text.append(0x2D)
+        }
+
+        if whole.isEmpty {
+            text.append(0x30)
+        } else {
+            text.append(contentsOf: whole)
+        }
+
+        text.append(0x2E)
+        if fraction.isEmpty {
+            text.append(0x30)
+        } else {
+            text.append(contentsOf: fraction)
+        }
+
+        let value = (try? F64.parse(String.fromUtf8Lossy(text))) ?? 0
+        if value > limit || value < -limit {
+            warn("the real \(String.fromUtf8Lossy(data[start..<end])) is past what PDF's reals hold; read as the largest", at: start)
+            return .Real(negative ? -limit : limit)
+        }
+
+        return .Real(value)
+    }
+
+    // A name (7.3.5) after its solidus, `#xx` decoded. An escape that is
+    // not two hexadecimal digits, or that is `#00` (a name cannot hold the
+    // null byte), is kept as it is, with a warning.
+    mutating fn name() -> CosName {
+        position += 1
+        var bytes: U8[>..] = []
+        while position < data.count && CosLexer.isRegular(data[position]) {
+            let byte = data[position]
+            if byte == 0x23 {
+                if position + 2 < data.count, let high = CosLexer.hexValue(data[position + 1]), let low = CosLexer.hexValue(data[position + 2]), high * 16 + low != 0 {
+                    bytes.append(high * 16 + low)
+                    position += 3
+                    continue
+                }
+
+                warn("a name has '#' with no two hexadecimal digits (or #00) after it; kept as it is", at: position)
+            }
+
+            bytes.append(byte)
+            position += 1
+        }
+
+        return CosName(bytes: bytes)
+    }
+
+    // A literal string (7.3.4.2): balanced parentheses; the escapes \n \r
+    // \t \b \f \( \) \\, one to three octal digits, and a backslash before
+    // an end of line, which continues the line; an unknown escape is its
+    // character without the backslash; an end of line of any kind is LF.
+    // One that is not closed ends with the data, with a warning.
+    mutating fn literal() -> CosString {
+        let start = position
+        position += 1
+        var bytes: U8[>..] = []
+        var nesting = 1
+        while position < data.count {
+            let byte = data[position]
+            position += 1
+            match byte {
+                case 0x28 => {
+                    nesting += 1
+                    bytes.append(byte)
+                }
+                case 0x29 => {
+                    nesting -= 1
+                    if nesting == 0 {
+                        return CosString(bytes: bytes, form: .Literal)
+                    }
+
+                    bytes.append(byte)
+                }
+                case 0x0D => {
+                    if position < data.count && data[position] == 0x0A {
+                        position += 1
+                    }
+
+                    bytes.append(0x0A)
+                }
+                case 0x5C => {
+                    if position >= data.count {
+                        break
+                    }
+
+                    let escaped = data[position]
+                    position += 1
+                    match escaped {
+                        case 0x6E => bytes.append(0x0A)
+                        case 0x72 => bytes.append(0x0D)
+                        case 0x74 => bytes.append(0x09)
+                        case 0x62 => bytes.append(0x08)
+                        case 0x66 => bytes.append(0x0C)
+                        case 0x0D => {
+                            if position < data.count && data[position] == 0x0A {
+                                position += 1
+                            }
+                        }
+                        case 0x0A => { }
+                        case _ where escaped >= 0x30 && escaped <= 0x37 => {
+                            var value = (escaped - 0x30) as Int
+                            var count = 1
+                            while count < 3 && position < data.count && data[position] >= 0x30 && data[position] <= 0x37 {
+                                value = value * 8 + (data[position] - 0x30) as Int
+                                position += 1
+                                count += 1
+                            }
+
+                            bytes.append((value & 0xFF) as U8)
+                        }
+                        case _ => bytes.append(escaped)
+                    }
+                }
+                case _ => bytes.append(byte)
+            }
+        }
+
+        warn("a literal string is not closed before the end of the data", at: start)
+        return CosString(bytes: bytes, form: .Literal)
+    }
+
+    // A hexadecimal string (7.3.4.3): white space skipped, an odd last digit
+    // followed by 0. A byte that is no digit is skipped, and a string that
+    // is not closed ends with the data, each with a warning.
+    mutating fn hexadecimal() -> CosString {
+        let start = position
+        position += 1
+        var bytes: U8[>..] = []
+        var high: U8? = none
+        var warned = false
+        while position < data.count {
+            let byte = data[position]
+            position += 1
+            if byte == 0x3E {
+                if let digit = high {
+                    bytes.append(digit * 16)
+                }
+
+                return CosString(bytes: bytes, form: .Hexadecimal)
+            }
+
+            if CosLexer.isSpace(byte) {
+                continue
+            }
+
+            guard let value = CosLexer.hexValue(byte) else {
+                if !warned {
+                    warn("a hexadecimal string holds a byte that is no digit; skipped", at: position - 1)
+                    warned = true
+                }
+
+                continue
+            }
+
+            if let digit = high {
+                bytes.append(digit * 16 + value)
+                high = none
+            } else {
+                high = value
+            }
+        }
+
+        if let digit = high {
+            bytes.append(digit * 16)
+        }
+
+        warn("a hexadecimal string is not closed before the end of the data", at: start)
+        return CosString(bytes: bytes, form: .Hexadecimal)
+    }
+}

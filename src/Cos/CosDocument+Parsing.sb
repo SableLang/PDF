@@ -1,0 +1,81 @@
+module Pdf.Cos
+
+import Sable.IO
+
+/// A document read from a file's bytes (ISO 32000-2 7.5), and what only a
+/// parsed file has: its identifier, whether it is encrypted, the Adobe
+/// extension level its catalog states.
+extension CosDocument {
+    /// The document the bytes hold: every structure ISO 32000-2 allows —
+    /// cross-reference tables (7.5.4), cross-reference streams and object
+    /// streams (7.5.7, 7.5.8), hybrid files (7.5.8.4), incremental updates
+    /// (7.5.6), linearised files (Annex F) read as ordinary ones — and,
+    /// unless `options.repair` is off, files whose cross-reference data is
+    /// missing or wrong, rebuilt from their objects as qpdf rebuilds them.
+    ///
+    /// Every object the cross-reference data names is loaded; streams keep
+    /// their data encoded, as the file has it, so that a document written
+    /// back copies them unchanged. What the parser read past is in
+    /// `warnings`. The page tree's wrong `/Count`s are corrected.
+    ///
+    /// ```sable
+    /// let file = "%PDF-1.4\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[]/Count 0>>\nendobj\ntrailer\n<</Root 1 0 R>>\n%%EOF\n"
+    /// let document = try! CosDocument.parse(file.utf8.toArray())
+    /// assert(document.version == .V1_4)
+    /// assert(document.catalog?.name(CosName.Type) == CosName.Catalog)
+    /// // It has no cross-reference table: it was rebuilt, with a warning.
+    /// assert(document.warnings.count == 1)
+    /// assert((try? CosDocument.parse(file.utf8.toArray(), options: ParseOptions(repair: false))) == none)
+    /// ```
+    public static fn parse(_ bytes: U8[>..], options: ParseOptions = ParseOptions()) throws(CosParseError) -> CosDocument {
+        let parser = CosParser(bytes, options: options)
+        return try parser.run()
+    }
+
+    /// The document of the file at the path, mapped rather than read.
+    public static fn open(_ path: some PathLike, options: ParseOptions = ParseOptions()) throws(CosParseError) -> CosDocument {
+        var mapped: MappedFile? = none
+        do {
+            mapped = try MappedFile.open(path)
+        } catch {
+            throw CosParseError.Io(error)
+        }
+
+        let file = mapped!
+        do {
+            let document = try CosDocument.parse(file.bytes, options: options)
+            file.close()
+            return document
+        } catch {
+            file.close()
+            throw error
+        }
+    }
+
+    /// The file identifier (14.4): the trailer's `/ID`, its permanent and
+    /// its changing string, or none.
+    public var fileIdentifier: (U8[>..], U8[>..])? {
+        get {
+            guard let identifier = trailer.array(CosName.ID, resolver: self), identifier.count == 2 else {
+                return none
+            }
+
+            guard let first = identifier[0].resolved(self).stringValue, let second = identifier[1].resolved(self).stringValue else {
+                return none
+            }
+
+            return (first.bytes, second.bytes)
+        }
+    }
+
+    /// Whether the trailer has `/Encrypt` (7.6).
+    public var isEncrypted: Bool => trailer.contains(CosName.Encrypt)
+
+    /// The Adobe extension level the catalog's `/Extensions` states for
+    /// `/ADBE` (7.12), or none.
+    public var adobeExtensionLevel: Int? {
+        get {
+            return catalog?.dictionary(CosName.Extensions, resolver: self)?.dictionary(CosName("ADBE"), resolver: self)?.int(CosName("ExtensionLevel"), resolver: self)
+        }
+    }
+}
