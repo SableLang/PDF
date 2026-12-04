@@ -1,0 +1,862 @@
+module ContentWriterTests
+
+// ContentWriter: content streams as ISO 32000-2 writes them. Each stream is
+// read back by ContentParser and checked by its operations, not only by its
+// bytes: every operator the writer emits round-trips with equal operands;
+// QuestPDF's glyph-run guarantees (one TJ a line, never Tj, ActualText for
+// ligatures) hold; state is written once per change; and the q depth stays
+// within Annex C's 28 however deep the element tree is. Where qpdf is
+// installed, a page written with the stream passes `qpdf --check`.
+
+import Sable.Testing
+import Sable.Drawing
+import Sable.Math.Geometry
+import Sable.IO
+import Sable.Process
+import Pdf.Cos
+import Pdf.Content
+
+fn text(_ writer: ContentWriter) -> String {
+    return String.fromUtf8Lossy(try! writer.finish())
+}
+
+fn operations(_ writer: ContentWriter) -> ContentOperation[>..] {
+    var parser = ContentParser()
+    let parsed = try! parser.parse(try! writer.finish())
+    expect(parser.warnings.isEmpty, "\(parser.warnings)")
+    return parsed
+}
+
+fn names(_ operations: ContentOperation[:]) -> String[>..] {
+    var result: String[>..] = []
+    for operation in operations {
+        result.append(operation.operatorName)
+    }
+
+    return result
+}
+
+fn count(_ name: String, in operations: ContentOperation[:]) -> Int {
+    var total = 0
+    for operation in operations {
+        if operation.operatorName == name {
+            total += 1
+        }
+    }
+
+    return total
+}
+
+fn glyph(_ code: U16, _ x: F32, _ text: String, width: F32 = 500, actualText: Bool = false) -> ContentGlyph {
+    return ContentGlyph(code: code, x: x, width: width, text: text, actualText: actualText)
+}
+
+// "fly and fight" at 10 pt, each glyph 500/1000 em wide and placed where
+// its width puts it, with the standard ligatures fl and fi or without.
+fn flyAndFight(ligatures: Bool) -> GlyphRun {
+    var glyphs: ContentGlyph[>..] = []
+    var x: F32 = 0
+    var code: U16 = 1
+    var index = 0
+    let characters: String[>..] = ["f", "l", "y", " ", "a", "n", "d", " ", "f", "i", "g", "h", "t"]
+    while index < characters.count {
+        let here = characters[index]
+        if ligatures && here == "f" && index + 1 < characters.count && (characters[index + 1] == "l" || characters[index + 1] == "i") {
+            glyphs.append(glyph(100 + code, x, "f\(characters[index + 1])", actualText: true))
+            index += 2
+        } else {
+            glyphs.append(glyph(code, x, here))
+            index += 1
+        }
+
+        x += 5
+        code += 1
+    }
+
+    return GlyphRun(origin: PointF(x: 2, y: 12), glyphs: glyphs)
+}
+
+// ---- Round trip ------------------------------------------------------------
+
+// Every operator the writer emits, in one stream.
+fn everyOperator() -> ContentWriter {
+    var resources = ResourceNames()
+    let font = resources.name(for: .Reference(ObjectReference(number: 5)), as: .Font)
+    let image = resources.name(for: .Reference(ObjectReference(number: 6)), as: .Image)
+    let form = resources.name(for: .Reference(ObjectReference(number: 7)), as: .Form)
+    let pattern = resources.name(for: .Reference(ObjectReference(number: 8)), as: .Pattern)
+    let shading = resources.name(for: .Reference(ObjectReference(number: 9)), as: .Shading)
+    let blend = resources.name(for: .Reference(ObjectReference(number: 10)), as: .ExtGState)
+    let writer = ContentWriter(resources: resources, pageHeight: 842)
+    try! writer.glyphMetrics(width: 500, bounds: RectF(x: 0, y: 0, width: 400, height: 700))
+    try! writer.save()
+    try! writer.concat(Matrix3x2(2, 0, 0, 2, 10, 20))
+    writer.setLineWidth(1.5)
+    writer.setLineCap(.Round)
+    writer.setLineJoin(.Miter)
+    writer.setMiterLimit(4)
+    writer.setDash([3.0, 1.5], phase: 0.5)
+    writer.setStrokeColor(Color.rgba(0, 0.5, 1, 0.25))
+    var path = Path2D()
+    path.moveTo(PointF(x: 0, y: 0))
+    path.lineTo(PointF(x: 10, y: 0))
+    path.cubicTo(PointF(x: 10, y: 5), PointF(x: 5, y: 10), PointF(x: 0, y: 10))
+    path.close()
+    writer.path(path)
+    try! writer.stroke()
+    writer.setFillColor(Color.rgba(0.25, 0.25, 0.25))
+    writer.rect(RectF(x: 1, y: 2, width: 3, height: 4))
+    try! writer.fill(.NonZero)
+    writer.setFillColor(Color.rgba(1, 0.75, 0))
+    writer.rect(RectF(x: 1, y: 2, width: 3, height: 4))
+    try! writer.fill(.NonZero)
+    writer.rect(RectF(x: 1, y: 2, width: 3, height: 4))
+    try! writer.fill(.EvenOdd)
+    writer.setStrokeColor(Color.rgba(0.5, 0.5, 0.5))
+    writer.rect(RectF(x: 5, y: 5, width: 1, height: 1))
+    try! writer.fillAndStroke(.NonZero)
+    writer.rect(RectF(x: 0, y: 0, width: 50, height: 50))
+    try! writer.clip(.NonZero)
+    writer.rect(RectF(x: 0, y: 0, width: 40, height: 40))
+    try! writer.clip(.EvenOdd)
+    try! writer.restore()
+    try! writer.setGraphicsState(blend)
+    writer.setFillPattern(pattern)
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.fill(.NonZero)
+    writer.setStrokePattern(pattern)
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.stroke()
+    try! writer.shading(shading)
+    try! writer.xobject(form)
+    try! writer.image(image, in: RectF(x: 10, y: 10, width: 100, height: 50))
+    var properties = CosDictionary()
+    properties.set(CosName("MCID"), .Integer(0))
+    try! writer.beginMarkedContent(CosName("P"), properties: properties)
+    writer.setFillColor(Color.black)
+    writer.setFont(font, size: 12)
+    writer.setRenderMode(.FillAndStroke)
+    try! writer.showGlyphs(GlyphRun(origin: PointF(x: 10, y: 30), glyphs: [glyph(1, 0, "a"), glyph(2, 7, "b")]))
+    try! writer.setTextMatrix(Matrix3x2(1, 0, 0, -1, 0, 0))
+    writer.endText()
+    try! writer.endMarkedContent()
+    try! writer.beginMarkedContent(CosName("Artifact"))
+    try! writer.endMarkedContent()
+    return writer
+}
+
+@test
+fn everyEmittedOperatorRoundTripsThroughTheParser() {
+    let operations = operations(everyOperator())
+    let emitted = names(operations)
+    for name in ["w", "J", "M", "d", "gs", "q", "Q", "cm", "m", "l", "c", "h", "re", "S", "f", "f*", "n", "B", "W", "W*", "BT", "ET", "Tf", "Tr", "Tm", "TJ", "d1", "rg", "RG", "g", "G", "cs", "CS", "scn", "SCN", "sh", "Do", "BMC", "BDC", "EMC"] {
+        expect(emitted.contains(name), "\(name) is not emitted")
+    }
+
+    for name in emitted {
+        expect(ContentParser.isKnown(name), "\(name) is not known")
+    }
+
+    // Written again from what was read, the stream reads as the same
+    // operations: every operand came back equal.
+    var encoder = CosEncoder()
+    for operation in operations {
+        try! operation.encode(into: &encoder)
+    }
+
+    var parser = ContentParser()
+    expect(try! parser.parse(encoder.bytes) == operations)
+    expect(ContentParser.isSaveRestoreBalanced(operations))
+    expect(ContentParser.isMarkedContentBalanced(operations))
+}
+
+@test
+fn operandsAreReadBackAsTheyWereWritten() {
+    let operations = operations(everyOperator())
+    expect(operations[0] == ContentOperation("cm", operands: [.Integer(1), .Integer(0), .Integer(0), .Integer(-1), .Integer(0), .Integer(842)]))
+    expect(operations[1] == ContentOperation("d1", operands: [.Integer(500), .Integer(0), .Integer(0), .Integer(0), .Integer(400), .Integer(700)]))
+    expect(operations.contains(ContentOperation("d", operands: [.Array(CosArray([.Integer(3), .Real(1.5)])), .Real(0.5)])))
+    expect(operations.contains(ContentOperation("RG", operands: [.Integer(0), .Real(0.5), .Integer(1)])))
+    expect(operations.contains(ContentOperation("g", operands: [.Real(0.25)])))
+    expect(operations.contains(ContentOperation("Do", operands: [.name("X0")])))
+    expect(operations.contains(ContentOperation("cm", operands: [.Integer(100), .Integer(0), .Integer(0), .Integer(-50), .Integer(10), .Integer(60)])))
+    expect(operations.contains(ContentOperation("BDC", operands: [.name("P"), .Dictionary(mcid(0))])))
+    expect(operations.contains(ContentOperation("TJ", operands: [.Array(CosArray([.String(CosString(bytes: [0, 1, 0, 2], form: .Hexadecimal))]))])) == false)
+}
+
+fn mcid(_ value: I64) -> CosDictionary {
+    var properties = CosDictionary()
+    properties.set(CosName("MCID"), .Integer(value))
+    return properties
+}
+
+// ---- Text ------------------------------------------------------------------
+
+@test
+fn flyAndFightIsOneTJWithoutLigatures() {
+    let writer = ContentWriter(pageHeight: 15)
+    writer.setFont(CosName("F0"), size: 10)
+    try! writer.showGlyphs(flyAndFight(ligatures: false))
+    let operations = operations(writer)
+    expect(count("TJ", in: operations) == 1)
+    expect(count("Tj", in: operations) == 0)
+    expect(count("BDC", in: operations) == 0)
+}
+
+@test
+fn flyAndFightIsFourTJWithLigaturesEachMarkedWithActualText() {
+    let writer = ContentWriter(pageHeight: 15)
+    writer.setFont(CosName("F0"), size: 10)
+    try! writer.showGlyphs(flyAndFight(ligatures: true))
+    let content = text(writer)
+    var parser = ContentParser()
+    let operations = try! parser.parse(content.utf8.toArray())
+    expect(count("TJ", in: operations) == 4)
+    expect(count("Tj", in: operations) == 0)
+    expect(content.contains("/Span<</ActualText(fl)>>BDC"))
+    expect(content.contains("/Span<</ActualText(fi)>>BDC"))
+
+    // fl, "y and ", fi, "ght": the ligatures alone in their spans.
+    var shown: Int[>..] = []
+    for operation in operations {
+        if operation.operatorName == "TJ" {
+            var codes = 0
+            for element in operation.operands[0].arrayValue!.elements {
+                if let string = element.stringValue {
+                    codes += string.bytes.count / 2
+                }
+            }
+
+            shown.append(codes)
+        }
+    }
+
+    expect(shown == [1, 6, 1, 3])
+    expect(ContentParser.isMarkedContentBalanced(operations))
+}
+
+@test
+fn glyphsOffTheirWidthsAreAdjustedAndRoundingDoesNotAccumulate() {
+    let writer = ContentWriter()
+    writer.setFont(CosName("F0"), size: 10)
+    // Each glyph 0.04 pt further than its width puts it: 4 thousandths of
+    // an em, written each time, never drifting.
+    var glyphs: ContentGlyph[>..] = []
+    for index in 0..<5 {
+        glyphs.append(glyph(U16(index + 1), F32(index) * 5.04, "x"))
+    }
+
+    try! writer.showGlyphs(GlyphRun(origin: PointF(x: 0, y: 10), glyphs: glyphs))
+    expect(text(writer) == "BT/F0 10 Tf 1 0 0 -1 0 10 Tm[<0001>-4<0002>-4<0003>-4<0004>-4<0005>]TJ ET\n")
+}
+
+@test
+fn aGlyphOffTheBaselineGetsItsOwnTextMatrix() {
+    let writer = ContentWriter()
+    writer.setFont(CosName("F0"), size: 10)
+    try! writer.showGlyphs(GlyphRun(origin: PointF(x: 0, y: 10), glyphs: [
+        glyph(1, 0, "e"),
+        ContentGlyph(code: 2, x: 2, y: -3, width: 0, text: ""),
+        glyph(3, 5, "f"),
+    ]))
+    expect(text(writer) == "BT/F0 10 Tf 1 0 0 -1 0 10 Tm[<0001>]TJ 1 0 0 -1 2 7 Tm[<0002>]TJ 1 0 0 -1 5 10 Tm[<0003>]TJ ET\n")
+}
+
+@test
+fn lineBreakHintsAreNotShownAndLettersStartApart() {
+    let writer = ContentWriter()
+    writer.setFont(CosName("F0"), size: 10)
+    // "light\u{AD}house\u{200B}x\u{2060}y\u{FEFF}z", each hint zero-width.
+    let run = GlyphRun(origin: PointF(x: 0, y: 10), glyphs: [
+        glyph(1, 0, "l"),
+        glyph(2, 5, "i"),
+        ContentGlyph(code: 90, x: 10, width: 0, text: "\u{AD}"),
+        glyph(3, 10, "h"),
+        ContentGlyph(code: 91, x: 15, width: 0, text: "\u{200B}"),
+        glyph(4, 15, "x"),
+        ContentGlyph(code: 92, x: 20, width: 0, text: "\u{2060}"),
+        glyph(5, 20, "y"),
+        ContentGlyph(code: 93, x: 25, width: 0, text: "\u{FEFF}"),
+        glyph(6, 25, "z"),
+    ])
+    try! writer.showGlyphs(run)
+    expect(text(writer) == "BT/F0 10 Tf 1 0 0 -1 0 10 Tm[<000100020003000400050006>]TJ ET\n")
+}
+
+@test
+fn aSoftHyphenAtABreakIsAHyphenGlyph() {
+    let writer = ContentWriter()
+    writer.setFont(CosName("F0"), size: 10)
+    try! writer.showGlyphs(GlyphRun(origin: PointF(x: 0, y: 10), glyphs: [glyph(1, 0, "t"), glyph(16, 5, "-")]))
+    expect(text(writer).contains("[<00010010>]TJ"))
+}
+
+@test
+fn aRunOfHiddenGlyphsWritesNothing() {
+    let writer = ContentWriter()
+    writer.setFont(CosName("F0"), size: 10)
+    try! writer.showGlyphs(GlyphRun(origin: PointF(x: 0, y: 10), glyphs: [ContentGlyph(code: 90, x: 0, width: 0, text: "\u{AD}")]))
+    try! writer.showGlyphs(GlyphRun(origin: PointF(x: 0, y: 10), glyphs: []))
+    expect(text(writer) == "")
+}
+
+@test
+fn aRunWithNoFontIsRefused() {
+    let writer = ContentWriter()
+    expectThrows(saying: "a glyph run is shown with no font set") {
+        try writer.showGlyphs(GlyphRun(origin: PointF.zero, glyphs: [glyph(1, 0, "a")]))
+    }
+}
+
+@test
+fn consecutiveRunsShareATextObjectAndItsState() {
+    let writer = ContentWriter()
+    writer.setFont(CosName("F0"), size: 10)
+    writer.setFillColor(Color.rgba(1, 0, 0))
+    try! writer.showGlyphs(GlyphRun(origin: PointF(x: 0, y: 10), glyphs: [glyph(1, 0, "a")]))
+    try! writer.showGlyphs(GlyphRun(origin: PointF(x: 0, y: 20), glyphs: [glyph(2, 0, "b")], skew: 0.25))
+    writer.setRenderMode(.Stroke)
+    writer.setStrokeColor(Color.rgba(0, 0, 1))
+    try! writer.showGlyphs(GlyphRun(origin: PointF(x: 0, y: 30), glyphs: [glyph(3, 0, "c")]))
+    expect(text(writer) == "BT 1 0 0 rg/F0 10 Tf 1 0 0 -1 0 10 Tm[<0001>]TJ 1 0 0.25 -1 0 20 Tm[<0002>]TJ 0 0 1 RG 4 M 1 Tr 1 0 0 -1 0 30 Tm[<0003>]TJ ET\n")
+}
+
+@test
+fn aSizeOfZeroWritesNoAdjustments() {
+    let writer = ContentWriter()
+    writer.setFont(CosName("F0"), size: 0)
+    try! writer.showGlyphs(GlyphRun(origin: PointF.zero, glyphs: [glyph(1, 0, "a"), glyph(2, 9, "b")]))
+    expect(text(writer).contains("[<00010002>]TJ"))
+}
+
+// ---- State written once a change ---------------------------------------------
+
+@test
+fn zeroWidthStrokesProduceNoOperators() {
+    let writer = ContentWriter()
+    writer.setLineWidth(0)
+    writer.setStrokeColor(Color.rgba(1, 0, 0, 0.5))
+    writer.setDash([2, 2], phase: 0)
+    writer.setLineCap(.Square)
+    writer.rect(RectF(x: 0, y: 0, width: 10, height: 10))
+    try! writer.stroke()
+    var line = Path2D()
+    line.moveTo(PointF(x: 0, y: 0))
+    line.lineTo(PointF(x: 10, y: 10))
+    writer.path(line)
+    try! writer.stroke()
+    expect(text(writer) == "")
+    expect(writer.resources.isEmpty)
+}
+
+@test
+fn aZeroWidthFillAndStrokeOnlyFills() {
+    let writer = ContentWriter()
+    writer.setLineWidth(0)
+    writer.rect(RectF(x: 0, y: 0, width: 10, height: 10))
+    try! writer.fillAndStroke(.EvenOdd)
+    expect(text(writer) == "0 0 10 10 re f*\n")
+}
+
+@test
+fn dashesCapsJoinsAndAlphaAppearOncePerChange() {
+    let writer = ContentWriter()
+    writer.setLineWidth(2)
+    writer.setDash([4, 2], phase: 1)
+    writer.setLineCap(.Round)
+    writer.setLineJoin(.Bevel)
+    writer.setStrokeColor(Color.rgba(0, 0, 0, 0.5))
+    for index in 0..<3 {
+        writer.rect(RectF(x: F32(index), y: 0, width: 1, height: 1))
+        try! writer.stroke()
+    }
+
+    writer.setDash([], phase: 0)
+    writer.setLineJoin(.Miter)
+    writer.setStrokeColor(Color.black)
+    for index in 0..<2 {
+        writer.rect(RectF(x: F32(index), y: 0, width: 1, height: 1))
+        try! writer.stroke()
+    }
+
+    let operations = operations(writer)
+    expect(count("d", in: operations) == 2)
+    expect(count("J", in: operations) == 1)
+    expect(count("j", in: operations) == 2)
+    expect(count("w", in: operations) == 1)
+    expect(count("gs", in: operations) == 2)
+    // The miter limit only once a mitred stroke is drawn, and once.
+    expect(count("M", in: operations) == 1)
+    expect(count("G", in: operations) == 0)
+    expect(writer.resources.count == 2)
+}
+
+@test
+fn alphaOneIsWrittenOnlyToUndoALowerOne() {
+    let writer = ContentWriter()
+    writer.setFillColor(Color.rgba(1, 0, 0, 1))
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.fill(.NonZero)
+    writer.setFillColor(Color.rgba(1, 0, 0, 0.5))
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.fill(.NonZero)
+    writer.setFillColor(Color.rgba(1, 0, 0, 1))
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.fill(.NonZero)
+    writer.setFillColor(Color.rgba(1, 0, 0, 0.5))
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.fill(.NonZero)
+    expect(text(writer) == "1 0 0 rg 0 0 1 1 re f\n/G0 gs 0 0 1 1 re f\n/G1 gs 0 0 1 1 re f\n/G0 gs 0 0 1 1 re f\n")
+    var encoder = CosEncoder()
+    try! encoder.dictionary(writer.resources.dictionary)
+    expect(encoder.text == "<</ExtGState<</G0<</Type/ExtGState/ca 0.5/CA 1>>/G1<</Type/ExtGState/ca 1/CA 1>>>>>>")
+}
+
+@test
+fn greyIsWrittenAsGreyAndColourAsRgb() {
+    let writer = ContentWriter()
+    writer.setFillColor(Color.rgba(0.2, 0.2, 0.2))
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.fill(.NonZero)
+    writer.setFillColor(Color.rgba(0.2, 0.3, 2))
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.fill(.NonZero)
+    writer.setFillColor(Color.rgba(0.2, 0.3, 1, 0.5))
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.fill(.NonZero)
+    expect(text(writer) == "0.2 g 0 0 1 1 re f\n0.2 0.3 1 rg 0 0 1 1 re f\n/G0 gs 0 0 1 1 re f\n")
+}
+
+@test
+fn aPatternFillSetsThePatternSpaceOnce() {
+    let writer = ContentWriter()
+    writer.setFillPattern(CosName("P0"))
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.fill(.NonZero)
+    writer.setFillPattern(CosName("P1"))
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.fill(.NonZero)
+    writer.setFillColor(Color.black)
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.fill(.NonZero)
+    expect(text(writer) == "/Pattern cs/P0 scn 0 0 1 1 re f\n/P1 scn 0 0 1 1 re f\n0 g 0 0 1 1 re f\n")
+}
+
+@test
+fn stateRestoredByQIsWrittenAgain() {
+    let writer = ContentWriter()
+    try! writer.save()
+    writer.setFillColor(Color.rgba(1, 0, 0))
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.fill(.NonZero)
+    try! writer.restore()
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.fill(.NonZero)
+    expect(text(writer) == "q 1 0 0 rg 0 0 1 1 re f\nQ 1 0 0 rg 0 0 1 1 re f\n")
+}
+
+@test
+fn quadraticsAreRaisedToCubics() {
+    let writer = ContentWriter()
+    var path = Path2D()
+    path.moveTo(PointF(x: 0, y: 0))
+    path.quadTo(PointF(x: 3, y: 3), PointF(x: 6, y: 0))
+    writer.path(path)
+    try! writer.fill(.NonZero)
+    expect(text(writer) == "0 0 m 2 2 4 2 6 0 c f\n")
+}
+
+@test
+fn paintingWithNoPathWritesNothing() {
+    let writer = ContentWriter()
+    try! writer.fill(.NonZero)
+    try! writer.stroke()
+    try! writer.fillAndStroke(.NonZero)
+    try! writer.clip(.NonZero)
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    writer.endPath()
+    try! writer.fill(.NonZero)
+    expect(text(writer) == "")
+}
+
+@test
+fn aNonFiniteCoordinateIsRefused() {
+    let writer = ContentWriter()
+    writer.rect(RectF(x: F32.nan, y: 0, width: 1, height: 1))
+    expectThrows(saying: "a number is NaN or infinite, which PDF cannot write") {
+        try writer.fill(.NonZero)
+    }
+}
+
+// ---- Matrices, clips and the q depth -----------------------------------------
+
+@test
+fn translationsCostNothingUntilSomethingIsDrawn() {
+    let writer = ContentWriter()
+    for index in 0..<10 {
+        try! writer.apply(transform: Matrix3x2(translation: Vector2(F32(index), 0)), clips: [])
+    }
+
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.fill(.NonZero)
+    expect(text(writer) == "q 1 0 0 1 1 0 cm Q q 1 0 0 1 2 0 cm Q q 1 0 0 1 3 0 cm Q q 1 0 0 1 4 0 cm Q q 1 0 0 1 5 0 cm Q q 1 0 0 1 6 0 cm Q q 1 0 0 1 7 0 cm Q q 1 0 0 1 8 0 cm Q q 1 0 0 1 9 0 cm 0 0 1 1 re f\nQ")
+}
+
+@test
+fn aHundredLevelsWithAClipEveryTenthStayWithinTheLimit() {
+    // Rotated clips cannot be merged: each costs a q.
+    for rotated in [false, true] {
+        let writer = ContentWriter(pageHeight: 842)
+        var matrix = Matrix3x2.identity
+        var clips: ContentClip[>..] = []
+        var deepest = 0
+        for level in 1...100 {
+            matrix = Matrix3x2(translation: Vector2(1, 1)) * matrix
+            if rotated && level % 10 == 0 {
+                matrix = Matrix3x2(rotation: 0.01) * matrix
+            }
+
+            if level % 10 == 0 {
+                clips.append(ContentClip(.Rectangle(RectF(x: 0, y: 0, width: 500, height: 500)), transform: matrix))
+            }
+
+            try! writer.apply(transform: matrix, clips: clips)
+            writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+            try! writer.fill(.NonZero)
+            deepest = deepest > writer.depth ? deepest : writer.depth
+        }
+
+        let operations = operations(writer)
+        expect(ContentParser.isSaveRestoreBalanced(operations))
+        expect(deepest <= 28)
+        expect(deepest == (rotated ? 11 : 2))
+    }
+}
+
+@test
+fn clipsDeeperThanTheLimitAreRefused() {
+    let writer = ContentWriter()
+    var clips: ContentClip[>..] = []
+    for index in 0..<28 {
+        clips.append(ContentClip(.Rectangle(RectF(x: 0, y: 0, width: 10, height: 10)), transform: Matrix3x2(rotation: F32(index + 1) * 0.01)))
+    }
+
+    try! writer.apply(transform: Matrix3x2.identity, clips: clips)
+    expect(writer.depth == 28)
+    expectThrows(saying: "q is nested 29 deep, past the limit of 28") {
+        try writer.apply(transform: Matrix3x2(translation: Vector2(1, 0)), clips: clips)
+    }
+}
+
+@test
+fn nestedRectanglesAreIntersectedIntoOneClip() {
+    let writer = ContentWriter()
+    let outer = ContentClip(.Rectangle(RectF(x: 0, y: 0, width: 100, height: 100)))
+    let inner = ContentClip(.Rectangle(RectF(x: 0, y: 0, width: 100, height: 100)), transform: Matrix3x2(translation: Vector2(50, 50)))
+    try! writer.apply(transform: Matrix3x2.identity, clips: [outer, inner])
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.fill(.NonZero)
+    expect(text(writer) == "q 50 50 50 50 re W n\n0 0 1 1 re f\nQ")
+}
+
+@test
+fn eachClipShapeIsWrittenWithItsRule() {
+    let writer = ContentWriter()
+    let rounded = ContentClip(.RoundedRectangle(RectF(x: 0, y: 0, width: 10, height: 10), radii: CornerRadii(all: 2)))
+    let overflow = ContentClip(.Overflow(required: RectF(x: 0, y: 0, width: 20, height: 20), available: RectF(x: 0, y: 0, width: 10, height: 10)))
+    try! writer.apply(transform: Matrix3x2.identity, clips: [rounded, overflow])
+    let operations = operations(writer)
+    expect(names(operations) == ["q", "m", "l", "c", "l", "c", "l", "c", "l", "c", "h", "W", "n", "q", "re", "re", "W*", "n", "Q", "Q"])
+}
+
+@test
+fn aSmallerClipStackClosesBackToTheSharedLevel() {
+    let writer = ContentWriter()
+    let a = ContentClip(.Path(Path2D.circle(center: PointF(x: 5, y: 5), radius: 5), rule: .NonZero))
+    let b = ContentClip(.Path(Path2D.circle(center: PointF(x: 6, y: 6), radius: 5), rule: .EvenOdd))
+    try! writer.apply(transform: Matrix3x2.identity, clips: [a, b])
+    expect(writer.depth == 2)
+    try! writer.apply(transform: Matrix3x2.identity, clips: [a])
+    expect(writer.depth == 1)
+    try! writer.apply(transform: Matrix3x2.identity, clips: [a])
+    expect(writer.depth == 1)
+    try! writer.apply(transform: Matrix3x2.identity, clips: [])
+    expect(writer.depth == 0)
+}
+
+@test
+fn anOpenTextObjectIsClosedBeforeTheMatrixChanges() {
+    let writer = ContentWriter()
+    writer.setFont(CosName("F0"), size: 10)
+    try! writer.showGlyphs(GlyphRun(origin: PointF.zero, glyphs: [glyph(1, 0, "a")]))
+    try! writer.apply(transform: Matrix3x2(translation: Vector2(5, 0)), clips: [])
+    try! writer.showGlyphs(GlyphRun(origin: PointF.zero, glyphs: [glyph(1, 0, "a")]))
+    let operations = operations(writer)
+    expect(names(operations) == ["BT", "Tf", "Tm", "TJ", "ET", "q", "cm", "BT", "Tm", "TJ", "ET", "Q"])
+}
+
+@test
+fn anImageIsScaledAndFlippedIntoItsRectangle() {
+    let writer = ContentWriter(pageHeight: 100)
+    try! writer.image(CosName("I0"), in: RectF(x: 10, y: 20, width: 30, height: 40), alpha: 0.5)
+    expect(text(writer) == "1 0 0 -1 0 100 cm\n/G0 gs q 30 0 0 -40 10 60 cm/I0 Do Q\n")
+}
+
+// ---- Balance -----------------------------------------------------------------
+
+@test
+fn restoreWithoutSaveIsRefused() {
+    let writer = ContentWriter()
+    expectThrows(saying: "q and Q are unbalanced: Q with no q open") {
+        try writer.restore()
+    }
+}
+
+@test
+fn aSaveLeftOpenIsRefusedAtTheEnd() {
+    let writer = ContentWriter()
+    try! writer.save()
+    expectThrows(saying: "q and Q are unbalanced: 1 q left open") {
+        _ = try writer.finish()
+    }
+}
+
+@test
+fn restoreClosesWhatApplyOpenedAboveIt() {
+    let writer = ContentWriter()
+    try! writer.save()
+    try! writer.apply(transform: Matrix3x2(translation: Vector2(1, 2)), clips: [ContentClip(.Rectangle(RectF(x: 0, y: 0, width: 5, height: 5)))])
+    try! writer.restore()
+    expect(writer.depth == 0)
+    expect(text(writer) == "q q 0 0 5 5 re W n\nq 1 0 0 1 1 2 cm Q Q Q")
+}
+
+@test
+fn markedContentLeftOpenIsRefused() {
+    let writer = ContentWriter()
+    try! writer.beginMarkedContent(CosName("Span"))
+    expectThrows(saying: "marked content is unbalanced: 1 sequence(s) left open") {
+        _ = try writer.finish()
+    }
+}
+
+@test
+fn anEmcWithNoSequenceIsRefused() {
+    let writer = ContentWriter()
+    expectThrows(saying: "marked content is unbalanced: EMC with no sequence open") {
+        try writer.endMarkedContent()
+    }
+}
+
+@test
+fn aSequenceCannotEndInsideASaveItDidNotOpen() {
+    let writer = ContentWriter()
+    try! writer.beginMarkedContent(CosName("Span"))
+    try! writer.save()
+    expectThrows(saying: "marked content is unbalanced: EMC with a q opened inside the sequence still open") {
+        try writer.endMarkedContent()
+    }
+
+    let other = ContentWriter()
+    try! other.save()
+    try! other.beginMarkedContent(CosName("Span"))
+    expectThrows(saying: "marked content is unbalanced: Q inside a sequence begun after its q") {
+        try other.restore()
+    }
+}
+
+@test
+fn markedContentNestsWithTheClipsAndTextAroundIt() {
+    let writer = ContentWriter()
+    writer.setFont(CosName("F0"), size: 10)
+    let clip = ContentClip(.Rectangle(RectF(x: 0, y: 0, width: 50, height: 50)))
+    for sequence in 0..<2 {
+        try! writer.apply(transform: Matrix3x2(translation: Vector2(1, 1)), clips: [clip])
+        try! writer.beginMarkedContent(CosName("P"), properties: mcid(I64(sequence)))
+        try! writer.apply(transform: Matrix3x2(translation: Vector2(1, 1)), clips: [clip])
+        try! writer.showGlyphs(GlyphRun(origin: PointF.zero, glyphs: [glyph(1, 0, "a")]))
+        try! writer.endMarkedContent()
+    }
+
+    let operations = operations(writer)
+    expect(ContentParser.isSaveRestoreBalanced(operations))
+    expect(ContentParser.isMarkedContentBalanced(operations))
+    // Each sequence opens and closes at the same depth, outside the text.
+    var depth = 0
+    var opened: Int[>..] = []
+    var inText = false
+    for operation in operations {
+        match operation.operatorName {
+            case "q" => {
+                depth += 1
+            }
+            case "Q" => {
+                depth -= 1
+            }
+            case "BT" => {
+                inText = true
+            }
+            case "ET" => {
+                inText = false
+            }
+            case "BDC" => {
+                expect(!inText)
+                opened.append(depth)
+            }
+            case "EMC" => {
+                expect(!inText)
+                expect(opened.removeLast() == depth)
+            }
+            case _ => { }
+        }
+    }
+}
+
+@test
+fn aTextMatrixOpensATextObject() {
+    let writer = ContentWriter()
+    try! writer.setTextMatrix(Matrix3x2(1, 0, 0, 1, 5, 5))
+    writer.beginText()
+    expect(text(writer) == "BT 1 0 0 1 5 5 Tm ET\n")
+}
+
+@test
+fn anExternalGraphicsStateMakesTheAlphaUnknown() {
+    let writer = ContentWriter()
+    try! writer.setGraphicsState(CosName("G9"))
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.fill(.NonZero)
+    writer.setLineWidth(2)
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.stroke()
+    expect(text(writer) == "/G9 gs/G0 gs 0 0 1 1 re f\n2 w 4 M 0 0 1 1 re S\n")
+}
+
+// ---- A page qpdf reads -------------------------------------------------------
+
+fn qpdfIsInstalled() -> Bool {
+    if let completed = try? Process.run("qpdf", ["--version"]) {
+        return completed.succeeded
+    }
+
+    return false
+}
+
+@test
+fn aPageWithTheStreamPassesQpdfCheck() throws {
+    try skip(if: !qpdfIsInstalled(), "qpdf is not installed; CI installs it and runs this check")
+    let content = everyOperator()
+    let data = try content.finish()
+    let sink = MemoryStream()
+    let writer = CosWriter(sink: sink, options: CosWriteOptions(compress: true))
+    let catalog = try writer.reserve()
+    let pages = try writer.reserve()
+    let page = try writer.reserve()
+    let stream = try writer.reserve()
+    var references: [String: ObjectReference] = [:]
+    var resources = CosDictionary()
+    var next = 4
+    let original = content.resources.dictionary
+    for index in 0..<original.count {
+        var category = CosDictionary()
+        let entries = original.value(at: index).dictionaryValue!
+        for entry in 0..<entries.count {
+            let value = entries.value(at: entry)
+            if value.referenceValue != none {
+                // The test's stand-ins for shared objects, written as
+                // empty resources of each kind.
+                next += 1
+                let reference = try writer.reserve()
+                references[entries.key(at: entry).text] = reference
+                category.set(entries.key(at: entry), .Reference(reference))
+            } else {
+                category.set(entries.key(at: entry), value)
+            }
+        }
+
+        resources.set(original.key(at: index), .Dictionary(category))
+    }
+
+    var root = CosDictionary()
+    root.set(CosName.Type, .name("Catalog"))
+    root.set(CosName.Pages, .Reference(pages))
+    try writer.write(.Dictionary(root), as: catalog)
+    var tree = CosDictionary()
+    tree.set(CosName.Type, .name("Pages"))
+    tree.set(CosName.Kids, .Array(CosArray([.Reference(page)])))
+    tree.set(CosName.Count, .Integer(1))
+    try writer.write(.Dictionary(tree), as: pages)
+    var leaf = CosDictionary()
+    leaf.set(CosName.Type, .name("Page"))
+    leaf.set(CosName.Parent, .Reference(pages))
+    leaf.set(CosName.MediaBox, .Array(CosArray.numbers([0, 0, 595, 842])))
+    leaf.set(CosName.Resources, .Dictionary(resources))
+    leaf.set(CosName.Contents, .Reference(stream))
+    try writer.write(.Dictionary(leaf), as: page)
+    try writer.write(.Stream(CosStream(data: data)), as: stream)
+    for (name, reference) in references {
+        try writer.write(standIn(name), as: reference)
+    }
+
+    try writer.finish(root: catalog, info: none)
+    let directory = "target/content-writer-tests"
+    try Directory.create(directory, recursive: true)
+    let path = "\(directory)/every-operator.pdf"
+    try File.writeBytes(path, writer.sink.bytes)
+    let completed = try Process.run("qpdf", ["--check", path])
+    expect(completed.succeeded, "qpdf --check: \(completed.output) \(completed.errors)")
+}
+
+// A minimal object for a resource name: a Helvetica font, a 1×1 image, an
+// empty form, an axial shading and its pattern, a graphics state.
+fn standIn(_ name: String) -> CosObject {
+    var dictionary = CosDictionary()
+    match name {
+        case "F0" => {
+            dictionary.set(CosName.Type, .name("Font"))
+            dictionary.set(CosName.Subtype, .name("Type1"))
+            dictionary.set(CosName("BaseFont"), .name("Helvetica"))
+            return .Dictionary(dictionary)
+        }
+        case "I0" => {
+            dictionary.set(CosName.Type, .name("XObject"))
+            dictionary.set(CosName.Subtype, .name("Image"))
+            dictionary.set(CosName("Width"), .Integer(1))
+            dictionary.set(CosName("Height"), .Integer(1))
+            dictionary.set(CosName.ColorSpace, .name("DeviceGray"))
+            dictionary.set(CosName("BitsPerComponent"), .Integer(8))
+            return .Stream(CosStream(dictionary: dictionary, data: [0x80]))
+        }
+        case "X0" => {
+            dictionary.set(CosName.Type, .name("XObject"))
+            dictionary.set(CosName.Subtype, .name("Form"))
+            dictionary.set(CosName("BBox"), .Array(CosArray.numbers([0, 0, 1, 1])))
+            return .Stream(CosStream(dictionary: dictionary, data: []))
+        }
+        case "S0" => return .Dictionary(axial())
+        case "P0" => {
+            dictionary.set(CosName.Type, .name("Pattern"))
+            dictionary.set(CosName("PatternType"), .Integer(2))
+            dictionary.set(CosName.Shading, .Dictionary(axial()))
+            return .Dictionary(dictionary)
+        }
+        case _ => {
+            dictionary.set(CosName.Type, .name("ExtGState"))
+            dictionary.set(CosName("BM"), .name("Multiply"))
+            return .Dictionary(dictionary)
+        }
+    }
+}
+
+fn axial() -> CosDictionary {
+    var function = CosDictionary()
+    function.set(CosName("FunctionType"), .Integer(2))
+    function.set(CosName("Domain"), .Array(CosArray.numbers([0, 1])))
+    function.set(CosName("N"), .Integer(1))
+    var shading = CosDictionary()
+    shading.set(CosName("ShadingType"), .Integer(2))
+    shading.set(CosName.ColorSpace, .name("DeviceGray"))
+    shading.set(CosName("Coords"), .Array(CosArray.numbers([0, 0, 1, 0])))
+    shading.set(CosName("Function"), .Dictionary(function))
+    return shading
+}

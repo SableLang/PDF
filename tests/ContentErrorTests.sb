@@ -1,0 +1,33 @@
+module ContentErrorTests
+
+// ContentError: each case says what went wrong in a sentence, and the object
+// writer's errors are carried, a non-finite number as the content error.
+
+import Sable.Testing
+import Pdf.Cos
+import Pdf.Content
+
+@test
+fn eachCaseDescribesItself() {
+    expect(ContentError.NestingTooDeep(depth: 29).description() == "q is nested 29 deep, past the limit of 28")
+    expect(ContentError.UnbalancedMarkedContent(what: "EMC with no sequence open").description() == "marked content is unbalanced: EMC with no sequence open")
+    expect(ContentError.UnbalancedSaveRestore(what: "Q with no q open").description() == "q and Q are unbalanced: Q with no q open")
+    expect(ContentError.TextObjectNotClosed.description() == "a text object is not closed")
+    expect(ContentError.NonFiniteNumber.description() == "a number is NaN or infinite, which PDF cannot write")
+    expect(ContentError.Malformed(what: "a string is not closed", offset: 4).description() == "a string is not closed at offset 4")
+    expect(ContentError.Cos(CosError.Invalid(what: "it is wrong")).description() == "it is wrong")
+}
+
+@test
+fn theObjectWritersErrorsAreCarried() {
+    if case .NonFiniteNumber = ContentError.from(CosError.NonFiniteNumber) { } else {
+        fail("a non-finite number is not its own case")
+    }
+
+    let limit = CosError.LimitExceeded(what: "name length", value: 128, limit: 127)
+    if case .Cos(let inner) = ContentError.from(limit) {
+        expect(inner.description() == limit.description())
+    } else {
+        fail("a limit is not carried")
+    }
+}

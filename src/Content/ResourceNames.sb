@@ -1,0 +1,102 @@
+module Pdf.Content
+
+import Pdf.Cos
+
+/// The names a content stream gives the resources it uses, and what each
+/// names: the stream's resource dictionary (ISO 32000-2 7.8.3).
+///
+/// Names are given per kind in first-use order, `/F0`, `/F1`, …, `/G0`, …,
+/// and the same object asked for twice under the same kind gets the same
+/// name, so an ExtGState for one alpha pair is entered once however often it
+/// is used. An object is a reference to a shared one (a font, an image,
+/// written once per document) or a direct dictionary (an ExtGState); objects
+/// are compared by value.
+///
+/// The resource dictionary lists the subdictionaries in the order of
+/// `ResourceKind.all` and the names in each in the order they were given, so
+/// it is the same on every run. `/ProcSet` is not written (obsolete since
+/// PDF 1.4).
+///
+/// ```sable
+/// var names = ResourceNames()
+/// let font = names.name(for: .Reference(ObjectReference(number: 7)), as: .Font)
+/// let again = names.name(for: .Reference(ObjectReference(number: 7)), as: .Font)
+/// let image = names.name(for: .Reference(ObjectReference(number: 9)), as: .Image)
+/// assert(font == CosName("F0") && again == font && image == CosName("I0"))
+/// var encoder = CosEncoder()
+/// try! encoder.dictionary(names.dictionary)
+/// assert(encoder.text == "<</XObject<</I0 9 0 R>>/Font<</F0 7 0 R>>>>")
+/// ```
+public struct ResourceNames: Sendable {
+    // What each name stands for, in the order the names were given.
+    var kinds: ResourceKind[>..]
+    var names: CosName[>..]
+    var objects: CosObject[>..]
+
+    /// No names given.
+    public init() {
+        self.kinds = []
+        self.names = []
+        self.objects = []
+    }
+
+    /// How many names have been given.
+    public var count: Int => names.count
+
+    /// Whether no name has been given.
+    public var isEmpty: Bool => names.isEmpty
+
+    /// The name of the object as a resource of the kind: the one it was
+    /// given before, or the next of the kind.
+    public mutating fn name(for object: CosObject, as kind: ResourceKind) -> CosName {
+        var given = 0
+        for index in 0..<names.count {
+            if kinds[index] == kind {
+                if objects[index] == object {
+                    return names[index]
+                }
+
+                given += 1
+            }
+        }
+
+        let name = CosName("\(kind.namePrefix)\(given)")
+        kinds.append(kind)
+        names.append(name)
+        objects.append(object)
+        return name
+    }
+
+    /// What the name stands for as a resource of the kind, or none.
+    public fn object(named name: CosName, as kind: ResourceKind) -> CosObject? {
+        for index in 0..<names.count {
+            if kinds[index] == kind && names[index] == name {
+                return objects[index]
+            }
+        }
+
+        return none
+    }
+
+    /// The resource dictionary: a subdictionary per kind used, under its
+    /// category, each name entered with what it stands for.
+    public var dictionary: CosDictionary {
+        get {
+            var resources = CosDictionary()
+            for kind in ResourceKind.all {
+                var category = resources.dictionary(kind.category) ?? CosDictionary()
+                for index in 0..<names.count {
+                    if kinds[index] == kind {
+                        category.set(names[index], objects[index])
+                    }
+                }
+
+                if !category.isEmpty {
+                    resources.set(kind.category, .Dictionary(category))
+                }
+            }
+
+            return resources
+        }
+    }
+}

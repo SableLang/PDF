@@ -1,0 +1,31 @@
+module ClipShapeTests
+
+// ClipShape: each shape's rule and outline.
+
+import Sable.Testing
+import Sable.Drawing
+import Pdf.Content
+
+@test
+fn eachShapeHasItsRule() {
+    let rect = RectF(x: 0, y: 0, width: 4, height: 4)
+    expect(ClipShape.Rectangle(rect).rule == .NonZero)
+    expect(ClipShape.RoundedRectangle(rect, radii: CornerRadii(all: 1)).rule == .NonZero)
+    expect(ClipShape.Path(Path2D.rect(rect), rule: .EvenOdd).rule == .EvenOdd)
+    expect(ClipShape.Path(Path2D.rect(rect), rule: .NonZero).rule == .NonZero)
+    expect(ClipShape.Overflow(required: rect, available: rect).rule == .EvenOdd)
+}
+
+@test
+fn eachShapeHasItsOutline() {
+    let rect = RectF(x: 0, y: 0, width: 4, height: 4)
+    expect(ClipShape.Rectangle(rect).path == Path2D.rect(rect))
+    expect(ClipShape.RoundedRectangle(rect, radii: CornerRadii(all: 0)).path == Path2D.rect(rect))
+    expect(ClipShape.RoundedRectangle(rect, radii: CornerRadii(all: 1)).path == CornerRadii(all: 1).path(in: rect))
+    let circle = Path2D.circle(center: PointF(x: 1, y: 1), radius: 1)
+    expect(ClipShape.Path(circle, rule: .NonZero).path == circle)
+    let inner = RectF(x: 1, y: 1, width: 2, height: 2)
+    var both = Path2D.rect(rect)
+    both.append(Path2D.rect(inner))
+    expect(ClipShape.Overflow(required: rect, available: inner).path == both)
+}

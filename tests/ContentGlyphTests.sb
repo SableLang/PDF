@@ -1,0 +1,25 @@
+module ContentGlyphTests
+
+// ContentGlyph: which glyphs are the zero-width line-break hints that are
+// never shown.
+
+import Sable.Testing
+import Pdf.Content
+
+@test(arguments: ["\u{AD}", "\u{200B}", "\u{2060}", "\u{FEFF}", "\u{AD}\u{200B}"])
+fn lineBreakHintsAreHidden(_ text: String) {
+    expect(ContentGlyph(code: 1, x: 0, width: 0, text: text).isHidden)
+}
+
+@test(arguments: ["", "a", "-", " ", "\u{AD}a", "fl"])
+fn otherGlyphsAreShown(_ text: String) {
+    expect(!ContentGlyph(code: 1, x: 0, width: 0, text: text).isHidden)
+}
+
+@test
+fn aGlyphKeepsWhatItIsGiven() {
+    let glyph = ContentGlyph(code: 0x1234, x: 1.5, y: -2, width: 600, text: "fi", actualText: true)
+    expect(glyph.code == 0x1234 && glyph.x == 1.5 && glyph.y == -2 && glyph.width == 600)
+    expect(glyph.text == "fi" && glyph.actualText)
+    expect(ContentGlyph(code: 1, x: 0, width: 0, text: "a").y == 0)
+}

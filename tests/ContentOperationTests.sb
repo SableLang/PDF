@@ -1,0 +1,39 @@
+module ContentOperationTests
+
+// ContentOperation: an operator and its operands, written back as
+// content-stream syntax.
+
+import Sable.Testing
+import Pdf.Cos
+import Pdf.Content
+
+fn encoded(_ operation: ContentOperation) -> String {
+    var encoder = CosEncoder()
+    try! operation.encode(into: &encoder)
+    return encoder.text
+}
+
+@test
+fn anOperationIsItsOperandsThenItsOperator() {
+    expect(encoded(ContentOperation("q")) == "q")
+    expect(encoded(ContentOperation("Tf", operands: [.name("F0"), .Integer(12)])) == "/F0 12 Tf")
+    expect(encoded(ContentOperation("TJ", operands: [.Array(CosArray([.String(CosString(bytes: [0, 1], form: .Hexadecimal)), .Integer(-5)]))])) == "[<0001>-5]TJ")
+}
+
+@test
+fn anInlineImageIsWrittenWithItsData() {
+    var image = CosDictionary()
+    image.set(CosName("Width"), .Integer(1))
+    let operation = ContentOperation("BI", operands: [.Dictionary(image), .String(CosString(bytes: [0x41]))])
+    expect(encoded(operation) == "BI/Width 1 ID A\nEI")
+    // A BI that is not an inline image's is written as any operation.
+    expect(encoded(ContentOperation("BI", operands: [.Integer(1)])) == "1 BI")
+}
+
+@test
+fn anOperandTheWriterRefusesIsThrown() {
+    expectThrows(saying: "a number is NaN or infinite, which PDF cannot write") {
+        var encoder = CosEncoder()
+        try ContentOperation("w", operands: [.Real(F64.nan)]).encode(into: &encoder)
+    }
+}

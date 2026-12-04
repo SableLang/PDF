@@ -1,0 +1,76 @@
+module Pdf.Content
+
+/// One glyph of a run as the content stream shows it: its 2-byte code, where
+/// the layout put it, how wide the font says it is, and the text it stands
+/// for.
+///
+/// The code is the glyph's CID under the font's Identity-H encoding (#18),
+/// written as two bytes of a hexadecimal string. The width is the font's
+/// `/W` width for it, in thousandths of an em: the writer compares where
+/// that width would put the next glyph with where the layout put it, and
+/// writes the difference as a `TJ` adjustment (ISO 32000-2 9.4.3).
+///
+/// A glyph whose text is only zero-width line-break hints (U+00AD soft
+/// hyphen, U+200B zero-width space, U+2060 word joiner, U+FEFF) is not
+/// shown at all, so that text extraction does not read it as a space.
+///
+/// ```sable
+/// let f = ContentGlyph(code: 0x49, x: 0, width: 300, text: "f")
+/// assert(!f.isHidden)
+/// assert(ContentGlyph(code: 0x03, x: 0, width: 0, text: "\u{AD}").isHidden)
+/// assert(!ContentGlyph(code: 0x10, x: 0, width: 300, text: "-").isHidden)
+/// ```
+@derive(Equatable, Debug)
+public struct ContentGlyph: Sendable {
+    /// The glyph's code, its CID.
+    public var code: U16
+
+    /// Where its origin is along the baseline, from the run's origin, in
+    /// the canvas's units.
+    public var x: F32
+
+    /// How far its origin is moved from the baseline, downwards as the
+    /// canvas's y is: mark positioning. A glyph moved so cannot be placed by
+    /// `TJ`, which moves along the baseline only, and is shown on its own.
+    public var y: F32
+
+    /// The font's width for it, in thousandths of an em.
+    public var width: F32
+
+    /// The text it stands for; empty for a glyph that continues a cluster.
+    public var text: String
+
+    /// Whether it is shown inside a `/Span` with its text as `/ActualText`
+    /// (ISO 32000-2 14.9.4): a ligature, whose font maps it to no or the
+    /// wrong text. The font module (#18) decides.
+    public var actualText: Bool
+
+    /// A glyph of a run.
+    public init(code: U16, x: F32, y: F32 = 0, width: F32, text: String, actualText: Bool = false) {
+        self.code = code
+        self.x = x
+        self.y = y
+        self.width = width
+        self.text = text
+        self.actualText = actualText
+    }
+
+    /// Whether it stands only for zero-width line-break hints, and is not
+    /// shown.
+    public var isHidden: Bool {
+        get {
+            if text.isEmpty {
+                return false
+            }
+
+            for character in text.scalars {
+                let code = character.codePoint
+                if code != 0xAD && code != 0x200B && code != 0x2060 && code != 0xFEFF {
+                    return false
+                }
+            }
+
+            return true
+        }
+    }
+}

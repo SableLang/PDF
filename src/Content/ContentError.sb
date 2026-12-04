@@ -1,0 +1,69 @@
+module Pdf.Content
+
+import Pdf.Cos
+
+/// Why a content stream could not be written or read: a nesting the format
+/// does not allow, a sequence left open, a number PDF has no spelling for,
+/// bytes that are not content-stream syntax, or a limit of the format.
+///
+/// The writer's errors are library bugs caught at the boundary: the canvas
+/// (#32) is expected never to cause one, and the tests check it does not.
+/// The parser's are what a broken file gives.
+///
+/// ```sable
+/// let error = ContentError.NestingTooDeep(depth: 29)
+/// assert(error.description() == "q is nested 29 deep, past the limit of 28")
+/// assert(ContentError.from(CosError.NonFiniteNumber).description() == ContentError.NonFiniteNumber.description())
+/// ```
+public union ContentError: Error {
+    /// `q` nested deeper than ISO 32000-2 Annex C allows (28; ISO 19005-2
+    /// 6.1.13 makes it binding).
+    NestingTooDeep(depth: Int)
+
+    /// A marked-content sequence (`BMC`/`BDC` … `EMC`) left open, closed
+    /// with none open, or crossing a `q`/`Q` or `BT`/`ET` boundary
+    /// (ISO 32000-2 14.6.1).
+    UnbalancedMarkedContent(what: String)
+
+    /// A `Q` with no `q` open, a `q` left open, or state restored past what
+    /// the writer pushed itself (ISO 32000-2 8.4.2).
+    UnbalancedSaveRestore(what: String)
+
+    /// A text object (`BT`) left open, or an operator that is not allowed
+    /// inside one used there (ISO 32000-2 9.4.1).
+    TextObjectNotClosed
+
+    /// A number that is NaN or infinite: PDF has no spelling for one.
+    NonFiniteNumber
+
+    /// Bytes that are not content-stream syntax, at an offset into the
+    /// stream.
+    Malformed(what: String, offset: Int)
+
+    /// What the object writer refused, other than a non-finite number: a
+    /// limit of ISO 32000-2 Annex C, a name with a null byte.
+    Cos(CosError)
+
+    /// The writer's error as a content error: `NonFiniteNumber` as itself,
+    /// the rest carried.
+    public static fn from(_ error: CosError) -> ContentError {
+        if case .NonFiniteNumber = error {
+            return .NonFiniteNumber
+        }
+
+        return .Cos(error)
+    }
+
+    /// What went wrong, in a sentence.
+    public fn description() -> String {
+        return match self {
+            case .NestingTooDeep(let depth)         => "q is nested \(depth) deep, past the limit of 28"
+            case .UnbalancedMarkedContent(let what) => "marked content is unbalanced: \(what)"
+            case .UnbalancedSaveRestore(let what)   => "q and Q are unbalanced: \(what)"
+            case .TextObjectNotClosed               => "a text object is not closed"
+            case .NonFiniteNumber                   => "a number is NaN or infinite, which PDF cannot write"
+            case .Malformed(let what, let offset)   => "\(what) at offset \(offset)"
+            case .Cos(let error)                    => error.description()
+        }
+    }
+}

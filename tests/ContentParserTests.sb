@@ -1,0 +1,264 @@
+module ContentParserTests
+
+// ContentParser: content streams read back as operations, after ISO 32000-2
+// 7.2, 7.3, 7.8.2 and 8.9.7. Every operator of Annex A is read; unknown ones
+// warn, except between BX and EX; inline images are read whole, their data
+// however it looks; and what is not content-stream syntax is an error with
+// its offset, never a crash or a read past the end.
+
+import Sable.Testing
+import Pdf.Cos
+import Pdf.Content
+
+fn parsed(_ text: String) -> ContentOperation[>..] {
+    var parser = ContentParser()
+    let operations = try! parser.parse(text.utf8.toArray())
+    expect(parser.warnings.isEmpty, "\(parser.warnings)")
+    return operations
+}
+
+fn bytes(_ text: String) -> U8[>..] {
+    return text.utf8.toArray()
+}
+
+@test
+fn everyOperatorOfAnnexAIsRead() {
+    let stream = "1 w 0 J 0 j 10 M [3 2] 0 d /Perceptual ri 1 i /G0 gs q 1 0 0 1 0 0 cm Q 0 0 m 1 1 l 1 2 3 4 5 6 c 1 2 3 4 v 1 2 3 4 y h 0 0 1 1 re S s f F f* B B* b b* n W n W* n BT 0 Tc 0 Tw 100 Tz 12 TL /F0 12 Tf 0 Tr 0 Ts 1 1 Td 1 1 TD 1 0 0 1 0 0 Tm T* (a) Tj [(a) 5 (b)] TJ (b) ' 1 2 (c) \" ET 500 0 d0 500 0 0 0 1 1 d1 /DeviceRGB CS /DeviceRGB cs 0 SC 0 SCN 0 sc 0 scn 0 G 0 g 0 0 0 RG 0 0 0 rg 0 0 0 1 K 0 0 0 1 k /S0 sh /I0 Do /Tag MP /Tag <</A 1>> DP /Tag BMC EMC /Tag <</MCID 0>> BDC EMC BX EX BI /W 1 /H 1 /CS /G /BPC 8 ID \u{1} EI"
+    var parser = ContentParser()
+    let operations = try! parser.parse(bytes(stream))
+    expect(parser.warnings.isEmpty, "\(parser.warnings)")
+    var seen: String[>..] = []
+    for operation in operations {
+        if !seen.contains(operation.operatorName) {
+            seen.append(operation.operatorName)
+        }
+    }
+
+    // ID and EI are read as part of BI.
+    for name in ContentParser.known {
+        if name != "ID" && name != "EI" {
+            expect(seen.contains(name), "\(name) was not read")
+        }
+    }
+
+    expect(ContentParser.known.count == 73)
+}
+
+@test
+fn operandsAreReadAsTheirObjects() {
+    let operations = parsed("/F#20a 12 Tf [<00 0a>-120.5(x\\)y)] TJ true false null /N DP")
+    expect(operations[0] == ContentOperation("Tf", operands: [.name("F a"), .Integer(12)]))
+    expect(operations[1] == ContentOperation("TJ", operands: [.Array(CosArray([.String(CosString(bytes: [0, 0x0A])), .Real(-120.5), .String(CosString.text("x)y"))]))]))
+    expect(operations[2] == ContentOperation("DP", operands: [.Boolean(true), .Boolean(false), .Null, .name("N")]))
+}
+
+@test(arguments: [
+    ("-.5", CosObject.Real(-0.5)),
+    ("+3", CosObject.Integer(3)),
+    ("4.", CosObject.Real(4)),
+    ("-0", CosObject.Integer(0)),
+    ("1.2.3", CosObject.Real(1.2)),
+    ("--1", CosObject.Real(0)),
+    ("123456789012345678901", CosObject.Real(123456789012345678901.0)),
+])
+fn numbersAreReadAsReadersReadThem(_ text: String, _ value: CosObject) {
+    let operations = parsed("\(text) w")
+    expect(operations[0].operands == [value])
+}
+
+@test
+fn literalStringsKeepTheirEscapesAndNesting() {
+    let operations = parsed("(a(b)c\\n\\r\\t\\b\\f\\\\\\101\\7\\0123\\\nd\r\ne\rf\\q) Tj")
+    let string = operations[0].operands[0].stringValue!
+    expect(string.bytes == bytes("a(b)c\n\r\t\u{8}\u{C}\\A\u{7}\n3d\ne\nfq"))
+}
+
+@test
+fn hexadecimalStringsSkipSpaceAndPadAnOddDigit() {
+    let operations = parsed("<4 1 4a\n4> Tj")
+    expect(operations[0].operands[0].stringValue!.bytes == [0x41, 0x4A, 0x40])
+}
+
+@test
+fn commentsAreSkipped() {
+    let operations = parsed("% a comment\r\nq % another\nQ")
+    expect(operations.count == 2)
+}
+
+@test
+fn unknownOperatorsAreKeptWithAWarning() {
+    var parser = ContentParser()
+    let operations = try! parser.parse(bytes("1 2 foo q BX 3 bar EX Q baz"))
+    expect(operations.count == 7)
+    expect(operations[0] == ContentOperation("foo", operands: [.Integer(1), .Integer(2)]))
+    expect(parser.warnings == ["unknown operator 'foo' at offset 4", "unknown operator 'baz' at offset 24"])
+}
+
+@test
+fn operandsLeftAtTheEndAreAWarning() {
+    var parser = ContentParser()
+    let operations = try! parser.parse(bytes("q Q 1 2"))
+    expect(operations.count == 2)
+    expect(parser.warnings == ["2 operand(s) with no operator at the end"])
+}
+
+@test
+fn anUnfilteredInlineImageIsReadByItsLength() {
+    // Its data holds " EI ", which only the computed length gets past.
+    var data = bytes("BI /W 4 /H 1 /CS /RGB /BPC 8 ID ")
+    let pixels = bytes(" EI 12345678")
+    data.append(contentsOf: pixels)
+    data.append(contentsOf: bytes("\nEI Q"))
+    var parser = ContentParser()
+    let operations = try! parser.parse(data)
+    expect(operations.count == 2)
+    let image = operations[0].operands[0].dictionaryValue!
+    expect(image.int(CosName("Width")) == 4)
+    expect(image.name(CosName.ColorSpace) == CosName("DeviceRGB"))
+    expect(image.int(CosName("BitsPerComponent")) == 8)
+    expect(operations[0].operands[1].stringValue!.bytes == pixels)
+    expect(operations[1].operatorName == "Q")
+}
+
+@test
+fn aFilteredInlineImageEndsAtTheFirstSpacedEI() {
+    var parser = ContentParser()
+    let operations = try! parser.parse(bytes("BI /W 2 /H 2 /CS [/I /RGB 1 <000000FFFFFF>] /BPC 1 /F [/AHx /Fl] /DP null /IM false /I true /D [0 1] /L 3 ID 00EIx\nEI\nq"))
+    expect(operations.count == 2)
+    let image = operations[0].operands[0].dictionaryValue!
+    expect(image.keys == [CosName("Width"), CosName("Height"), CosName.ColorSpace, CosName("BitsPerComponent"), CosName.Filter, CosName("ImageMask"), CosName("Interpolate"), CosName("Decode"), CosName("Length")])
+    expect(image.array(CosName.ColorSpace)!.elements[0] == .name("Indexed"))
+    expect(image.array(CosName.Filter)!.elements == [.name("ASCIIHexDecode"), .name("FlateDecode")])
+    expect(operations[0].operands[1].stringValue!.bytes == bytes("00EIx"))
+}
+
+@test
+fn anInlineImageMaskOrGrayImageIsMeasured() {
+    for header in ["/W 9 /H 2 /IM true", "/W 9 /H 2 /CS /G /BPC 1", "/W 1 /H 2 /CS /CMYK /BPC 8"] {
+        var data = bytes("BI \(header) ID ")
+        let length = header.contains("CMYK") ? 8 : 4
+        for _ in 0..<length {
+            data.append(0x45)
+        }
+
+        data.append(contentsOf: bytes(" EI"))
+        var parser = ContentParser()
+        let operations = try! parser.parse(data)
+        expect(operations[0].operands[1].stringValue!.bytes.count == length, header)
+    }
+}
+
+@test
+fn anInlineImageWithAnUnknownSpaceIsScannedForEI() {
+    let operations = parsed("BI /W 1 /H 1 /CS /Other /BPC 8 ID x EI")
+    expect(operations[0].operands[1].stringValue!.bytes == bytes("x"))
+}
+
+@test
+fn anInlineImageEncodesBackToItself() {
+    let operations = parsed("BI /W 1 /H 1 /CS /G /BPC 8 ID z EI Q")
+    var encoder = CosEncoder()
+    for operation in operations {
+        try! operation.encode(into: &encoder)
+    }
+
+    expect(parsed(encoder.text) == operations)
+}
+
+@test
+fn streamsOfAPageAreJoinedWithASpace() {
+    var parser = ContentParser()
+    let operations = try! parser.parse(streams: [bytes("q 1"), bytes("0 0 1 0 0 cm"), bytes("Q")])
+    expect(operations.count == 3)
+    expect(operations[1].operands.count == 6)
+}
+
+@test
+fn operatorsAreListedInOrder() {
+    expect(try! ContentParser.operators(bytes("q BT ET Q")) == ["q", "BT", "ET", "Q"])
+}
+
+@test
+fn saveRestoreAndMarkedContentBalanceAreChecked() {
+    expect(ContentParser.isSaveRestoreBalanced(parsed("q q Q Q")))
+    expect(!ContentParser.isSaveRestoreBalanced(parsed("q Q Q q")))
+    expect(!ContentParser.isSaveRestoreBalanced(parsed("q")))
+    expect(ContentParser.isMarkedContentBalanced(parsed("/A BMC /B<<>>BDC EMC EMC")))
+    expect(!ContentParser.isMarkedContentBalanced(parsed("EMC /A BMC")))
+    expect(!ContentParser.isMarkedContentBalanced(parsed("/A BMC")))
+}
+
+@test(arguments: [
+    ("(abc", "a string is not closed at offset 0"),
+    ("[1 2", "an array is not closed at offset 0"),
+    ("<< /A 1", "a dictionary is not closed at offset 0"),
+    ("<< /A 1 >", "a dictionary is not closed at offset 0"),
+    ("<< 1 2 >>", "a dictionary key is not a name at offset 3"),
+    ("<41", "a hexadecimal string is not closed at offset 0"),
+    ("<4G>", "'G' in a hexadecimal string at offset 2"),
+    ("q ]", "unexpected ']' at offset 2"),
+    ("q >", "unexpected '>' at offset 2"),
+    ("[q]", "operator 'q' inside an array or a dictionary at offset 1"),
+    ("[)", "unexpected ')' at offset 1"),
+    ("BI /W 1 ID abc", "an inline image has no EI at offset 0"),
+    ("BI /W 1", "an inline image has no ID at offset 3"),
+    ("BI /W 1 q ID", "'q' where an inline image's key was expected at offset 8"),
+    ("BI 1 ID", "'1' where an inline image's key was expected at offset 3"),
+    ("[1 /A", "an array is not closed at offset 0"),
+    ("<</A", "an object is cut short by the end of the stream at offset 4"),
+])
+fn malformedContentIsRefusedWithItsOffset(_ text: String, _ message: String) {
+    var parser = ContentParser()
+    expectThrows(saying: message) {
+        _ = try parser.parse(text.utf8.toArray())
+    }
+}
+
+@test
+fn nestingIsBounded() {
+    var deep = ""
+    for _ in 0..<40 {
+        deep += "["
+    }
+
+    var parser = ContentParser()
+    expectThrows(saying: "arrays and dictionaries nested deeper than 32 at offset 33") {
+        _ = try parser.parse(deep.utf8.toArray())
+    }
+}
+
+@test
+fn operandsAreBounded() {
+    var many: U8[>..] = []
+    for _ in 0..<8200 {
+        many.append(contentsOf: bytes("1 "))
+    }
+
+    many.append(contentsOf: bytes("w"))
+    var parser = ContentParser()
+    expectThrows(saying: "more than 8192 operands at offset 16384") {
+        _ = try parser.parse(many)
+    }
+}
+
+// Bytes from anywhere are read or refused, never past their end: random
+// streams made of content-stream tokens and noise, from a fixed seed.
+@test
+fn randomBytesAreReadOrRefused() {
+    let pieces = ["q", "Q", "(", ")", "<", ">", "<<", ">>", "[", "]", "/N", "1", "-2.5", "BI", "ID", "EI", "%", "\n", " ", "\\", "#", "BX", "EX", "Tj", "\u{0}", "{", "}"]
+    var state: U64 = 0x2545F4914F6CDD1D
+    for _ in 0..<2000 {
+        var data: U8[>..] = []
+        for _ in 0..<40 {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            let piece = pieces[Int((state >> 33) % U64(pieces.count))]
+            data.append(contentsOf: piece.utf8.toArray())
+            if ((state >> 20) & 3) == 0 {
+                data.append(U8((state >> 40) & 0xFF))
+            }
+        }
+
+        var parser = ContentParser()
+        _ = try? parser.parse(data)
+    }
+}

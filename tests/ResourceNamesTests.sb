@@ -1,0 +1,54 @@
+module ResourceNamesTests
+
+// ResourceNames: names given per kind in first-use order, the same object
+// named once, and a resource dictionary listed the same way every run.
+
+import Sable.Testing
+import Pdf.Cos
+import Pdf.Content
+
+fn alpha(_ value: F64) -> CosObject {
+    var state = CosDictionary()
+    state.set(CosName.Type, .name("ExtGState"))
+    state.set(CosName("ca"), .Real(value))
+    return .Dictionary(state)
+}
+
+@test
+fn namesAreGivenPerKindInFirstUseOrder() {
+    var names = ResourceNames()
+    expect(names.isEmpty)
+    expect(names.name(for: alpha(0.5), as: .ExtGState) == CosName("G0"))
+    expect(names.name(for: .Reference(ObjectReference(number: 3)), as: .Font) == CosName("F0"))
+    expect(names.name(for: alpha(0.25), as: .ExtGState) == CosName("G1"))
+    expect(names.name(for: alpha(0.5), as: .ExtGState) == CosName("G0"))
+    expect(names.name(for: .Reference(ObjectReference(number: 3)), as: .Form) == CosName("X0"))
+    expect(names.count == 4)
+    expect(!names.isEmpty)
+}
+
+@test
+fn aNameIsLookedUpByItsKind() {
+    var names = ResourceNames()
+    _ = names.name(for: .Reference(ObjectReference(number: 4)), as: .Image)
+    expect(names.object(named: CosName("I0"), as: .Image) == .Reference(ObjectReference(number: 4)))
+    expect(names.object(named: CosName("I0"), as: .Form) == none)
+    expect(names.object(named: CosName("I1"), as: .Image) == none)
+}
+
+@test
+fn theDictionaryListsKindsInAFixedOrder() {
+    var names = ResourceNames()
+    _ = names.name(for: .Reference(ObjectReference(number: 1)), as: .Font)
+    _ = names.name(for: .Reference(ObjectReference(number: 2)), as: .Form)
+    _ = names.name(for: .Reference(ObjectReference(number: 3)), as: .Image)
+    _ = names.name(for: alpha(1), as: .ExtGState)
+    _ = names.name(for: .Reference(ObjectReference(number: 4)), as: .Properties)
+    _ = names.name(for: .Reference(ObjectReference(number: 5)), as: .Shading)
+    _ = names.name(for: .Reference(ObjectReference(number: 6)), as: .Pattern)
+    _ = names.name(for: .Array(CosArray([.name("ICCBased"), .Reference(ObjectReference(number: 7))])), as: .ColorSpace)
+    var encoder = CosEncoder()
+    try! encoder.dictionary(names.dictionary)
+    expect(encoder.text == "<</ExtGState<</G0<</Type/ExtGState/ca 1>>>>/ColorSpace<</C0[/ICCBased 7 0 R]>>/Pattern<</P0 6 0 R>>/Shading<</S0 5 0 R>>/XObject<</I0 3 0 R/X0 2 0 R>>/Font<</F0 1 0 R>>/Properties<</M0 4 0 R>>>>")
+    expect(ResourceNames().dictionary.isEmpty)
+}

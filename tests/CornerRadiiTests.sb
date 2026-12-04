@@ -1,0 +1,55 @@
+module CornerRadiiTests
+
+// CornerRadii: a rounded rectangle with its own ellipse at each corner, as
+// four Béziers, the radii scaled down together when they do not fit.
+
+import Sable.Testing
+import Sable.Drawing
+import Pdf.Content
+
+fn curves(_ path: Path2D) -> Int {
+    var count = 0
+    for element in path.elements {
+        if case .CubicTo(_, _, _) = element {
+            count += 1
+        }
+    }
+
+    return count
+}
+
+@test
+fn eachCornerIsItsOwnEllipse() {
+    let radii = CornerRadii(topLeft: SizeF(width: 4, height: 2), topRight: SizeF.zero, bottomRight: SizeF(width: 1, height: 1), bottomLeft: SizeF(width: 0, height: 3))
+    expect(!radii.isZero)
+    let path = radii.path(in: RectF(x: 0, y: 0, width: 20, height: 10))
+    expect(curves(path) == 2)
+    expect(path.elements[0] == .MoveTo(PointF(x: 4, y: 0)))
+    expect(path.bounds == RectF(x: 0, y: 0, width: 20, height: 10))
+    // The top-left corner ends where it began, closing the outline.
+    let last = path.elements[path.elements.count - 2]
+    if case .CubicTo(let c1, let c2, let end) = last {
+        expect(end == PointF(x: 4, y: 0))
+        expect(c1.x == 0)
+        expect(c2.y == 0)
+    } else {
+        fail("the last segment is not the top-left corner")
+    }
+}
+
+@test
+fn radiiTooLargeAreScaledTogether() {
+    let path = CornerRadii(all: 10).path(in: RectF(x: 0, y: 0, width: 10, height: 40))
+    // Two radii of 10 along a side of 10 become 5 each.
+    expect(path.elements[0] == .MoveTo(PointF(x: 5, y: 0)))
+    expect(path.elements[1] == .LineTo(PointF(x: 5, y: 0)))
+    expect(curves(path) == 4)
+}
+
+@test
+fn squareCornersAreZero() {
+    expect(CornerRadii(all: 0).isZero)
+    let path = CornerRadii(all: 0).path(in: RectF(x: 1, y: 1, width: 2, height: 2))
+    expect(curves(path) == 0)
+    expect(path.bounds == RectF(x: 1, y: 1, width: 2, height: 2))
+}

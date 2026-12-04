@@ -1,0 +1,691 @@
+module Pdf.Content
+
+import Pdf.Cos
+
+/// A content stream read back as its operations (ISO 32000-2 7.8.2): for
+/// tests that check what the writer wrote, and for operations that must
+/// look into existing pages before they wrap or overlay them (#28).
+///
+/// Every operator of Annex A, Table A.1 is known. One that is not is kept,
+/// with a warning, and silently between `BX` and `EX` (7.8.2). An inline
+/// image (8.9.7) is read as one `BI` operation: its dictionary with the
+/// abbreviated keys and names expanded (Tables 91 and 92), and its data,
+/// whose length is computed from the image's width, height, components and
+/// bits where it has no filter, and is otherwise what comes before the first
+/// `EI` with white space on both sides.
+///
+/// The input is untrusted: every read is bounded by the data, arrays and
+/// dictionaries nest at most 32 deep, an operation has at most 8,192
+/// operands, and what is not content-stream syntax (an unterminated string
+/// or array, a `>>` with no `<<`) is `ContentError.Malformed` with its
+/// offset.
+///
+/// ```sable
+/// var parser = ContentParser()
+/// let operations = try! parser.parse("q 1 0 0 1 10 20 cm/F0 12 Tf[<0001>-50<0002>]TJ Q".utf8.toArray())
+/// assert(operations.count == 5)
+/// assert(operations[2] == ContentOperation("Tf", operands: [.name("F0"), .Integer(12)]))
+/// assert(ContentParser.isSaveRestoreBalanced(operations))
+/// assert(parser.warnings.isEmpty)
+/// ```
+public struct ContentParser: Sendable {
+    /// What was read and not understood, with its offset: unknown operators
+    /// outside `BX`/`EX`, operands left at the end of the stream.
+    public var warnings: String[>..]
+
+    /// A parser with no warnings.
+    public init() {
+        self.warnings = []
+    }
+
+    /// The operations of one stream's decoded data.
+    public mutating fn parse(_ data: U8[:]) throws(ContentError) -> ContentOperation[>..] {
+        var reader = ContentReader(data)
+        var operations: ContentOperation[>..] = []
+        var operands: CosObject[>..] = []
+        var compatibility = 0
+        while true {
+            reader.skipSpace()
+            if reader.atEnd {
+                break
+            }
+
+            let offset = reader.position
+            if let keyword = try reader.operand(into: &operands) {
+                if operands.count > ContentParser.maxOperands {
+                    throw ContentError.Malformed(what: "more than \(ContentParser.maxOperands) operands", offset: offset)
+                }
+
+                if keyword == "BI" {
+                    let image = try reader.inlineImage(at: offset)
+                    operations.append(ContentOperation("BI", operands: image))
+                    operands = []
+                    continue
+                }
+
+                if keyword == "BX" {
+                    compatibility += 1
+                } else if keyword == "EX" && compatibility > 0 {
+                    compatibility -= 1
+                } else if !ContentParser.isKnown(keyword) && compatibility == 0 {
+                    warnings.append("unknown operator '\(keyword)' at offset \(offset)")
+                }
+
+                operations.append(ContentOperation(keyword, operands: operands))
+                operands = []
+            } else if operands.count > ContentParser.maxOperands {
+                throw ContentError.Malformed(what: "more than \(ContentParser.maxOperands) operands", offset: offset)
+            }
+        }
+
+        if !operands.isEmpty {
+            warnings.append("\(operands.count) operand(s) with no operator at the end")
+        }
+
+        return operations
+    }
+
+    /// The operations of a page whose `/Contents` is an array of streams:
+    /// their data joined with a space between, as one stream (7.8.2), so
+    /// that a token may not run from one into the next.
+    public mutating fn parse(streams: U8[>..][:]) throws(ContentError) -> ContentOperation[>..] {
+        var joined: U8[>..] = []
+        for (index, stream) in streams.enumerated() {
+            if index > 0 {
+                joined.append(0x20)
+            }
+
+            joined.append(contentsOf: stream)
+        }
+
+        return try parse(joined)
+    }
+
+    /// The operators of the stream, in order: what QuestPDF's tests read
+    /// with `PdfInspector.GetContentStreamOperators`.
+    ///
+    /// ```sable
+    /// let names = try! ContentParser.operators("BT/F0 9 Tf[<01>]TJ ET".utf8.toArray())
+    /// assert(names == ["BT", "Tf", "TJ", "ET"])
+    /// ```
+    public static fn operators(_ data: U8[:]) throws(ContentError) -> String[>..] {
+        var parser = ContentParser()
+        var names: String[>..] = []
+        for operation in try parser.parse(data) {
+            names.append(operation.operatorName)
+        }
+
+        return names
+    }
+
+    /// Whether every `Q` closes a `q` and none is left open (8.4.2): what
+    /// must hold before a page's content is wrapped in `q … Q` and drawn
+    /// over (#28).
+    public static fn isSaveRestoreBalanced(_ operations: ContentOperation[:]) -> Bool {
+        var depth = 0
+        for operation in operations {
+            if operation.operatorName == "q" {
+                depth += 1
+            } else if operation.operatorName == "Q" {
+                depth -= 1
+                if depth < 0 {
+                    return false
+                }
+            }
+        }
+
+        return depth == 0
+    }
+
+    /// Whether every `EMC` closes a `BMC` or `BDC` and none is left open
+    /// (14.6).
+    public static fn isMarkedContentBalanced(_ operations: ContentOperation[:]) -> Bool {
+        var depth = 0
+        for operation in operations {
+            if operation.operatorName == "BMC" || operation.operatorName == "BDC" {
+                depth += 1
+            } else if operation.operatorName == "EMC" {
+                depth -= 1
+                if depth < 0 {
+                    return false
+                }
+            }
+        }
+
+        return depth == 0
+    }
+
+    /// Whether it is an operator of Annex A, Table A.1.
+    public static fn isKnown(_ name: String) -> Bool {
+        return ContentParser.known.contains(name)
+    }
+
+    /// The operators of Annex A, Table A.1, ISO 32000-2's 73.
+    public static var known: String[>..] {
+        get {
+            return [
+                "b", "B", "b*", "B*", "BDC", "BI", "BMC", "BT", "BX", "c", "cm", "CS", "cs", "d", "d0", "d1", "Do", "DP", "EI", "EMC", "ET", "EX", "f", "F", "f*", "G", "g", "gs", "h", "i", "ID", "j", "J", "K", "k", "l", "m", "M", "MP", "n", "q", "Q", "re", "RG", "rg", "ri", "s", "S", "SC", "sc", "SCN", "scn", "sh", "T*", "Tc", "Td", "TD", "Tf", "Tj", "TJ", "TL", "Tm", "Tr", "Ts", "Tw", "Tz", "v", "w", "W", "W*", "y", "'", "\"",
+            ]
+        }
+    }
+
+    static var maxOperands: Int => 8192
+}
+
+// The bytes of a stream, read token by token (7.2, 7.3).
+struct ContentReader {
+    let data: U8[>..]
+    var position: Int
+
+    init(_ data: U8[:]) {
+        self.data = data.toArray()
+        self.position = 0
+    }
+
+    var atEnd: Bool => position >= data.count
+
+    static var maxDepth: Int => 32
+
+    // White space and comments (7.2.3, 7.2.4).
+    mutating fn skipSpace() {
+        while position < data.count {
+            let byte = data[position]
+            if ContentReader.isSpace(byte) {
+                position += 1
+            } else if byte == 0x25 {
+                while position < data.count && data[position] != 0x0A && data[position] != 0x0D {
+                    position += 1
+                }
+            } else {
+                return
+            }
+        }
+    }
+
+    // The next token: an operand appended, or an operator returned.
+    mutating fn operand(into operands: inout CosObject[>..]) throws(ContentError) -> String? {
+        let start = position
+        let byte = data[position]
+        if byte == 0x5D || byte == 0x7B || byte == 0x7D || byte == 0x29 {
+            throw ContentError.Malformed(what: "unexpected '\(String.fromUtf8Lossy([byte]))'", offset: start)
+        }
+
+        if byte == 0x3E {
+            throw ContentError.Malformed(what: "unexpected '>'", offset: start)
+        }
+
+        if ContentReader.isRegular(byte) && !ContentReader.startsNumber(byte) {
+            let word = regularRun()
+            match word {
+                case "true"  => operands.append(.Boolean(true))
+                case "false" => operands.append(.Boolean(false))
+                case "null"  => operands.append(.Null)
+                case _       => return word
+            }
+
+            return none
+        }
+
+        operands.append(try object(depth: 0))
+        return none
+    }
+
+    // One object; a keyword other than true, false and null is malformed
+    // here, inside an array or a dictionary.
+    mutating fn object(depth: Int) throws(ContentError) -> CosObject {
+        if depth > ContentReader.maxDepth {
+            throw ContentError.Malformed(what: "arrays and dictionaries nested deeper than \(ContentReader.maxDepth)", offset: position)
+        }
+
+        skipSpace()
+        if atEnd {
+            throw ContentError.Malformed(what: "an object is cut short by the end of the stream", offset: position)
+        }
+
+        let start = position
+        let byte = data[position]
+        match byte {
+            case 0x2F => return .Name(name())
+            case 0x28 => return .String(try literal())
+            case 0x5B => {
+                position += 1
+                var array = CosArray()
+                while true {
+                    skipSpace()
+                    if atEnd {
+                        throw ContentError.Malformed(what: "an array is not closed", offset: start)
+                    }
+
+                    if data[position] == 0x5D {
+                        position += 1
+                        return .Array(array)
+                    }
+
+                    array.append(try object(depth: depth + 1))
+                }
+            }
+            case 0x3C => {
+                if position + 1 < data.count && data[position + 1] == 0x3C {
+                    return .Dictionary(try dictionary(depth: depth, closing: none))
+                }
+
+                return .String(try hexadecimal())
+            }
+            case _ => {
+                if ContentReader.startsNumber(byte) {
+                    return number()
+                }
+
+                if ContentReader.isRegular(byte) {
+                    let word = regularRun()
+                    match word {
+                        case "true"  => return .Boolean(true)
+                        case "false" => return .Boolean(false)
+                        case "null"  => return .Null
+                        case _       => throw ContentError.Malformed(what: "operator '\(word)' inside an array or a dictionary", offset: start)
+                    }
+                }
+
+                throw ContentError.Malformed(what: "unexpected '\(String.fromUtf8Lossy([byte]))'", offset: start)
+            }
+        }
+    }
+
+    // `<< key value … >>`, or, for an inline image, `key value …` up to
+    // the keyword `closing`.
+    mutating fn dictionary(depth: Int, closing: String?) throws(ContentError) -> CosDictionary {
+        if closing != none {
+            skipSpace()
+        }
+
+        let start = position
+        if closing == none {
+            position += 2
+        }
+
+        var dictionary = CosDictionary()
+        while true {
+            skipSpace()
+            if atEnd {
+                throw ContentError.Malformed(what: closing == none ? "a dictionary is not closed" : "an inline image has no ID", offset: start)
+            }
+
+            let byte = data[position]
+            if closing == none && byte == 0x3E {
+                if position + 1 < data.count && data[position + 1] == 0x3E {
+                    position += 2
+                    return dictionary
+                }
+
+                throw ContentError.Malformed(what: "a dictionary is not closed", offset: start)
+            }
+
+            if byte != 0x2F {
+                if let keyword = closing, ContentReader.isRegular(byte) {
+                    let at = position
+                    let word = regularRun()
+                    if word == keyword {
+                        return dictionary
+                    }
+
+                    throw ContentError.Malformed(what: "'\(word)' where an inline image's key was expected", offset: at)
+                }
+
+                throw ContentError.Malformed(what: "a dictionary key is not a name", offset: position)
+            }
+
+            let key = name()
+            let value = try object(depth: depth + 1)
+            dictionary.set(key, value)
+        }
+    }
+
+    // A name (7.3.5), its #xx escapes decoded.
+    mutating fn name() -> CosName {
+        position += 1
+        var bytes: U8[>..] = []
+        while position < data.count && ContentReader.isRegular(data[position]) {
+            let byte = data[position]
+            if byte == 0x23 && position + 2 < data.count, let high = ContentReader.hexValue(data[position + 1]), let low = ContentReader.hexValue(data[position + 2]) {
+                bytes.append(high * 16 + low)
+                position += 3
+            } else {
+                bytes.append(byte)
+                position += 1
+            }
+        }
+
+        return CosName(bytes: bytes)
+    }
+
+    // A literal string (7.3.4.2): balanced parentheses, escapes, and an end
+    // of line of any kind read as LF.
+    mutating fn literal() throws(ContentError) -> CosString {
+        let start = position
+        position += 1
+        var bytes: U8[>..] = []
+        var nesting = 1
+        while position < data.count {
+            let byte = data[position]
+            position += 1
+            match byte {
+                case 0x28 => {
+                    nesting += 1
+                    bytes.append(byte)
+                }
+                case 0x29 => {
+                    nesting -= 1
+                    if nesting == 0 {
+                        return CosString(bytes: bytes, form: .Literal)
+                    }
+
+                    bytes.append(byte)
+                }
+                case 0x0D => {
+                    if position < data.count && data[position] == 0x0A {
+                        position += 1
+                    }
+
+                    bytes.append(0x0A)
+                }
+                case 0x5C => {
+                    if position >= data.count {
+                        break
+                    }
+
+                    let escaped = data[position]
+                    position += 1
+                    match escaped {
+                        case 0x6E => bytes.append(0x0A)
+                        case 0x72 => bytes.append(0x0D)
+                        case 0x74 => bytes.append(0x09)
+                        case 0x62 => bytes.append(0x08)
+                        case 0x66 => bytes.append(0x0C)
+                        case 0x0D => {
+                            if position < data.count && data[position] == 0x0A {
+                                position += 1
+                            }
+                        }
+                        case 0x0A => { }
+                        case _ where escaped >= 0x30 && escaped <= 0x37 => {
+                            var value = Int(escaped - 0x30)
+                            var digits = 1
+                            while digits < 3 && position < data.count && data[position] >= 0x30 && data[position] <= 0x37 {
+                                value = value * 8 + Int(data[position] - 0x30)
+                                position += 1
+                                digits += 1
+                            }
+
+                            bytes.append(U8(value & 0xFF))
+                        }
+                        case _ => bytes.append(escaped)
+                    }
+                }
+                case _ => bytes.append(byte)
+            }
+        }
+
+        throw ContentError.Malformed(what: "a string is not closed", offset: start)
+    }
+
+    // A hexadecimal string (7.3.4.3): white space skipped, an odd last
+    // digit followed by 0.
+    mutating fn hexadecimal() throws(ContentError) -> CosString {
+        let start = position
+        position += 1
+        var bytes: U8[>..] = []
+        var high: U8? = none
+        while position < data.count {
+            let byte = data[position]
+            position += 1
+            if byte == 0x3E {
+                if let digit = high {
+                    bytes.append(digit * 16)
+                }
+
+                return CosString(bytes: bytes, form: .Hexadecimal)
+            }
+
+            if ContentReader.isSpace(byte) {
+                continue
+            }
+
+            guard let value = ContentReader.hexValue(byte) else {
+                throw ContentError.Malformed(what: "'\(String.fromUtf8Lossy([byte]))' in a hexadecimal string", offset: position - 1)
+            }
+
+            if let digit = high {
+                bytes.append(digit * 16 + value)
+                high = none
+            } else {
+                high = value
+            }
+        }
+
+        throw ContentError.Malformed(what: "a hexadecimal string is not closed", offset: start)
+    }
+
+    // A number (7.3.3): an integer without a point, a real with one. Digits
+    // past what an I64 holds make a real; a run that is no number (`1.2.3`,
+    // `--1`) is read as far as it is one, as readers do, and 0 if not at all.
+    mutating fn number() -> CosObject {
+        let word = regularRun()
+        var negative = false
+        var digits: U8[>..] = []
+        var fraction: U8[>..] = []
+        var point = false
+        var index = 0
+        for byte in word.utf8 {
+            if index == 0 && (byte == 0x2B || byte == 0x2D) {
+                negative = byte == 0x2D
+            } else if byte == 0x2E && !point {
+                point = true
+            } else if byte >= 0x30 && byte <= 0x39 {
+                if point {
+                    fraction.append(byte)
+                } else {
+                    digits.append(byte)
+                }
+            } else {
+                break
+            }
+
+            index += 1
+        }
+
+        if !point && !digits.isEmpty && digits.count <= 18 {
+            let value = (try? I64.parse(String.fromUtf8Lossy(digits))) ?? 0
+            return .Integer(negative ? -value : value)
+        }
+
+        let whole = digits.isEmpty ? "0" : String.fromUtf8Lossy(digits)
+        let part = fraction.isEmpty ? "0" : String.fromUtf8Lossy(fraction)
+        let text = "\(negative ? "-" : "")\(whole).\(part)"
+        return .Real((try? F64.parse(text)) ?? 0)
+    }
+
+    // The inline image after `BI` (8.9.7): its dictionary up to `ID`, one
+    // white-space byte, then its data up to `EI`.
+    mutating fn inlineImage(at start: Int) throws(ContentError) -> CosObject[>..] {
+        let given = try dictionary(depth: 0, closing: "ID")
+        let image = ContentReader.expanded(given)
+        if position < data.count && ContentReader.isSpace(data[position]) {
+            position += 1
+        }
+
+        let begin = position
+        if let length = ContentReader.dataLength(image), length <= data.count - begin {
+            var after = begin + length
+            while after < data.count && ContentReader.isSpace(data[after]) {
+                after += 1
+            }
+
+            if isEndImage(at: after) {
+                position = after + 2
+                return [.Dictionary(image), .String(CosString(bytes: data[begin..<(begin + length)].toArray(), form: .Hexadecimal))]
+            }
+        }
+
+        var at = begin
+        while at + 1 < data.count {
+            if (at == begin || ContentReader.isSpace(data[at - 1])) && isEndImage(at: at) {
+                var end = at
+                if end > begin && ContentReader.isSpace(data[end - 1]) {
+                    end -= 1
+                }
+
+                position = at + 2
+                return [.Dictionary(image), .String(CosString(bytes: data[begin..<end].toArray(), form: .Hexadecimal))]
+            }
+
+            at += 1
+        }
+
+        throw ContentError.Malformed(what: "an inline image has no EI", offset: start)
+    }
+
+    // Whether `EI` is at the offset, followed by white space, a delimiter or
+    // the end.
+    fn isEndImage(at offset: Int) -> Bool {
+        if offset + 1 >= data.count || data[offset] != 0x45 || data[offset + 1] != 0x49 {
+            return false
+        }
+
+        return offset + 2 >= data.count || !ContentReader.isRegular(data[offset + 2])
+    }
+
+    // The bytes of an unfiltered image's data (8.9.5): rows of width ×
+    // components × bits, each padded to a byte, times the height; none when
+    // it is filtered or its dimensions are not plain.
+    static fn dataLength(_ image: CosDictionary) -> Int? {
+        if image.contains(CosName.Filter) {
+            return none
+        }
+
+        guard let width = image.int(CosName("Width")), let height = image.int(CosName("Height")) else {
+            return none
+        }
+
+        var components = 1
+        var bits = image.int(CosName("BitsPerComponent")) ?? 1
+        if image.bool(CosName("ImageMask")) == true {
+            bits = 1
+        } else if let space = image.name(CosName.ColorSpace) {
+            match space.text {
+                case "DeviceGray" => components = 1
+                case "DeviceRGB"  => components = 3
+                case "DeviceCMYK" => components = 4
+                case _            => return none
+            }
+        } else if image.array(CosName.ColorSpace) == none {
+            return none
+        }
+
+        if width <= 0 || height <= 0 || width > 1 << 20 || height > 1 << 20 || (bits != 1 && bits != 2 && bits != 4 && bits != 8 && bits != 16) {
+            return none
+        }
+
+        return (width * components * bits + 7) / 8 * height
+    }
+
+    // An inline image's dictionary with its abbreviations expanded (8.9.7,
+    // Tables 91 and 92).
+    static fn expanded(_ image: CosDictionary) -> CosDictionary {
+        var result = CosDictionary()
+        for index in 0..<image.count {
+            let key = image.key(at: index)
+            let value = image.value(at: index)
+            result.set(CosName(ContentReader.longKey(key.text)), ContentReader.longValue(value))
+        }
+
+        return result
+    }
+
+    static fn longKey(_ key: String) -> String {
+        return match key {
+            case "BPC" => "BitsPerComponent"
+            case "CS"  => "ColorSpace"
+            case "D"   => "Decode"
+            case "DP"  => "DecodeParms"
+            case "F"   => "Filter"
+            case "H"   => "Height"
+            case "IM"  => "ImageMask"
+            case "I"   => "Interpolate"
+            case "L"   => "Length"
+            case "W"   => "Width"
+            case _     => key
+        }
+    }
+
+    static fn longValue(_ value: CosObject) -> CosObject {
+        if let name = value.nameValue {
+            let long = match name.text {
+                case "G"    => "DeviceGray"
+                case "RGB"  => "DeviceRGB"
+                case "CMYK" => "DeviceCMYK"
+                case "I"    => "Indexed"
+                case "AHx"  => "ASCIIHexDecode"
+                case "A85"  => "ASCII85Decode"
+                case "LZW"  => "LZWDecode"
+                case "Fl"   => "FlateDecode"
+                case "RL"   => "RunLengthDecode"
+                case "CCF"  => "CCITTFaxDecode"
+                case "DCT"  => "DCTDecode"
+                case _      => name.text
+            }
+
+            return .name(long)
+        }
+
+        if let array = value.arrayValue {
+            var result = CosArray()
+            for element in array.elements {
+                result.append(ContentReader.longValue(element))
+            }
+
+            return .Array(result)
+        }
+
+        return value
+    }
+
+    // A run of regular characters, as text.
+    mutating fn regularRun() -> String {
+        let start = position
+        while position < data.count && ContentReader.isRegular(data[position]) {
+            position += 1
+        }
+
+        return String.fromUtf8Lossy(data[start..<position])
+    }
+
+    // White space (7.2.3, Table 1).
+    static fn isSpace(_ byte: U8) -> Bool {
+        return byte == 0x00 || byte == 0x09 || byte == 0x0A || byte == 0x0C || byte == 0x0D || byte == 0x20
+    }
+
+    // Neither white space nor a delimiter (7.2.2).
+    static fn isRegular(_ byte: U8) -> Bool {
+        return !ContentReader.isSpace(byte) && byte != 0x28 && byte != 0x29 && byte != 0x3C && byte != 0x3E && byte != 0x5B && byte != 0x5D && byte != 0x7B && byte != 0x7D && byte != 0x2F && byte != 0x25
+    }
+
+    static fn startsNumber(_ byte: U8) -> Bool {
+        return (byte >= 0x30 && byte <= 0x39) || byte == 0x2B || byte == 0x2D || byte == 0x2E
+    }
+
+    static fn hexValue(_ byte: U8) -> U8? {
+        if byte >= 0x30 && byte <= 0x39 {
+            return byte - 0x30
+        }
+
+        if byte >= 0x41 && byte <= 0x46 {
+            return byte - 0x41 + 10
+        }
+
+        if byte >= 0x61 && byte <= 0x66 {
+            return byte - 0x61 + 10
+        }
+
+        return none
+    }
+}
