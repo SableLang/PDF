@@ -1,0 +1,38 @@
+module CosStreamStateTests
+
+// CosStreamState: whether the writer filters a stream, or keeps its filters.
+
+import Sable.Testing
+import Sable.IO
+import Pdf.Cos
+
+fn written(_ stream: CosStream) -> String {
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: true))
+    let reference = try! writer.reserve()
+    try! writer.writeStream(stream, as: reference)
+    try! writer.finish(root: reference, info: none)
+    return String.fromUtf8Lossy(writer.sink.bytes)
+}
+
+@test
+fn decodedDataIsFilteredByTheWriter() {
+    var dictionary = CosDictionary()
+    dictionary.set(CosName.Filter, .name("ASCIIHexDecode"))
+    let file = written(CosStream(dictionary: dictionary, data: "abc".utf8.toArray()))
+    expect(file.contains("<</Filter/FlateDecode/Length "))
+    expect(!file.contains("ASCIIHexDecode"))
+}
+
+@test
+fn encodedDataKeepsItsFilter() {
+    var dictionary = CosDictionary()
+    dictionary.set(CosName.Filter, .name("ASCIIHexDecode"))
+    let file = written(CosStream(dictionary: dictionary, data: "616263>".utf8.toArray(), state: .Encoded))
+    expect(file.contains("<</Filter/ASCIIHexDecode/Length 7>>\nstream\n616263>\nendstream"))
+}
+
+@test
+fn statesCompare() {
+    expect(CosStreamState.Decoded == .Decoded)
+    expect(CosStreamState.Decoded != .Encoded)
+}

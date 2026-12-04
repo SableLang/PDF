@@ -1,0 +1,30 @@
+module ObjectReferenceTests
+
+// ObjectReference: an indirect object's number and generation.
+
+import Sable.Testing
+import Pdf.Cos
+
+@test
+fn itIsOfGenerationZeroUnlessGivenOne() {
+    let reference = ObjectReference(number: 7)
+    expect(reference.number == 7)
+    expect(reference.generation == 0)
+    expect(ObjectReference(number: 7, generation: 2).generation == 2)
+}
+
+@test
+fn itIsWrittenAsAFileWritesIt() {
+    expect(ObjectReference(number: 12, generation: 3).toString() == "12 3 R")
+}
+
+@test
+fn twoAreEqualWhenNumberAndGenerationAre() {
+    expect(ObjectReference(number: 1) == ObjectReference(number: 1, generation: 0))
+    expect(ObjectReference(number: 1) != ObjectReference(number: 2))
+    expect(ObjectReference(number: 1) != ObjectReference(number: 1, generation: 1))
+
+    var seen: [ObjectReference: Int] = [:]
+    seen[ObjectReference(number: 4)] = 1
+    expect(seen[ObjectReference(number: 4, generation: 0)] == 1)
+}

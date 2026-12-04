@@ -1,0 +1,36 @@
+module CosArrayTests
+
+// CosArray: objects in order.
+
+import Sable.Testing
+import Pdf.Cos
+
+@test
+fn itKeepsItsElementsInOrder() {
+    var array = CosArray()
+    expect(array.isEmpty)
+    array.append(.Integer(1))
+    array.append(.name("Two"))
+    array.append(.Boolean(true))
+    expect(array.count == 3)
+    expect(!array.isEmpty)
+    expect(array[0] == .Integer(1))
+    expect(array[1] == .name("Two"))
+    array[1] = .Null
+    expect(array.elements == [CosObject.Integer(1), .Null, .Boolean(true)])
+}
+
+@test
+fn numbersAreIntegersWhereTheyAreWhole() {
+    let array = CosArray.numbers([0.0, -3, 1.5, 4294967296])
+    expect(array[0] == .Integer(0))
+    expect(array[1] == .Integer(-3))
+    expect(array[2] == .Real(1.5))
+    expect(array[3] == .Real(4294967296))
+}
+
+@test
+fn arraysCompareByElements() {
+    expect(CosArray([.Integer(1)]) == CosArray([.Integer(1)]))
+    expect(CosArray([.Integer(1)]) != CosArray([.Real(1)]))
+}

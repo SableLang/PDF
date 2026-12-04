@@ -1,0 +1,42 @@
+module Pdf.Cos
+
+/// How `CosWriter` writes a file.
+///
+/// ```sable
+/// let options = CosWriteOptions(compress: false, limits: CosLimits.PdfA)
+/// assert(options.version == .V1_7)
+/// assert(options.compressionLevel == 3)
+/// assert(!options.compress && options.limits == CosLimits.PdfA)
+/// ```
+@derive(Debug)
+public struct CosWriteOptions: Sendable {
+    /// The version the header names: 1.7 unless a document operation keeps
+    /// its input's.
+    public var version: PdfVersion
+
+    /// Whether streams that follow the setting are compressed with
+    /// `/FlateDecode`: QuestPDF's `CompressDocument`, on by default.
+    public var compress: Bool
+
+    /// The zlib level they are compressed at: 3, QuestPDF's.
+    public var compressionLevel: Int
+
+    /// The first string of the file identifier (ISO 32000-1 14.4), the
+    /// permanent one: a document operation keeps its input's, and
+    /// encryption (#15) needs it before anything is written. When none is
+    /// given it is the MD5 of every byte before the trailer, as the second
+    /// string always is.
+    public var fileIdentifier: U8[>..]?
+
+    /// The limits values are held to: `.PdfA` whenever PDF/A is on.
+    public var limits: CosLimits
+
+    /// The options, each given or its default.
+    public init(version: PdfVersion = .V1_7, compress: Bool = true, compressionLevel: Int = 3, fileIdentifier: U8[>..]? = none, limits: CosLimits = CosLimits.Pdf) {
+        self.version = version
+        self.compress = compress
+        self.compressionLevel = compressionLevel
+        self.fileIdentifier = fileIdentifier
+        self.limits = limits
+    }
+}

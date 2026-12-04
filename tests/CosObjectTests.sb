@@ -1,0 +1,62 @@
+module CosObjectTests
+
+// CosObject: the eight types and references, and the accessors for each.
+
+import Sable.Testing
+import Pdf.Cos
+
+@test
+fn eachAccessorGivesItsOwnCaseAndNoOther() {
+    let all: CosObject[>..] = [
+        .Null, .Boolean(true), .Integer(3), .Real(1.5), .text("s"), .name("n"),
+        .Array(CosArray()), .Dictionary(CosDictionary()), .Stream(CosStream(data: [])),
+        .Reference(ObjectReference(number: 1)),
+    ]
+
+    var i = 0
+    while i < all.count {
+        let object = all[i]
+        expect(object.isNull == (i == 0))
+        expect((object.boolValue != none) == (i == 1))
+        expect((object.intValue != none) == (i == 2))
+        expect((object.numberValue != none) == (i == 2 || i == 3))
+        expect((object.stringValue != none) == (i == 4))
+        expect((object.nameValue != none) == (i == 5))
+        expect((object.arrayValue != none) == (i == 6))
+        expect((object.dictionaryValue != none) == (i == 7 || i == 8))
+        expect((object.streamValue != none) == (i == 8))
+        expect((object.referenceValue != none) == (i == 9))
+        i += 1
+    }
+}
+
+@test
+fn theAccessorsGiveTheValues() {
+    expect(CosObject.Boolean(true).boolValue == true)
+    expect(CosObject.Integer(-4).intValue == -4)
+    expect(CosObject.Integer(-4).numberValue == -4.0)
+    expect(CosObject.Real(0.25).numberValue == 0.25)
+    expect(CosObject.name("X").nameValue == CosName("X"))
+    expect(CosObject.Reference(ObjectReference(number: 6)).referenceValue?.number == 6)
+}
+
+@test
+fn numbersAreIntegersOnlyWhenWholeAndWithin32Bits() {
+    expect(CosObject.number(3) == .Integer(3))
+    expect(CosObject.number(-2147483648) == .Integer(-2147483648))
+    expect(CosObject.number(2147483648) == .Real(2147483648))
+    expect(CosObject.number(0.5) == .Real(0.5))
+    expect(CosObject.number(-0.0) == .Integer(0))
+}
+
+@test
+fn anObjectThatIsNoReferenceResolvesToItself() {
+    expect(CosObject.Integer(1).resolved() == .Integer(1))
+}
+
+@test
+fn objectsCompareByCaseAndValue() {
+    expect(CosObject.Integer(1) != .Real(1))
+    expect(CosObject.text("a") == .String(CosString(bytes: [0x61])))
+    expect(CosObject.Null == .Null)
+}

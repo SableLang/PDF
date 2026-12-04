@@ -1,0 +1,24 @@
+module Pdf.Cos
+
+/// How a string object is written (ISO 32000-1 7.3.4): literal, `(abc)`,
+/// or hexadecimal, `<616263>`. Both read as the same bytes; the choice is
+/// made the same way every time, so the output is deterministic.
+///
+/// ```sable
+/// var encoder = CosEncoder()
+/// try! encoder.string(CosString(bytes: [0x41, 0x42], form: .Hexadecimal))
+/// assert(encoder.bytes == "<4142>".utf8.toArray())
+/// ```
+@derive(Equatable, Hashable, Debug)
+public enum CosStringForm: Sendable {
+    /// Literal, unless the escaped literal would be longer than the
+    /// hexadecimal form: what text is written as.
+    Automatic
+
+    /// Always literal, `( … )`.
+    Literal
+
+    /// Always hexadecimal, `< … >`: what bytes that are not text are written
+    /// as (a file identifier, encrypted bytes, CMap codes).
+    Hexadecimal
+}

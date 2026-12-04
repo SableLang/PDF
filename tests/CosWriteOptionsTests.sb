@@ -1,0 +1,33 @@
+module CosWriteOptionsTests
+
+// CosWriteOptions: QuestPDF's defaults, and each one given.
+
+import Sable.Testing
+import Pdf.Cos
+
+@test
+fn theDefaultsAreQuestPdfs() {
+    let options = CosWriteOptions()
+    expect(options.version == .V1_7)
+    expect(options.compress)
+    expect(options.compressionLevel == 3)
+    expect(options.fileIdentifier == none)
+    expect(options.limits == CosLimits.Pdf)
+}
+
+@test
+fn eachCanBeGiven() {
+    var options = CosWriteOptions(version: .V1_5, compress: false, compressionLevel: 9, fileIdentifier: [1, 2], limits: CosLimits.PdfA)
+    expect(options.version == .V1_5)
+    expect(!options.compress)
+    expect(options.compressionLevel == 9)
+    expect(options.fileIdentifier == [1, 2])
+    expect(options.limits == CosLimits.PdfA)
+    options.compress = true
+    expect(options.compress)
+}
+
+@test
+fn optionsDescribeThemselves() {
+    expect("\(CosWriteOptions(compress: false):?)".contains("compress: false"))
+}

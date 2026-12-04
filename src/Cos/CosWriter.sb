@@ -1,0 +1,294 @@
+module Pdf.Cos
+
+import Sable.Crypto
+import Sable.IO
+import Sable.IO.Compression
+
+/// A PDF file written to a sink as it is made (ISO 32000-1 7.5): the
+/// header, each indirect object as soon as it is complete, then the
+/// cross-reference table and the trailer.
+///
+/// The sink is the caller's: a file, a socket, a `MemoryStream`. It need not
+/// be seekable; the writer counts the bytes for every offset it needs, and
+/// keeps only the offsets, not the objects. What it writes is held until
+/// there are 64 KiB of it, then written on.
+///
+/// Object numbers are given out by `reserve()`, from 1, in the order they
+/// are asked for, so that a page can refer to its parent before the parent
+/// is written. Every number reserved must be written before `finish`.
+///
+/// Whatever the sink throws reaches the caller unchanged, as
+/// `CosError.Sink`, and nothing is written after it: every later call
+/// throws the same error and leaves the sink alone.
+///
+/// ```sable
+/// let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+/// let catalog = try! writer.reserve()
+/// let pages = try! writer.reserve()
+///
+/// var root = CosDictionary()
+/// root.set(CosName.Type, .name("Catalog"))
+/// root.set(CosName.Pages, .Reference(pages))
+/// try! writer.write(.Dictionary(root), as: catalog)
+///
+/// var tree = CosDictionary()
+/// tree.set(CosName.Type, .name("Pages"))
+/// tree.set(CosName.Kids, .Array(CosArray()))
+/// tree.set(CosName.Count, .Integer(0))
+/// try! writer.write(.Dictionary(tree), as: pages)
+///
+/// try! writer.finish(root: catalog, info: none)
+/// let file = String.fromUtf8Lossy(writer.sink.bytes)
+/// assert(file.hasPrefix("%PDF-1.7\n"))
+/// assert(file.contains("1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n"))
+/// assert(file.hasSuffix("%%EOF\n"))
+/// ```
+public final class CosWriter<W: Writer> {
+    /// The sink written to.
+    public private(set) var sink: W
+
+    /// How the file is written.
+    public let options: CosWriteOptions
+
+    // What is written and not yet given to the sink.
+    var pending: U8[>..]
+
+    // How many bytes the sink has been given.
+    var flushed: Int
+
+    // The offset of each object, by its number less one; -1 for one
+    // reserved and not yet written.
+    var offsets: Int[>..]
+
+    // The MD5 of what has been written, for the file identifier.
+    var digest: Insecure.Md5
+
+    // What the sink threw, which every later call throws again.
+    var failure: CosError?
+
+    var started: Bool
+    var finished: Bool
+
+    static var chunk: Int => 65536
+
+    /// A writer that writes to the sink, as the options say. Nothing is
+    /// written until the first object or `finish`.
+    public init(sink: W, options: CosWriteOptions = CosWriteOptions()) {
+        self.sink = sink
+        self.options = options
+        self.pending = []
+        self.flushed = 0
+        self.offsets = []
+        self.digest = Insecure.Md5()
+        self.failure = none
+        self.started = false
+        self.finished = false
+    }
+
+    /// How many bytes have been written, counting those not yet given to
+    /// the sink.
+    public var bytesWritten: Int => flushed + pending.count
+
+    /// The next object number, for an object written later: numbers are
+    /// given in order from 1, all of generation 0.
+    public fn reserve() throws(CosError) -> ObjectReference {
+        try usable()
+        try options.limits.checkIndirectObjects(offsets.count + 1)
+        offsets.append(-1)
+        return ObjectReference(number: offsets.count)
+    }
+
+    /// An indirect object (7.3.10) written under a reserved number: `N 0
+    /// obj`, the object, `endobj`. A stream is written as
+    /// `writeStream(_:as:)` writes it.
+    public fn write(_ object: CosObject, as reference: ObjectReference) throws(CosError) {
+        if case .Stream(let stream) = object {
+            try writeStream(stream, as: reference)
+            return
+        }
+
+        // Encoded first, so that an object refused leaves nothing written.
+        var encoder = CosEncoder(limits: options.limits)
+        try encoder.object(object)
+        try begin(reference)
+        try emit(encoder.bytes)
+        try emit("\nendobj\n".utf8.toArray())
+    }
+
+    /// A stream object (7.3.8) written under a reserved number: its
+    /// dictionary with `/Length` as a direct integer, `stream`, LF, the data,
+    /// an end of line (always: ISO 19005-2 6.1.7.1), `endstream`.
+    ///
+    /// Decoded data is compressed with `/FlateDecode` when the stream's
+    /// compression says, and written as it is otherwise; encoded data is
+    /// written as it is, its `/Filter` and `/DecodeParms` kept. `/F`,
+    /// `/FFilter` and `/FDecodeParms` are never written (ISO 19005-2
+    /// 6.1.7.1).
+    public fn writeStream(_ stream: CosStream, as reference: ObjectReference) throws(CosError) {
+        var dictionary = stream.dictionary
+        dictionary.remove(CosName.Length)
+        dictionary.remove(CosName.F)
+        dictionary.remove(CosName.FFilter)
+        dictionary.remove(CosName.FDecodeParms)
+
+        var data = stream.data
+        if stream.state == .Decoded {
+            dictionary.remove(CosName.Filter)
+            dictionary.remove(CosName.DecodeParms)
+            dictionary.remove(CosName.DL)
+            let compressed = match stream.compression {
+                case .FollowSetting => options.compress
+                case .Always        => true
+                case .Never         => false
+            }
+
+            if compressed {
+                // Filtered even when it is no smaller, so that the output
+                // depends on the setting alone.
+                data = Zlib.compress(data, level: options.compressionLevel)
+                dictionary.set(CosName.Filter, .Name(CosName.FlateDecode))
+            }
+        }
+
+        dictionary.set(CosName.Length, .Integer(data.count as I64))
+
+        var encoder = CosEncoder(limits: options.limits)
+        try encoder.dictionary(dictionary)
+        encoder.raw("\nstream\n".utf8.toArray())
+        try begin(reference)
+        try emit(encoder.bytes)
+        try emit(data)
+        try emit("\nendstream".utf8.toArray())
+        try emit("\nendobj\n".utf8.toArray())
+    }
+
+    /// The cross-reference table (7.5.4) and the trailer (7.5.5), and the
+    /// sink flushed. Every reserved number must have been written
+    /// (`CosError.UnwrittenObject` names the first that was not).
+    ///
+    /// The trailer's `/ID` (14.4) is always written: two 16-byte strings,
+    /// both the MD5 of every byte before the trailer, unless the options
+    /// give the first.
+    public fn finish(root: ObjectReference, info: ObjectReference?) throws(CosError) {
+        try usable()
+        try start()
+        var i = 0
+        while i < offsets.count {
+            if offsets[i] < 0 {
+                throw CosError.UnwrittenObject(number: i + 1)
+            }
+
+            i += 1
+        }
+
+        // One subsection from 0; each entry 20 bytes, its end of line CR LF
+        // (7.5.4). Entry 0 heads the (empty) list of free objects.
+        let table = bytesWritten
+        var xref: U8[>..] = []
+        xref.append(utf8: "xref\n0 \(offsets.count + 1)\n0000000000 65535 f\r\n")
+        for offset in offsets {
+            xref.append(utf8: "\(offset:010) 00000 n\r\n")
+        }
+
+        try emit(xref)
+
+        let identifier = digest.finalize().bytes
+        let permanent = options.fileIdentifier ?? identifier
+
+        var trailer = CosDictionary()
+        trailer.set(CosName.Size, .Integer((offsets.count + 1) as I64))
+        trailer.set(CosName.Root, .Reference(root))
+        if let info = info {
+            trailer.set(CosName.Info, .Reference(info))
+        }
+
+        trailer.set(CosName.ID, .Array(CosArray([.String(CosString.binary(permanent)), .String(CosString.binary(identifier))])))
+
+        var encoder = CosEncoder(limits: options.limits)
+        encoder.raw("trailer\n".utf8.toArray())
+        try encoder.dictionary(trailer)
+        // Nothing follows %%EOF but its end of line (ISO 19005-2 6.1.3).
+        encoder.raw("\nstartxref\n\(table)\n%%EOF\n".utf8.toArray())
+        try emit(encoder.bytes, hashed: false)
+        try flush()
+        finished = true
+    }
+
+    // Throws what made the writer unusable, if anything has.
+    fn usable() throws(CosError) {
+        if let failure = failure {
+            throw failure
+        }
+
+        if finished {
+            throw CosError.Invalid(what: "the file is finished")
+        }
+    }
+
+    // The header (7.5.2): the version, and a comment of four bytes above 127
+    // so that tools treat the file as binary (ISO 19005-2 6.1.2).
+    fn start() throws(CosError) {
+        if !started {
+            started = true
+            var header: U8[>..] = []
+            header.append(utf8: "%PDF-\(options.version.text)\n")
+            header.append(contentsOf: [0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A])
+            try emit(header)
+        }
+    }
+
+    // The object's number checked, its offset kept and `N G obj` written.
+    fn begin(_ reference: ObjectReference) throws(CosError) {
+        try usable()
+        if reference.number < 1 || reference.number > offsets.count || reference.generation != 0 {
+            throw CosError.Invalid(what: "object \(reference.number) \(reference.generation) was not reserved")
+        }
+
+        if offsets[reference.number - 1] >= 0 {
+            throw CosError.Invalid(what: "object \(reference.number) is written already")
+        }
+
+        try start()
+        offsets[reference.number - 1] = bytesWritten
+        try emit("\(reference.number) 0 obj\n".utf8.toArray())
+    }
+
+    // Bytes added to what is written, given to the sink a chunk at a time.
+    fn emit(_ bytes: U8[:], hashed: Bool = true) throws(CosError) {
+        if hashed {
+            digest.update(bytes)
+        }
+
+        pending.append(contentsOf: bytes)
+        if pending.count >= CosWriter.chunk {
+            try give()
+        }
+    }
+
+    fn give() throws(CosError) {
+        if pending.isEmpty {
+            return
+        }
+
+        let bytes = pending
+        pending.removeAll(keepingCapacity: true)
+        do {
+            try sink.write(bytes)
+        } catch {
+            failure = CosError.Sink(error)
+            throw CosError.Sink(error)
+        }
+
+        flushed += bytes.count
+    }
+
+    fn flush() throws(CosError) {
+        try give()
+        do {
+            try sink.flush()
+        } catch {
+            failure = CosError.Sink(error)
+            throw CosError.Sink(error)
+        }
+    }
+}

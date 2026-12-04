@@ -1,0 +1,50 @@
+module Pdf.Cos
+
+/// An array object (ISO 32000-1 7.3.6): objects in order, of any types.
+///
+/// ```sable
+/// var box = CosArray([.Integer(0), .Integer(0)])
+/// box.append(.Real(595.28))
+/// box.append(.Real(841.89))
+/// assert(box.count == 4)
+/// assert(box[2] == .Real(595.28))
+/// assert(CosArray.numbers([0.0, 0, 612, 792]).count == 4)
+/// ```
+@derive(Equatable, Debug)
+public struct CosArray: Sendable {
+    /// The elements, in order.
+    public var elements: CosObject[>..]
+
+    /// The array of these elements.
+    public init(_ elements: CosObject[>..] = []) {
+        self.elements = elements
+    }
+
+    /// An array of numbers: each an integer where it is whole and within
+    /// 32 bits, and otherwise a real.
+    public static fn numbers(_ values: F64[:]) -> CosArray {
+        var elements: CosObject[>..] = []
+        for value in values {
+            elements.append(CosObject.number(value))
+        }
+
+        return CosArray(elements)
+    }
+
+    /// How many elements there are.
+    public var count: Int => elements.count
+
+    /// Whether there are none.
+    public var isEmpty: Bool => elements.isEmpty
+
+    /// The element at the index.
+    public subscript(index: Int) -> CosObject {
+        get => elements[index]
+        set { elements[index] = newValue }
+    }
+
+    /// The object added at the end.
+    public mutating fn append(_ element: CosObject) {
+        elements.append(element)
+    }
+}

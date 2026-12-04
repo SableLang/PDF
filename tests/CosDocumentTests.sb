@@ -1,0 +1,213 @@
+module CosDocumentTests
+
+// CosDocument: objects by reference, the page tree with what it inherits,
+// and a document written whole, renumbered in a walk from the trailer.
+
+import Sable.Testing
+import Sable.IO
+import Pdf.Cos
+
+fn reference(_ number: Int) -> CosObject {
+    return .Reference(ObjectReference(number: number))
+}
+
+fn dictionary(_ entries: (String, CosObject)[>..]) -> CosObject {
+    var dictionary = CosDictionary()
+    for (key, value) in entries {
+        dictionary.set(CosName(key), value)
+    }
+
+    return .Dictionary(dictionary)
+}
+
+fn written(_ document: CosDocument, options: CosWriteOptions = CosWriteOptions(compress: false)) throws(CosError) -> String {
+    var sink = MemoryStream()
+    try document.write(to: &sink, options: options)
+    return String.fromUtf8Lossy(sink.bytes)
+}
+
+// A page tree of a root, an intermediate node and three leaves, as a
+// parsed file numbers them.
+fn tree() -> CosDocument {
+    var document = CosDocument()
+    document.set(dictionary([("Type", .name("Catalog")), ("Pages", reference(2))]), at: ObjectReference(number: 1))
+    document.set(dictionary([
+        ("Type", .name("Pages")),
+        ("Kids", .Array(CosArray([reference(3), reference(4)]))),
+        ("Count", .Integer(3)),
+        ("MediaBox", .Array(CosArray.numbers([0.0, 0, 612, 792]))),
+        ("Resources", dictionary([("ProcSet", .Array(CosArray([.name("PDF")])))])),
+        ("Rotate", .Integer(90)),
+    ]), at: ObjectReference(number: 2))
+    document.set(dictionary([("Type", .name("Page")), ("Parent", reference(2)), ("Rotate", .Integer(0))]), at: ObjectReference(number: 3))
+    document.set(dictionary([
+        ("Type", .name("Pages")),
+        ("Parent", reference(2)),
+        ("Kids", .Array(CosArray([reference(5), reference(6)]))),
+        ("Count", .Integer(2)),
+        ("CropBox", .Array(CosArray.numbers([10.0, 10, 600, 780]))),
+    ]), at: ObjectReference(number: 4))
+    document.set(dictionary([("Type", .name("Page")), ("Parent", reference(4))]), at: ObjectReference(number: 5))
+    document.set(dictionary([("Type", .name("Page")), ("Parent", reference(4)), ("MediaBox", .Array(CosArray.numbers([0.0, 0, 100, 100])))]), at: ObjectReference(number: 6))
+    document.trailer.set(CosName.Root, reference(1))
+    return document
+}
+
+@test
+fn objectsAreAddedUnderTheNextFreeNumber() {
+    var document = CosDocument()
+    expect(document.version == .V1_7)
+    let first = document.add(.Integer(1))
+    document.set(.Integer(9), at: ObjectReference(number: 9))
+    let next = document.add(.Integer(10))
+    expect(first.number == 1)
+    expect(next.number == 10)
+    expect(document.resolve(ObjectReference(number: 9)) == .Integer(9))
+    document.remove(first)
+    expect(document.resolve(first) == none)
+    expect(document.objects.count == 2)
+}
+
+@test
+fn theCatalogAndTheInfoAreFoundThroughTheTrailer() {
+    var document = tree()
+    expect(document.catalog?.name(CosName.Type) == CosName.Catalog)
+    expect(document.info == none)
+    let info = document.add(dictionary([("Title", .text("T"))]))
+    document.trailer.set(CosName.Info, .Reference(info))
+    expect(document.info?.string(CosName.Title)?.textValue == "T")
+}
+
+@test
+fn leavesInheritWhatTheyDoNotHave() throws {
+    let pages = try tree().pages()
+    expect(pages.count == 3)
+
+    expect(pages[0].int(CosName.Rotate) == 0)
+    expect(pages[0].array(CosName.MediaBox)?[2] == .Integer(612))
+    expect(pages[0].dictionary(CosName.Resources)?.contains(CosName.ProcSet) == true)
+    expect(!pages[0].contains(CosName.CropBox))
+
+    expect(pages[1].int(CosName.Rotate) == 90)
+    expect(pages[1].array(CosName.CropBox)?[0] == .Integer(10))
+    expect(pages[2].array(CosName.MediaBox)?[2] == .Integer(100))
+    expect(pages[2].array(CosName.CropBox)?[0] == .Integer(10))
+}
+
+@test
+fn aDocumentWithoutAPageTreeHasNoPages() throws {
+    expect(try CosDocument().pages().isEmpty)
+}
+
+@test
+fn aPageTreeThatLoopsIsRefused() {
+    var document = tree()
+    document.set(dictionary([("Type", .name("Pages")), ("Kids", .Array(CosArray([reference(2)])))]), at: ObjectReference(number: 5))
+    expectThrows(saying: "the page tree reaches object 2 twice") {
+        _ = try document.pages()
+    }
+}
+
+@test
+fn aPageTreeTooDeepIsRefused() {
+    var document = CosDocument()
+    document.set(dictionary([("Type", .name("Catalog")), ("Pages", reference(1000))]), at: ObjectReference(number: 1))
+    var number = 1000
+    while number < 1300 {
+        document.set(dictionary([("Type", .name("Pages")), ("Kids", .Array(CosArray([reference(number + 1)])))]), at: ObjectReference(number: number))
+        number += 1
+    }
+
+    document.trailer.set(CosName.Root, reference(1))
+    expectThrows(saying: "the page tree is deeper than 256") {
+        _ = try document.pages()
+    }
+}
+
+@test
+fn objectsAreRenumberedInTheOrderAWalkFromTheTrailerReachesThem() throws {
+    var document = CosDocument()
+    document.set(dictionary([("Type", .name("Catalog")), ("Pages", reference(20)), ("Missing", reference(99))]), at: ObjectReference(number: 10))
+    document.set(dictionary([("Type", .name("Pages")), ("Kids", .Array(CosArray([reference(5)]))), ("Count", .Integer(1))]), at: ObjectReference(number: 20))
+    document.set(dictionary([("Type", .name("Page")), ("Parent", reference(20))]), at: ObjectReference(number: 5))
+    document.set(.text("nothing reaches me"), at: ObjectReference(number: 7))
+    document.set(dictionary([("Producer", .text("P"))]), at: ObjectReference(number: 8))
+    document.trailer.set(CosName.Root, reference(10))
+    document.trailer.set(CosName.Info, reference(8))
+    document.trailer.set(CosName.Size, .Integer(100))
+
+    let file = try written(document)
+    expect(file.contains("1 0 obj\n<</Type/Catalog/Pages 3 0 R>>\nendobj\n"))
+    expect(file.contains("2 0 obj\n<</Producer(P)>>\nendobj\n"))
+    expect(file.contains("3 0 obj\n<</Type/Pages/Kids[4 0 R]/Count 1>>\nendobj\n"))
+    expect(file.contains("4 0 obj\n<</Type/Page/Parent 3 0 R>>\nendobj\n"))
+    expect(!file.contains("nothing reaches me"))
+    expect(file.contains("trailer\n<</Size 5/Root 1 0 R/Info 2 0 R/ID[<"))
+}
+
+@test
+fn streamsAreWrittenAsStreams() throws {
+    var document = CosDocument()
+    let contents = document.add(.Stream(CosStream(data: "q Q".utf8.toArray())))
+    var pages = CosDictionary()
+    pages.set(CosName("Contents"), .Reference(contents))
+    document.trailer.set(CosName.Root, .Reference(document.add(.Dictionary(pages))))
+    let file = try written(document)
+    expect(file.contains("2 0 obj\n<</Length 3>>\nstream\nq Q\nendstream\nendobj\n"))
+    expect(file.contains("1 0 obj\n<</Contents 2 0 R>>"))
+}
+
+@test
+fn theFirstIdentifierIsKept() throws {
+    var document = tree()
+    let permanent: U8[>..] = [0xAB, 0xCD]
+    document.trailer.set(CosName.ID, .Array(CosArray([.String(CosString.binary(permanent)), .String(CosString.binary([0x01]))])))
+    let file = try written(document)
+    expect(file.contains("/ID[<ABCD><"))
+
+    let given = try written(document, options: CosWriteOptions(compress: false, fileIdentifier: [0xEE]))
+    expect(given.contains("/ID[<EE><"))
+}
+
+@test
+fn writingTwiceGivesTheSameBytes() throws {
+    expect(try written(tree()) == written(tree()))
+}
+
+@test
+fn aDocumentWithoutARootIsRefused() {
+    expectThrows(saying: "the trailer has no /Root") {
+        _ = try written(CosDocument())
+    }
+
+    var dangling = CosDocument()
+    dangling.trailer.set(CosName.Root, reference(3))
+    expectThrows(saying: "the trailer has no /Root") {
+        _ = try written(dangling)
+    }
+}
+
+@test
+fn anObjectNestedTooDeepIsRefused() {
+    var nested = CosObject.Integer(1)
+    var depth = 0
+    while depth < 600 {
+        nested = .Array(CosArray([nested]))
+        depth += 1
+    }
+
+    var document = CosDocument()
+    document.trailer.set(CosName.Root, .Reference(document.add(nested)))
+    expectThrows(saying: "an object is nested deeper than 512") {
+        _ = try written(document)
+    }
+}
+
+@test
+fn aStreamInsideADictionaryIsRefused() {
+    var document = CosDocument()
+    document.trailer.set(CosName.Root, .Reference(document.add(dictionary([("S", .Stream(CosStream(data: [])))]))))
+    expectThrows(saying: "a stream can only be an indirect object") {
+        _ = try written(document)
+    }
+}

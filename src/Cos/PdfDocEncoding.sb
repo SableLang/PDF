@@ -1,0 +1,129 @@
+module Pdf.Cos
+
+/// PDFDocEncoding (ISO 32000-1 Annex D.2, D.3): the one-byte encoding of
+/// text strings that need no UTF-16. It is ISO Latin-1 with the C1 range
+/// and a few other codes given to typographic characters (`•` is 0x80, `€`
+/// is 0xA0), and codes that stand for nothing: 0x00 to 0x08, 0x0B, 0x0C,
+/// 0x0E to 0x17, 0x7F, 0x9F and 0xAD.
+///
+/// ```sable
+/// assert(PdfDocEncoding.encode("Café") == [0x43, 0x61, 0x66, 0xE9])
+/// assert(PdfDocEncoding.encode("• €") == [0x80, 0x20, 0xA0])
+/// assert(PdfDocEncoding.encode("Ω") == none)
+/// assert(PdfDocEncoding.decode([0x93, 0x6E, 0x65]) == "ﬁne")
+/// ```
+public struct PdfDocEncoding {
+    // The characters of 0x18 to 0x1F and of 0x80 to 0xA0 (Table D.2): the
+    // only codes that are not their Latin-1 character, besides those that
+    // are undefined.
+    static let low: Int[>..] = [0x02D8, 0x02C7, 0x02C6, 0x02D9, 0x02DD, 0x02DB, 0x02DA, 0x02DC]
+
+    static let high: Int[>..] = [
+        0x2022, 0x2020, 0x2021, 0x2026, 0x2014, 0x2013, 0x0192, 0x2044,
+        0x2039, 0x203A, 0x2212, 0x2030, 0x201E, 0x201C, 0x201D, 0x2018,
+        0x2019, 0x201A, 0x2122, 0xFB01, 0xFB02, 0x0141, 0x0152, 0x0160,
+        0x0178, 0x017D, 0x0131, 0x0142, 0x0153, 0x0161, 0x017E, -1,
+        0x20AC,
+    ]
+
+    /// The character a code stands for, or none for a code that stands for
+    /// nothing.
+    ///
+    /// ```sable
+    /// assert(PdfDocEncoding.character(0x41) == 'A')
+    /// assert(PdfDocEncoding.character(0x18) == '˘')
+    /// assert(PdfDocEncoding.character(0x7F) == none)
+    /// ```
+    public static fn character(_ code: U8) -> Char? {
+        let value = PdfDocEncoding.codePoint(Int(code))
+        return value < 0 ? none : Char.fromCodePoint(value)
+    }
+
+    /// The code of a character, or none for a character it has none for.
+    ///
+    /// ```sable
+    /// assert(PdfDocEncoding.code('€') == 0xA0)
+    /// assert(PdfDocEncoding.code('\u{7F}') == none)
+    /// ```
+    public static fn code(_ character: Char) -> U8? {
+        let value = Int(character.codePoint)
+        if value < 0x80 || (value >= 0xA1 && value <= 0xFF) {
+            return PdfDocEncoding.codePoint(value) == value ? value as U8 : none
+        }
+
+        var i = 0
+        while i < PdfDocEncoding.low.count {
+            if PdfDocEncoding.low[i] == value {
+                return (0x18 + i) as U8
+            }
+
+            i += 1
+        }
+
+        i = 0
+        while i < PdfDocEncoding.high.count {
+            if PdfDocEncoding.high[i] == value {
+                return (0x80 + i) as U8
+            }
+
+            i += 1
+        }
+
+        return none
+    }
+
+    /// The text's codes, or none when a character of it has none.
+    public static fn encode(_ text: String) -> U8[>..]? {
+        var bytes: U8[>..] = []
+        for character in text {
+            guard let code = PdfDocEncoding.code(character) else {
+                return none
+            }
+
+            bytes.append(code)
+        }
+
+        return bytes
+    }
+
+    /// The text the codes stand for; a code that stands for nothing is
+    /// read as U+FFFD.
+    public static fn decode(_ bytes: U8[:]) -> String {
+        var text: U8[>..] = []
+        for byte in bytes {
+            let character = PdfDocEncoding.character(byte) ?? '\u{FFFD}'
+            text.append(utf8: "\(character)")
+        }
+
+        return String.fromUtf8Lossy(text)
+    }
+
+    // The code point of a code, -1 for one that stands for nothing.
+    static fn codePoint(_ code: Int) -> Int {
+        if code == 0x09 || code == 0x0A || code == 0x0D {
+            return code
+        }
+
+        if code < 0x18 {
+            return -1
+        }
+
+        if code < 0x20 {
+            return PdfDocEncoding.low[code - 0x18]
+        }
+
+        if code < 0x7F {
+            return code
+        }
+
+        if code == 0x7F || code == 0xAD {
+            return -1
+        }
+
+        if code <= 0xA0 {
+            return PdfDocEncoding.high[code - 0x80]
+        }
+
+        return code
+    }
+}

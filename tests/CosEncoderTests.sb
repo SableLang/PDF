@@ -1,0 +1,364 @@
+module CosEncoderTests
+
+// CosEncoder: objects as PDF syntax. Names, strings and numbers are read
+// back here by a reader of ISO 32000-1 7.3's rules, to show they mean what
+// they were: every byte of a name and a string, and random F32 and F64
+// values, which must never be written with an exponent.
+//
+// The parser (#14) will read them back too; until it exists, the reader
+// below is the check.
+
+import Sable.Testing
+import Pdf.Cos
+
+fn encoded(_ object: CosObject, limits: CosLimits = CosLimits.Pdf) throws(CosError) -> String {
+    var encoder = CosEncoder(limits: limits)
+    try encoder.object(object)
+    return encoder.text
+}
+
+fn encodedBytes(_ body: (inout CosEncoder) throws(CosError) -> Void) -> U8[>..] {
+    var encoder = CosEncoder()
+    try! body(&encoder)
+    return encoder.bytes
+}
+
+fn hexValue(_ byte: U8) -> U8 {
+    if byte >= 0x30 && byte <= 0x39 {
+        return byte - 0x30
+    }
+
+    if byte >= 0x41 && byte <= 0x46 {
+        return byte - 0x41 + 10
+    }
+
+    return byte - 0x61 + 10
+}
+
+// A name's bytes, as 7.3.5 reads `/` and its #xx escapes.
+fn readName(_ text: U8[:]) -> U8[>..] {
+    var bytes: U8[>..] = []
+    var i = 1
+    while i < text.count {
+        if text[i] == 0x23 {
+            bytes.append(hexValue(text[i + 1]) * 16 + hexValue(text[i + 2]))
+            i += 3
+        } else {
+            bytes.append(text[i])
+            i += 1
+        }
+    }
+
+    return bytes
+}
+
+// A string's bytes, as 7.3.4 reads a literal or a hexadecimal string.
+fn readString(_ text: U8[:]) -> U8[>..] {
+    var bytes: U8[>..] = []
+    if text[0] == 0x3C {
+        var i = 1
+        while text[i] != 0x3E {
+            bytes.append(hexValue(text[i]) * 16 + hexValue(text[i + 1]))
+            i += 2
+        }
+
+        return bytes
+    }
+
+    var i = 1
+    while i < text.count - 1 {
+        let byte = text[i]
+        if byte == 0x0D {
+            // An end of line in a literal is read as LF (7.3.4.2).
+            bytes.append(0x0A)
+            i += (i + 1 < text.count - 1 && text[i + 1] == 0x0A) ? 2 : 1
+            continue
+        }
+
+        if byte != 0x5C {
+            bytes.append(byte)
+            i += 1
+            continue
+        }
+
+        let next = text[i + 1]
+        i += 2
+        match next {
+            case 0x6E => bytes.append(0x0A)
+            case 0x72 => bytes.append(0x0D)
+            case 0x74 => bytes.append(0x09)
+            case 0x62 => bytes.append(0x08)
+            case 0x66 => bytes.append(0x0C)
+            case _ where next >= 0x30 && next <= 0x37 => {
+                var value = Int(next - 0x30)
+                var digits = 1
+                while digits < 3 && text[i] >= 0x30 && text[i] <= 0x37 {
+                    value = value * 8 + Int(text[i] - 0x30)
+                    i += 1
+                    digits += 1
+                }
+
+                bytes.append(value unchecked as U8)
+            }
+            case _ => bytes.append(next)
+        }
+    }
+
+    return bytes
+}
+
+fn hasExponent(_ text: String) -> Bool {
+    return text.contains("e") || text.contains("E")
+}
+
+@test
+fn everyTypeIsWritten() throws {
+    expect(try encoded(.Null) == "null")
+    expect(try encoded(.Boolean(true)) == "true")
+    expect(try encoded(.Boolean(false)) == "false")
+    expect(try encoded(.Integer(-17)) == "-17")
+    expect(try encoded(.Real(0.25)) == "0.25")
+    expect(try encoded(.text("hi")) == "(hi)")
+    expect(try encoded(.name("Type")) == "/Type")
+    expect(try encoded(.Array(CosArray([.Integer(1), .Integer(2), .name("A"), .Integer(3), .text("s"), .Boolean(true)]))) == "[1 2/A 3(s)true]")
+    expect(try encoded(.Reference(ObjectReference(number: 5, generation: 1))) == "5 1 R")
+}
+
+@test
+fn tokensAreSeparatedOnlyWhereTheyWouldRunTogether() throws {
+    var inner = CosDictionary()
+    inner.set(CosName("N"), .Null)
+    inner.set(CosName("B"), .Boolean(false))
+    var dictionary = CosDictionary()
+    dictionary.set(CosName("A"), .Array(CosArray([.Reference(ObjectReference(number: 1)), .Reference(ObjectReference(number: 2))])))
+    dictionary.set(CosName("D"), .Dictionary(inner))
+    dictionary.set(CosName("E"), .name("F"))
+    dictionary.set(CosName("H"), .String(CosString.binary([0xAB])))
+    dictionary.set(CosName("I"), .Integer(1))
+    expect(try encoded(.Dictionary(dictionary)) == "<</A[1 0 R 2 0 R]/D<</B false>>/E/F/H<AB>/I 1>>")
+}
+
+@test
+fn aNullEntryIsNotWritten() throws {
+    var dictionary = CosDictionary()
+    dictionary.set(CosName("A"), .Array(CosArray([.Null])))
+    expect(try encoded(.Dictionary(dictionary)) == "<</A[null]>>")
+}
+
+@test
+fn aStreamInsideAnObjectIsRefused() {
+    let array = CosObject.Array(CosArray([.Stream(CosStream(data: []))]))
+    expectThrows(saying: "a stream can only be an indirect object") {
+        _ = try encoded(array)
+    }
+}
+
+@test
+fn keywordsAndRawBytes() {
+    let bytes = encodedBytes { (encoder: inout CosEncoder) throws(CosError) in
+        try encoder.integer(1)
+        encoder.keyword("re")
+        encoder.raw([0x0A])
+        encoder.keyword("f")
+        encoder.reference(ObjectReference(number: 3))
+    }
+
+    expect(bytes == "1 re\nf 3 0 R".utf8.toArray())
+}
+
+@test
+fn integersOutside32BitsAreRefused() {
+    expect((try? encoded(.Integer(2147483647))) == "2147483647")
+    expect((try? encoded(.Integer(-2147483648))) == "-2147483648")
+    expectThrows(saying: "integer is 2147483648, past the limit of 2147483647") {
+        _ = try encoded(.Integer(2147483648))
+    }
+}
+
+@test
+fn realsAreWrittenInPlainNotation() throws {
+    let cases: (F64, String)[>..] = [
+        (1.0, "1"), (-1.0, "-1"), (0.5, "0.5"), (-0.5, "-0.5"), (100.25, "100.25"),
+        (1e20, "100000000000000000000"), (1.5e20, "150000000000000000000"),
+        (0.000001, "0.000001"), (0.0000015, "0.0000015"), (0.00012, "0.00012"),
+        (123456789.125, "123456789.125"), (1e15, "1000000000000000"),
+        (-0.0, "0"), (0.0, "0"), (9.9e-7, "0"), (-9.9e-7, "0"),
+        (3.4e38, "340000000000000000000000000000000000000"),
+    ]
+
+    for (value, text) in cases {
+        expect(try encoded(.Real(value)) == text, "\(value) is not written \(text)")
+    }
+}
+
+@test
+fn f32RealsAreWrittenInTheirOwnShortestDigits() {
+    let cases: (F32, String)[>..] = [
+        (0.1, "0.1"), (72, "72"), (-595.28, "-595.28"), (16777216, "16777216"),
+        (3.4028235e38, "340282350000000000000000000000000000000"), (1e-6, "0.000001"),
+        (1.17549435e-38, "0"), (-0.0, "0"),
+    ]
+
+    for (value, text) in cases {
+        let bytes = encodedBytes { (encoder: inout CosEncoder) throws(CosError) in try encoder.real(value) }
+        expect(bytes == text.utf8.toArray(), "\(value) is not written \(text)")
+    }
+}
+
+@test
+fn nonFiniteAndHugeRealsAreRefused() {
+    expectThrows(saying: "a number is NaN or infinite, which PDF cannot write") {
+        _ = try encoded(.Real(F64.nan))
+    }
+
+    expectThrows(saying: "a number is NaN or infinite, which PDF cannot write") {
+        var encoder = CosEncoder()
+        try encoder.real(-F32.infinity)
+    }
+
+    expectThrows(saying: "real is 1e+39, past the limit of 3.403e+38") {
+        _ = try encoded(.Real(1e39))
+    }
+}
+
+@test
+fn randomF32ValuesReadBackEqualAndNeverWithAnExponent() {
+    forAll(Gen<U32>.number(in: (0 as U32)...U32.max), cases: 10000) { (bits: U32) in
+        let value = F32.fromBits(bits)
+        if !value.isFinite || value.abs() > 3.403e38 {
+            return
+        }
+
+        var encoder = CosEncoder()
+        try encoder.real(value)
+        let text = encoder.text
+        expect(!hasExponent(text), "\(value) is written \(text)")
+        if value.abs() < 0.000001 {
+            expect(text == "0")
+        } else {
+            expect(try F32.parse(text) == value, "\(value) is written \(text)")
+        }
+    }
+}
+
+@test
+fn randomF64ValuesReadBackEqualAndNeverWithAnExponent() {
+    forAll(Gen<U64>.number(in: (0 as U64)...U64.max), cases: 10000) { (bits: U64) in
+        let value = F64.fromBits(bits)
+        if !value.isFinite || value.abs() > 3.403e38 {
+            return
+        }
+
+        let text = try encoded(.Real(value))
+        expect(!hasExponent(text), "\(value) is written \(text)")
+        if value.abs() < 0.000001 {
+            expect(text == "0")
+        } else {
+            expect(try F64.parse(text) == value, "\(value) is written \(text)")
+        }
+    }
+}
+
+@test
+fn everyByteOfANameReadsBack() throws {
+    var all: U8[>..] = []
+    var byte = 1
+    while byte < 256 {
+        let name = CosName(bytes: [byte as U8])
+        let bytes = encodedBytes { (encoder: inout CosEncoder) throws(CosError) in try encoder.name(name) }
+        expect(readName(bytes) == [byte as U8], "byte \(byte)")
+        // Only the regular characters other than # are written as they are.
+        let plain = byte >= 0x21 && byte <= 0x7E && byte != 0x23 && !"()<>[]{}/%".utf8.toArray().contains(byte as U8)
+        expect((bytes.count == 2) == plain, "byte \(byte) is written \(bytes.count - 1) bytes")
+        all.append(byte as U8)
+        byte += 1
+    }
+
+    // 255 bytes are past the limit; three names of 85 are not.
+    var i = 0
+    while i < 255 {
+        let part = all[i..<(i + 85)].toArray()
+        let bytes = encodedBytes { (encoder: inout CosEncoder) throws(CosError) in try encoder.name(CosName(bytes: part)) }
+        expect(readName(bytes) == part)
+        i += 85
+    }
+}
+
+@test
+fn userNamesAreEscaped() throws {
+    expect(try encoded(.name("text/xml")) == "/text#2Fxml")
+    expect(try encoded(.name("Café")) == "/Caf#C3#A9")
+    expect(try encoded(.name("")) == "/")
+    expect(try encoded(.Array(CosArray([.name(""), .Integer(1)]))) == "[/ 1]")
+}
+
+@test
+fn aNameWithANullByteIsRefused() {
+    expectThrows(saying: "a name cannot hold the null byte") {
+        _ = try encoded(.Name(CosName(bytes: [0x41, 0x00])))
+    }
+}
+
+@test
+fn namesAreAtMost127Bytes() {
+    let longest = CosName(bytes: U8[>..](repeating: 0x41, count: 127))
+    expect((try? encoded(.Name(longest))) != none)
+    for limits in [CosLimits.Pdf, CosLimits.PdfA] {
+        expectThrows(saying: "name length is 128, past the limit of 127") {
+            _ = try encoded(.Name(CosName(bytes: U8[>..](repeating: 0x41, count: 128))), limits: limits)
+        }
+    }
+}
+
+@test
+fn everyByteOfAStringReadsBackInEachForm() throws {
+    var all: U8[>..] = []
+    var byte = 0
+    while byte < 256 {
+        all.append(byte as U8)
+        byte += 1
+    }
+
+    for form in [CosStringForm.Automatic, .Literal, .Hexadecimal] {
+        let string = CosString(bytes: all, form: form)
+        let bytes = encodedBytes { (encoder: inout CosEncoder) throws(CosError) in try encoder.string(string) }
+        expect(readString(bytes) == all, "\(form)")
+        for single in all {
+            let one = CosString(bytes: [single], form: form)
+            let written = encodedBytes { (encoder: inout CosEncoder) throws(CosError) in try encoder.string(one) }
+            expect(readString(written) == [single], "byte \(single) as \(form)")
+        }
+    }
+}
+
+@test
+fn aLiteralEscapesItsDelimitersAndControlCharacters() throws {
+    let string = CosString(bytes: [0x28, 0x5C, 0x29, 0x0D, 0x0A, 0x09, 0x08, 0x0C, 0x00, 0x7F, 0xFF], form: .Literal)
+    expect(try encoded(.String(string)) == "(\\(\\\\\\)\\r\\n\\t\\b\\f\\000\\177\\377)")
+    // Unbalanced parentheses are escaped too, rather than relied on.
+    expect(try encoded(.text(")(")) == "(\\)\\()")
+}
+
+@test
+fn aHexadecimalStringHasTwoUppercaseDigitsAByte() throws {
+    expect(try encoded(.String(CosString.binary([0x00, 0x0F, 0xA0, 0xFF]))) == "<000FA0FF>")
+    expect(try encoded(.String(CosString.binary([]))) == "<>")
+}
+
+@test
+fn pdfAStringsAreAtMost32767Bytes() {
+    let longest = CosString(bytes: U8[>..](repeating: 0x41, count: 32767))
+    expect((try? encoded(.String(longest), limits: CosLimits.PdfA)) != none)
+    let longer = CosString(bytes: U8[>..](repeating: 0x41, count: 32768))
+    expect((try? encoded(.String(longer))) != none)
+    expectThrows(saying: "string length is 32768, past the limit of 32767") {
+        _ = try encoded(.String(longer), limits: CosLimits.PdfA)
+    }
+}
+
+@test
+fn theEncoderKeepsItsLimits() {
+    expect(CosEncoder().limits == CosLimits.Pdf)
+    expect(CosEncoder(limits: CosLimits.PdfA).limits == CosLimits.PdfA)
+    expect(CosEncoder().bytes.isEmpty)
+}

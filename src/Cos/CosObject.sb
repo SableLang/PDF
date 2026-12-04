@@ -1,0 +1,191 @@
+module Pdf.Cos
+
+/// A PDF object (ISO 32000-1 7.3): one of the eight types, or a reference
+/// to an indirect object.
+///
+/// ```sable
+/// var page = CosDictionary()
+/// page.set(CosName.Type, .name("Page"))
+/// page.set(CosName.Rotate, .Integer(90))
+/// let object = CosObject.Dictionary(page)
+/// assert(object.dictionaryValue?.name(CosName.Type) == CosName.Page)
+/// assert(CosObject.number(0.5) == .Real(0.5))
+/// assert(CosObject.number(2) == .Integer(2))
+/// assert(CosObject.text("Title").stringValue?.textValue == "Title")
+/// ```
+@derive(Equatable, Debug)
+public union CosObject: Sendable {
+    /// `null` (7.3.9). A dictionary entry whose value is null is the same as
+    /// no entry, and is not written.
+    Null
+
+    /// `true` or `false` (7.3.2).
+    Boolean(Bool)
+
+    /// An integer (7.3.3), written in decimal; one outside 32 bits is
+    /// refused when it is written (Annex C).
+    Integer(I64)
+
+    /// A real (7.3.3), written in plain notation in its shortest digits;
+    /// NaN and the infinities are refused when it is written.
+    Real(F64)
+
+    /// A string (7.3.4).
+    String(CosString)
+
+    /// A name (7.3.5).
+    Name(CosName)
+
+    /// An array (7.3.6).
+    Array(CosArray)
+
+    /// A dictionary (7.3.7).
+    Dictionary(CosDictionary)
+
+    /// A stream (7.3.8): only ever an indirect object.
+    Stream(CosStream)
+
+    /// A reference to an indirect object (7.3.10).
+    Reference(ObjectReference)
+
+    /// The name of the text's UTF-8 bytes.
+    public static fn name(_ text: Sable.Core.String) -> CosObject {
+        return .Name(CosName(text))
+    }
+
+    /// A text string (7.9.2.2), as `CosString.text(_:)` makes one.
+    public static fn text(_ value: Sable.Core.String) -> CosObject {
+        return .String(CosString.text(value))
+    }
+
+    /// A number: an integer where it is whole and within 32 bits, a real
+    /// otherwise.
+    public static fn number(_ value: F64) -> CosObject {
+        if value == value.rounded(.TowardZero) && value >= -2147483648.0 && value <= 2147483647.0 {
+            return .Integer(value as I64)
+        }
+
+        return .Real(value)
+    }
+
+    /// The object a reference stands for, followed through references to
+    /// references (at most 32), or the object itself when it is no
+    /// reference. A reference the resolver has nothing for, or no
+    /// resolver, is `null` (7.3.10).
+    public fn resolved(_ resolver: (any CosResolver)? = none) -> CosObject {
+        var object = self
+        var steps = 0
+        while case .Reference(let reference) = object {
+            guard let resolver = resolver, steps < 32, let found = resolver.resolve(reference) else {
+                return .Null
+            }
+
+            object = found
+            steps += 1
+        }
+
+        return object
+    }
+
+    /// Whether it is `null`.
+    public var isNull: Bool => self == .Null
+
+    /// The boolean, or none.
+    public var boolValue: Bool? {
+        get {
+            if case .Boolean(let value) = self {
+                return value
+            }
+
+            return none
+        }
+    }
+
+    /// The integer, or none: a real is not one.
+    public var intValue: Int? {
+        get {
+            if case .Integer(let value) = self {
+                return value as Int
+            }
+
+            return none
+        }
+    }
+
+    /// The number, integer or real, or none.
+    public var numberValue: F64? {
+        get {
+            return match self {
+                case .Integer(let value) => value as F64
+                case .Real(let value)    => value
+                case _                   => none
+            }
+        }
+    }
+
+    /// The string, or none.
+    public var stringValue: CosString? {
+        get {
+            if case .String(let value) = self {
+                return value
+            }
+
+            return none
+        }
+    }
+
+    /// The name, or none.
+    public var nameValue: CosName? {
+        get {
+            if case .Name(let value) = self {
+                return value
+            }
+
+            return none
+        }
+    }
+
+    /// The array, or none.
+    public var arrayValue: CosArray? {
+        get {
+            if case .Array(let value) = self {
+                return value
+            }
+
+            return none
+        }
+    }
+
+    /// The dictionary, or a stream's, or none.
+    public var dictionaryValue: CosDictionary? {
+        get {
+            return match self {
+                case .Dictionary(let value) => value
+                case .Stream(let stream)    => stream.dictionary
+                case _                      => none
+            }
+        }
+    }
+
+    /// The stream, or none.
+    public var streamValue: CosStream? {
+        get {
+            if case .Stream(let value) = self {
+                return value
+            }
+
+            return none
+        }
+    }
+
+    /// The reference, or none.
+    public var referenceValue: ObjectReference? {
+        get {
+            if case .Reference(let value) = self {
+                return value
+            }
+
+            return none
+        }
+    }
+}

@@ -1,0 +1,52 @@
+module Pdf.Cos
+
+/// A version of PDF, as a file's header names it (ISO 32000-1 7.5.2).
+/// Generated files are 1.7: PDF/A-2 and -3 and PDF/UA-1 are defined on it,
+/// and nothing the library writes needs 2.0.
+///
+/// ```sable
+/// assert(PdfVersion.V1_7.text == "1.7")
+/// assert(PdfVersion.V2_0.text == "2.0")
+/// assert(PdfVersion.parse("1.5") == .V1_5)
+/// assert(PdfVersion.parse("3.0") == none)
+/// ```
+@derive(Equatable, Hashable, Comparable, Debug)
+public enum PdfVersion: Sendable {
+    V1_0
+    V1_1
+    V1_2
+    V1_3
+    V1_4
+    V1_5
+    V1_6
+    V1_7
+    V2_0
+
+    /// The version as the header writes it: `1.7`.
+    public var text: String {
+        get {
+            return match self {
+                case .V1_0 => "1.0"
+                case .V1_1 => "1.1"
+                case .V1_2 => "1.2"
+                case .V1_3 => "1.3"
+                case .V1_4 => "1.4"
+                case .V1_5 => "1.5"
+                case .V1_6 => "1.6"
+                case .V1_7 => "1.7"
+                case .V2_0 => "2.0"
+            }
+        }
+    }
+
+    /// The version a header or a catalog's `/Version` names, or none.
+    public static fn parse(_ text: String) -> PdfVersion? {
+        for version in [PdfVersion.V1_0, .V1_1, .V1_2, .V1_3, .V1_4, .V1_5, .V1_6, .V1_7, .V2_0] {
+            if version.text == text {
+                return version
+            }
+        }
+
+        return none
+    }
+}

@@ -1,0 +1,282 @@
+module Pdf.Cos
+
+import Sable.IO
+
+/// A PDF file's objects in memory (ISO 32000-1 7.5): its indirect objects
+/// by reference, and its trailer. The parser (#14) makes one from a file,
+/// the document operations (#27–#31) change one, and `write(to:options:)`
+/// writes one whole.
+///
+/// ```sable
+/// var document = CosDocument()
+/// var page = CosDictionary()
+/// page.set(CosName.Type, .name("Page"))
+/// let pageReference = document.add(.Dictionary(page))
+///
+/// var pages = CosDictionary()
+/// pages.set(CosName.Type, .name("Pages"))
+/// pages.set(CosName.Kids, .Array(CosArray([.Reference(pageReference)])))
+/// pages.set(CosName.Count, .Integer(1))
+/// pages.set(CosName.MediaBox, .Array(CosArray.numbers([0.0, 0, 612, 792])))
+/// let pagesReference = document.add(.Dictionary(pages))
+///
+/// var catalog = CosDictionary()
+/// catalog.set(CosName.Type, .name("Catalog"))
+/// catalog.set(CosName.Pages, .Reference(pagesReference))
+/// document.trailer.set(CosName.Root, .Reference(document.add(.Dictionary(catalog))))
+///
+/// let leaves = try! document.pages()
+/// assert(leaves.count == 1)
+/// assert(leaves[0].array(CosName.MediaBox)?.count == 4)
+///
+/// var file = MemoryStream()
+/// try! document.write(to: &file)
+/// assert(String.fromUtf8Lossy(file.bytes).contains("1 0 obj\n<</Type/Catalog/Pages 2 0 R>>"))
+/// ```
+@derive(Debug)
+public struct CosDocument: CosResolver, Sendable {
+    /// The indirect objects, by reference.
+    public var objects: [ObjectReference: CosObject]
+
+    /// The trailer (7.5.5): `/Root`, `/Info`, `/ID` and what else the file
+    /// had.
+    public var trailer: CosDictionary
+
+    /// The version the file's header named.
+    public var version: PdfVersion
+
+    // The highest object number in use.
+    var highest: Int
+
+    /// No objects, an empty trailer, version 1.7.
+    public init(version: PdfVersion = .V1_7) {
+        self.objects = [:]
+        self.trailer = CosDictionary()
+        self.version = version
+        self.highest = 0
+    }
+
+    /// The object the reference names, or none.
+    public fn resolve(_ reference: ObjectReference) -> CosObject? {
+        return objects[reference]
+    }
+
+    /// The object added under the next free number, of generation 0.
+    @discardable
+    public mutating fn add(_ object: CosObject) -> ObjectReference {
+        let reference = ObjectReference(number: highest + 1)
+        set(object, at: reference)
+        return reference
+    }
+
+    /// The object set under the reference, replacing any there.
+    public mutating fn set(_ object: CosObject, at reference: ObjectReference) {
+        objects[reference] = object
+        if reference.number > highest {
+            highest = reference.number
+        }
+    }
+
+    /// The object under the reference removed; references to it are then
+    /// `null` (7.3.10).
+    public mutating fn remove(_ reference: ObjectReference) {
+        _ = objects.remove(reference)
+    }
+
+    /// The document catalog (7.7.2), `/Root`, or none.
+    public var catalog: CosDictionary? => trailer.dictionary(CosName.Root, resolver: self)
+
+    /// The document information dictionary (14.3.3), `/Info`, or none.
+    public var info: CosDictionary? => trailer.dictionary(CosName.Info, resolver: self)
+
+    /// The leaves of the page tree (7.7.3), in order, each with the
+    /// attributes it inherits from the nodes above it — `/Resources`,
+    /// `/MediaBox`, `/CropBox` and `/Rotate` (7.7.3.4) — set where it has
+    /// none of its own.
+    ///
+    /// The tree is walked to a depth of 256 at most and through each node
+    /// once, so a tree that loops or is too deep is `CosError.Invalid`
+    /// rather than a hang.
+    public fn pages() throws(CosError) -> CosDictionary[>..] {
+        var leaves: CosDictionary[>..] = []
+        guard let root = catalog?.get(CosName.Pages) else {
+            return leaves
+        }
+
+        var seen: [ObjectReference: Bool] = [:]
+        try collect(root, inherited: CosDictionary(), depth: 0, seen: &seen, into: &leaves)
+        return leaves
+    }
+
+    static let inheritable: CosName[>..] = [CosName.Resources, CosName.MediaBox, CosName.CropBox, CosName.Rotate]
+
+    fn collect(_ node: CosObject, inherited: CosDictionary, depth: Int, seen: inout [ObjectReference: Bool], into leaves: inout CosDictionary[>..]) throws(CosError) {
+        if depth > 256 {
+            throw CosError.Invalid(what: "the page tree is deeper than 256")
+        }
+
+        if let reference = node.referenceValue {
+            if seen[reference] != none {
+                throw CosError.Invalid(what: "the page tree reaches object \(reference.number) twice")
+            }
+
+            seen[reference] = true
+        }
+
+        guard let dictionary = node.resolved(self).dictionaryValue else {
+            return
+        }
+
+        var attributes = inherited
+        for key in CosDocument.inheritable {
+            if let value = dictionary.get(key) {
+                attributes.set(key, value)
+            }
+        }
+
+        if let kids = dictionary.array(CosName.Kids, resolver: self), dictionary.name(CosName.Type, resolver: self) != CosName.Page {
+            for kid in kids.elements {
+                try collect(kid, inherited: attributes, depth: depth + 1, seen: &seen, into: &leaves)
+            }
+
+            return
+        }
+
+        var leaf = dictionary
+        for key in CosDocument.inheritable {
+            if !leaf.contains(key), let value = attributes.get(key) {
+                leaf.set(key, value)
+            }
+        }
+
+        leaves.append(leaf)
+    }
+
+    /// The document written whole through a `CosWriter`, its objects
+    /// numbered 1 to n in the order a walk from the trailer first reaches
+    /// them, as qpdf does: objects nothing reaches are left out, and a
+    /// reference to an object that does not exist is written `null`.
+    ///
+    /// The trailer's `/Root` and `/Info` are written; the first string of
+    /// its `/ID` is kept as the permanent identifier unless the options give
+    /// one (14.4). `/Root` must name a dictionary.
+    public fn write<W: Writer>(to sink: inout W, options: CosWriteOptions = CosWriteOptions()) throws(CosError) {
+        guard let root = trailer.get(CosName.Root)?.referenceValue, objects[root] != none else {
+            throw CosError.Invalid(what: "the trailer has no /Root")
+        }
+
+        // Numbers in the order the walk reaches each object, breadth first.
+        var numbers: [ObjectReference: Int] = [:]
+        var order: ObjectReference[>..] = []
+        CosDocument.reach(.Dictionary(trailer), depth: 0, objects: objects, numbers: &numbers, order: &order)
+        var next = 0
+        while next < order.count {
+            if let object = objects[order[next]] {
+                CosDocument.reach(object, depth: 0, objects: objects, numbers: &numbers, order: &order)
+            }
+
+            next += 1
+        }
+
+        var settings = options
+        if settings.fileIdentifier == none, let identifier = trailer.array(CosName.ID, resolver: self), identifier.count == 2 {
+            settings.fileIdentifier = identifier[0].stringValue?.bytes
+        }
+
+        let writer = CosWriter(sink: sink, options: settings)
+        for _ in order {
+            _ = try writer.reserve()
+        }
+
+        var i = 0
+        while i < order.count {
+            let object = try CosDocument.renumbered(objects[order[i]]!, depth: 0, numbers: numbers)
+            try writer.write(object, as: ObjectReference(number: i + 1))
+            i += 1
+        }
+
+        var info: ObjectReference? = none
+        if let reference = trailer.get(CosName.Info)?.referenceValue, let number = numbers[reference] {
+            info = ObjectReference(number: number)
+        }
+
+        try writer.finish(root: ObjectReference(number: numbers[root]!), info: info)
+        sink = writer.sink
+    }
+
+    // Each reference to an existing object not yet numbered is numbered,
+    // and kept to be walked in its turn. Objects deeper than 512 are not
+    // walked; `renumbered` refuses them.
+    static fn reach(_ object: CosObject, depth: Int, objects: [ObjectReference: CosObject], numbers: inout [ObjectReference: Int], order: inout ObjectReference[>..]) {
+        if depth > 512 {
+            return
+        }
+
+        match object {
+            case .Reference(let reference) => {
+                if numbers[reference] == none && objects[reference] != none {
+                    order.append(reference)
+                    numbers[reference] = order.count
+                }
+            }
+            case .Array(let array) => {
+                for element in array.elements {
+                    CosDocument.reach(element, depth: depth + 1, objects: objects, numbers: &numbers, order: &order)
+                }
+            }
+            case .Dictionary(let dictionary) => {
+                for entry in dictionary.entries {
+                    CosDocument.reach(entry.value, depth: depth + 1, objects: objects, numbers: &numbers, order: &order)
+                }
+            }
+            case .Stream(let stream) => {
+                for entry in stream.dictionary.entries {
+                    CosDocument.reach(entry.value, depth: depth + 1, objects: objects, numbers: &numbers, order: &order)
+                }
+            }
+            case _ => { }
+        }
+    }
+
+    // The object with each reference changed to its new number, or to null
+    // where its object does not exist.
+    static fn renumbered(_ object: CosObject, depth: Int, numbers: [ObjectReference: Int]) throws(CosError) -> CosObject {
+        if depth > 512 {
+            throw CosError.Invalid(what: "an object is nested deeper than 512")
+        }
+
+        match object {
+            case .Reference(let reference) => {
+                if let number = numbers[reference] {
+                    return .Reference(ObjectReference(number: number))
+                }
+
+                return .Null
+            }
+            case .Array(let array) => {
+                var elements: CosObject[>..] = []
+                for element in array.elements {
+                    elements.append(try CosDocument.renumbered(element, depth: depth + 1, numbers: numbers))
+                }
+
+                return .Array(CosArray(elements))
+            }
+            case .Dictionary(let dictionary) => return .Dictionary(try CosDocument.renumberedEntries(dictionary, depth: depth, numbers: numbers))
+            case .Stream(let stream) => {
+                var copy = stream
+                copy.dictionary = try CosDocument.renumberedEntries(stream.dictionary, depth: depth, numbers: numbers)
+                return .Stream(copy)
+            }
+            case _ => return object
+        }
+    }
+
+    static fn renumberedEntries(_ dictionary: CosDictionary, depth: Int, numbers: [ObjectReference: Int]) throws(CosError) -> CosDictionary {
+        var result = CosDictionary()
+        for entry in dictionary.entries {
+            result.set(entry.key, try CosDocument.renumbered(entry.value, depth: depth + 1, numbers: numbers))
+        }
+
+        return result
+    }
+}

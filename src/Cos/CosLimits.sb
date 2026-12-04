@@ -1,0 +1,132 @@
+module Pdf.Cos
+
+/// The limits a file is held to: those of ISO 32000-1 Annex C (`.Pdf`),
+/// or the stricter ones of ISO 19005-2 6.1.13 (`.PdfA`), which apply
+/// whenever PDF/A is on. A value past one is refused with
+/// `CosError.LimitExceeded`, rather than written into a file that does not
+/// conform.
+///
+/// The writer checks integers, reals, names, strings and the count of
+/// indirect objects; the content stream writer (#16) checks the nesting of
+/// `q`, colour spaces their colourants, and fonts their CIDs, through the
+/// `check` methods here.
+///
+/// ```sable
+/// assert(CosLimits.Pdf.maxStringLength == none)
+/// assert(CosLimits.PdfA.maxStringLength == 32767)
+/// assert((try? CosLimits.PdfA.checkColourants(33)) == none)
+/// try! CosLimits.Pdf.checkColourants(33)
+/// ```
+@derive(Equatable, Debug)
+public struct CosLimits: Sendable {
+    /// The largest integer, 2^31 − 1; the least is its negation less one.
+    public var maxInteger: I64
+
+    /// The largest magnitude of a real, 3.403 × 10^38.
+    public var maxReal: F64
+
+    /// The longest name, in bytes: 127.
+    public var maxNameLength: Int
+
+    /// The longest string, in bytes: none enforced by ISO 32000-1, 32,767
+    /// by ISO 19005-2.
+    public var maxStringLength: Int?
+
+    /// The most indirect objects in a file: 8,388,607.
+    public var maxIndirectObjects: Int
+
+    /// The deepest nesting of `q` and `Q`: 28.
+    public var maxGraphicsStateNesting: Int
+
+    /// The most colourants of a DeviceN colour space: none enforced by
+    /// ISO 32000-1, 32 by ISO 19005-2.
+    public var maxDeviceNColourants: Int?
+
+    /// The largest CID: 65,535.
+    public var maxCid: Int
+
+    /// ISO 32000-1 Annex C's.
+    public static let Pdf = CosLimits {
+        maxInteger: 2147483647,
+        maxReal: 3.403e38,
+        maxNameLength: 127,
+        maxStringLength: none,
+        maxIndirectObjects: 8388607,
+        maxGraphicsStateNesting: 28,
+        maxDeviceNColourants: none,
+        maxCid: 65535
+    }
+
+    /// ISO 19005-2 6.1.13's, for PDF/A-2 and -3.
+    public static let PdfA = CosLimits {
+        maxInteger: 2147483647,
+        maxReal: 3.403e38,
+        maxNameLength: 127,
+        maxStringLength: 32767,
+        maxIndirectObjects: 8388607,
+        maxGraphicsStateNesting: 28,
+        maxDeviceNColourants: 32,
+        maxCid: 65535
+    }
+
+    /// The integer, if it is within 32 bits.
+    public fn checkInteger(_ value: I64) throws(CosError) {
+        if value > maxInteger || value < -maxInteger - 1 {
+            throw CosError.LimitExceeded(what: "integer", value: value as F64, limit: maxInteger as F64)
+        }
+    }
+
+    /// The real, if it is finite and its magnitude within the limit.
+    public fn checkReal(_ value: F64) throws(CosError) {
+        if !value.isFinite {
+            throw CosError.NonFiniteNumber
+        }
+
+        if value > maxReal || value < -maxReal {
+            throw CosError.LimitExceeded(what: "real", value: value, limit: maxReal)
+        }
+    }
+
+    /// A name of so many bytes, if it is not too long.
+    public fn checkNameLength(_ count: Int) throws(CosError) {
+        if count > maxNameLength {
+            throw CosError.LimitExceeded(what: "name length", value: count as F64, limit: maxNameLength as F64)
+        }
+    }
+
+    /// A string of so many bytes, if it is not too long.
+    public fn checkStringLength(_ count: Int) throws(CosError) {
+        if let limit = maxStringLength, count > limit {
+            throw CosError.LimitExceeded(what: "string length", value: count as F64, limit: limit as F64)
+        }
+    }
+
+    /// So many indirect objects, if they are not too many.
+    public fn checkIndirectObjects(_ count: Int) throws(CosError) {
+        if count > maxIndirectObjects {
+            throw CosError.LimitExceeded(what: "indirect object count", value: count as F64, limit: maxIndirectObjects as F64)
+        }
+    }
+
+    /// `q` nested so deep, if it is not too deep.
+    public fn checkGraphicsStateNesting(_ depth: Int) throws(CosError) {
+        if depth > maxGraphicsStateNesting {
+            throw CosError.LimitExceeded(what: "graphics state nesting", value: depth as F64, limit: maxGraphicsStateNesting as F64)
+        }
+    }
+
+    /// A DeviceN colour space of so many colourants, if they are not too
+    /// many.
+    public fn checkColourants(_ count: Int) throws(CosError) {
+        if let limit = maxDeviceNColourants, count > limit {
+            throw CosError.LimitExceeded(what: "DeviceN colourant count", value: count as F64, limit: limit as F64)
+        }
+    }
+
+    /// The CID, if it is not too large.
+    public fn checkCid(_ cid: Int) throws(CosError) {
+        if cid > maxCid {
+            throw CosError.LimitExceeded(what: "CID", value: cid as F64, limit: maxCid as F64)
+        }
+    }
+}

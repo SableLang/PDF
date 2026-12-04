@@ -1,0 +1,23 @@
+module Pdf.Cos
+
+/// What an indirect reference stands for: the object a reference names in
+/// a document, or none when there is no such object, which is the same as
+/// `null` (ISO 32000-1 7.3.10). `CosDocument` is one; the parser (#14) gives
+/// another.
+///
+/// ```sable
+/// struct OneObject: CosResolver {
+///     fn resolve(_ reference: ObjectReference) -> CosObject? {
+///         return reference.number == 1 ? .Integer(42) : none
+///     }
+/// }
+///
+/// var page = CosDictionary()
+/// page.set(CosName.Rotate, .Reference(ObjectReference(number: 1)))
+/// assert(page.int(CosName.Rotate, resolver: OneObject()) == 42)
+/// assert(page.int(CosName.Rotate) == none)
+/// ```
+public protocol CosResolver {
+    /// The object the reference names, or none.
+    fn resolve(_ reference: ObjectReference) -> CosObject?
+}

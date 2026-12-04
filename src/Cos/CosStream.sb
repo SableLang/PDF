@@ -1,0 +1,39 @@
+module Pdf.Cos
+
+/// A stream object (ISO 32000-1 7.3.8): a dictionary and bytes. Only an
+/// indirect object may be a stream, so `CosWriter.writeStream(_:as:)`
+/// writes one, and one inside an array or a dictionary is refused.
+///
+/// The writer sets `/Length` (as a direct integer, the data being complete
+/// before it is written) and, for decoded data, `/Filter`; it never writes
+/// `/F`, `/FFilter` or `/FDecodeParms`, which ISO 19005-2 6.1.7.1 forbids.
+///
+/// ```sable
+/// var dictionary = CosDictionary()
+/// dictionary.set(CosName.Type, .name("XObject"))
+/// let stream = CosStream(dictionary: dictionary, data: "0 0 m".utf8.toArray())
+/// assert(stream.data.count == 5)
+/// assert(stream.state == .Decoded && stream.compression == .FollowSetting)
+/// ```
+@derive(Equatable, Debug)
+public struct CosStream: Sendable {
+    /// The stream's dictionary, without the entries the writer sets.
+    public var dictionary: CosDictionary
+
+    /// The stream's data, decoded or encoded as `state` says.
+    public var data: U8[>..]
+
+    /// Whether `data` is filtered already.
+    public var state: CosStreamState
+
+    /// Whether the writer compresses it, when it is decoded.
+    public var compression: CosStreamCompression
+
+    /// The stream of the data, with the dictionary's entries.
+    public init(dictionary: CosDictionary = CosDictionary(), data: U8[>..], state: CosStreamState = .Decoded, compression: CosStreamCompression = .FollowSetting) {
+        self.dictionary = dictionary
+        self.data = data
+        self.state = state
+        self.compression = compression
+    }
+}

@@ -1,0 +1,93 @@
+module CosLimitsTests
+
+// CosLimits: Annex C's limits and ISO 19005-2's, each hit by a value past it.
+
+import Sable.Testing
+import Pdf.Cos
+
+fn limitHit(_ what: String, _ body: () throws -> Void) {
+    let thrown = expectThrows(CosError.self, "") {
+        try body()
+    }
+
+    if let error = thrown {
+        expect(error.description().hasPrefix(what), "'\(error.description())' does not start '\(what)'")
+    }
+}
+
+@test
+fn integersAreWithin32BitsInBoth() {
+    for limits in [CosLimits.Pdf, CosLimits.PdfA] {
+        try! limits.checkInteger(2147483647)
+        try! limits.checkInteger(-2147483648)
+        limitHit("integer is 2147483648, past the limit of 2147483647") { try limits.checkInteger(2147483648) }
+        limitHit("integer is -2147483649") { try limits.checkInteger(-2147483649) }
+    }
+}
+
+@test
+fn realsAreFiniteAndWithinTheirMagnitude() {
+    for limits in [CosLimits.Pdf, CosLimits.PdfA] {
+        try! limits.checkReal(3.4e38)
+        try! limits.checkReal(-3.4e38)
+        limitHit("real is 3.5e+38, past the limit of 3.403e+38") { try limits.checkReal(3.5e38) }
+        limitHit("real is -3.5e+38") { try limits.checkReal(-3.5e38) }
+        limitHit("a number is NaN or infinite") { try limits.checkReal(F64.nan) }
+        limitHit("a number is NaN or infinite") { try limits.checkReal(F64.infinity) }
+    }
+}
+
+@test
+fn namesAreAtMost127Bytes() {
+    for limits in [CosLimits.Pdf, CosLimits.PdfA] {
+        try! limits.checkNameLength(127)
+        limitHit("name length is 128, past the limit of 127") { try limits.checkNameLength(128) }
+    }
+}
+
+@test
+fn stringsAreLimitedOnlyForPdfA() {
+    try! CosLimits.Pdf.checkStringLength(1_000_000)
+    try! CosLimits.PdfA.checkStringLength(32767)
+    limitHit("string length is 32768, past the limit of 32767") { try CosLimits.PdfA.checkStringLength(32768) }
+}
+
+@test
+fn indirectObjectsAreAtMost8388607() {
+    for limits in [CosLimits.Pdf, CosLimits.PdfA] {
+        try! limits.checkIndirectObjects(8388607)
+        limitHit("indirect object count is 8388608, past the limit of 8388607") { try limits.checkIndirectObjects(8388608) }
+    }
+}
+
+@test
+fn graphicsStatesNestAtMost28Deep() {
+    for limits in [CosLimits.Pdf, CosLimits.PdfA] {
+        try! limits.checkGraphicsStateNesting(28)
+        limitHit("graphics state nesting is 29, past the limit of 28") { try limits.checkGraphicsStateNesting(29) }
+    }
+}
+
+@test
+fn deviceNHasAtMost32ColourantsForPdfA() {
+    try! CosLimits.Pdf.checkColourants(64)
+    try! CosLimits.PdfA.checkColourants(32)
+    limitHit("DeviceN colourant count is 33, past the limit of 32") { try CosLimits.PdfA.checkColourants(33) }
+}
+
+@test
+fn cidsAreAtMost65535() {
+    for limits in [CosLimits.Pdf, CosLimits.PdfA] {
+        try! limits.checkCid(65535)
+        limitHit("CID is 65536, past the limit of 65535") { try limits.checkCid(65536) }
+    }
+}
+
+@test
+fn thePresetsDifferOnlyWhereIso19005IsStricter() {
+    var relaxed = CosLimits.PdfA
+    relaxed.maxStringLength = none
+    relaxed.maxDeviceNColourants = none
+    expect(relaxed == CosLimits.Pdf)
+    expect(CosLimits.Pdf != CosLimits.PdfA)
+}

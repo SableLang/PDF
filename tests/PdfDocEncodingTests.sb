@@ -1,0 +1,70 @@
+module PdfDocEncodingTests
+
+// PdfDocEncoding: Annex D's table, both ways.
+
+import Sable.Testing
+import Pdf.Cos
+
+@test
+fn asciiIsItself() {
+    var code: U8 = 0x20
+    while code < 0x7F {
+        expect(PdfDocEncoding.character(code) == Char.fromCodePoint(Int(code)))
+        code += 1
+    }
+}
+
+@test
+fn theTypographicCodesAreTheirCharacters() {
+    expect(PdfDocEncoding.character(0x18) == '\u{02D8}')
+    expect(PdfDocEncoding.character(0x1F) == '\u{02DC}')
+    expect(PdfDocEncoding.character(0x80) == '\u{2022}')
+    expect(PdfDocEncoding.character(0x8A) == '\u{2212}')
+    expect(PdfDocEncoding.character(0x92) == '\u{2122}')
+    expect(PdfDocEncoding.character(0x9E) == '\u{017E}')
+    expect(PdfDocEncoding.character(0xA0) == '\u{20AC}')
+    expect(PdfDocEncoding.character(0xA1) == '¡')
+    expect(PdfDocEncoding.character(0xFF) == 'ÿ')
+}
+
+@test
+fn someCodesStandForNothing() {
+    for code in [0x00, 0x08, 0x0B, 0x0C, 0x0E, 0x17, 0x7F, 0x9F, 0xAD] {
+        expect(PdfDocEncoding.character(code as U8) == none, "\(code) stands for something")
+    }
+
+    expect(PdfDocEncoding.character(0x09) == '\t')
+    expect(PdfDocEncoding.character(0x0A) == '\n')
+    expect(PdfDocEncoding.character(0x0D) == '\r')
+}
+
+@test
+fn everyCodeThatStandsForACharacterIsThatCharactersCode() {
+    var code = 0
+    while code < 256 {
+        if let character = PdfDocEncoding.character(code as U8) {
+            expect(PdfDocEncoding.code(character) == code as U8, "\(code) does not come back")
+        }
+
+        code += 1
+    }
+}
+
+@test
+fn charactersWithoutACodeHaveNone() {
+    expect(PdfDocEncoding.code('\u{80}') == none)
+    expect(PdfDocEncoding.code('\u{AD}') == none)
+    expect(PdfDocEncoding.code('\u{0}') == none)
+    expect(PdfDocEncoding.code('Ω') == none)
+    expect(PdfDocEncoding.code('😀') == none)
+    expect(PdfDocEncoding.encode("ok Ω") == none)
+}
+
+@test
+fn textIsEncodedAndDecoded() {
+    let text = "Œuvre — “fine” ﬁ €5 ł"
+    let bytes = PdfDocEncoding.encode(text)!
+    expect(bytes.count == text.count)
+    expect(PdfDocEncoding.decode(bytes) == text)
+    expect(PdfDocEncoding.decode([0x41, 0x7F, 0x42]) == "A\u{FFFD}B")
+}
