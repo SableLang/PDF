@@ -587,6 +587,8 @@ fn everyType() -> U8[>..] {
     leaf.set(CosName.Type, .Name(CosName.Page))
     leaf.set(CosName.Parent, .Reference(tree))
     leaf.set(CosName.MediaBox, .Array(CosArray.numbers([0.0, 0, 612, 792])))
+    // A page has resources, if only none (7.7.3.3, Table 31).
+    leaf.set(CosName.Resources, .Dictionary(CosDictionary()))
     leaf.set(CosName.Contents, .Reference(contents))
     try! writer.write(.Dictionary(leaf), as: page)
     try! writer.writeStream(CosStream(data: "0 0 m 612 792 l S\n".utf8.toArray()), as: contents)
