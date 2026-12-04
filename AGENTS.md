@@ -9,11 +9,16 @@ is what to hold to while changing things.
 
 ## Ground rules
 
-- **Nothing but the toolchain.** No packages, no C, no bindings: no Skia, no
-  qpdf, no FreeType, no HarfBuzz. Where something is missing, it is written
-  here or in Sable's standard library — never pulled in. (Whether to depend
-  on Anbu for its text and draw list is #2; until it is decided, nothing
-  does.)
+- **Nothing but the toolchain, and Anbu.** No other packages, no C, no
+  bindings: no Skia, no qpdf, no FreeType, no HarfBuzz. Where something is
+  missing, it is written here or in Sable's standard library — never pulled
+  in. The one dependency is SableLang/Anbu, pinned by `rev` in
+  `package.sb` (#2): its paragraph layout (`Anbu.Text` and `Anbu.Layout`'s
+  inline formatting context) and its draw list (`Anbu.Draw`) are this
+  library's, and what documents need of them is added there, through an issue
+  in SableLang/Anbu linked from the issue here — not worked around here.
+  Paging, the PDF format and QuestPDF's API stay here, and Anbu never learns
+  of PDF.
 - **A gap in Sable is fixed in Sable.** Font subsetting, an SVG renderer,
   codec details and complex-script shaping belong in Sable.Drawing, not
   here. Where the fix is too big for the change at hand, a workaround may
@@ -59,11 +64,13 @@ is what to hold to while changing things.
 ```bash
 sable check
 sable test
-sable test --doc
+sable test --doc --filter '!file:anbu-*'
 sable fmt --check
 ```
 
 - Run from the repository root: tests find their data from there.
+- `--doc` is cut to this package's files until Rikarin/Sable#500 is fixed
+  (#59): without the filter it runs Anbu's examples too, from here.
 - Every module is run in three modes, as CI does: the default,
   `SABLE_GENERICS=unspecialised`, and `SABLE_CHECK_SHARED=1` for anything that
   stores a reference.

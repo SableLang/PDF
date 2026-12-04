@@ -8,6 +8,10 @@ import Sable.Build
 // that imports an extension one (S3239). The core is the library; the
 // extensions are what is built on it for tests and for previewing.
 //
+// The one dependency is Anbu (#2), pinned to a commit: its paragraph layout
+// and draw list are this library's too. Raising the pin is a change of its
+// own, with what it brings in the commit message.
+//
 // `publish` stays false until the modules are more than their seeds.
 
 let manifest = Package {
@@ -42,5 +46,7 @@ let manifest = Package {
         .extension("Pdf.Testing"),
         .extension("Pdf.Companion"),
     ],
-    dependencies: [],
+    dependencies: [
+        .git("anbu", "https://github.com/SableLang/Anbu", rev: "826d137833fa9a95cb355e356a3580bc8f190948"),
+    ],
 }

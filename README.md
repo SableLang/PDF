@@ -2,7 +2,8 @@
 
 PDF documents composed in code and laid out page by page, written in
 [Sable](https://github.com/Rikarin/Sable), with nothing but the Sable
-toolchain: no Skia, no qpdf, no C.
+toolchain and [Anbu](https://github.com/SableLang/Anbu): no Skia, no qpdf, no
+C. Anbu's paragraph layout and draw list are this library's too (#2).
 
 The composing API follows [QuestPDF](https://github.com/QuestPDF/QuestPDF)'s:
 a document is pages, a page is slots, and a slot is filled through a chain of

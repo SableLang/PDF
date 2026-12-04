@@ -50,8 +50,11 @@ jobs:
       - name: test
         run: sable test
 
+      # Cut to this package's files: --doc runs a dependency's examples too,
+      # from here, where Anbu's that read its own fonts fail (#59,
+      # waiting on Rikarin/Sable#500).
       - name: doc examples
-        run: sable test --doc
+        run: sable test --doc --filter '!file:anbu-*'
 
       # The library is run unspecialised too, so a generic that only works
       # when it is specialised is caught (Sable docs/02 §2.7).
