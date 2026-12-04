@@ -1,0 +1,27 @@
+module PdfVersionTests
+
+// PdfVersion: the versions a header names, in order.
+
+import Sable.Testing
+import Pdf.Cos
+
+@test
+fn eachVersionReadsBackFromItsText() {
+    for version in [PdfVersion.V1_0, .V1_1, .V1_2, .V1_3, .V1_4, .V1_5, .V1_6, .V1_7, .V2_0] {
+        expect(PdfVersion.parse(version.text) == version)
+    }
+}
+
+@test
+fn otherTextIsNoVersion() {
+    expect(PdfVersion.parse("1.8") == none)
+    expect(PdfVersion.parse("") == none)
+    expect(PdfVersion.parse("1.7 ") == none)
+}
+
+@test
+fn versionsAreOrdered() {
+    expect(PdfVersion.V1_4 < .V1_7)
+    expect(PdfVersion.V2_0 > .V1_7)
+    expect(PdfVersion.V1_5.text == "1.5")
+}

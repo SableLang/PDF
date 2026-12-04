@@ -1,0 +1,121 @@
+module CosDictionaryTests
+
+// CosDictionary: names to objects in insertion order, and the typed
+// accessors that follow references.
+
+import Sable.Testing
+import Pdf.Cos
+
+struct Table: CosResolver {
+    let objects: [Int: CosObject]
+
+    fn resolve(_ reference: ObjectReference) -> CosObject? {
+        return objects[reference.number]
+    }
+}
+
+fn reference(_ number: Int) -> CosObject {
+    return .Reference(ObjectReference(number: number))
+}
+
+@test
+fn keysKeepTheOrderTheyWereFirstSetIn() {
+    var dictionary = CosDictionary()
+    expect(dictionary.isEmpty)
+    dictionary.set(CosName("B"), .Integer(1))
+    dictionary.set(CosName("A"), .Integer(2))
+    dictionary.set(CosName("C"), .Integer(3))
+    dictionary.set(CosName("A"), .Integer(4))
+    expect(dictionary.keys == [CosName("B"), CosName("A"), CosName("C")])
+    expect(dictionary.key(at: 1) == CosName("A"))
+    expect(dictionary.value(at: 1) == .Integer(4))
+    expect(dictionary.count == 3)
+}
+
+@test
+fn removingKeepsTheOthersInOrder() {
+    var dictionary = CosDictionary()
+    dictionary.set(CosName("A"), .Integer(1))
+    dictionary.set(CosName("B"), .Integer(2))
+    dictionary.set(CosName("C"), .Integer(3))
+    expect(dictionary.remove(CosName("B")) == .Integer(2))
+    expect(dictionary.remove(CosName("B")) == none)
+    dictionary.set(CosName("D"), .Integer(4))
+    expect(dictionary.keys == [CosName("A"), CosName("C"), CosName("D")])
+}
+
+@test
+fn settingNullRemovesTheEntry() {
+    var dictionary = CosDictionary()
+    dictionary.set(CosName("A"), .Integer(1))
+    dictionary.set(CosName("A"), .Null)
+    expect(!dictionary.contains(CosName("A")))
+    expect(dictionary.get(CosName("A")) == none)
+    dictionary.set(CosName("B"), .Null)
+    expect(dictionary.isEmpty)
+}
+
+@test
+fn typedAccessorsGiveValuesOfTheirType() {
+    var dictionary = CosDictionary()
+    dictionary.set(CosName("I"), .Integer(7))
+    dictionary.set(CosName("R"), .Real(2.5))
+    dictionary.set(CosName("B"), .Boolean(false))
+    dictionary.set(CosName("N"), .name("Name"))
+    dictionary.set(CosName("S"), .text("text"))
+    dictionary.set(CosName("D"), .Dictionary(CosDictionary()))
+    dictionary.set(CosName("A"), .Array(CosArray([.Integer(1)])))
+    dictionary.set(CosName("T"), .Stream(CosStream(data: [1, 2])))
+
+    expect(dictionary.int(CosName("I")) == 7)
+    expect(dictionary.int(CosName("R")) == none)
+    expect(dictionary.number(CosName("I")) == 7.0)
+    expect(dictionary.number(CosName("R")) == 2.5)
+    expect(dictionary.number(CosName("N")) == none)
+    expect(dictionary.bool(CosName("B")) == false)
+    expect(dictionary.name(CosName("N")) == CosName("Name"))
+    expect(dictionary.string(CosName("S"))?.textValue == "text")
+    expect(dictionary.dictionary(CosName("D"))?.isEmpty == true)
+    expect(dictionary.dictionary(CosName("T"))?.isEmpty == true)
+    expect(dictionary.array(CosName("A"))?.count == 1)
+    expect(dictionary.stream(CosName("T"))?.data == [1, 2])
+    expect(dictionary.stream(CosName("D")) == none)
+    expect(dictionary.int(CosName("Missing")) == none)
+}
+
+@test
+fn referencesAreFollowedThroughTheResolver() {
+    let table = Table(objects: [1: .Integer(10), 2: reference(1), 3: .name("Three")])
+    var dictionary = CosDictionary()
+    dictionary.set(CosName("Direct"), reference(1))
+    dictionary.set(CosName("Twice"), reference(2))
+    dictionary.set(CosName("Missing"), reference(9))
+    dictionary.set(CosName("Name"), reference(3))
+
+    expect(dictionary.int(CosName("Direct"), resolver: table) == 10)
+    expect(dictionary.int(CosName("Twice"), resolver: table) == 10)
+    expect(dictionary.resolved(CosName("Missing"), resolver: table) == .Null)
+    expect(dictionary.name(CosName("Name"), resolver: table) == CosName("Three"))
+    expect(dictionary.int(CosName("Direct")) == none)
+    expect(dictionary.get(CosName("Direct")) == reference(1))
+    expect(dictionary.resolved(CosName("Absent"), resolver: table) == none)
+}
+
+@test
+fn aLoopOfReferencesIsNull() {
+    let table = Table(objects: [1: reference(2), 2: reference(1)])
+    var dictionary = CosDictionary()
+    dictionary.set(CosName("Loop"), reference(1))
+    expect(dictionary.resolved(CosName("Loop"), resolver: table) == .Null)
+}
+
+@test
+fn dictionariesCompareByEntriesInOrder() {
+    var a = CosDictionary()
+    a.set(CosName("X"), .Integer(1))
+    var b = CosDictionary()
+    b.set(CosName("X"), .Integer(1))
+    expect(a == b)
+    b.set(CosName("X"), .Integer(2))
+    expect(a != b)
+}

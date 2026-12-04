@@ -1,0 +1,624 @@
+module CosWriterTests
+
+// CosWriter: the file's structure (ISO 32000-1 7.5), streams, the file
+// identifier, compression, the sink's errors, the limits, and the same
+// bytes from every render, alone or 16 at a time.
+//
+// Files are checked by what they contain: the offsets of the
+// cross-reference table are followed back to their objects, compressed
+// streams are inflated again, and `qpdf --check` reads the files where it
+// is installed.
+
+import Sable.Testing
+import Sable.IO
+import Sable.IO.Compression
+import Sable.Concurrency
+import Sable.Crypto
+import Sable.Process
+import Sable.Time
+import Pdf.Cos
+
+/// A sink that takes so many bytes and then throws, counting what it is
+/// asked to do after it has.
+final class FailingSink: Writer {
+    var accepted: U8[>..] = []
+    let capacity: Int
+    var failed = false
+    var callsAfterFailure = 0
+
+    init(capacity: Int) {
+        self.capacity = capacity
+    }
+
+    fn write(_ bytes: U8[:]) throws(IoError) {
+        if failed {
+            callsAfterFailure += 1
+        }
+
+        if accepted.count + bytes.count > capacity {
+            accepted.append(contentsOf: bytes[0..<(capacity - accepted.count)])
+            failed = true
+            throw IoError.Failed(path: "the sink is full after \(capacity) bytes")
+        }
+
+        accepted.append(contentsOf: bytes)
+    }
+
+    fn flush() throws(IoError) {
+        if failed {
+            callsAfterFailure += 1
+        }
+    }
+}
+
+fn find(_ needle: String, in bytes: U8[:], from start: Int = 0) -> Int? {
+    let pattern = needle.utf8.toArray()
+    var i = start
+    while i + pattern.count <= bytes.count {
+        var j = 0
+        while j < pattern.count && bytes[i + j] == pattern[j] {
+            j += 1
+        }
+
+        if j == pattern.count {
+            return i
+        }
+
+        i += 1
+    }
+
+    return none
+}
+
+fn text(_ bytes: U8[:]) -> String {
+    return String.fromUtf8Lossy(bytes)
+}
+
+// A page's content: lines of text, as a report's would be.
+fn content(page: Int, lines: Int) -> U8[>..] {
+    var bytes: U8[>..] = []
+    bytes.append(utf8: "BT\n/F1 10 Tf\n")
+    var line = 0
+    while line < lines {
+        bytes.append(utf8: "1 0 0 1 72 \(760 - line * 12) Tm\n(Page \(page), line \(line): the quick brown fox jumps over the lazy dog.) Tj\n")
+        line += 1
+    }
+
+    bytes.append(utf8: "ET\n")
+    return bytes
+}
+
+// A document of so many pages, written through the writer as the library
+// will write one: pages as they end, the shared font and the page tree at
+// the end, and an Info dictionary with fixed dates.
+fn document<W: Writer>(pages: Int, lines: Int = 40, into writer: CosWriter<W>) throws(CosError) {
+    let catalog = try writer.reserve()
+    let tree = try writer.reserve()
+    let font = try writer.reserve()
+    var kids = CosArray()
+    var page = 0
+    while page < pages {
+        let contents = try writer.reserve()
+        try writer.writeStream(CosStream(data: content(page: page, lines: lines)), as: contents)
+
+        var fonts = CosDictionary()
+        fonts.set(CosName("F1"), .Reference(font))
+        var resources = CosDictionary()
+        resources.set(CosName.Font, .Dictionary(fonts))
+
+        var dictionary = CosDictionary()
+        dictionary.set(CosName.Type, .Name(CosName.Page))
+        dictionary.set(CosName.Parent, .Reference(tree))
+        dictionary.set(CosName.MediaBox, .Array(CosArray.numbers([0.0, 0, 595.28, 841.89])))
+        dictionary.set(CosName.Resources, .Dictionary(resources))
+        dictionary.set(CosName.Contents, .Reference(contents))
+        let reference = try writer.reserve()
+        try writer.write(.Dictionary(dictionary), as: reference)
+        kids.append(.Reference(reference))
+        page += 1
+    }
+
+    var helvetica = CosDictionary()
+    helvetica.set(CosName.Type, .Name(CosName.Font))
+    helvetica.set(CosName.Subtype, .name("Type1"))
+    helvetica.set(CosName("BaseFont"), .name("Helvetica"))
+    try writer.write(.Dictionary(helvetica), as: font)
+
+    var pagesDictionary = CosDictionary()
+    pagesDictionary.set(CosName.Type, .Name(CosName.Pages))
+    pagesDictionary.set(CosName.Kids, .Array(kids))
+    pagesDictionary.set(CosName.Count, .Integer(pages as I64))
+    try writer.write(.Dictionary(pagesDictionary), as: tree)
+
+    var root = CosDictionary()
+    root.set(CosName.Type, .Name(CosName.Catalog))
+    root.set(CosName.Pages, .Reference(tree))
+    try writer.write(.Dictionary(root), as: catalog)
+
+    let created = OffsetDateTime.of(year: 2026, month: 1, day: 2, hour: 3, minute: 4, second: 5, offset: UtcOffset.utc)!
+    var information = CosDictionary()
+    information.set(CosName.Title, .text("A report — “typeset”"))
+    information.set(CosName.Producer, .text("PDF"))
+    information.set(CosName.CreationDate, .String(CosString.date(created)))
+    let info = try writer.reserve()
+    try writer.write(.Dictionary(information), as: info)
+
+    try writer.finish(root: catalog, info: info)
+}
+
+fn rendered(pages: Int, compress: Bool = true, lines: Int = 40) -> U8[>..] {
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: compress))
+    try! document(pages: pages, lines: lines, into: writer)
+    return writer.sink.bytes
+}
+
+// The two strings of the trailer's /ID.
+fn identifiers(_ file: U8[:]) -> (String, String) {
+    let start = find("/ID[<", in: file)! + 5
+    let first = text(file[start..<(start + 32)])
+    let second = text(file[(start + 34)..<(start + 66)])
+    return (first, second)
+}
+
+@test
+fn theHeaderMarksTheFileAsBinary() {
+    let file = rendered(pages: 1)
+    expect(file[0..<15].toArray() == [0x25, 0x50, 0x44, 0x46, 0x2D, 0x31, 0x2E, 0x37, 0x0A, 0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A])
+}
+
+@test
+fn theVersionIsTheOptionsOwn() {
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(version: .V1_4))
+    let root = try! writer.reserve()
+    try! writer.write(.Dictionary(CosDictionary()), as: root)
+    try! writer.finish(root: root, info: none)
+    expect(text(writer.sink.bytes).hasPrefix("%PDF-1.4\n"))
+}
+
+@test
+fn everyOffsetOfTheTableIsItsObject() {
+    let file = rendered(pages: 3, compress: false)
+    let table = find("xref\n", in: file)!
+    let startxref = find("startxref\n", in: file)!
+    let declared = text(file[(startxref + 10)..<(find("\n%%EOF", in: file)!)])
+    expect(declared == "\(table)")
+    expect(text(file[table..<(table + 9)]) == "xref\n0 11")
+    expect(text(file[(table + 10)..<(table + 30)]) == "0000000000 65535 f\r\n")
+
+    var number = 1
+    while number < 11 {
+        let entry = table + 10 + 20 * number
+        let offset = try! Int.parse(text(file[entry..<(entry + 10)]))
+        expect(text(file[(entry + 10)..<(entry + 20)]) == " 00000 n\r\n")
+        expect(text(file[offset..<(offset + "\(number) 0 obj\n".utf8.count)]) == "\(number) 0 obj\n", "object \(number) is not at \(offset)")
+        number += 1
+    }
+}
+
+@test
+fn theTrailerNamesTheRootTheInfoAndTheIdentifier() {
+    let file = text(rendered(pages: 1))
+    expect(file.contains("trailer\n<</Size 7/Root 1 0 R/Info 6 0 R/ID[<"))
+    expect(file.hasSuffix("%%EOF\n"))
+}
+
+@test
+fn anInfoDictionaryIsLeftOutWhenThereIsNone() {
+    let writer = CosWriter(sink: MemoryStream())
+    let root = try! writer.reserve()
+    try! writer.write(.Dictionary(CosDictionary()), as: root)
+    try! writer.finish(root: root, info: none)
+    let file = text(writer.sink.bytes)
+    expect(file.contains("trailer\n<</Size 2/Root 1 0 R/ID[<"))
+    expect(!file.contains("/Info"))
+}
+
+@test
+fn objectsAreWrittenCompactly() {
+    let file = text(rendered(pages: 1, compress: false))
+    expect(file.contains("5 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 595.28 841.89]/Resources<</Font<</F1 3 0 R>>>>/Contents 4 0 R>>\nendobj\n"))
+    expect(file.contains("3 0 obj\n<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>\nendobj\n"))
+    expect(file.contains("/CreationDate(D:20260102030405+00'00')"))
+}
+
+@test
+fn aStreamHasItsLengthAndAnEndOfLineBeforeEndstream() {
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+    let a = try! writer.reserve()
+    let b = try! writer.reserve()
+    var dictionary = CosDictionary()
+    dictionary.set(CosName.Length, .Integer(999))
+    dictionary.set(CosName.F, .text("external.dat"))
+    dictionary.set(CosName.FFilter, .name("FlateDecode"))
+    dictionary.set(CosName.FDecodeParms, .Null)
+    dictionary.set(CosName.Type, .name("XObject"))
+    try! writer.writeStream(CosStream(dictionary: dictionary, data: "q Q".utf8.toArray()), as: a)
+    try! writer.write(.Stream(CosStream(data: "ends\n".utf8.toArray())), as: b)
+    try! writer.finish(root: a, info: none)
+    let file = text(writer.sink.bytes)
+    expect(file.contains("1 0 obj\n<</Type/XObject/Length 3>>\nstream\nq Q\nendstream\nendobj\n"))
+    expect(file.contains("2 0 obj\n<</Length 5>>\nstream\nends\n\nendstream\nendobj\n"))
+}
+
+@test
+fn aCompressedStreamInflatesToItsData() throws {
+    let data = content(page: 0, lines: 10)
+    let writer = CosWriter(sink: MemoryStream())
+    let reference = try writer.reserve()
+    try writer.writeStream(CosStream(data: data), as: reference)
+    try writer.finish(root: reference, info: none)
+    let file = writer.sink.bytes
+
+    let header = "1 0 obj\n<</Filter/FlateDecode/Length "
+    let at = find(header, in: file)!
+    let lengthEnd = find(">>", in: file, from: at)!
+    let length = try Int.parse(text(file[(at + header.utf8.count)..<lengthEnd]))
+    let start = lengthEnd + ">>\nstream\n".utf8.count
+    let compressed = file[start..<(start + length)].toArray()
+    expect(text(file[(start + length)..<(start + length + 10)]) == "\nendstream")
+    expect(try Zlib.decompress(compressed) == data)
+    expect(compressed == Zlib.compress(data, level: 3))
+}
+
+@test
+fn aSmallStreamIsCompressedEvenWhenThatIsLarger() {
+    let writer = CosWriter(sink: MemoryStream())
+    let reference = try! writer.reserve()
+    try! writer.writeStream(CosStream(data: [0x41]), as: reference)
+    try! writer.finish(root: reference, info: none)
+    expect(text(writer.sink.bytes).contains("<</Filter/FlateDecode/Length "))
+}
+
+@test
+fn theCompressionLevelIsTheOptionsOwn() {
+    let data = content(page: 0, lines: 50)
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compressionLevel: 9))
+    let reference = try! writer.reserve()
+    try! writer.writeStream(CosStream(data: data), as: reference)
+    try! writer.finish(root: reference, info: none)
+    let compressed = Zlib.compress(data, level: 9)
+    expect(text(writer.sink.bytes).contains("/Length \(compressed.count)>>"))
+}
+
+@test
+fn aCompressedDocumentIsAtLeastFiveTimesSmaller() {
+    let compressed = rendered(pages: 10, compress: true)
+    let plain = rendered(pages: 10, compress: false)
+    expect(plain.count >= 5 * compressed.count, "\(plain.count) bytes against \(compressed.count)")
+}
+
+@test
+fn theIdentifierIsTheMd5OfTheFileAndBothStringsAreEqual() {
+    let file = rendered(pages: 2)
+    let (first, second) = identifiers(file)
+    expect(first.count == 32 && second.count == 32)
+    expect(first == second)
+    let trailer = find("trailer\n", in: file)!
+    expect(first == "\(Insecure.Md5.hash(file[0..<trailer]))".uppercased())
+}
+
+@test
+fn theIdentifierIsDeterministicAndFollowsEveryByte() {
+    let a = rendered(pages: 2, compress: false)
+    let b = rendered(pages: 2, compress: false)
+    expect(a == b)
+
+    // One byte of one content stream changed: 'q' for 'p' in "quick".
+    var changed = a
+    let at = find("quick", in: changed)!
+    changed[at] = 0x70
+    let trailer = find("trailer\n", in: changed)!
+    let digest = "\(Insecure.Md5.hash(changed[0..<trailer]))".uppercased()
+    expect(digest != identifiers(a).0)
+
+    // Rendered so, the document's identifier is that digest.
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+    let root = try! writer.reserve()
+    let page = try! writer.reserve()
+    try! writer.write(.Dictionary(CosDictionary()), as: root)
+    try! writer.writeStream(CosStream(data: "(quick) Tj".utf8.toArray()), as: page)
+    try! writer.finish(root: root, info: none)
+    let other = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+    let otherRoot = try! other.reserve()
+    let otherPage = try! other.reserve()
+    try! other.write(.Dictionary(CosDictionary()), as: otherRoot)
+    try! other.writeStream(CosStream(data: "(puick) Tj".utf8.toArray()), as: otherPage)
+    try! other.finish(root: otherRoot, info: none)
+    expect(identifiers(writer.sink.bytes).0 != identifiers(other.sink.bytes).0)
+}
+
+@test
+fn aGivenIdentifierIsTheFirstString() {
+    let permanent: U8[>..] = [0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF]
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(fileIdentifier: permanent))
+    try! document(pages: 1, into: writer)
+    let (first, second) = identifiers(writer.sink.bytes)
+    expect(first == "00112233445566778899AABBCCDDEEFF")
+    expect(second == identifiers(rendered(pages: 1)).1)
+}
+
+@test
+fn bytesWrittenCountsWhatIsHeldToo() {
+    let writer = CosWriter(sink: MemoryStream())
+    expect(writer.bytesWritten == 0)
+    let root = try! writer.reserve()
+    try! writer.write(.Integer(1), as: root)
+    expect(writer.bytesWritten == 15 + "1 0 obj\n1\nendobj\n".utf8.count)
+    expect(writer.sink.bytes.isEmpty)
+    try! writer.finish(root: root, info: none)
+    expect(writer.bytesWritten == writer.sink.bytes.count)
+}
+
+@test
+fn aLargeDocumentIsGivenToTheSinkAsItIsWritten() {
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+    let root = try! writer.reserve()
+    try! writer.write(.Dictionary(CosDictionary()), as: root)
+    let big = try! writer.reserve()
+    try! writer.writeStream(CosStream(data: U8[>..](repeating: 0x41, count: 70000)), as: big)
+    expect(writer.sink.bytes.count >= 65536)
+    try! writer.finish(root: root, info: none)
+    expect(writer.sink.bytes.count == writer.bytesWritten)
+}
+
+@test
+fn anUnwrittenObjectIsReported() {
+    let writer = CosWriter(sink: MemoryStream())
+    let root = try! writer.reserve()
+    _ = try! writer.reserve()
+    try! writer.write(.Null, as: root)
+    expectThrows(saying: "object 2 was reserved and never written") {
+        try writer.finish(root: root, info: none)
+    }
+}
+
+@test
+fn anObjectIsWrittenOnceAndOnlyUnderAReservedNumber() {
+    let writer = CosWriter(sink: MemoryStream())
+    let root = try! writer.reserve()
+    try! writer.write(.Null, as: root)
+    expectThrows(saying: "object 1 is written already") {
+        try writer.write(.Null, as: root)
+    }
+
+    expectThrows(saying: "object 2 0 was not reserved") {
+        try writer.write(.Null, as: ObjectReference(number: 2))
+    }
+
+    expectThrows(saying: "object 0 0 was not reserved") {
+        try writer.write(.Null, as: ObjectReference(number: 0))
+    }
+
+    expectThrows(saying: "object 1 1 was not reserved") {
+        try writer.writeStream(CosStream(data: []), as: ObjectReference(number: 1, generation: 1))
+    }
+}
+
+@test
+fn nothingIsWrittenAfterFinish() {
+    let writer = CosWriter(sink: MemoryStream())
+    let root = try! writer.reserve()
+    try! writer.write(.Null, as: root)
+    try! writer.finish(root: root, info: none)
+    let count = writer.sink.bytes.count
+    expectThrows(saying: "the file is finished") {
+        _ = try writer.reserve()
+    }
+
+    expectThrows(saying: "the file is finished") {
+        try writer.finish(root: root, info: none)
+    }
+
+    expect(writer.sink.bytes.count == count)
+}
+
+@test
+fn aStreamInsideAnObjectIsRefused() {
+    let writer = CosWriter(sink: MemoryStream())
+    let root = try! writer.reserve()
+    expectThrows(saying: "a stream can only be an indirect object") {
+        try writer.write(.Array(CosArray([.Stream(CosStream(data: []))])), as: root)
+    }
+}
+
+@test
+fn anErrorAtTheFirstWriteReachesTheCallerUnchanged() {
+    let sink = FailingSink(capacity: 0)
+    let writer = CosWriter(sink: sink)
+    let thrown = expectThrows(CosError.self) {
+        try document(pages: 1, into: writer)
+    }
+
+    guard case .Some(.Sink(let error)) = thrown else {
+        fail("the sink's error did not reach the caller: \(thrown:?)")
+        return
+    }
+
+    expect(error.description() == IoError.Failed(path: "the sink is full after 0 bytes").description())
+    expect(sink.accepted.isEmpty)
+
+    // The writer is done with the sink: what it is asked next throws the
+    // same error, and the sink hears nothing more.
+    expectThrows(saying: error.description()) {
+        _ = try writer.reserve()
+    }
+
+    expectThrows(saying: error.description()) {
+        try writer.finish(root: ObjectReference(number: 1), info: none)
+    }
+
+    expect(sink.callsAfterFailure == 0)
+}
+
+@test
+fn anErrorAfter20000BytesReachesTheCallerUnchanged() {
+    let sink = FailingSink(capacity: 20000)
+    let writer = CosWriter(sink: sink, options: CosWriteOptions(compress: false))
+    var written = 0
+    let thrown = expectThrows(CosError.self) {
+        // Pages written one at a time, until the sink fails.
+        let root = try writer.reserve()
+        while written < 1000 {
+            let page = try writer.reserve()
+            try writer.writeStream(CosStream(data: content(page: written, lines: 30)), as: page)
+            written += 1
+        }
+
+        try writer.finish(root: root, info: none)
+    }
+
+    guard case .Some(.Sink(let error)) = thrown else {
+        fail("the sink's error did not reach the caller: \(thrown:?)")
+        return
+    }
+
+    expect(error.description() == IoError.Failed(path: "the sink is full after 20000 bytes").description())
+    expect(written < 1000)
+    expect(sink.accepted.count == 20000)
+    expectThrows(saying: error.description()) {
+        try writer.writeStream(CosStream(data: [1]), as: try writer.reserve())
+    }
+
+    expect(sink.callsAfterFailure == 0)
+}
+
+@test
+fn pdfAAllowsAt8388607Objects() {
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(limits: CosLimits.PdfA))
+    var count = 0
+    while count < 8388607 {
+        _ = try! writer.reserve()
+        count += 1
+    }
+
+    expectThrows(saying: "indirect object count is 8388608, past the limit of 8388607") {
+        _ = try writer.reserve()
+    }
+}
+
+@test
+fn pdfALimitsApplyToEveryObjectWritten() {
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(limits: CosLimits.PdfA))
+    let root = try! writer.reserve()
+    expectThrows(saying: "string length is 40000, past the limit of 32767") {
+        try writer.write(.String(CosString(bytes: U8[>..](repeating: 0x41, count: 40000))), as: root)
+    }
+
+    expectThrows(saying: "integer is 4294967296, past the limit of 2147483647") {
+        try writer.write(.Integer(4294967296), as: root)
+    }
+
+    expectThrows(saying: "real is 1e+39, past the limit of 3.403e+38") {
+        try writer.write(.Real(1e39), as: root)
+    }
+
+    expectThrows(saying: "name length is 200, past the limit of 127") {
+        try writer.write(.Name(CosName(bytes: U8[>..](repeating: 0x41, count: 200))), as: root)
+    }
+
+    // An object refused leaves nothing written: its number is still free.
+    try! writer.write(.Integer(1), as: root)
+    try! writer.finish(root: root, info: none)
+    expect(String.fromUtf8Lossy(writer.sink.bytes).contains("\n1 0 obj\n1\nendobj\nxref\n"))
+}
+
+@test
+fn aThousandDocumentsRenderedSixteenAtATimeAreTheSerialRender() {
+    let reference = rendered(pages: 2, lines: 20)
+    let renders = (0..<1000).parallel.withDegree(16).map { (_: Int) -> U8[>..] in rendered(pages: 2, lines: 20) }
+    expect(renders.count == 1000)
+    var differing = 0
+    for render in renders {
+        if render != reference {
+            differing += 1
+        }
+    }
+
+    expect(differing == 0, "\(differing) renders differ from the serial one")
+}
+
+// A one-page document whose catalog holds an object of every type: names and
+// strings of every byte, text strings in both encodings, and reals.
+fn everyType() -> U8[>..] {
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+    let catalog = try! writer.reserve()
+    let tree = try! writer.reserve()
+    let page = try! writer.reserve()
+    let contents = try! writer.reserve()
+
+    var bytes: U8[>..] = []
+    var byte = 0
+    while byte < 256 {
+        bytes.append(byte as U8)
+        byte += 1
+    }
+
+    var names = CosArray()
+    var i = 1
+    while i < 256 {
+        names.append(.Name(CosName(bytes: [i as U8, 0x41])))
+        i += 1
+    }
+
+    var everything = CosDictionary()
+    everything.set(CosName("Null"), .Null)
+    everything.set(CosName("Booleans"), .Array(CosArray([.Boolean(true), .Boolean(false)])))
+    everything.set(CosName("Integers"), .Array(CosArray([.Integer(0), .Integer(-2147483648), .Integer(2147483647)])))
+    everything.set(CosName("Reals"), .Array(CosArray([.Real(0.1), .Real(-1e20), .Real(0.000001), .Real(3.4e38)])))
+    everything.set(CosName("Literal"), .String(CosString(bytes: bytes, form: .Literal)))
+    everything.set(CosName("Hexadecimal"), .String(CosString(bytes: bytes, form: .Hexadecimal)))
+    everything.set(CosName("Text"), .text("Ωmega — “quoted” 😀"))
+    everything.set(CosName("Names"), .Array(names))
+    everything.set(CosName("Reference"), .Reference(page))
+
+    var root = CosDictionary()
+    root.set(CosName.Type, .Name(CosName.Catalog))
+    root.set(CosName.Pages, .Reference(tree))
+    root.set(CosName("Everything"), .Dictionary(everything))
+    try! writer.write(.Dictionary(root), as: catalog)
+
+    var pages = CosDictionary()
+    pages.set(CosName.Type, .Name(CosName.Pages))
+    pages.set(CosName.Kids, .Array(CosArray([.Reference(page)])))
+    pages.set(CosName.Count, .Integer(1))
+    try! writer.write(.Dictionary(pages), as: tree)
+
+    var leaf = CosDictionary()
+    leaf.set(CosName.Type, .Name(CosName.Page))
+    leaf.set(CosName.Parent, .Reference(tree))
+    leaf.set(CosName.MediaBox, .Array(CosArray.numbers([0.0, 0, 612, 792])))
+    // A page has resources, if only none (7.7.3.3, Table 31).
+    leaf.set(CosName.Resources, .Dictionary(CosDictionary()))
+    leaf.set(CosName.Contents, .Reference(contents))
+    try! writer.write(.Dictionary(leaf), as: page)
+    try! writer.writeStream(CosStream(data: "0 0 m 612 792 l S\n".utf8.toArray()), as: contents)
+    try! writer.finish(root: catalog, info: none)
+    return writer.sink.bytes
+}
+
+fn qpdfIsInstalled() -> Bool {
+    if let completed = try? Process.run("qpdf", ["--version"]) {
+        return completed.succeeded
+    }
+
+    return false
+}
+
+@test
+fn qpdfFindsNothingWrongWithTheFiles() throws {
+    try skip(if: !qpdfIsInstalled(), "qpdf is not installed; CI installs it and runs this check")
+    let directory = "target/cos-writer-tests"
+    try Directory.create(directory, recursive: true)
+    let files: (String, U8[>..])[>..] = [
+        ("compressed.pdf", rendered(pages: 3, compress: true)),
+        ("uncompressed.pdf", rendered(pages: 3, compress: false)),
+        ("every-type.pdf", everyType()),
+    ]
+
+    for (name, bytes) in files {
+        let path = "\(directory)/\(name)"
+        try File.writeBytes(path, bytes)
+        let completed = try Process.run("qpdf", ["--check", path])
+        expect(completed.succeeded, "qpdf --check \(name): \(completed.output) \(completed.errors)")
+    }
+}

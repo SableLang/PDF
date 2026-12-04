@@ -1,0 +1,21 @@
+module Pdf.Cos
+
+/// Whether a stream's data is as its users read it, or already filtered
+/// (ISO 32000-1 7.3.8.2).
+///
+/// ```sable
+/// let jpeg = CosStream(data: [0xFF, 0xD8, 0xFF, 0xD9], state: .Encoded)
+/// assert(jpeg.state == .Encoded)
+/// assert(CosStream(data: []).state == .Decoded)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public enum CosStreamState: Sendable {
+    /// The data as it is read: the writer applies the filters it is asked
+    /// for, and writes `/Filter` itself.
+    Decoded
+
+    /// The data already filtered (a JPEG passed through as `/DCTDecode`, a
+    /// stream copied from another file): written as it is, with its
+    /// `/Filter` and `/DecodeParms` kept.
+    Encoded
+}

@@ -1,0 +1,36 @@
+module CosNameTests
+
+// CosName: a name object's bytes, compared byte for byte.
+
+import Sable.Testing
+import Pdf.Cos
+
+@test
+fn itHoldsTheUtf8BytesOfItsText() {
+    let name = CosName("Café")
+    expect(name.bytes == [0x43, 0x61, 0x66, 0xC3, 0xA9])
+    expect(name.text == "Café")
+}
+
+@test
+fn itHoldsAnyBytes() {
+    let name = CosName(bytes: [0xFF, 0x20])
+    expect(name.bytes == [0xFF, 0x20])
+    expect(name.text == "\u{FFFD} ")
+}
+
+@test
+fn theConstantsAreTheirNames() {
+    expect(CosName.Type.text == "Type")
+    expect(CosName.FlateDecode.text == "FlateDecode")
+    expect(CosName.MediaBox == CosName("MediaBox"))
+    expect(CosName.ID.text == "ID")
+    expect(CosName.Type != CosName.Subtype)
+}
+
+@test
+fn namesKeyADictionary() {
+    var counts: [CosName: Int] = [:]
+    counts[CosName("Font")] = 2
+    expect(counts[CosName.Font] == 2)
+}

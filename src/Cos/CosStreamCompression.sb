@@ -1,0 +1,24 @@
+module Pdf.Cos
+
+/// Whether the writer compresses a decoded stream with `/FlateDecode`.
+/// Most streams follow `CosWriteOptions.compress` (QuestPDF's
+/// `CompressDocument`); a few do not, whatever it says.
+///
+/// ```sable
+/// let xmp = CosStream(data: "<x:xmpmeta/>".utf8.toArray(), compression: .Never)
+/// assert(xmp.compression == .Never)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public enum CosStreamCompression: Sendable {
+    /// Compressed when the document is: content streams, font programs,
+    /// CMaps.
+    FollowSetting
+
+    /// Always compressed: image data, whose unfiltered pixels would dwarf
+    /// the rest of the file.
+    Always
+
+    /// Never compressed: an XMP metadata stream, which ISO 19005-2 6.6.2.1
+    /// forbids to filter.
+    Never
+}

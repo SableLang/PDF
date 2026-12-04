@@ -1,0 +1,63 @@
+module Pdf.Cos
+
+import Sable.IO
+
+/// Why an object could not be written: a limit of the format, a value the
+/// format has no spelling for, a library bug caught at the boundary, or the
+/// sink's own failure, carried unchanged.
+///
+/// ```sable
+/// var encoder = CosEncoder()
+/// do {
+///     try encoder.integer(1 << 40)
+///     assert(false)
+/// } catch {
+///     assert(error.description() == "integer is 1099511627776, past the limit of 2147483647")
+/// }
+/// ```
+public union CosError: Error {
+    /// A value past a limit of ISO 32000-1 Annex C or ISO 19005-2 6.1.13:
+    /// what it is, its value and the limit.
+    LimitExceeded(what: String, value: F64, limit: F64)
+
+    /// A real that is NaN or infinite: PDF has no spelling for one, and one
+    /// reaching the writer is a bug in what computed it.
+    NonFiniteNumber
+
+    /// An object number reserved and never written before `finish()`.
+    UnwrittenObject(number: Int)
+
+    /// A stream that is not an indirect object: inside an array or a
+    /// dictionary, or the value of another object (ISO 32000-1 7.3.8.1).
+    StreamNotIndirect
+
+    /// What the format cannot hold, or the writer was not asked for: a name
+    /// with a null byte, a non-ASCII byte in an ASCII string, an object
+    /// written twice or under a number not reserved, a write after `finish()`.
+    Invalid(what: String)
+
+    /// What the sink threw, as it threw it. Nothing is written after it.
+    Sink(IoError)
+
+    /// What went wrong, in a sentence.
+    public fn description() -> String {
+        return match self {
+            case .LimitExceeded(let what, let value, let limit) => "\(what) is \(CosError.number(value)), past the limit of \(CosError.number(limit))"
+            case .NonFiniteNumber                               => "a number is NaN or infinite, which PDF cannot write"
+            case .UnwrittenObject(let number)                   => "object \(number) was reserved and never written"
+            case .StreamNotIndirect                             => "a stream can only be an indirect object"
+            case .Invalid(let what)                             => what
+            case .Sink(let error)                               => error.description()
+        }
+    }
+
+    // A whole number as an integer, any other as Sable writes it.
+    static fn number(_ value: F64) -> String {
+        let magnitude = value < 0 ? -value : value
+        if magnitude < 1e15 && value == value.rounded(.TowardZero) {
+            return "\(value as I64)"
+        }
+
+        return "\(value)"
+    }
+}

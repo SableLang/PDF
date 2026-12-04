@@ -1,0 +1,142 @@
+module Pdf.Cos
+
+import Sable.Text
+import Sable.Time
+
+/// A string object (ISO 32000-1 7.3.4): bytes, with the form they are
+/// written in.
+///
+/// What the bytes are depends on where the string is. A human-readable
+/// value (an Info entry, `/Alt`, `/ActualText`, `/Lang`, an outline title,
+/// an annotation's `/Contents`) is a text string, made with `text(_:)`;
+/// a date is made with `date(_:)`; a value that must be 7-bit ASCII with
+/// `ascii(_:)`; and bytes that are not text (a file identifier, CMap codes)
+/// with `binary(_:)`, which are written hexadecimal.
+///
+/// Two strings are equal when their bytes are, whatever their forms.
+///
+/// ```sable
+/// assert(CosString.text("Hello").bytes == "Hello".utf8.toArray())
+/// assert(CosString.text("Ω").bytes == [0xFE, 0xFF, 0x03, 0xA9])
+/// assert(CosString.text("Ω").textValue == "Ω")
+/// assert(CosString.binary([1, 2]).form == .Hexadecimal)
+/// assert(CosString.text("a") == CosString(bytes: [0x61], form: .Hexadecimal))
+/// ```
+@derive(Debug)
+public struct CosString: Sendable, Equatable, Hashable {
+    /// The string's bytes, unescaped.
+    public let bytes: U8[>..]
+
+    /// How it is written.
+    public let form: CosStringForm
+
+    /// The string of these bytes, written as `form` says.
+    public init(bytes: U8[>..], form: CosStringForm = .Automatic) {
+        self.bytes = bytes
+        self.form = form
+    }
+
+    /// A text string (7.9.2.2): PDFDocEncoding when every character has a
+    /// code in it, otherwise UTF-16BE after the byte order mark FE FF. The
+    /// UTF-8 form PDF 2.0 adds is never written: the files are PDF 1.7.
+    ///
+    /// ```sable
+    /// assert(CosString.text("Café").bytes == [0x43, 0x61, 0x66, 0xE9])
+    /// assert(CosString.text("😀").bytes == [0xFE, 0xFF, 0xD8, 0x3D, 0xDE, 0x00])
+    /// ```
+    public static fn text(_ value: String) -> CosString {
+        if let encoded = PdfDocEncoding.encode(value) {
+            return CosString(bytes: encoded)
+        }
+
+        var bytes: U8[>..] = [0xFE, 0xFF]
+        for unit in value.utf16Units() {
+            bytes.append((unit >> 8) as U8)
+            bytes.append((unit & 0xFF) as U8)
+        }
+
+        return CosString(bytes: bytes)
+    }
+
+    /// Bytes that are not text, written hexadecimal.
+    public static fn binary(_ bytes: U8[>..]) -> CosString {
+        return CosString(bytes: bytes, form: .Hexadecimal)
+    }
+
+    /// A string of 7-bit ASCII, `CosError.Invalid` for any other character.
+    ///
+    /// ```sable
+    /// assert(try! CosString.ascii("en-GB").bytes.count == 5)
+    /// assert((try? CosString.ascii("é")) == none)
+    /// ```
+    public static fn ascii(_ value: String) throws(CosError) -> CosString {
+        let bytes = value.utf8.toArray()
+        for byte in bytes {
+            if byte >= 0x80 {
+                throw CosError.Invalid(what: "'\(value)' is not 7-bit ASCII")
+            }
+        }
+
+        return CosString(bytes: bytes)
+    }
+
+    /// A date (7.9.4), `D:YYYYMMDDHHmmSSOHH'mm'`, in the instant's own
+    /// offset; UTC is written `+00'00'`. Seconds are whole: a fraction is
+    /// dropped, and so are the seconds of an offset.
+    ///
+    /// ```sable
+    /// let date = OffsetDateTime.of(year: 2026, month: 3, day: 9, hour: 14, minute: 5, second: 7, offset: UtcOffset.of(hours: -5, minutes: -30)!)!
+    /// assert(CosString.date(date).bytes == "D:20260309140507-05'30'".utf8.toArray())
+    /// ```
+    public static fn date(_ value: OffsetDateTime) -> CosString {
+        let offset = value.offset.totalSeconds
+        let sign = offset < 0 ? "-" : "+"
+        let magnitude = offset < 0 ? -offset : offset
+        let hours = magnitude / 3600
+        let minutes = magnitude / 60 % 60
+        let year = value.year < 0 ? 0 : (value.year > 9999 ? 9999 : value.year)
+        let text = "D:\(year:04)\(value.month:02)\(value.day:02)\(value.hour:02)\(value.minute:02)\(value.second:02)\(sign)\(hours:02)'\(minutes:02)'"
+        return CosString(bytes: text.utf8.toArray())
+    }
+
+    /// The bytes read as a text string (7.9.2.2): UTF-16BE after FE FF,
+    /// UTF-8 after EF BB BF, and otherwise PDFDocEncoding. A unit or a byte
+    /// that is not well-formed is read as U+FFFD.
+    ///
+    /// ```sable
+    /// assert(CosString(bytes: [0xEF, 0xBB, 0xBF, 0xC3, 0xA9]).textValue == "é")
+    /// assert(CosString(bytes: [0x80]).textValue == "•")
+    /// ```
+    public var textValue: String {
+        get {
+            if bytes.count >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
+                var units: U16[>..] = []
+                var i = 2
+                while i + 1 < bytes.count {
+                    units.append((U16(bytes[i]) << 8) | U16(bytes[i + 1]))
+                    i += 2
+                }
+
+                if i < bytes.count {
+                    units.append(0xFFFD)
+                }
+
+                return String.fromUtf16Lossy(units)
+            }
+
+            if bytes.count >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF {
+                return String.fromUtf8Lossy(bytes[3...])
+            }
+
+            return PdfDocEncoding.decode(bytes)
+        }
+    }
+
+    public operator == (a: CosString, b: CosString) -> Bool {
+        return a.bytes == b.bytes
+    }
+
+    public fn hash(into hasher: inout Hasher) {
+        bytes.hash(into: &hasher)
+    }
+}

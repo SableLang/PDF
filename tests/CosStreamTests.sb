@@ -1,0 +1,34 @@
+module CosStreamTests
+
+// CosStream: a dictionary, bytes, and how they are to be written.
+
+import Sable.Testing
+import Pdf.Cos
+
+@test
+fn itIsDecodedAndFollowsTheSettingByDefault() {
+    let stream = CosStream(data: [1, 2, 3])
+    expect(stream.dictionary.isEmpty)
+    expect(stream.data == [1, 2, 3])
+    expect(stream.state == .Decoded)
+    expect(stream.compression == .FollowSetting)
+}
+
+@test
+fn everyPartCanBeGiven() {
+    var dictionary = CosDictionary()
+    dictionary.set(CosName.Filter, .Name(CosName.DCTDecode))
+    var stream = CosStream(dictionary: dictionary, data: [0xFF], state: .Encoded, compression: .Never)
+    expect(stream.dictionary.name(CosName.Filter) == CosName.DCTDecode)
+    expect(stream.state == .Encoded)
+    expect(stream.compression == .Never)
+    stream.data.append(0xD9)
+    expect(stream.data == [0xFF, 0xD9])
+}
+
+@test
+fn streamsCompareByEveryPart() {
+    expect(CosStream(data: [1]) == CosStream(data: [1]))
+    expect(CosStream(data: [1]) != CosStream(data: [2]))
+    expect(CosStream(data: [1]) != CosStream(data: [1], state: .Encoded))
+}

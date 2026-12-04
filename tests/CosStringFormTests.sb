@@ -1,0 +1,36 @@
+module CosStringFormTests
+
+// CosStringForm: how a string is written, chosen the same way every time.
+
+import Sable.Testing
+import Pdf.Cos
+
+fn written(_ string: CosString) -> String {
+    var encoder = CosEncoder()
+    try! encoder.string(string)
+    return encoder.text
+}
+
+@test
+fn automaticIsLiteralUnlessHexadecimalIsShorter() {
+    expect(written(CosString(bytes: "abc".utf8.toArray())) == "(abc)")
+    // Four bytes that each take four as octal: 18 literal, 10 hexadecimal.
+    expect(written(CosString(bytes: [0x01, 0x02, 0x03, 0x04])) == "<01020304>")
+    // One octal byte is longer than its hexadecimal; a tie is literal.
+    expect(written(CosString(bytes: [0x01])) == "<01>")
+    expect(written(CosString(bytes: [0x0A])) == "(\\n)")
+    expect(written(CosString(bytes: [])) == "()")
+}
+
+@test
+fn literalAndHexadecimalAreKept() {
+    expect(written(CosString(bytes: [0x01, 0x02, 0x03, 0x04], form: .Literal)) == "(\\001\\002\\003\\004)")
+    expect(written(CosString(bytes: "abc".utf8.toArray(), form: .Hexadecimal)) == "<616263>")
+}
+
+@test
+fn formsCompare() {
+    expect(CosStringForm.Literal == .Literal)
+    expect(CosStringForm.Literal != .Hexadecimal)
+    expect(CosStringForm.Automatic != .Literal)
+}

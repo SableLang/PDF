@@ -1,0 +1,39 @@
+module CosStreamCompressionTests
+
+// CosStreamCompression: which streams follow the document's setting.
+
+import Sable.Testing
+import Sable.IO
+import Pdf.Cos
+
+fn written(_ compression: CosStreamCompression, compress: Bool) -> String {
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: compress))
+    let reference = try! writer.reserve()
+    try! writer.writeStream(CosStream(data: "q Q".utf8.toArray(), compression: compression), as: reference)
+    try! writer.finish(root: reference, info: none)
+    return String.fromUtf8Lossy(writer.sink.bytes)
+}
+
+@test
+fn followSettingIsCompressedWhenTheDocumentIs() {
+    expect(written(.FollowSetting, compress: true).contains("/Filter/FlateDecode"))
+    expect(written(.FollowSetting, compress: false).contains("<</Length 3>>\nstream\nq Q\nendstream"))
+}
+
+@test
+fn alwaysIsCompressedWhateverTheSetting() {
+    expect(written(.Always, compress: false).contains("/Filter/FlateDecode"))
+    expect(written(.Always, compress: true).contains("/Filter/FlateDecode"))
+}
+
+@test
+fn neverIsNeverCompressed() {
+    expect(written(.Never, compress: true).contains("<</Length 3>>\nstream\nq Q\nendstream"))
+    expect(!written(.Never, compress: true).contains("FlateDecode"))
+}
+
+@test
+fn valuesCompare() {
+    expect(CosStreamCompression.Always == .Always)
+    expect(CosStreamCompression.Always != .Never)
+}

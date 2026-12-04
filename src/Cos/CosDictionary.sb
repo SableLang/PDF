@@ -1,0 +1,173 @@
+module Pdf.Cos
+
+/// A dictionary object (ISO 32000-1 7.3.7): names to objects, kept in the
+/// order they were first set, so that a dictionary is written the same way
+/// every time. Setting a key that is there changes its value in place;
+/// setting it to `null` removes it, as an entry whose value is null is the
+/// same as no entry (7.3.7).
+///
+/// The typed accessors give a value of their type, or none for a value of
+/// another type or no value; a reference is followed through the resolver
+/// given, and is none without one.
+///
+/// Two dictionaries are equal when they hold the same entries in the same
+/// order.
+///
+/// ```sable
+/// var font = CosDictionary()
+/// font.set(CosName.Type, .name("Font"))
+/// font.set(CosName.Subtype, .name("Type1"))
+/// font.set(CosName("BaseFont"), .name("Helvetica"))
+/// font.set(CosName.Subtype, .name("TrueType"))
+/// assert(font.keys == [CosName.Type, CosName.Subtype, CosName("BaseFont")])
+/// assert(font.name(CosName.Subtype) == CosName("TrueType"))
+/// font.set(CosName.Type, .Null)
+/// assert(font.count == 2)
+/// ```
+@derive(Equatable, Debug)
+public struct CosDictionary: Sendable {
+    var entries: Entry[>..]
+
+    // One key and its value.
+    @derive(Equatable, Debug)
+    struct Entry: Sendable {
+        let key: CosName
+        var value: CosObject
+    }
+
+    /// An empty dictionary.
+    public init() {
+        self.entries = []
+    }
+
+    /// How many entries there are.
+    public var count: Int => entries.count
+
+    /// Whether there are none.
+    public var isEmpty: Bool => entries.isEmpty
+
+    /// The keys, in the order they were first set.
+    public var keys: CosName[>..] {
+        get {
+            var keys: CosName[>..] = []
+            for entry in entries {
+                keys.append(entry.key)
+            }
+
+            return keys
+        }
+    }
+
+    /// The key at a position, in the order they were set.
+    public fn key(at position: Int) -> CosName {
+        return entries[position].key
+    }
+
+    /// The value at a position, in the order they were set.
+    public fn value(at position: Int) -> CosObject {
+        return entries[position].value
+    }
+
+    /// The key's value, as it is (a reference is not followed), or none.
+    public fn get(_ key: CosName) -> CosObject? {
+        if let position = position(of: key) {
+            return entries[position].value
+        }
+
+        return none
+    }
+
+    /// Whether the key has a value.
+    public fn contains(_ key: CosName) -> Bool {
+        return position(of: key) != none
+    }
+
+    /// The key's value set: in place when it has one, at the end when it
+    /// has none; and removed when the value is `null`.
+    public mutating fn set(_ key: CosName, _ value: CosObject) {
+        if value == .Null {
+            _ = remove(key)
+            return
+        }
+
+        if let position = position(of: key) {
+            entries[position].value = value
+        } else {
+            entries.append(Entry { key: key, value: value })
+        }
+    }
+
+    /// The key's value removed, and given, or none.
+    @discardable
+    public mutating fn remove(_ key: CosName) -> CosObject? {
+        if let position = position(of: key) {
+            let value = entries[position].value
+            _ = entries.remove(at: position)
+            return value
+        }
+
+        return none
+    }
+
+    /// The key's value, followed through references.
+    public fn resolved(_ key: CosName, resolver: (any CosResolver)? = none) -> CosObject? {
+        if let value = get(key) {
+            return value.resolved(resolver)
+        }
+
+        return none
+    }
+
+    /// The key's integer, or none.
+    public fn int(_ key: CosName, resolver: (any CosResolver)? = none) -> Int? {
+        return resolved(key, resolver: resolver)?.intValue
+    }
+
+    /// The key's number, integer or real, or none.
+    public fn number(_ key: CosName, resolver: (any CosResolver)? = none) -> F64? {
+        return resolved(key, resolver: resolver)?.numberValue
+    }
+
+    /// The key's boolean, or none.
+    public fn bool(_ key: CosName, resolver: (any CosResolver)? = none) -> Bool? {
+        return resolved(key, resolver: resolver)?.boolValue
+    }
+
+    /// The key's name, or none.
+    public fn name(_ key: CosName, resolver: (any CosResolver)? = none) -> CosName? {
+        return resolved(key, resolver: resolver)?.nameValue
+    }
+
+    /// The key's string, or none.
+    public fn string(_ key: CosName, resolver: (any CosResolver)? = none) -> CosString? {
+        return resolved(key, resolver: resolver)?.stringValue
+    }
+
+    /// The key's dictionary (or a stream's), or none.
+    public fn dictionary(_ key: CosName, resolver: (any CosResolver)? = none) -> CosDictionary? {
+        return resolved(key, resolver: resolver)?.dictionaryValue
+    }
+
+    /// The key's array, or none.
+    public fn array(_ key: CosName, resolver: (any CosResolver)? = none) -> CosArray? {
+        return resolved(key, resolver: resolver)?.arrayValue
+    }
+
+    /// The key's stream, or none.
+    public fn stream(_ key: CosName, resolver: (any CosResolver)? = none) -> CosStream? {
+        return resolved(key, resolver: resolver)?.streamValue
+    }
+
+    fn position(of key: CosName) -> Int? {
+        var i = 0
+        while i < entries.count {
+            if entries[i].key == key {
+                return i
+            }
+
+            i += 1
+        }
+
+        return none
+    }
+}

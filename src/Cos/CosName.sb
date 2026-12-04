@@ -1,0 +1,93 @@
+module Pdf.Cos
+
+/// A name object, `/Type` (ISO 32000-1 7.3.5): an atom of bytes, normally
+/// UTF-8 text, compared byte for byte.
+///
+/// The bytes are the name's own, without the solidus and with no `#xx`
+/// escapes: `CosEncoder.name(_:)` writes them escaped, so a name from a
+/// user (a MIME type as an embedded file's `/Subtype`, `text/xml`) is
+/// written `/text#2Fxml`. A name cannot hold the null byte (7.3.5), and one
+/// longer than 127 bytes is refused when it is written (Annex C).
+///
+/// The names the library writes are constants here, so that `/Type` is
+/// spelled once.
+///
+/// ```sable
+/// let type = CosName("Type")
+/// assert(type == CosName.Type)
+/// assert(type.text == "Type")
+/// assert(CosName("text/xml").bytes.count == 8)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct CosName: Sendable {
+    /// The name's bytes, unescaped and without the leading `/`.
+    public let bytes: U8[>..]
+
+    /// The name of the text's UTF-8 bytes.
+    public init(_ text: String) {
+        self.bytes = text.utf8.toArray()
+    }
+
+    /// The name of these bytes, as they are.
+    public init(bytes: U8[>..]) {
+        self.bytes = bytes
+    }
+
+    /// The bytes as UTF-8 text, any that are not replaced by U+FFFD.
+    public var text: String => String.fromUtf8Lossy(bytes)
+
+    // Keys and values of the file structure (ISO 32000-1 7.3.8, 7.5.5).
+    public static let Type = CosName("Type")
+    public static let Subtype = CosName("Subtype")
+    public static let Length = CosName("Length")
+    public static let Filter = CosName("Filter")
+    public static let DecodeParms = CosName("DecodeParms")
+    public static let F = CosName("F")
+    public static let FFilter = CosName("FFilter")
+    public static let FDecodeParms = CosName("FDecodeParms")
+    public static let DL = CosName("DL")
+    public static let FlateDecode = CosName("FlateDecode")
+    public static let DCTDecode = CosName("DCTDecode")
+    public static let Size = CosName("Size")
+    public static let Root = CosName("Root")
+    public static let Info = CosName("Info")
+    public static let ID = CosName("ID")
+    public static let Prev = CosName("Prev")
+    public static let Encrypt = CosName("Encrypt")
+    public static let Version = CosName("Version")
+    public static let Extensions = CosName("Extensions")
+
+    // The document catalog and the page tree (7.7.2, 7.7.3).
+    public static let Catalog = CosName("Catalog")
+    public static let Pages = CosName("Pages")
+    public static let Page = CosName("Page")
+    public static let Kids = CosName("Kids")
+    public static let Count = CosName("Count")
+    public static let Parent = CosName("Parent")
+    public static let Resources = CosName("Resources")
+    public static let MediaBox = CosName("MediaBox")
+    public static let CropBox = CosName("CropBox")
+    public static let Rotate = CosName("Rotate")
+    public static let Contents = CosName("Contents")
+    public static let Metadata = CosName("Metadata")
+    public static let XML = CosName("XML")
+
+    // The document information dictionary (14.3.3).
+    public static let Title = CosName("Title")
+    public static let Author = CosName("Author")
+    public static let Subject = CosName("Subject")
+    public static let Keywords = CosName("Keywords")
+    public static let Creator = CosName("Creator")
+    public static let Producer = CosName("Producer")
+    public static let CreationDate = CosName("CreationDate")
+    public static let ModDate = CosName("ModDate")
+
+    // Resources (7.8.3).
+    public static let Font = CosName("Font")
+    public static let XObject = CosName("XObject")
+    public static let ExtGState = CosName("ExtGState")
+    public static let ColorSpace = CosName("ColorSpace")
+    public static let Pattern = CosName("Pattern")
+    public static let Shading = CosName("Shading")
+    public static let ProcSet = CosName("ProcSet")
+}

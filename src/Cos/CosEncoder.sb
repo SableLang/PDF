@@ -1,0 +1,414 @@
+module Pdf.Cos
+
+/// Objects written as the bytes of PDF syntax (ISO 32000-1 7.2, 7.3),
+/// appended to `bytes`: what `CosWriter` writes each object with, and what
+/// the content stream writer (#16) writes operands with.
+///
+/// Output is compact: tokens are separated by a space only where two
+/// regular characters would otherwise run together (7.2.2), so there is
+/// none after `[` or `<<`, nor before `]`, `>>`, `/`, `(` or `<`, and a
+/// dictionary is one line.
+///
+/// Numbers are never written with an exponent, which PDF has none of
+/// (7.3.3). An integer is written in decimal. A real is written in the
+/// shortest digits that read back as the same value, in plain notation: no
+/// trailing zeros, a `0` before the point, and `-0` as `0`. A whole value
+/// is written as an integer while it is one a reader can hold (Annex C:
+/// below 2^31 in magnitude), and past that with `.0`, which keeps it a real:
+/// without a point it would be an integer token too large for any reader
+/// (7.3.3). A magnitude below 10^-6 is written `0`: it
+/// has no visible effect, and plain notation would spend up to 45 digits on
+/// an F32 denormal.
+///
+/// ```sable
+/// var encoder = CosEncoder()
+/// var page = CosDictionary()
+/// page.set(CosName.Type, .name("Page"))
+/// page.set(CosName.MediaBox, .Array(CosArray.numbers([0.0, 0, 595.5, 842])))
+/// page.set(CosName.Parent, .Reference(ObjectReference(number: 2)))
+/// try! encoder.object(.Dictionary(page))
+/// assert(encoder.text == "<</Type/Page/MediaBox[0 0 595.5 842]/Parent 2 0 R>>")
+/// ```
+public struct CosEncoder: Sendable {
+    /// What has been written.
+    public var bytes: U8[>..]
+
+    /// The limits values are checked against.
+    public let limits: CosLimits
+
+    // Whether the last byte written is a regular character, so that a token
+    // starting with one needs a space first.
+    var regular: Bool
+
+    /// Writing nothing yet, checking values against the limits.
+    public init(limits: CosLimits = CosLimits.Pdf) {
+        self.bytes = []
+        self.limits = limits
+        self.regular = false
+    }
+
+    /// What has been written, as text (bytes that are not UTF-8 replaced).
+    public var text: String => String.fromUtf8Lossy(bytes)
+
+    /// Any object but a stream, which only an indirect object can be
+    /// (`CosError.StreamNotIndirect`).
+    public mutating fn object(_ object: CosObject) throws(CosError) {
+        match object {
+            case .Null                  => keyword("null")
+            case .Boolean(let value)    => keyword(value ? "true" : "false")
+            case .Integer(let value)    => try integer(value)
+            case .Real(let value)       => try real(value)
+            case .String(let value)     => try string(value)
+            case .Name(let value)       => try name(value)
+            case .Array(let value)      => try array(value)
+            case .Dictionary(let value) => try dictionary(value)
+            case .Stream(_)             => throw CosError.StreamNotIndirect
+            case .Reference(let value)  => reference(value)
+        }
+    }
+
+    /// A keyword or an operator, as it is: `null`, `obj`, `re`.
+    public mutating fn keyword(_ text: String) {
+        separate()
+        bytes.append(utf8: text)
+        regular = true
+    }
+
+    /// Bytes as they are, after which a token needs no space: an end of
+    /// line, a comment.
+    public mutating fn raw(_ data: U8[:]) {
+        bytes.append(contentsOf: data)
+        regular = false
+    }
+
+    /// An integer, in decimal, if it is within the limits (Annex C).
+    ///
+    /// ```sable
+    /// var encoder = CosEncoder()
+    /// try! encoder.integer(-42)
+    /// try! encoder.integer(7)
+    /// assert(encoder.text == "-42 7")
+    /// ```
+    public mutating fn integer(_ value: I64) throws(CosError) {
+        try limits.checkInteger(value)
+        separate()
+        bytes.append(utf8: "\(value)")
+        regular = true
+    }
+
+    /// A real, in the shortest digits that read back as the same F64.
+    ///
+    /// ```sable
+    /// var encoder = CosEncoder()
+    /// try! encoder.real(0.1 + 0.2)
+    /// try! encoder.real(1e20)
+    /// try! encoder.real(-0.0)
+    /// try! encoder.real(2.5e-7)
+    /// assert(encoder.text == "0.30000000000000004 100000000000000000000.0 0 0")
+    /// ```
+    public mutating fn real(_ value: F64) throws(CosError) {
+        try limits.checkReal(value)
+        separate()
+        let magnitude = value < 0 ? -value : value
+        if magnitude < 0.000001 {
+            bytes.append(0x30)
+        } else if value == value.rounded(.TowardZero) {
+            if magnitude < CosEncoder.integerBound {
+                bytes.append(utf8: "\(value as I64)")
+            } else {
+                CosEncoder.plain("\(value)", into: &bytes)
+                bytes.append(utf8: ".0")
+            }
+        } else {
+            CosEncoder.plain("\(value)", into: &bytes)
+        }
+
+        regular = true
+    }
+
+    /// A real, in the shortest digits that read back as the same F32: what
+    /// coordinates and colour components are, as the layout computed them.
+    ///
+    /// ```sable
+    /// var encoder = CosEncoder()
+    /// let x: F32 = 0.1
+    /// try! encoder.real(x)
+    /// try! encoder.real(F32(72))
+    /// assert(encoder.text == "0.1 72")
+    /// ```
+    public mutating fn real(_ value: F32) throws(CosError) {
+        try limits.checkReal(F64(value))
+        separate()
+        let magnitude = value < 0 ? -value : value
+        if magnitude < 0.000001 {
+            bytes.append(0x30)
+        } else if value == value.rounded(.TowardZero) {
+            if F64(magnitude) < CosEncoder.integerBound {
+                bytes.append(utf8: "\(value as I64)")
+            } else {
+                CosEncoder.plain("\(value)", into: &bytes)
+                bytes.append(utf8: ".0")
+            }
+        } else {
+            CosEncoder.plain("\(value)", into: &bytes)
+        }
+
+        regular = true
+    }
+
+    /// A name (7.3.5): `/`, then its bytes, with `#xx` for a byte outside
+    /// `!` to `~`, for `#` and for the delimiters `( ) < > [ ] { } / %`.
+    /// A null byte is `CosError.Invalid`; a name longer than the limit,
+    /// `CosError.LimitExceeded`.
+    ///
+    /// ```sable
+    /// var encoder = CosEncoder()
+    /// try! encoder.name(CosName("text/xml"))
+    /// try! encoder.name(CosName("A B#"))
+    /// assert(encoder.text == "/text#2Fxml/A#20B#23")
+    /// ```
+    public mutating fn name(_ name: CosName) throws(CosError) {
+        try limits.checkNameLength(name.bytes.count)
+        bytes.append(0x2F)
+        for byte in name.bytes {
+            if byte == 0 {
+                throw CosError.Invalid(what: "a name cannot hold the null byte")
+            }
+
+            if byte < 0x21 || byte > 0x7E || byte == 0x23 || CosEncoder.isDelimiter(byte) {
+                bytes.append(0x23)
+                bytes.append(CosEncoder.hexDigit(byte >> 4))
+                bytes.append(CosEncoder.hexDigit(byte & 0x0F))
+            } else {
+                bytes.append(byte)
+            }
+        }
+
+        regular = true
+    }
+
+    /// A string (7.3.4), literal or hexadecimal as its form says.
+    ///
+    /// A literal escapes `\`, `(` and `)` always, writes CR, LF, tab,
+    /// backspace and form feed as `\r`, `\n`, `\t`, `\b`, `\f`, and any other
+    /// byte below 0x20 or above 0x7E as three octal digits. A hexadecimal
+    /// string has two uppercase digits a byte. `.Automatic` is literal
+    /// unless that is longer than hexadecimal.
+    ///
+    /// ```sable
+    /// var encoder = CosEncoder()
+    /// try! encoder.string(CosString.text("a(b)\n"))
+    /// try! encoder.string(CosString(bytes: [0xFF, 0xFE, 0x00]))
+    /// assert(encoder.text == "(a\\(b\\)\\n)<FFFE00>")
+    /// ```
+    public mutating fn string(_ string: CosString) throws(CosError) {
+        try limits.checkStringLength(string.bytes.count)
+        var literal = string.form != .Hexadecimal
+        if string.form == .Automatic {
+            literal = CosEncoder.literalLength(string.bytes) <= 2 * string.bytes.count + 2
+        }
+
+        if literal {
+            bytes.append(0x28)
+            for byte in string.bytes {
+                CosEncoder.escaped(byte, into: &bytes)
+            }
+
+            bytes.append(0x29)
+        } else {
+            bytes.append(0x3C)
+            for byte in string.bytes {
+                bytes.append(CosEncoder.hexDigit(byte >> 4))
+                bytes.append(CosEncoder.hexDigit(byte & 0x0F))
+            }
+
+            bytes.append(0x3E)
+        }
+
+        regular = false
+    }
+
+    /// An indirect reference, `12 0 R`.
+    public mutating fn reference(_ reference: ObjectReference) {
+        keyword("\(reference.number) \(reference.generation) R")
+    }
+
+    /// An array, `[ … ]`.
+    public mutating fn array(_ array: CosArray) throws(CosError) {
+        bytes.append(0x5B)
+        regular = false
+        for element in array.elements {
+            try object(element)
+        }
+
+        bytes.append(0x5D)
+        regular = false
+    }
+
+    /// A dictionary, `<< … >>`, its entries in order and those whose value
+    /// is `null` left out (7.3.7).
+    public mutating fn dictionary(_ dictionary: CosDictionary) throws(CosError) {
+        bytes.append(0x3C)
+        bytes.append(0x3C)
+        regular = false
+        for entry in dictionary.entries {
+            if entry.value == .Null {
+                continue
+            }
+
+            try name(entry.key)
+            try object(entry.value)
+        }
+
+        bytes.append(0x3E)
+        bytes.append(0x3E)
+        regular = false
+    }
+
+    mutating fn separate() {
+        if regular {
+            bytes.append(0x20)
+        }
+    }
+
+    // The delimiters of 7.2.2, other than the white-space characters.
+    static fn isDelimiter(_ byte: U8) -> Bool {
+        return byte == 0x28 || byte == 0x29 || byte == 0x3C || byte == 0x3E || byte == 0x5B || byte == 0x5D || byte == 0x7B || byte == 0x7D || byte == 0x2F || byte == 0x25
+    }
+
+    static fn hexDigit(_ value: U8) -> U8 {
+        return value < 10 ? 0x30 + value : 0x41 + value - 10
+    }
+
+    // A byte of a literal string as 7.3.4.2 escapes it.
+    static fn escaped(_ byte: U8, into bytes: inout U8[>..]) {
+        match byte {
+            case 0x5C, 0x28, 0x29 => {
+                bytes.append(0x5C)
+                bytes.append(byte)
+            }
+            case 0x0A => {
+                bytes.append(0x5C)
+                bytes.append(0x6E)
+            }
+            case 0x0D => {
+                bytes.append(0x5C)
+                bytes.append(0x72)
+            }
+            case 0x09 => {
+                bytes.append(0x5C)
+                bytes.append(0x74)
+            }
+            case 0x08 => {
+                bytes.append(0x5C)
+                bytes.append(0x62)
+            }
+            case 0x0C => {
+                bytes.append(0x5C)
+                bytes.append(0x66)
+            }
+            case _ where byte < 0x20 || byte > 0x7E => {
+                bytes.append(0x5C)
+                bytes.append(0x30 + (byte >> 6))
+                bytes.append(0x30 + ((byte >> 3) & 7))
+                bytes.append(0x30 + (byte & 7))
+            }
+            case _ => bytes.append(byte)
+        }
+    }
+
+    // How long the bytes are as a literal string, parentheses included.
+    static fn literalLength(_ data: U8[:]) -> Int {
+        var length = 2
+        for byte in data {
+            if byte == 0x5C || byte == 0x28 || byte == 0x29 || byte == 0x0A || byte == 0x0D || byte == 0x09 || byte == 0x08 || byte == 0x0C {
+                length += 2
+            } else if byte < 0x20 || byte > 0x7E {
+                length += 4
+            } else {
+                length += 1
+            }
+        }
+
+        return length
+    }
+
+    // 2^31: a whole real below it in magnitude is written as an integer,
+    // which every reader holds (Annex C); at or past it, with `.0`.
+    static let integerBound: F64 = 2147483648
+
+    // The shortest digits of a finite number, as Sable writes them
+    // (`1.5`, `1e+20`, `2.5e-07`), in plain notation, appended.
+    static fn plain(_ shortest: String, into bytes: inout U8[>..]) {
+        var digits: U8[>..] = []
+        var point = -1
+        var exponent = 0
+        var negative = false
+        var inExponent = false
+        var exponentNegative = false
+        for byte in shortest.utf8 {
+            if inExponent {
+                if byte == 0x2D {
+                    exponentNegative = true
+                } else if byte >= 0x30 && byte <= 0x39 {
+                    exponent = exponent * 10 + Int(byte - 0x30)
+                }
+            } else if byte == 0x2D {
+                negative = true
+            } else if byte == 0x2E {
+                point = digits.count
+            } else if byte == 0x65 || byte == 0x45 {
+                inExponent = true
+            } else if byte >= 0x30 && byte <= 0x39 {
+                digits.append(byte)
+            }
+        }
+
+        if point < 0 {
+            point = digits.count
+        }
+
+        point += exponentNegative ? -exponent : exponent
+
+        // Leading and trailing zeros carry nothing.
+        var first = 0
+        while first < digits.count && digits[first] == 0x30 {
+            first += 1
+            point -= 1
+        }
+
+        var end = digits.count
+        while end > first && digits[end - 1] == 0x30 {
+            end -= 1
+        }
+
+        if first == end {
+            bytes.append(0x30)
+            return
+        }
+
+        if negative {
+            bytes.append(0x2D)
+        }
+
+        let count = end - first
+        if point <= 0 {
+            bytes.append(0x30)
+            bytes.append(0x2E)
+            for _ in 0..<(-point) {
+                bytes.append(0x30)
+            }
+
+            bytes.append(contentsOf: digits[first..<end])
+        } else if point >= count {
+            bytes.append(contentsOf: digits[first..<end])
+            for _ in 0..<(point - count) {
+                bytes.append(0x30)
+            }
+        } else {
+            bytes.append(contentsOf: digits[first..<(first + point)])
+            bytes.append(0x2E)
+            bytes.append(contentsOf: digits[(first + point)..<end])
+        }
+    }
+}

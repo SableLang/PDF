@@ -1,0 +1,29 @@
+module CosErrorTests
+
+// CosError: each case says what went wrong in a sentence, and a sink's
+// error is carried as the sink threw it.
+
+import Sable.Testing
+import Sable.IO
+import Pdf.Cos
+
+@test
+fn eachCaseDescribesItself() {
+    expect(CosError.LimitExceeded(what: "name length", value: 128, limit: 127).description() == "name length is 128, past the limit of 127")
+    expect(CosError.NonFiniteNumber.description() == "a number is NaN or infinite, which PDF cannot write")
+    expect(CosError.UnwrittenObject(number: 4).description() == "object 4 was reserved and never written")
+    expect(CosError.StreamNotIndirect.description() == "a stream can only be an indirect object")
+    expect(CosError.Invalid(what: "it is wrong").description() == "it is wrong")
+}
+
+@test
+fn aSinkErrorIsTheSinksOwn() {
+    let error = IoError.Failed(path: "the disk is full")
+    let wrapped = CosError.Sink(error)
+    expect(wrapped.description() == error.description())
+    if case .Sink(let inner) = wrapped {
+        expect(inner.description() == error.description())
+    } else {
+        fail("not a sink error")
+    }
+}

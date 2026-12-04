@@ -5,9 +5,10 @@
 # There is no Windows job: the toolchain's GitHub Action installs a released
 # archive, and there is no Windows release yet (Rikarin/Sable#399).
 #
-# The external validators (veraPDF for PDF/A and PDF/UA, qpdf --check, and
-# Mustang for ZUGFeRD) are not here yet; they come with the first module that
-# writes a file (#4).
+# Of the external validators (#4), qpdf is installed, for the test that runs
+# `qpdf --check` on the files Pdf.Cos writes; without it that test is skipped,
+# saying so. veraPDF (PDF/A, PDF/UA) and Mustang (ZUGFeRD) come with the
+# modules whose files they judge.
 name: CI
 
 on:
@@ -43,6 +44,15 @@ jobs:
 
       - name: format
         run: sable fmt --check
+
+      - name: install qpdf
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo apt-get update && sudo apt-get install -y qpdf
+          else
+            brew install qpdf
+          fi
+          qpdf --version
 
       - name: check
         run: sable check

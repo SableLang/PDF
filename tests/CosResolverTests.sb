@@ -1,0 +1,34 @@
+module CosResolverTests
+
+// CosResolver: what references stand for, and none for what does not exist.
+
+import Sable.Testing
+import Pdf.Cos
+
+struct Doubling: CosResolver {
+    fn resolve(_ reference: ObjectReference) -> CosObject? {
+        return reference.number < 100 ? .Integer((reference.number * 2) as I64) : none
+    }
+}
+
+@test
+fn anObjectIsResolvedThroughIt() {
+    let resolver = Doubling()
+    let object = CosObject.Reference(ObjectReference(number: 21))
+    expect(object.resolved(resolver) == .Integer(42))
+}
+
+@test
+fn whatItHasNothingForIsNull() {
+    let object = CosObject.Reference(ObjectReference(number: 200))
+    expect(object.resolved(Doubling()) == .Null)
+    expect(object.resolved() == .Null)
+}
+
+@test
+fn aDocumentIsOne() {
+    var document = CosDocument()
+    let reference = document.add(.Integer(5))
+    let resolver: any CosResolver = document
+    expect(resolver.resolve(reference) == .Integer(5))
+}

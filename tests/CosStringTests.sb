@@ -1,0 +1,83 @@
+module CosStringTests
+
+// CosString: text strings in PDFDocEncoding or UTF-16BE, ASCII strings,
+// binary strings and dates.
+
+import Sable.Testing
+import Sable.Time
+import Pdf.Cos
+
+@test
+fn textInPdfDocEncodingIsOneByteACharacter() {
+    let string = CosString.text("Résumé • 5 €")
+    expect(string.bytes == [0x52, 0xE9, 0x73, 0x75, 0x6D, 0xE9, 0x20, 0x80, 0x20, 0x35, 0x20, 0xA0])
+    expect(string.form == .Automatic)
+    expect(string.textValue == "Résumé • 5 €")
+}
+
+@test
+fn otherTextIsUtf16BigEndianAfterAByteOrderMark() {
+    let string = CosString.text("Ωmega 😀")
+    expect(string.bytes[0..<4].toArray() == [0xFE, 0xFF, 0x03, 0xA9])
+    expect(string.bytes[^4...].toArray() == [0xD8, 0x3D, 0xDE, 0x00])
+    expect(string.textValue == "Ωmega 😀")
+}
+
+@test
+fn aControlCharacterWithoutACodeIsUtf16() {
+    let string = CosString.text("a\u{1}")
+    expect(string.bytes == [0xFE, 0xFF, 0x00, 0x61, 0x00, 0x01])
+    expect(string.textValue == "a\u{1}")
+}
+
+@test
+fn utf8WithItsMarkIsRead() {
+    expect(CosString(bytes: [0xEF, 0xBB, 0xBF, 0xE2, 0x82, 0xAC]).textValue == "€")
+}
+
+@test
+fn anOddUtf16ByteIsReadAsAReplacement() {
+    expect(CosString(bytes: [0xFE, 0xFF, 0x00, 0x41, 0x00]).textValue == "A\u{FFFD}")
+}
+
+@test
+fn asciiStringsAreChecked() {
+    expect(try! CosString.ascii("D:2026").bytes == "D:2026".utf8.toArray())
+    expectThrows(saying: "'Ünit' is not 7-bit ASCII") {
+        _ = try CosString.ascii("Ünit")
+    }
+}
+
+@test
+fn binaryStringsAreHexadecimal() {
+    let string = CosString.binary([0x00, 0xFF])
+    expect(string.form == .Hexadecimal)
+    expect(string.bytes == [0x00, 0xFF])
+}
+
+@test
+fn equalityIsByBytes() {
+    expect(CosString(bytes: [1], form: .Literal) == CosString(bytes: [1], form: .Hexadecimal))
+    expect(CosString(bytes: [1]) != CosString(bytes: [2]))
+    var seen: [CosString: Bool] = [:]
+    seen[CosString(bytes: [1], form: .Literal)] = true
+    expect(seen[CosString.binary([1])] == true)
+}
+
+@test
+fn datesAreWrittenWithTheirOffset() {
+    let utc = OffsetDateTime.of(year: 2026, month: 12, day: 4, hour: 9, minute: 3, second: 1, nanosecond: 999_000_000, offset: UtcOffset.utc)!
+    expect(CosString.date(utc).bytes == "D:20261204090301+00'00'".utf8.toArray())
+
+    let east = OffsetDateTime.of(year: 1999, month: 1, day: 31, hour: 23, minute: 59, second: 59, offset: UtcOffset.of(hours: 5, minutes: 45)!)!
+    expect(CosString.date(east).bytes == "D:19990131235959+05'45'".utf8.toArray())
+
+    let west = OffsetDateTime.of(year: 2000, month: 6, day: 1, offset: UtcOffset.of(hours: -8)!)!
+    expect(CosString.date(west).bytes == "D:20000601000000-08'00'".utf8.toArray())
+}
+
+@test
+fn aYearOutsideFourDigitsIsClamped() {
+    let late = OffsetDateTime.of(year: 12000, month: 1, day: 1, offset: UtcOffset.utc)!
+    expect(CosString.date(late).bytes[0..<6].toArray() == "D:9999".utf8.toArray())
+}
