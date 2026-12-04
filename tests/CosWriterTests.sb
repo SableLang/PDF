@@ -1013,6 +1013,7 @@ fn tagged<W: Writer>(pages: Int, into writer: CosWriter<W>) throws(CosError) {
     let catalog = try writer.reserve()
     let tree = try writer.reserve()
     let structure = try writer.reserve()
+    let font = try writer.reserve()
     var kids = CosArray()
     var elements = CosArray()
     var page = 0
@@ -1038,12 +1039,24 @@ fn tagged<W: Writer>(pages: Int, into writer: CosWriter<W>) throws(CosError) {
         dictionary.set(CosName.Type, .Name(CosName.Page))
         dictionary.set(CosName.Parent, .Reference(tree))
         dictionary.set(CosName.MediaBox, .Array(CosArray.numbers([0.0, 0, 595.28, 841.89])))
+        // A page has resources (7.7.3.3, Table 31): the font its text uses.
+        var fonts = CosDictionary()
+        fonts.set(CosName("F1"), .Reference(font))
+        var resources = CosDictionary()
+        resources.set(CosName.Font, .Dictionary(fonts))
+        dictionary.set(CosName.Resources, .Dictionary(resources))
         dictionary.set(CosName.Contents, .Reference(contents))
         dictionary.set(CosName("StructParents"), .Integer(page as I64))
         try writer.write(.Dictionary(dictionary), as: leaf)
         kids.append(.Reference(leaf))
         page += 1
     }
+
+    var helvetica = CosDictionary()
+    helvetica.set(CosName.Type, .Name(CosName.Font))
+    helvetica.set(CosName.Subtype, .name("Type1"))
+    helvetica.set(CosName("BaseFont"), .name("Helvetica"))
+    try writer.write(.Dictionary(helvetica), as: font)
 
     var root = CosDictionary()
     root.set(CosName.Type, .name("StructTreeRoot"))
@@ -1076,9 +1089,9 @@ fn aTaggedHundredPageDocumentIsSmallerWithObjectStreams() throws {
     let plain = renderedTagged(pages: 100, options: CosWriteOptions(crossReference: .Table, objectStreams: false))
     expect(packed.count * 2 < plain.count, "\(packed.count) bytes against \(plain.count)")
     let objects = try followed(packed)
-    // The caller's objects, 22 object streams of 2103 small ones, and the
+    // The caller's objects, 22 object streams of 2104 small ones, and the
     // cross-reference stream.
-    expect(objects.count == 3 + 100 * 22 + 22 + 1)
+    expect(objects.count == 4 + 100 * 22 + 22 + 1)
 }
 
 @test
