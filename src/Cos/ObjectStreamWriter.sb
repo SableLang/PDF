@@ -1,0 +1,81 @@
+module Pdf.Cos
+
+// The objects of one object stream (ISO 32000-2 7.5.7) as they are packed,
+// before the stream is written: the writer's bounded buffer.
+//
+// The decoded data is `N` pairs of integers, each an object's number and
+// the offset of its first byte from `/First`, separated by spaces and ended
+// by an end of line; then each object, without `obj` and `endobj`, ended by
+// an end of line. `/First` is the length of the pairs.
+//
+// The stream is Flate-compressed always: an object stream left uncompressed
+// saves nothing and hides its objects from someone reading the file. Its
+// `/Length` is a direct integer, so no object of an object stream is ever
+// the length of one (7.5.7), and it has no `/Extends`.
+struct ObjectStreamWriter: Sendable {
+    // The most objects a stream holds: qpdf's default.
+    static let capacity = 100
+
+    // The number the stream is written under.
+    let number: Int
+
+    // The number of each object, in the order packed.
+    var objects: Int[>..]
+
+    // The offset of each object within `data`.
+    var offsets: Int[>..]
+
+    // The objects, one after another.
+    var data: U8[>..]
+
+    // An empty stream to be written as object `number`.
+    init(number: Int) {
+        self.number = number
+        self.objects = []
+        self.offsets = []
+        self.data = []
+    }
+
+    // How many objects are packed.
+    var count: Int => objects.count
+
+    // Whether no more objects fit.
+    var isFull: Bool => objects.count >= ObjectStreamWriter.capacity
+
+    // The object's bytes, as `CosEncoder` wrote them, added under its
+    // number; its index within the stream returned.
+    mutating fn add(_ bytes: U8[:], number: Int) -> Int {
+        objects.append(number)
+        offsets.append(data.count)
+        data.append(contentsOf: bytes)
+        data.append(0x0A)
+        return objects.count - 1
+    }
+
+    // The stream, its data compressed and its dictionary complete but for
+    // `/Length`, which the writer sets.
+    fn stream(compressionLevel: Int) -> CosStream {
+        var header: U8[>..] = []
+        var i = 0
+        while i < objects.count {
+            if i > 0 {
+                header.append(0x20)
+            }
+
+            header.append(utf8: "\(objects[i]) \(offsets[i])")
+            i += 1
+        }
+
+        header.append(0x0A)
+
+        var dictionary = CosDictionary()
+        dictionary.set(CosName.Type, .name("ObjStm"))
+        dictionary.set(CosName("N"), .Integer(objects.count as I64))
+        dictionary.set(CosName("First"), .Integer(header.count as I64))
+        dictionary.set(CosName.Filter, .Name(CosName.FlateDecode))
+
+        var decoded = header
+        decoded.append(contentsOf: data)
+        return CosStream(dictionary: dictionary, data: FlateCodec.encode(decoded, level: compressionLevel), state: .Encoded)
+    }
+}

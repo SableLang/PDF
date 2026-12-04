@@ -1,0 +1,58 @@
+module Pdf.Cos
+
+/// Where an object of a file is, as its cross-reference section says
+/// (ISO 32000-2 7.5.4, 7.5.8.3): free, written at an offset, or packed in an
+/// object stream. A table can hold the first two; a cross-reference stream
+/// holds all three, as fields of the widths its `/W` gives.
+///
+/// ```sable
+/// let page = CrossReferenceEntry.InUse(offset: 1234, generation: 0)
+/// assert(page.fields == (1, 1234, 0))
+/// assert(page.tableLine == "0000001234 00000 n\r\n")
+///
+/// let font = CrossReferenceEntry.Compressed(stream: 12, index: 3)
+/// assert(font.fields == (2, 12, 3))
+/// assert(font.tableLine == none)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public union CrossReferenceEntry: Sendable {
+    /// A free object (type 0): the number of the next free object, and
+    /// the generation the number has if it is used again. Object 0 is
+    /// always free, of generation 65535 (7.5.4).
+    Free(next: Int, generation: Int)
+
+    /// An object written as `N G obj` (type 1): the offset of its first
+    /// byte from the start of the file, and its generation.
+    InUse(offset: Int, generation: Int)
+
+    /// An object in an object stream (type 2): the stream's object
+    /// number, and the object's index within it. Its generation is 0
+    /// (7.5.7).
+    Compressed(stream: Int, index: Int)
+
+    /// The three fields of a cross-reference stream's entry (7.5.8.3,
+    /// Table 18): the type, then the two the type defines.
+    public var fields: (Int, Int, Int) {
+        get {
+            return match self {
+                case .Free(let next, let generation)    => (0, next, generation)
+                case .InUse(let offset, let generation) => (1, offset, generation)
+                case .Compressed(let stream, let index) => (2, stream, index)
+            }
+        }
+    }
+
+    /// The entry as a cross-reference table writes it (7.5.4): ten digits,
+    /// a space, five digits, a space, `f` or `n`, and CR LF, 20 bytes in all.
+    /// None for an object in an object stream, which only a cross-reference
+    /// stream can list.
+    public var tableLine: String? {
+        get {
+            return match self {
+                case .Free(let next, let generation)    => "\(next:010) \(generation:05) f\r\n"
+                case .InUse(let offset, let generation) => "\(offset:010) \(generation:05) n\r\n"
+                case .Compressed(_, _)                  => none
+            }
+        }
+    }
+}

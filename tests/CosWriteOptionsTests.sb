@@ -13,6 +13,31 @@ fn theDefaultsAreQuestPdfs() {
     expect(options.compressionLevel == 3)
     expect(options.fileIdentifier == none)
     expect(options.limits == CosLimits.Pdf)
+    expect(options.crossReference == .Stream)
+    expect(options.objectStreams)
+}
+
+@test
+fn anUncompressedFileHasATableAndNoObjectStreams() {
+    let options = CosWriteOptions(compress: false)
+    expect(options.crossReference == .Table)
+    expect(!options.objectStreams)
+}
+
+@test
+fn aFileBefore15HasATableAndNoObjectStreams() {
+    let options = CosWriteOptions(version: .V1_4)
+    expect(options.crossReference == .Table)
+    expect(!options.objectStreams)
+}
+
+@test
+fn aCrossReferenceStreamAloneCanBeAsked() {
+    let options = CosWriteOptions(objectStreams: false)
+    expect(options.crossReference == .Stream)
+    expect(!options.objectStreams)
+    expect(!CosWriteOptions(compress: false, crossReference: .Stream).objectStreams)
+    expect(CosWriteOptions(compress: false, crossReference: .Stream, objectStreams: true).objectStreams)
 }
 
 @test
