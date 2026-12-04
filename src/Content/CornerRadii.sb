@@ -1,0 +1,141 @@
+module Pdf.Content
+
+import Sable.Drawing
+
+/// The radii of a rounded rectangle's four corners, each an ellipse's
+/// horizontal and vertical radius: what QuestPDF's `CornerRadius` and
+/// rounded borders give, and what `Path2D.roundedRect`, with one radius
+/// pair for every corner, cannot hold.
+///
+/// ```sable
+/// let radii = CornerRadii(all: 4)
+/// assert(radii.topLeft == SizeF(width: 4, height: 4) && radii.bottomRight == radii.topLeft)
+/// assert(!radii.isZero && CornerRadii(all: 0).isZero)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct CornerRadii: Sendable {
+    /// The top-left corner's radii.
+    public var topLeft: SizeF
+
+    /// The top-right corner's radii.
+    public var topRight: SizeF
+
+    /// The bottom-right corner's radii.
+    public var bottomRight: SizeF
+
+    /// The bottom-left corner's radii.
+    public var bottomLeft: SizeF
+
+    /// Each corner's radii, in the canvas's y-down coordinates.
+    public init(topLeft: SizeF, topRight: SizeF, bottomRight: SizeF, bottomLeft: SizeF) {
+        self.topLeft = topLeft
+        self.topRight = topRight
+        self.bottomRight = bottomRight
+        self.bottomLeft = bottomLeft
+    }
+
+    /// The same circular radius at every corner; not negative, as no
+    /// `SizeF` is.
+    public init(all radius: F32) {
+        let size = SizeF(width: radius, height: radius)
+        self.init(topLeft: size, topRight: size, bottomRight: size, bottomLeft: size)
+    }
+
+    /// Whether every corner is square: each has a radius of 0.
+    public var isZero: Bool {
+        get {
+            return CornerRadii.square(topLeft) && CornerRadii.square(topRight) && CornerRadii.square(bottomRight) && CornerRadii.square(bottomLeft)
+        }
+    }
+
+    /// The outline of the rectangle with these corners, clockwise from the
+    /// end of the top-left corner in the canvas's y-down coordinates: a line
+    /// along each side and four cubic Béziers per corner, with the circle
+    /// constant 0.5523 (how far along the tangent a quarter ellipse's control
+    /// points sit). Radii too large for a side are scaled down together, as
+    /// CSS does, so neighbouring corners never overlap.
+    ///
+    /// ```sable
+    /// let path = CornerRadii(all: 2).path(in: RectF(x: 0, y: 0, width: 10, height: 10))
+    /// assert(path.bounds == RectF(x: 0, y: 0, width: 10, height: 10))
+    /// var curves = 0
+    /// for element in path.elements {
+    ///     if case .CubicTo(_, _, _) = element {
+    ///         curves += 1
+    ///     }
+    /// }
+    /// assert(curves == 4)
+    /// ```
+    public fn path(in rect: RectF) -> Path2D {
+        let scale = fitting(rect)
+        let tl = CornerRadii.scaled(topLeft, scale)
+        let tr = CornerRadii.scaled(topRight, scale)
+        let br = CornerRadii.scaled(bottomRight, scale)
+        let bl = CornerRadii.scaled(bottomLeft, scale)
+        let k: F32 = 0.5522847
+        let left = rect.minX
+        let top = rect.minY
+        let right = rect.maxX
+        let bottom = rect.maxY
+        var path = Path2D()
+        path.moveTo(PointF(x: left + tl.width, y: top))
+        path.lineTo(PointF(x: right - tr.width, y: top))
+        if !CornerRadii.square(tr) {
+            path.cubicTo(PointF(x: right - tr.width + k * tr.width, y: top), PointF(x: right, y: top + tr.height - k * tr.height), PointF(x: right, y: top + tr.height))
+        }
+
+        path.lineTo(PointF(x: right, y: bottom - br.height))
+        if !CornerRadii.square(br) {
+            path.cubicTo(PointF(x: right, y: bottom - br.height + k * br.height), PointF(x: right - br.width + k * br.width, y: bottom), PointF(x: right - br.width, y: bottom))
+        }
+
+        path.lineTo(PointF(x: left + bl.width, y: bottom))
+        if !CornerRadii.square(bl) {
+            path.cubicTo(PointF(x: left + bl.width - k * bl.width, y: bottom), PointF(x: left, y: bottom - bl.height + k * bl.height), PointF(x: left, y: bottom - bl.height))
+        }
+
+        path.lineTo(PointF(x: left, y: top + tl.height))
+        if !CornerRadii.square(tl) {
+            path.cubicTo(PointF(x: left, y: top + tl.height - k * tl.height), PointF(x: left + tl.width - k * tl.width, y: top), PointF(x: left + tl.width, y: top))
+        }
+
+        path.close()
+        return path
+    }
+
+    // The factor every radius is scaled by so that the two radii along each
+    // side fit in it (CSS Backgrounds 3, 5.5): 1 when they already do.
+    fn fitting(_ rect: RectF) -> F32 {
+        var scale: F32 = 1
+        scale = CornerRadii.fit(scale, rect.width, CornerRadii.positive(topLeft.width) + CornerRadii.positive(topRight.width))
+        scale = CornerRadii.fit(scale, rect.width, CornerRadii.positive(bottomLeft.width) + CornerRadii.positive(bottomRight.width))
+        scale = CornerRadii.fit(scale, rect.height, CornerRadii.positive(topLeft.height) + CornerRadii.positive(bottomLeft.height))
+        scale = CornerRadii.fit(scale, rect.height, CornerRadii.positive(topRight.height) + CornerRadii.positive(bottomRight.height))
+        return scale
+    }
+
+    static fn fit(_ scale: F32, _ side: F32, _ sum: F32) -> F32 {
+        if sum > 0 && side < sum * scale {
+            return side / sum
+        }
+
+        return scale
+    }
+
+    static fn positive(_ value: F32) -> F32 {
+        return value > 0 ? value : 0
+    }
+
+    // A corner's radii scaled, or none at all when either is not positive.
+    static fn scaled(_ size: SizeF, _ scale: F32) -> SizeF {
+        if CornerRadii.square(size) {
+            return SizeF.zero
+        }
+
+        return SizeF(width: size.width * scale, height: size.height * scale)
+    }
+
+    static fn square(_ size: SizeF) -> Bool {
+        return size.width <= 0 || size.height <= 0
+    }
+}

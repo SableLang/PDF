@@ -1,0 +1,1118 @@
+module Pdf.Content
+
+import Pdf.Cos
+import Sable.Drawing
+import Sable.Math.Geometry
+
+/// One content stream (ISO 32000-2 7.8.2), written operator by operator,
+/// with the graphics-state bookkeeping that keeps it small and valid, and
+/// the resources it names.
+///
+/// Operands are written by `CosEncoder`: numbers in their shortest digits
+/// and never with an exponent, names and strings escaped as 7.3 says.
+/// Operators are separated by a space, and an end of line follows each
+/// painting operator, so that a stream read uncompressed is a line a shape.
+///
+/// **State is written when it is used.** The setters record what the next
+/// drawing wants; a painting operator, a glyph run or an image writes only
+/// what differs from what the stream has in effect. A colour, a line width,
+/// a dash or an alpha set and never used costs nothing, and one set twice
+/// is written once. A stroke of width 0 writes nothing at all: QuestPDF
+/// draws nothing for it, where `0 w` in PDF is the thinnest line a device
+/// can draw (8.4.3.2).
+///
+/// **The matrix and the clips are written per drawing**, as the canvas
+/// (#32) keeps them: `apply(transform:clips:)` compares them with what the
+/// stream has and writes the difference: `Q` back to the deepest clip the
+/// two share, a `q` and the outline for each new clip, then a `q` and `cm`
+/// for the matrix. Nested axis-aligned rectangles are intersected into one
+/// clip, so the `q` depth is the number of other clips in effect, not the
+/// depth of the element tree, and stays within Annex C's 28.
+///
+/// **A page** is written with `pageHeight`: its content begins with
+/// `1 0 0 -1 0 h cm`, after which the canvas's y-down coordinates, in points
+/// from the top-left, are used as they are. Glyphs and images, which that
+/// flip would turn upside down, are flipped back where they are drawn.
+///
+/// ```sable
+/// let writer = ContentWriter(pageHeight: 100)
+/// writer.setFillColor(Color.rgba(1, 0, 0))
+/// writer.rect(RectF(x: 10, y: 10, width: 20, height: 5))
+/// try! writer.fill(.NonZero)
+/// writer.setStrokeColor(Color.rgba(0.5, 0.5, 0.5))
+/// writer.setLineWidth(0)
+/// writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+/// try! writer.stroke()
+/// let text = String.fromUtf8Lossy(try! writer.finish())
+/// assert(text == "1 0 0 -1 0 100 cm\n1 0 0 rg 10 10 20 5 re f\n")
+/// ```
+public final class ContentWriter {
+    /// The names given to the resources the stream uses: its resource
+    /// dictionary is `resources.dictionary`.
+    public private(set) var resources: ResourceNames
+
+    /// The limits numbers, names and the `q` depth are held to.
+    public let limits: CosLimits
+
+    // The stream.
+    var stream: CosEncoder
+
+    // The path being built, written out by the operator that paints it.
+    var pending: PendingShape[>..]
+
+    // What the next drawing wants.
+    var wanted: GraphicsParameters
+
+    // What the stream has in effect, and what each open `q` saved.
+    var inEffect: GraphicsParameters
+    var saved: GraphicsParameters[>..]
+
+    // What each open `q` is for.
+    var levels: StateLevel[>..]
+
+    // Open marked-content sequences: the number of `q` open when each began.
+    var marked: Int[>..]
+
+    var inText: Bool
+
+    /// A content stream naming its resources in `resources`. With a page
+    /// height, it is a page's, and begins with the flip to the canvas's
+    /// y-down coordinates; without one (a form XObject's, a Type 3 glyph's)
+    /// it is written in the coordinates it is given.
+    public init(resources: ResourceNames = ResourceNames(), pageHeight: F32? = none, limits: CosLimits = CosLimits.Pdf) {
+        self.resources = resources
+        self.limits = limits
+        self.stream = CosEncoder(limits: limits)
+        self.pending = []
+        self.wanted = GraphicsParameters()
+        self.inEffect = GraphicsParameters()
+        self.saved = []
+        self.levels = []
+        self.marked = []
+        self.inText = false
+        wanted.miterLimit = 4
+        if let height = pageHeight {
+            // 8.3.2.3: the default user space has y up from the bottom-left.
+            stream.keyword("1 0 0 -1 0")
+            try! stream.real(height)
+            stream.keyword("cm")
+            stream.raw([0x0A])
+        }
+    }
+
+    /// What has been written so far.
+    public var bytes: U8[>..] => stream.bytes
+
+    /// How many `q` are open.
+    public var depth: Int => levels.count
+
+    /// The stream, finished: an open text object is closed, and every `q`
+    /// the writer opened itself is closed by a `Q`. A `q` opened by
+    /// `save()` and not restored is `ContentError.UnbalancedSaveRestore`;
+    /// a marked-content sequence left open,
+    /// `ContentError.UnbalancedMarkedContent`.
+    public fn finish() throws(ContentError) -> U8[>..] {
+        if !marked.isEmpty {
+            throw ContentError.UnbalancedMarkedContent(what: "\(marked.count) sequence(s) left open")
+        }
+
+        endText()
+        popMaterialised(to: base)
+        if !levels.isEmpty {
+            throw ContentError.UnbalancedSaveRestore(what: "\(levels.count) q left open")
+        }
+
+        return stream.bytes
+    }
+
+    // ---- The special graphics state (8.4.2, 8.4.4) --------------------------
+
+    /// `q`: the graphics state saved, to be restored by `restore()`.
+    public fn save() throws(ContentError) {
+        endText()
+        try push(.Saved)
+    }
+
+    /// `Q`: the graphics state saved by the last `save()` restored, with
+    /// whatever `apply(transform:clips:)` opened since closed first.
+    public fn restore() throws(ContentError) {
+        endText()
+        popMaterialised(to: base)
+        if levels.isEmpty {
+            throw ContentError.UnbalancedSaveRestore(what: "Q with no q open")
+        }
+
+        if let last = marked.last, last >= levels.count {
+            throw ContentError.UnbalancedMarkedContent(what: "Q inside a sequence begun after its q")
+        }
+
+        pop()
+    }
+
+    /// `cm`: the matrix concatenated to the current one (8.4.4). It moves
+    /// what `apply(transform:clips:)` reads its clips in, so it belongs
+    /// inside a `save()`.
+    public fn concat(_ m: Matrix3x2) throws(ContentError) {
+        endText()
+        try matrix(m)
+        stream.keyword("cm")
+    }
+
+    /// The matrix and the clips the next drawing is under, from the
+    /// canvas's coordinates, written as the difference from what the stream
+    /// has in effect.
+    ///
+    /// ```sable
+    /// let writer = ContentWriter()
+    /// let clip = ContentClip(.Rectangle(RectF(x: 0, y: 0, width: 50, height: 50)))
+    /// try! writer.apply(transform: Matrix3x2(translation: Vector2(10, 0)), clips: [clip])
+    /// try! writer.apply(transform: Matrix3x2(translation: Vector2(20, 0)), clips: [clip])
+    /// assert(writer.depth == 2)
+    /// let text = String.fromUtf8Lossy(try! writer.finish())
+    /// assert(text == "q 0 0 50 50 re W n\nq 1 0 0 1 10 0 cm Q q 1 0 0 1 20 0 cm Q Q")
+    /// ```
+    public fn apply(transform: Matrix3x2, clips: ContentClip[:]) throws(ContentError) {
+        let merged = ContentWriter.merged(clips)
+        let bottom = base
+
+        // How many of the clips in effect are the ones wanted.
+        var shared = 0
+        var clipLevels = 0
+        var hasMatrix = false
+        var top = Matrix3x2.identity
+        for index in bottom..<levels.count {
+            match levels[index] {
+                case .Clip(let clip) => {
+                    if shared == clipLevels && shared < merged.count && merged[shared] == clip {
+                        shared += 1
+                    }
+
+                    clipLevels += 1
+                }
+                case .Matrix(let m) => {
+                    hasMatrix = true
+                    top = m
+                }
+                case .Saved => { }
+            }
+        }
+
+        if shared == clipLevels && shared == merged.count && top == transform {
+            return
+        }
+
+        endText()
+        if hasMatrix {
+            pop()
+        }
+
+        while levels.count > bottom + shared {
+            pop()
+        }
+
+        for index in shared..<merged.count {
+            let clip = merged[index]
+            try push(.Clip(clip))
+            if let rects = clip.rectangles {
+                for each in rects {
+                    try rectangle(each)
+                }
+            } else {
+                try shape(.Path(clip.outline))
+            }
+
+            stream.keyword(clip.shape.rule == FillRule.EvenOdd ? "W* n" : "W n")
+            stream.raw([0x0A])
+        }
+
+        if !transform.isIdentity {
+            try push(.Matrix(transform))
+            try matrix(transform)
+            stream.keyword("cm")
+        }
+    }
+
+    // ---- The general graphics state (8.4.3, 8.4.5) --------------------------
+
+    /// The width strokes are drawn with: 0 draws none.
+    public fn setLineWidth(_ width: F32) {
+        wanted.lineWidth = width
+    }
+
+    /// How the ends of open subpaths are drawn (8.4.3.3).
+    public fn setLineCap(_ cap: LineCap) {
+        wanted.cap = cap
+    }
+
+    /// How the corners of strokes are drawn (8.4.3.4).
+    public fn setLineJoin(_ join: LineJoin) {
+        wanted.join = join
+    }
+
+    /// How long a mitred corner may grow (8.4.3.5): written only when a
+    /// stroke has mitred corners. 4 until set, as Skia and
+    /// `Sable.Drawing.Stroke` have it; PDF's own default is 10.
+    public fn setMiterLimit(_ limit: F32) {
+        wanted.miterLimit = limit
+    }
+
+    /// The dash pattern (8.4.3.6): dash and gap lengths in turn, from the
+    /// phase. No intervals is a solid line.
+    public fn setDash(_ intervals: F32[:], phase: F32) {
+        wanted.dash = intervals.toArray()
+        wanted.phase = phase
+    }
+
+    /// `gs`: a named external graphics state applied now (8.4.5): a blend
+    /// mode, a soft mask (#17). The alphas it may set are no longer known,
+    /// so the next drawing writes its own.
+    public fn setGraphicsState(_ name: CosName) throws(ContentError) {
+        try nameOperand(name)
+        stream.keyword("gs")
+        inEffect.fillAlpha = F32.nan
+        inEffect.strokeAlpha = F32.nan
+    }
+
+    /// The colour shapes and text are filled with, its alpha by an
+    /// ExtGState.
+    public fn setFillColor(_ color: Color) {
+        wanted.fill = .Solid(color)
+    }
+
+    /// The colour strokes are drawn with, its alpha by an ExtGState.
+    public fn setStrokeColor(_ color: Color) {
+        wanted.stroke = .Solid(color)
+    }
+
+    /// A pattern shapes are filled with (`/Pattern cs /P0 scn`, 8.7.3.1),
+    /// opaque: a gradient (#17).
+    public fn setFillPattern(_ name: CosName) {
+        wanted.fill = .Pattern(name)
+    }
+
+    /// A pattern strokes are drawn with (`/Pattern CS /P0 SCN`).
+    public fn setStrokePattern(_ name: CosName) {
+        wanted.stroke = .Pattern(name)
+    }
+
+    // ---- Paths (8.5) --------------------------------------------------------
+
+    /// A path appended to the one being built: `m`, `l`, `c` and `h`, each
+    /// quadratic raised to the cubic that draws it (PDF has none).
+    public fn path(_ p: Path2D) {
+        pending.append(.Path(p))
+    }
+
+    /// A rectangle appended to the path being built: `re`.
+    public fn rect(_ r: RectF) {
+        pending.append(.Rect(r))
+    }
+
+    /// `f` or `f*`: the path filled with the fill colour.
+    public fn fill(_ rule: FillRule) throws(ContentError) {
+        if !hasPath {
+            return
+        }
+
+        endText()
+        try useFill()
+        try paint(rule == .EvenOdd ? "f*" : "f")
+    }
+
+    /// `S`: the path stroked; nothing at all when the line width is 0.
+    public fn stroke() throws(ContentError) {
+        if !hasPath {
+            return
+        }
+
+        if !(wanted.lineWidth > 0) {
+            discardPath()
+            return
+        }
+
+        endText()
+        try useStroke()
+        try paint("S")
+    }
+
+    /// `B` or `B*`: the path filled, then stroked; only filled when the line
+    /// width is 0.
+    public fn fillAndStroke(_ rule: FillRule) throws(ContentError) {
+        if !(wanted.lineWidth > 0) {
+            try fill(rule)
+            return
+        }
+
+        if !hasPath {
+            return
+        }
+
+        endText()
+        try useFill()
+        try useStroke()
+        try paint(rule == .EvenOdd ? "B*" : "B")
+    }
+
+    /// The path dropped unpainted: nothing is written.
+    public fn endPath() {
+        discardPath()
+    }
+
+    /// `W n` or `W* n`: the clip narrowed by the path (8.5.4), until the
+    /// enclosing `restore()`.
+    public fn clip(_ rule: FillRule) throws(ContentError) {
+        if !hasPath {
+            return
+        }
+
+        endText()
+        try paint(rule == .EvenOdd ? "W* n" : "W n")
+    }
+
+    // ---- Painting -----------------------------------------------------------
+
+    /// `sh`: the named shading painted over the clip (8.7.4.2).
+    public fn shading(_ name: CosName) throws(ContentError) {
+        endText()
+        try nameOperand(name)
+        stream.keyword("sh")
+        stream.raw([0x0A])
+    }
+
+    /// `Do`: the named XObject painted under the current matrix (8.8): a
+    /// form XObject (#17).
+    public fn xobject(_ name: CosName) throws(ContentError) {
+        endText()
+        try nameOperand(name)
+        stream.keyword("Do")
+        stream.raw([0x0A])
+    }
+
+    /// The named image XObject painted into the rectangle (8.9.4):
+    /// `q w 0 0 -h x y+h cm /I0 Do Q`. An image is the unit square, so it is
+    /// scaled to the rectangle and flipped back from the canvas's y-down
+    /// coordinates. Its alpha is the fill alpha.
+    public fn image(_ name: CosName, in rect: RectF, alpha: F32 = 1) throws(ContentError) {
+        endText()
+        try useAlpha(fill: alpha, stroke: inEffect.strokeAlpha)
+        try checkDepth(levels.count + 1)
+        stream.keyword("q")
+        try number(rect.width)
+        stream.keyword("0 0")
+        try number(-rect.height)
+        try number(rect.x)
+        try number(rect.y + rect.height)
+        stream.keyword("cm")
+        try nameOperand(name)
+        stream.keyword("Do Q")
+        stream.raw([0x0A])
+    }
+
+    // ---- Text (9.2–9.4) -----------------------------------------------------
+
+    /// `BT`: a text object begun, if none is open. `showGlyphs` begins one
+    /// itself; any operator not allowed in one ends it.
+    public fn beginText() {
+        if !inText {
+            stream.keyword("BT")
+            inText = true
+        }
+    }
+
+    /// `ET`: the open text object ended, if one is open.
+    public fn endText() {
+        if inText {
+            stream.keyword("ET")
+            stream.raw([0x0A])
+            inText = false
+        }
+    }
+
+    /// The font and size the next glyph run is shown in (`Tf`, 9.3.1); the
+    /// name is the font's in `resources`.
+    public fn setFont(_ name: CosName, size: F32) {
+        wanted.font = name
+        wanted.fontSize = size
+    }
+
+    /// How the next glyph run is painted (`Tr`, 9.3.6).
+    public fn setRenderMode(_ mode: TextRenderMode) {
+        wanted.mode = mode
+    }
+
+    /// `Tm`: the text matrix set (9.4.2), in a text object begun if none is
+    /// open. `showGlyphs` sets its own; this is for content that places
+    /// glyphs itself.
+    public fn setTextMatrix(_ m: Matrix3x2) throws(ContentError) {
+        beginText()
+        try matrix(m)
+        stream.keyword("Tm")
+    }
+
+    /// The run shown with `TJ`, never `Tj` (9.4.3), in the font and size set
+    /// by `setFont`, filled with the fill colour.
+    ///
+    /// The text matrix is `[1 0 skew -1 x y]` at the run's origin, undoing
+    /// the page's flip for the glyphs. The glyphs are hexadecimal strings of
+    /// 2-byte codes in one array; between two, where the layout put the
+    /// second elsewhere than the first's width would, the difference is
+    /// written as an adjustment in thousandths of an em, rounded, and
+    /// carried so that rounding never accumulates. Consecutive codes with no
+    /// adjustment share a string.
+    ///
+    /// The array is split where it cannot hold a glyph: one moved off the
+    /// baseline is shown with a `Tm` of its own; one shown as `ActualText`
+    /// is wrapped in `/Span<</ActualText(…)>>BDC … EMC` with a `TJ` of its
+    /// own (14.9.4). Hidden glyphs, the zero-width line-break hints, are not
+    /// shown.
+    ///
+    /// ```sable
+    /// let writer = ContentWriter()
+    /// writer.setFont(CosName("F0"), size: 10)
+    /// try! writer.showGlyphs(GlyphRun(origin: PointF(x: 5, y: 20), glyphs: [
+    ///     ContentGlyph(code: 0x0102, x: 0, width: 500, text: "a"),
+    ///     ContentGlyph(code: 0x0003, x: 5, width: 500, text: "b"),
+    ///     ContentGlyph(code: 0x0004, x: 11, width: 500, text: "c"),
+    /// ]))
+    /// let text = String.fromUtf8Lossy(try! writer.finish())
+    /// assert(text == "BT/F0 10 Tf 1 0 0 -1 5 20 Tm[<01020003>-100<0004>]TJ ET\n")
+    /// ```
+    public fn showGlyphs(_ run: GlyphRun) throws(ContentError) {
+        var shown = false
+        for glyph in run.glyphs {
+            if !glyph.isHidden {
+                shown = true
+                break
+            }
+        }
+
+        if !shown {
+            return
+        }
+
+        guard let font = wanted.font else {
+            throw ContentError.Cos(CosError.Invalid(what: "a glyph run is shown with no font set"))
+        }
+
+        beginText()
+        try useFill()
+        if wanted.mode != .Fill {
+            try useStroke()
+        }
+
+        let size = wanted.fontSize
+        if inEffect.font != font || inEffect.fontSize != size {
+            try nameOperand(font)
+            try number(size)
+            stream.keyword("Tf")
+            inEffect.font = font
+            inEffect.fontSize = size
+        }
+
+        if inEffect.mode != wanted.mode {
+            try integer(wanted.mode.operand as I64)
+            stream.keyword("Tr")
+            inEffect.mode = wanted.mode
+        }
+
+        // Where the next glyph would be put, from the run's origin, or none
+        // when it needs a text matrix of its own.
+        var pen: F32 = 0
+        var placed = false
+        var array = CosArray()
+        var codes: U8[>..] = []
+        for glyph in run.glyphs {
+            if glyph.isHidden {
+                continue
+            }
+
+            if glyph.y != 0 {
+                try flush(&array, &codes)
+                try textMatrix(run, x: glyph.x, y: glyph.y)
+                codes.append(U8(glyph.code >> 8))
+                codes.append(U8(glyph.code & 0xFF))
+                try flush(&array, &codes)
+                placed = false
+                continue
+            }
+
+            if glyph.actualText {
+                try flush(&array, &codes)
+            }
+
+            if placed {
+                let adjustment = size == 0 ? 0 : ((pen - glyph.x) * 1000 / size).rounded(.ToNearestOrAwayFromZero)
+                if adjustment != 0 {
+                    if !codes.isEmpty {
+                        array.append(.String(CosString(bytes: codes, form: .Hexadecimal)))
+                        codes = []
+                    }
+
+                    array.append(.Integer(adjustment as I64))
+                    pen -= adjustment * size / 1000
+                }
+            } else {
+                try textMatrix(run, x: glyph.x, y: 0)
+                pen = glyph.x
+                placed = true
+            }
+
+            if glyph.actualText {
+                try flush(&array, &codes)
+                try nameOperand(CosName("Span"))
+                var properties = CosDictionary()
+                properties.set(CosName("ActualText"), .text(glyph.text))
+                try dictionaryOperand(properties)
+                stream.keyword("BDC")
+            }
+
+            codes.append(U8(glyph.code >> 8))
+            codes.append(U8(glyph.code & 0xFF))
+            pen += glyph.width * size / 1000
+            if glyph.actualText {
+                try flush(&array, &codes)
+                stream.keyword("EMC")
+            }
+        }
+
+        try flush(&array, &codes)
+    }
+
+    /// `d1`: a Type 3 glyph's width and bounding box (9.6.5), the first
+    /// operator of its stream, for a glyph whose colour is not its own: the
+    /// fallback glyphs of #18.
+    ///
+    /// ```sable
+    /// let writer = ContentWriter()
+    /// try! writer.glyphMetrics(width: 500, bounds: RectF(x: 0, y: -10, width: 480, height: 700))
+    /// assert(String.fromUtf8Lossy(try! writer.finish()) == "500 0 0 -10 480 690 d1\n")
+    /// ```
+    public fn glyphMetrics(width: F32, bounds: RectF) throws(ContentError) {
+        endText()
+        try number(width)
+        stream.keyword("0")
+        try number(bounds.minX)
+        try number(bounds.minY)
+        try number(bounds.maxX)
+        try number(bounds.maxY)
+        stream.keyword("d1")
+        stream.raw([0x0A])
+    }
+
+    // ---- Marked content (14.6) ----------------------------------------------
+
+    /// `/Tag BMC`, or `/Tag<<…>>BDC` with the property list written inline:
+    /// `/P<</MCID 3>>BDC` for structure content, `/Artifact<<…>>BDC` for an
+    /// artifact (#21). It is ended by `endMarkedContent()`.
+    ///
+    /// A sequence nests properly with `q`/`Q` and `BT`/`ET`: an open text
+    /// object is ended first, and the `q` opened for clips and matrices are
+    /// closed, so that the sequence begins at the depth it will end at.
+    ///
+    /// ```sable
+    /// let writer = ContentWriter()
+    /// var properties = CosDictionary()
+    /// properties.set(CosName("MCID"), .Integer(0))
+    /// try! writer.beginMarkedContent(CosName("P"), properties: properties)
+    /// try! writer.endMarkedContent()
+    /// assert(String.fromUtf8Lossy(try! writer.finish()) == "/P<</MCID 0>>BDC EMC\n")
+    /// ```
+    public fn beginMarkedContent(_ tag: CosName, properties: CosDictionary? = none) throws(ContentError) {
+        endText()
+        popMaterialised(to: base)
+        try nameOperand(tag)
+        if let list = properties {
+            try dictionaryOperand(list)
+            stream.keyword("BDC")
+        } else {
+            stream.keyword("BMC")
+        }
+
+        marked.append(levels.count)
+    }
+
+    /// `EMC`: the last sequence begun ended, after the text object and the
+    /// `q` opened since it began are closed. One with none open, or begun
+    /// before a `save()` not yet restored, is
+    /// `ContentError.UnbalancedMarkedContent`.
+    public fn endMarkedContent() throws(ContentError) {
+        guard let began = marked.last else {
+            throw ContentError.UnbalancedMarkedContent(what: "EMC with no sequence open")
+        }
+
+        endText()
+        popMaterialised(to: began)
+        if levels.count != began {
+            throw ContentError.UnbalancedMarkedContent(what: "EMC with a q opened inside the sequence still open")
+        }
+
+        _ = marked.removeLast()
+        stream.keyword("EMC")
+        stream.raw([0x0A])
+    }
+
+    // ---- The bookkeeping ----------------------------------------------------
+
+    // The level above the last `save()`: what `apply` may close down to.
+    var base: Int {
+        get {
+            var index = levels.count
+            while index > 0 {
+                if case .Saved = levels[index - 1] {
+                    return index
+                }
+
+                index -= 1
+            }
+
+            return 0
+        }
+    }
+
+    var hasPath: Bool => !pending.isEmpty
+
+    fn checkDepth(_ depth: Int) throws(ContentError) {
+        if depth > limits.maxGraphicsStateNesting {
+            throw ContentError.NestingTooDeep(depth: depth)
+        }
+    }
+
+    fn push(_ level: StateLevel) throws(ContentError) {
+        try checkDepth(levels.count + 1)
+        stream.keyword("q")
+        levels.append(level)
+        saved.append(inEffect)
+    }
+
+    fn pop() {
+        stream.keyword("Q")
+        _ = levels.removeLast()
+        inEffect = saved.removeLast()
+    }
+
+    // The levels `apply` opened above `bottom` closed. One opened by
+    // `save()` is not: it stops the closing.
+    fn popMaterialised(to bottom: Int) {
+        while levels.count > bottom {
+            if case .Saved = levels[levels.count - 1] {
+                return
+            }
+
+            endText()
+            pop()
+        }
+    }
+
+    fn discardPath() {
+        pending = []
+    }
+
+    // The path written, then the operator that paints it, and an end of
+    // line.
+    fn paint(_ name: String) throws(ContentError) {
+        let shapes = pending
+        discardPath()
+        for each in shapes {
+            try shape(each)
+        }
+
+        stream.keyword(name)
+        stream.raw([0x0A])
+    }
+
+    fn shape(_ shape: PendingShape) throws(ContentError) {
+        match shape {
+            case .Rect(let r) => try rectangle(r)
+            case .Path(let p) => {
+                var current = PointF.zero
+                var start = PointF.zero
+                for element in p.elements {
+                    match element {
+                        case .MoveTo(let to) => {
+                            try point(to)
+                            stream.keyword("m")
+                            current = to
+                            start = to
+                        }
+                        case .LineTo(let to) => {
+                            try point(to)
+                            stream.keyword("l")
+                            current = to
+                        }
+                        case .QuadTo(let control, let to) => {
+                            try point(PointF(x: current.x + (control.x - current.x) * 2 / 3, y: current.y + (control.y - current.y) * 2 / 3))
+                            try point(PointF(x: to.x + (control.x - to.x) * 2 / 3, y: to.y + (control.y - to.y) * 2 / 3))
+                            try point(to)
+                            stream.keyword("c")
+                            current = to
+                        }
+                        case .CubicTo(let c1, let c2, let to) => {
+                            try point(c1)
+                            try point(c2)
+                            try point(to)
+                            stream.keyword("c")
+                            current = to
+                        }
+                        case .Close => {
+                            stream.keyword("h")
+                            current = start
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn useFill() throws(ContentError) {
+        let fill = wanted.fill
+        if inEffect.fill != fill {
+            match fill {
+                case .Solid(let c) => {
+                    if inEffect.fill.sameRgb(c) {
+                        inEffect.fill = fill
+                    } else {
+                        try colour(c, gray: "g", rgb: "rg")
+                    }
+                }
+                case .Pattern(let name) => {
+                    if !inEffect.fill.isPattern {
+                        try nameOperand(CosName.Pattern)
+                        stream.keyword("cs")
+                    }
+
+                    try nameOperand(name)
+                    stream.keyword("scn")
+                }
+            }
+
+            inEffect.fill = fill
+        }
+
+        try useAlpha(fill: fill.alpha, stroke: inEffect.strokeAlpha != inEffect.strokeAlpha ? wanted.stroke.alpha : inEffect.strokeAlpha)
+    }
+
+    fn useStroke() throws(ContentError) {
+        let stroke = wanted.stroke
+        if inEffect.stroke != stroke {
+            match stroke {
+                case .Solid(let c) => {
+                    if !inEffect.stroke.sameRgb(c) {
+                        try colour(c, gray: "G", rgb: "RG")
+                    }
+                }
+                case .Pattern(let name) => {
+                    if !inEffect.stroke.isPattern {
+                        try nameOperand(CosName.Pattern)
+                        stream.keyword("CS")
+                    }
+
+                    try nameOperand(name)
+                    stream.keyword("SCN")
+                }
+            }
+
+            inEffect.stroke = stroke
+        }
+
+        try useAlpha(fill: inEffect.fillAlpha != inEffect.fillAlpha ? wanted.fill.alpha : inEffect.fillAlpha, stroke: stroke.alpha)
+        if inEffect.lineWidth != wanted.lineWidth {
+            try number(wanted.lineWidth)
+            stream.keyword("w")
+            inEffect.lineWidth = wanted.lineWidth
+        }
+
+        if inEffect.cap != wanted.cap {
+            try integer(ContentWriter.capOperand(wanted.cap))
+            stream.keyword("J")
+            inEffect.cap = wanted.cap
+        }
+
+        if inEffect.join != wanted.join {
+            try integer(ContentWriter.joinOperand(wanted.join))
+            stream.keyword("j")
+            inEffect.join = wanted.join
+        }
+
+        if wanted.join == .Miter && inEffect.miterLimit != wanted.miterLimit {
+            try number(wanted.miterLimit)
+            stream.keyword("M")
+            inEffect.miterLimit = wanted.miterLimit
+        }
+
+        if inEffect.dash != wanted.dash || inEffect.phase != wanted.phase {
+            var intervals = CosArray()
+            for interval in wanted.dash {
+                intervals.append(.Real(F64(interval)))
+            }
+
+            try arrayOperand(intervals)
+            try number(wanted.phase)
+            stream.keyword("d")
+            inEffect.dash = wanted.dash
+            inEffect.phase = wanted.phase
+        }
+    }
+
+    // `gs` with an ExtGState for the alpha pair (8.4.5, Table 57), when
+    // either differs from what is in effect.
+    fn useAlpha(fill: F32, stroke: F32) throws(ContentError) {
+        if inEffect.fillAlpha == fill && inEffect.strokeAlpha == stroke {
+            return
+        }
+
+        var state = CosDictionary()
+        state.set(CosName.Type, .name("ExtGState"))
+        state.set(CosName("ca"), .Real(F64(ContentWriter.unit(fill))))
+        state.set(CosName("CA"), .Real(F64(ContentWriter.unit(stroke))))
+        let name = resources.name(for: .Dictionary(state), as: .ExtGState)
+        try nameOperand(name)
+        stream.keyword("gs")
+        inEffect.fillAlpha = fill
+        inEffect.strokeAlpha = stroke
+    }
+
+    // `g`/`G` when red, green and blue are equal (exact, and shorter),
+    // `rg`/`RG` otherwise: DeviceGray and DeviceRGB (8.6.4).
+    fn colour(_ c: Color, gray: String, rgb: String) throws(ContentError) {
+        let r = ContentWriter.unit(c.r)
+        let g = ContentWriter.unit(c.g)
+        let b = ContentWriter.unit(c.b)
+        if r == g && g == b {
+            try number(r)
+            stream.keyword(gray)
+        } else {
+            try number(r)
+            try number(g)
+            try number(b)
+            stream.keyword(rgb)
+        }
+    }
+
+    fn textMatrix(_ run: GlyphRun, x: F32, y: F32) throws(ContentError) {
+        stream.keyword("1 0")
+        try number(run.skew)
+        stream.keyword("-1")
+        try number(run.origin.x + x)
+        try number(run.origin.y + y)
+        stream.keyword("Tm")
+    }
+
+    // The array so far, with the codes not yet in it, shown with `TJ`.
+    fn flush(_ array: inout CosArray, _ codes: inout U8[>..]) throws(ContentError) {
+        if !codes.isEmpty {
+            array.append(.String(CosString(bytes: codes, form: .Hexadecimal)))
+            codes = []
+        }
+
+        if array.isEmpty {
+            return
+        }
+
+        try arrayOperand(array)
+        stream.keyword("TJ")
+        array = CosArray()
+    }
+
+    fn matrix(_ m: Matrix3x2) throws(ContentError) {
+        try number(m.m11)
+        try number(m.m12)
+        try number(m.m21)
+        try number(m.m22)
+        try number(m.m31)
+        try number(m.m32)
+    }
+
+    fn rectangle(_ r: RectF) throws(ContentError) {
+        try number(r.x)
+        try number(r.y)
+        try number(r.width)
+        try number(r.height)
+        stream.keyword("re")
+    }
+
+    fn point(_ p: PointF) throws(ContentError) {
+        try number(p.x)
+        try number(p.y)
+    }
+
+    fn number(_ value: F32) throws(ContentError) {
+        do {
+            try stream.real(value)
+        } catch {
+            throw ContentError.from(error)
+        }
+    }
+
+    fn integer(_ value: I64) throws(ContentError) {
+        do {
+            try stream.integer(value)
+        } catch {
+            throw ContentError.from(error)
+        }
+    }
+
+    fn nameOperand(_ name: CosName) throws(ContentError) {
+        do {
+            try stream.name(name)
+        } catch {
+            throw ContentError.from(error)
+        }
+    }
+
+    fn dictionaryOperand(_ dictionary: CosDictionary) throws(ContentError) {
+        do {
+            try stream.dictionary(dictionary)
+        } catch {
+            throw ContentError.from(error)
+        }
+    }
+
+    fn arrayOperand(_ array: CosArray) throws(ContentError) {
+        do {
+            try stream.array(array)
+        } catch {
+            throw ContentError.from(error)
+        }
+    }
+
+    // Consecutive axis-aligned rectangles intersected into one, in the
+    // canvas's coordinates: the clips as the stream writes them.
+    static fn merged(_ clips: ContentClip[:]) -> ContentClip[>..] {
+        var result: ContentClip[>..] = []
+        for clip in clips {
+            if clip.isAxisAligned {
+                let bounds = clip.bounds
+                if let last = result.last, last.isAxisAligned {
+                    let both = last.bounds.intersection(bounds) ?? RectF(x: bounds.x, y: bounds.y, width: 0, height: 0)
+                    result[result.count - 1] = ContentClip(.Rectangle(both))
+                } else {
+                    result.append(ContentClip(.Rectangle(bounds)))
+                }
+            } else {
+                result.append(clip)
+            }
+        }
+
+        return result
+    }
+
+    static fn unit(_ value: F32) -> F32 {
+        if value < 0 {
+            return 0
+        }
+
+        if value > 1 {
+            return 1
+        }
+
+        return value
+    }
+
+    static fn capOperand(_ cap: LineCap) -> I64 {
+        return match cap {
+            case .Butt   => 0
+            case .Round  => 1
+            case .Square => 2
+        }
+    }
+
+    static fn joinOperand(_ join: LineJoin) -> I64 {
+        return match join {
+            case .Miter => 0
+            case .Round => 1
+            case .Bevel => 2
+        }
+    }
+}
+
+// What a colour operand paints with: a colour, or a pattern by name.
+@derive(Equatable, Debug)
+union ContentPaint: Sendable {
+    Solid(Color)
+    Pattern(CosName)
+
+    var alpha: F32 {
+        get {
+            if case .Solid(let c) = self {
+                return ContentWriter.unit(c.a)
+            }
+
+            return 1
+        }
+    }
+
+    var isPattern: Bool {
+        get {
+            if case .Pattern(_) = self {
+                return true
+            }
+
+            return false
+        }
+    }
+
+    // Whether it is a colour with the same red, green and blue: one only
+    // its alpha tells apart, which needs no colour operator.
+    fn sameRgb(_ other: Color) -> Bool {
+        if case .Solid(let c) = self {
+            return ContentWriter.unit(c.r) == ContentWriter.unit(other.r) && ContentWriter.unit(c.g) == ContentWriter.unit(other.g) && ContentWriter.unit(c.b) == ContentWriter.unit(other.b)
+        }
+
+        return false
+    }
+}
+
+// What an open `q` is for.
+@derive(Equatable, Debug)
+union StateLevel: Sendable {
+    // Opened by `save()`.
+    Saved
+
+    // Opened by `apply` for a clip.
+    Clip(ContentClip)
+
+    // Opened by `apply` for the matrix.
+    Matrix(Matrix3x2)
+}
+
+// The parameters of the graphics state the writer sets (8.4.1, Tables 51
+// and 52), with their initial values.
+@derive(Equatable, Debug)
+struct GraphicsParameters: Sendable {
+    var fill: ContentPaint
+    var stroke: ContentPaint
+    var fillAlpha: F32
+    var strokeAlpha: F32
+    var lineWidth: F32
+    var cap: LineCap
+    var join: LineJoin
+    var miterLimit: F32
+    var dash: F32[>..]
+    var phase: F32
+    var font: CosName?
+    var fontSize: F32
+    var mode: TextRenderMode
+
+    init() {
+        self.fill = .Solid(Color.black)
+        self.stroke = .Solid(Color.black)
+        self.fillAlpha = 1
+        self.strokeAlpha = 1
+        self.lineWidth = 1
+        self.cap = .Butt
+        self.join = .Miter
+        self.miterLimit = 10
+        self.dash = []
+        self.phase = 0
+        self.font = none
+        self.fontSize = 0
+        self.mode = .Fill
+    }
+}
+
+// A shape of the path being built.
+@derive(Equatable, Debug)
+union PendingShape: Sendable {
+    Rect(RectF)
+    Path(Path2D)
+}

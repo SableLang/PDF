@@ -1,0 +1,42 @@
+module ContentClipTests
+
+// ContentClip: a clip under its matrix, its rectangles and outline in the
+// canvas's coordinates.
+
+import Sable.Testing
+import Sable.Drawing
+import Sable.Math.Geometry
+import Pdf.Content
+
+@test
+fn aRectangleUnderAScaleStaysARectangle() {
+    let clip = ContentClip(.Rectangle(RectF(x: 1, y: 1, width: 2, height: 2)), transform: Matrix3x2(-2, 0, 0, 2, 10, 0))
+    expect(clip.isAxisAligned)
+    expect(clip.bounds == RectF(x: 4, y: 2, width: 4, height: 4))
+    expect(clip.rectangles! == [RectF(x: 4, y: 2, width: 4, height: 4)])
+}
+
+@test
+fn aRotatedRectangleIsAnOutline() {
+    let clip = ContentClip(.Rectangle(RectF(x: 0, y: 0, width: 2, height: 2)), transform: Matrix3x2(rotation: 0.5))
+    expect(!clip.isAxisAligned)
+    expect(clip.rectangles == none)
+    expect(clip.outline == Path2D.rect(RectF(x: 0, y: 0, width: 2, height: 2)).transformed(by: Matrix3x2(rotation: 0.5)))
+    expect(clip.bounds == clip.outline.bounds)
+}
+
+@test
+fn anOverflowAreaIsTwoRectangles() {
+    let clip = ContentClip(.Overflow(required: RectF(x: 0, y: 0, width: 4, height: 4), available: RectF(x: 0, y: 0, width: 2, height: 2)), transform: Matrix3x2(translation: Vector2(1, 0)))
+    expect(!clip.isAxisAligned)
+    expect(clip.rectangles! == [RectF(x: 1, y: 0, width: 4, height: 4), RectF(x: 1, y: 0, width: 2, height: 2)])
+}
+
+@test
+fn otherShapesAreOutlines() {
+    let circle = Path2D.circle(center: PointF(x: 1, y: 1), radius: 1)
+    let clip = ContentClip(.Path(circle, rule: .NonZero))
+    expect(clip.rectangles == none)
+    expect(clip.outline == circle)
+    expect(ContentClip(.RoundedRectangle(RectF(x: 0, y: 0, width: 4, height: 4), radii: CornerRadii(all: 1))).rectangles == none)
+}

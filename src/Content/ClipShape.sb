@@ -1,0 +1,60 @@
+module Pdf.Content
+
+import Sable.Drawing
+
+/// The region a clip keeps (ISO 32000-2 8.5.4): what QuestPDF's canvas
+/// clips to, in the coordinates of the matrix it was given under.
+///
+/// ```sable
+/// let clip = ClipShape.Overflow(required: RectF(x: 0, y: 0, width: 20, height: 20), available: RectF(x: 0, y: 0, width: 10, height: 10))
+/// assert(clip.rule == .EvenOdd)
+/// assert(ClipShape.Rectangle(RectF(x: 0, y: 0, width: 1, height: 1)).rule == .NonZero)
+/// ```
+@derive(Equatable, Debug)
+public union ClipShape: Sendable {
+    /// A rectangle, `re W n` (`clip_rectangle`).
+    Rectangle(RectF)
+
+    /// A rectangle with rounded corners, each its own ellipse
+    /// (`clip_rounded_rectangle`), `W n`.
+    RoundedRectangle(RectF, radii: CornerRadii)
+
+    /// Any path, under the rule (`W n` or `W* n`).
+    Path(Path2D, rule: FillRule)
+
+    /// The area the content needed and did not get: the required rectangle
+    /// less the available one, as an even-odd clip of both, `re re W* n`
+    /// (`clip_overflow_area`, QuestPDF's overflow debugging, #53).
+    Overflow(required: RectF, available: RectF)
+
+    /// The rule the clip is made under.
+    public var rule: FillRule {
+        get {
+            return match self {
+                case .Path(_, let rule) => rule
+                case .Overflow(_, _)    => .EvenOdd
+                case _                  => .NonZero
+            }
+        }
+    }
+
+    /// The outline, as a path: a rounded rectangle's corners built as
+    /// `CornerRadii.path(in:)` builds them, an overflow area as its two
+    /// rectangles.
+    public var path: Path2D {
+        get {
+            return match self {
+                case .Rectangle(let rect)                   => Path2D.rect(rect)
+                case .RoundedRectangle(let rect, let radii) => radii.isZero ? Path2D.rect(rect) : radii.path(in: rect)
+                case .Path(let path, _)                     => path
+                case .Overflow(let needed, let given)       => ClipShape.both(needed, given)
+            }
+        }
+    }
+
+    static fn both(_ first: RectF, _ second: RectF) -> Path2D {
+        var path = Path2D.rect(first)
+        path.append(Path2D.rect(second))
+        return path
+    }
+}

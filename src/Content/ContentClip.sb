@@ -1,0 +1,88 @@
+module Pdf.Content
+
+import Sable.Drawing
+import Sable.Math.Geometry
+
+/// A clip in effect: its shape, and the matrix it was given under, as the
+/// canvas (#32) keeps them on its clip stack.
+///
+/// ```sable
+/// let clip = ContentClip(.Rectangle(RectF(x: 0, y: 0, width: 10, height: 10)), transform: Matrix3x2(translation: Vector2(5, 5)))
+/// assert(clip.isAxisAligned)
+/// assert(clip.bounds == RectF(x: 5, y: 5, width: 10, height: 10))
+/// ```
+@derive(Equatable, Debug)
+public struct ContentClip: Sendable {
+    /// What is kept.
+    public var shape: ClipShape
+
+    /// The matrix the shape's coordinates are in, from the canvas's.
+    public var transform: Matrix3x2
+
+    /// The shape, under the matrix.
+    public init(_ shape: ClipShape, transform: Matrix3x2 = Matrix3x2.identity) {
+        self.shape = shape
+        self.transform = transform
+    }
+
+    /// Whether it is a rectangle that stays one in the canvas's
+    /// coordinates: a rectangle under a matrix that neither rotates nor
+    /// skews.
+    public var isAxisAligned: Bool {
+        get {
+            if case .Rectangle(_) = shape {
+                return transform.m12 == 0 && transform.m21 == 0
+            }
+
+            return false
+        }
+    }
+
+    /// The rectangle in the canvas's coordinates, when it is axis-aligned;
+    /// otherwise the bounds of its outline there.
+    public var bounds: RectF {
+        get {
+            if case .Rectangle(let rect) = shape, isAxisAligned {
+                return canvasRect(rect)
+            }
+
+            return outline.bounds
+        }
+    }
+
+    /// The rectangles it is made of in the canvas's coordinates, written
+    /// with `re`: a rectangle's one or an overflow area's two, under a
+    /// matrix that neither rotates nor skews; none for any other.
+    public var rectangles: RectF[>..]? {
+        get {
+            if transform.m12 != 0 || transform.m21 != 0 {
+                return none
+            }
+
+            return match shape {
+                case .Rectangle(let rect)             => [canvasRect(rect)]
+                case .Overflow(let needed, let given) => [canvasRect(needed), canvasRect(given)]
+                case _                                => none
+            }
+        }
+    }
+
+    fn canvasRect(_ rect: RectF) -> RectF {
+        let a = transform.transformPosition(Vector2(rect.minX, rect.minY))
+        let b = transform.transformPosition(Vector2(rect.maxX, rect.maxY))
+        let x = a.x < b.x ? a.x : b.x
+        let y = a.y < b.y ? a.y : b.y
+        return RectF(x: x, y: y, width: (a.x < b.x ? b.x - a.x : a.x - b.x), height: (a.y < b.y ? b.y - a.y : a.y - b.y))
+    }
+
+    /// The outline in the canvas's coordinates.
+    public var outline: Path2D {
+        get {
+            if transform.isIdentity {
+                return shape.path
+            }
+
+            return shape.path.transformed(by: transform)
+        }
+    }
+}

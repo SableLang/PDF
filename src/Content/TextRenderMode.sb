@@ -1,0 +1,32 @@
+module Pdf.Content
+
+/// How glyphs are painted (ISO 32000-2 9.3.6, the `Tr` operator): the
+/// modes the writer uses. QuestPDF's text is filled; synthetic bold fills
+/// and strokes. Invisible text (mode 3) is never written.
+///
+/// ```sable
+/// assert(TextRenderMode.Fill.operand == 0)
+/// assert(TextRenderMode.FillAndStroke.operand == 2)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public enum TextRenderMode: Sendable {
+    /// Fill the glyphs: mode 0, the initial value.
+    Fill
+
+    /// Stroke the glyphs' outlines: mode 1.
+    Stroke
+
+    /// Fill, then stroke: mode 2.
+    FillAndStroke
+
+    /// The `Tr` operand.
+    public var operand: Int {
+        get {
+            return match self {
+                case .Fill          => 0
+                case .Stroke        => 1
+                case .FillAndStroke => 2
+            }
+        }
+    }
+}

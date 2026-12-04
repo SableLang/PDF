@@ -5,7 +5,14 @@ module Pdf.Content
 // form XObjects and marked content, with the resources a stream names.
 //
 // Nothing in QuestPDF's C# did this: Skia's PDF back end did. Written here
-// after ISO 32000-2 §8 and §14.6.
+// after ISO 32000-2 §8, §9 and §14.6.
+//
+// `ContentWriter` writes a stream with the graphics state materialised per
+// drawing, as Skia's PDF device did, and `ContentParser` reads one back as
+// `ContentOperation`s. `GlyphRun` and `ContentGlyph` are what the font
+// module (#18) hands the writer; `ContentClip`, `ClipShape` and `CornerRadii`
+// what the canvas (#32) does. The parser reads its tokens itself until the
+// COS lexer of #14 exists to share.
 //
 // Issues: #16, #17.
 //

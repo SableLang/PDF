@@ -1,0 +1,18 @@
+module GlyphRunTests
+
+// GlyphRun: a run's origin, glyphs and skew, as the writer shows them.
+
+import Sable.Testing
+import Sable.Drawing
+import Pdf.Content
+
+@test
+fn aRunKeepsWhatItIsGiven() {
+    let glyphs: ContentGlyph[>..] = [ContentGlyph(code: 1, x: 0, width: 500, text: "a")]
+    let run = GlyphRun(origin: PointF(x: 3, y: 4), glyphs: glyphs, skew: 0.25)
+    expect(run.origin == PointF(x: 3, y: 4))
+    expect(run.glyphs == glyphs)
+    expect(run.skew == 0.25)
+    expect(GlyphRun(origin: PointF.zero, glyphs: []).skew == 0)
+    expect(run.debugDescription().contains("GlyphRun"))
+}

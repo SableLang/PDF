@@ -1,0 +1,78 @@
+module Pdf.Content
+
+import Pdf.Cos
+
+/// What a resource name names (ISO 32000-2 7.8.3, Table 34): the
+/// subdictionary of a resource dictionary it is entered in, and the prefix
+/// its names are given with.
+///
+/// Images and form XObjects share `/XObject` and are told apart by their
+/// prefix, `/I0` and `/X0`. `/ProcSet` is not one: it is obsolete since
+/// PDF 1.4 and never written.
+///
+/// ```sable
+/// assert(ResourceKind.Image.category == CosName.XObject)
+/// assert(ResourceKind.Image.namePrefix == "I")
+/// assert(ResourceKind.ExtGState.namePrefix == "G")
+/// ```
+@derive(Equatable, Hashable, Debug)
+public enum ResourceKind: Sendable {
+    /// A font, `/F0`, in `/Font`.
+    Font
+
+    /// An image XObject, `/I0`, in `/XObject`.
+    Image
+
+    /// A form XObject, `/X0`, in `/XObject`.
+    Form
+
+    /// An external graphics state, `/G0`, in `/ExtGState`.
+    ExtGState
+
+    /// A pattern, `/P0`, in `/Pattern`.
+    Pattern
+
+    /// A shading, `/S0`, in `/Shading`.
+    Shading
+
+    /// A colour space that is not a device one, `/C0`, in `/ColorSpace`.
+    ColorSpace
+
+    /// A marked-content property list too large to write inline, `/M0`, in
+    /// `/Properties`.
+    Properties
+
+    /// Every kind, in the order a resource dictionary lists them.
+    public static var all: ResourceKind[>..] => [.ExtGState, .ColorSpace, .Pattern, .Shading, .Image, .Form, .Font, .Properties]
+
+    /// The key of the resource dictionary's subdictionary.
+    public var category: CosName {
+        get {
+            return match self {
+                case .Font         => CosName.Font
+                case .Image, .Form => CosName.XObject
+                case .ExtGState    => CosName.ExtGState
+                case .Pattern      => CosName.Pattern
+                case .Shading      => CosName.Shading
+                case .ColorSpace   => CosName.ColorSpace
+                case .Properties   => CosName("Properties")
+            }
+        }
+    }
+
+    /// The letter its names begin with.
+    public var namePrefix: String {
+        get {
+            return match self {
+                case .Font       => "F"
+                case .Image      => "I"
+                case .Form       => "X"
+                case .ExtGState  => "G"
+                case .Pattern    => "P"
+                case .Shading    => "S"
+                case .ColorSpace => "C"
+                case .Properties => "M"
+            }
+        }
+    }
+}

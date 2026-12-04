@@ -1,0 +1,37 @@
+module ResourceKindTests
+
+// ResourceKind: each kind's subdictionary (ISO 32000-2 7.8.3, Table 34) and
+// the prefix its names are given with, all different.
+
+import Sable.Testing
+import Pdf.Cos
+import Pdf.Content
+
+@test
+fn eachKindHasItsCategoryAndPrefix() {
+    let expected: (ResourceKind, String, String)[>..] = [
+        (.Font, "Font", "F"),
+        (.Image, "XObject", "I"),
+        (.Form, "XObject", "X"),
+        (.ExtGState, "ExtGState", "G"),
+        (.Pattern, "Pattern", "P"),
+        (.Shading, "Shading", "S"),
+        (.ColorSpace, "ColorSpace", "C"),
+        (.Properties, "Properties", "M"),
+    ]
+    for (kind, category, letter) in expected {
+        expect(kind.category == CosName(category))
+        expect(kind.namePrefix == letter)
+    }
+}
+
+@test
+fn everyKindIsListedOnceWithItsOwnPrefix() {
+    let all = ResourceKind.all
+    expect(all.count == 8)
+    var prefixes: String[>..] = []
+    for kind in all {
+        expect(!prefixes.contains(kind.namePrefix))
+        prefixes.append(kind.namePrefix)
+    }
+}

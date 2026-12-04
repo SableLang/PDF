@@ -1,0 +1,59 @@
+module Pdf.Content
+
+import Pdf.Cos
+
+/// One operator of a content stream and the operands before it
+/// (ISO 32000-2 7.8.2): what `ContentParser` reads a stream as.
+///
+/// An inline image (8.9.7) is one operation, `BI`, whose operands are its
+/// dictionary, with the abbreviated keys and names expanded, and its data,
+/// as a hexadecimal string.
+///
+/// ```sable
+/// let operation = ContentOperation("re", operands: [.Integer(0), .Integer(0), .Real(10.5), .Integer(20)])
+/// var encoder = CosEncoder()
+/// try! operation.encode(into: &encoder)
+/// assert(encoder.text == "0 0 10.5 20 re")
+/// ```
+@derive(Equatable, Debug)
+public struct ContentOperation: Sendable {
+    /// The operator, `re`, `TJ`, `BDC`.
+    public var operatorName: String
+
+    /// The operands, in the order they were written.
+    public var operands: CosObject[>..]
+
+    /// The operator with its operands.
+    public init(_ operatorName: String, operands: CosObject[>..] = []) {
+        self.operatorName = operatorName
+        self.operands = operands
+    }
+
+    /// The operands, then the operator, as content-stream syntax: what the
+    /// parser reads back as the same operation. An inline image is written
+    /// `BI`, its dictionary's entries, `ID`, a space, its data, `EI`.
+    public fn encode(into encoder: inout CosEncoder) throws(CosError) {
+        if operatorName == "BI" && operands.count == 2 {
+            if let dictionary = operands[0].dictionaryValue, let data = operands[1].stringValue {
+                encoder.keyword("BI")
+                for index in 0..<dictionary.count {
+                    try encoder.name(dictionary.key(at: index))
+                    try encoder.object(dictionary.value(at: index))
+                }
+
+                encoder.keyword("ID")
+                encoder.raw([0x20])
+                encoder.raw(data.bytes)
+                encoder.raw([0x0A])
+                encoder.keyword("EI")
+                return
+            }
+        }
+
+        for operand in operands {
+            try encoder.object(operand)
+        }
+
+        encoder.keyword(operatorName)
+    }
+}
