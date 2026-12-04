@@ -1,0 +1,55 @@
+module CrossReferenceFormTests
+
+// CrossReferenceForm: which form the options choose, and the writer
+// writing each.
+
+import Sable.Testing
+import Sable.IO
+import Pdf.Cos
+
+fn written(_ form: CrossReferenceForm) -> String {
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(crossReference: form, objectStreams: false))
+    let root = try! writer.reserve()
+    try! writer.write(.Dictionary(CosDictionary()), as: root)
+    try! writer.finish(root: root, info: none)
+    return String.fromUtf8Lossy(writer.sink.bytes)
+}
+
+@test
+fn aCompressedFileOf15OrLaterUsesAStream() {
+    expect(CosWriteOptions().crossReference == .Stream)
+    expect(CosWriteOptions(version: .V1_5).crossReference == .Stream)
+    expect(CosWriteOptions(version: .V2_0).crossReference == .Stream)
+}
+
+@test
+fn anUncompressedOrOlderFileUsesATable() {
+    expect(CosWriteOptions(compress: false).crossReference == .Table)
+    expect(CosWriteOptions(version: .V1_4).crossReference == .Table)
+}
+
+@test
+fn eitherCanBeGiven() {
+    expect(CosWriteOptions(compress: false, crossReference: .Stream).crossReference == .Stream)
+    expect(CosWriteOptions(crossReference: .Table).crossReference == .Table)
+}
+
+@test
+fn eachIsWritten() {
+    let table = written(.Table)
+    expect(table.contains("xref\n0 2\n0000000000 65535 f\r\n"))
+    expect(table.contains("trailer\n<</Size 2/Root 1 0 R/ID[<"))
+
+    let stream = written(.Stream)
+    expect(stream.contains("2 0 obj\n<</Type/XRef/Size 3/Root 1 0 R/ID[<"))
+    expect(stream.contains("]/W[1 1 2]/Filter/FlateDecode/DecodeParms<</Predictor 12/Columns 4>>/Length "))
+    expect(!stream.contains("trailer"))
+    expect(!stream.contains("\nxref\n"))
+}
+
+@test
+fn formsCompare() {
+    expect(CrossReferenceForm.Table == .Table)
+    expect(CrossReferenceForm.Table != .Stream)
+    expect("\(CrossReferenceForm.Stream:?)".contains("Stream"))
+}

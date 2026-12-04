@@ -7,7 +7,8 @@ import Sable.IO
 import Pdf.Cos
 
 fn written(_ compression: CosStreamCompression, compress: Bool) -> String {
-    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: compress))
+    // The table form, so that the only FlateDecode would be the stream's.
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: compress, crossReference: .Table, objectStreams: false))
     let reference = try! writer.reserve()
     try! writer.writeStream(CosStream(data: "q Q".utf8.toArray(), compression: compression), as: reference)
     try! writer.finish(root: reference, info: none)

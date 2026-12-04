@@ -1,0 +1,24 @@
+module Pdf.Cos
+
+/// How a file's cross-reference section is written: the classic table and
+/// trailer (ISO 32000-2 7.5.4, 7.5.5), or a cross-reference stream whose
+/// dictionary is the trailer (7.5.8), which object streams (7.5.7) need.
+///
+/// Generated files use a stream when they are compressed and the table when
+/// they are not, so that a file written uncompressed can be read as text.
+///
+/// ```sable
+/// assert(CosWriteOptions().crossReference == .Stream)
+/// assert(CosWriteOptions(compress: false).crossReference == .Table)
+/// assert(CosWriteOptions(version: .V1_4).crossReference == .Table)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public enum CrossReferenceForm: Sendable {
+    /// A `xref` table of 20-byte lines, then `trailer` and its dictionary
+    /// (7.5.4, 7.5.5): any version of PDF reads it.
+    Table
+
+    /// A stream of `/Type /XRef`, its entries binary and compressed, its
+    /// dictionary the trailer (7.5.8): PDF 1.5 and later.
+    Stream
+}

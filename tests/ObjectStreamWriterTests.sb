@@ -1,0 +1,87 @@
+module ObjectStreamWriterTests
+
+// ObjectStreamWriter, through the writer that packs with it: the header of
+// pairs, /N and /First, the objects at their offsets once inflated, and the
+// capacity (ISO 32000-2 7.5.7).
+
+import Sable.Testing
+import Sable.IO
+import Sable.IO.Compression
+import Pdf.Cos
+
+fn find(_ needle: String, in bytes: U8[:], from start: Int = 0) -> Int? {
+    let pattern = needle.utf8.toArray()
+    var i = start
+    while i + pattern.count <= bytes.count {
+        var j = 0
+        while j < pattern.count && bytes[i + j] == pattern[j] {
+            j += 1
+        }
+
+        if j == pattern.count {
+            return i
+        }
+
+        i += 1
+    }
+
+    return none
+}
+
+// The first object stream of a file: its dictionary as text, and its data
+// inflated.
+fn firstObjectStream(_ file: U8[:]) throws -> (String, U8[>..]) {
+    let at = find("<</Type/ObjStm", in: file)!
+    let start = find("\nstream\n", in: file, from: at)!
+    let dictionary = String.fromUtf8Lossy(file[at..<start])
+    let lengthAt = find("/Length ", in: file, from: at)! + 8
+    let length = try Int.parse(String.fromUtf8Lossy(file[lengthAt..<(find(">>", in: file, from: lengthAt)!)]))
+    return (dictionary, try Zlib.decompress(file[(start + 8)..<(start + 8 + length)].toArray()))
+}
+
+fn written(_ objects: CosObject[>..], compressionLevel: Int = 3) -> U8[>..] {
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compressionLevel: compressionLevel))
+    let root = try! writer.reserve()
+    try! writer.write(.Dictionary(CosDictionary()), as: root, inObjectStream: false)
+    for object in objects {
+        try! writer.write(object, as: try! writer.reserve())
+    }
+
+    try! writer.finish(root: root, info: none)
+    return writer.sink.bytes
+}
+
+@test
+fn theStreamHoldsTheHeaderThenTheObjects() throws {
+    var font = CosDictionary()
+    font.set(CosName.Type, .Name(CosName.Font))
+    let (dictionary, data) = try firstObjectStream(written([.Dictionary(font), .Array(CosArray([.Integer(1), .Integer(2)]))]))
+    expect(dictionary.hasPrefix("<</Type/ObjStm/N 2/First 9/Filter/FlateDecode/Length "))
+    expect(!dictionary.contains("/Extends"))
+    expect(String.fromUtf8Lossy(data) == "2 0 4 15\n<</Type/Font>>\n[1 2]\n")
+    expect(String.fromUtf8Lossy(data[(9 + 15)..<(9 + 20)]) == "[1 2]")
+}
+
+@test
+fn itHoldsAHundredAtMost() throws {
+    var objects: CosObject[>..] = []
+    var i = 0
+    while i < 101 {
+        objects.append(.Integer(i as I64))
+        i += 1
+    }
+
+    let file = written(objects)
+    let (dictionary, data) = try firstObjectStream(file)
+    expect(dictionary.hasPrefix("<</Type/ObjStm/N 100/"))
+    expect(String.fromUtf8Lossy(data).hasPrefix("2 0 4 2 5 4 "))
+    expect(String.fromUtf8Lossy(file).contains("<</Type/ObjStm/N 1/First 6/"))
+}
+
+@test
+fn theCompressionLevelIsTheOptions() throws {
+    let objects: CosObject[>..] = [.text("the quick brown fox jumps over the lazy dog, the quick brown fox")]
+    let (_, fast) = try firstObjectStream(written(objects, compressionLevel: 1))
+    let (_, best) = try firstObjectStream(written(objects, compressionLevel: 9))
+    expect(fast == best)
+}

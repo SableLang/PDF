@@ -1,0 +1,39 @@
+module CrossReferenceEntryTests
+
+// CrossReferenceEntry: the three fields of each type (ISO 32000-2 7.5.8.3,
+// Table 18), and the 20-byte lines of a table (7.5.4).
+
+import Sable.Testing
+import Pdf.Cos
+
+@test
+fn eachTypeHasItsFields() {
+    expect(CrossReferenceEntry.Free(next: 7, generation: 2).fields == (0, 7, 2))
+    expect(CrossReferenceEntry.InUse(offset: 15, generation: 0).fields == (1, 15, 0))
+    expect(CrossReferenceEntry.Compressed(stream: 9, index: 99).fields == (2, 9, 99))
+}
+
+@test
+fn aTableLineIsTwentyBytes() {
+    let free = CrossReferenceEntry.Free(next: 0, generation: 65535).tableLine!
+    expect(free == "0000000000 65535 f\r\n")
+    let used = CrossReferenceEntry.InUse(offset: 9876543210, generation: 3).tableLine!
+    expect(used == "9876543210 00003 n\r\n")
+    expect(free.utf8.count == 20 && used.utf8.count == 20)
+}
+
+@test
+fn aCompressedEntryHasNoTableLine() {
+    expect(CrossReferenceEntry.Compressed(stream: 1, index: 0).tableLine == none)
+}
+
+@test
+fn entriesCompareAndHash() {
+    expect(CrossReferenceEntry.InUse(offset: 1, generation: 0) == .InUse(offset: 1, generation: 0))
+    expect(CrossReferenceEntry.InUse(offset: 1, generation: 0) != .Compressed(stream: 1, index: 0))
+    var seen: [CrossReferenceEntry: Int] = [:]
+    seen[.Free(next: 0, generation: 65535)] = 1
+    seen[.Compressed(stream: 4, index: 2)] = 2
+    expect(seen[.Compressed(stream: 4, index: 2)] == 2)
+    expect("\(CrossReferenceEntry.Compressed(stream: 4, index: 2):?)".contains("Compressed"))
+}

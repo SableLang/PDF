@@ -2,11 +2,20 @@ module Pdf.Cos
 
 /// How `CosWriter` writes a file.
 ///
+/// A compressed file of PDF 1.5 or later packs its small objects into
+/// object streams and lists them in a cross-reference stream (ISO 32000-2
+/// 7.5.7, 7.5.8); an uncompressed one has neither, and is readable as
+/// text. Either can be given.
+///
 /// ```sable
 /// let options = CosWriteOptions(compress: false, limits: CosLimits.PdfA)
 /// assert(options.version == .V1_7)
 /// assert(options.compressionLevel == 3)
 /// assert(!options.compress && options.limits == CosLimits.PdfA)
+/// assert(options.crossReference == .Table && !options.objectStreams)
+///
+/// let compact = CosWriteOptions()
+/// assert(compact.crossReference == .Stream && compact.objectStreams)
 /// ```
 @derive(Debug)
 public struct CosWriteOptions: Sendable {
@@ -31,12 +40,26 @@ public struct CosWriteOptions: Sendable {
     /// The limits values are held to: `.PdfA` whenever PDF/A is on.
     public var limits: CosLimits
 
+    /// How the cross-reference section is written: by default a stream
+    /// when the file is compressed and its version is 1.5 or later
+    /// (7.5.8), the table otherwise.
+    public var crossReference: CrossReferenceForm
+
+    /// Whether objects that may be are packed into object streams (7.5.7):
+    /// by default, whenever the cross-reference section is a stream and
+    /// the file is compressed. They need a cross-reference stream, and are
+    /// always compressed.
+    public var objectStreams: Bool
+
     /// The options, each given or its default.
-    public init(version: PdfVersion = .V1_7, compress: Bool = true, compressionLevel: Int = 3, fileIdentifier: U8[>..]? = none, limits: CosLimits = CosLimits.Pdf) {
+    public init(version: PdfVersion = .V1_7, compress: Bool = true, compressionLevel: Int = 3, fileIdentifier: U8[>..]? = none, limits: CosLimits = CosLimits.Pdf, crossReference: CrossReferenceForm? = none, objectStreams: Bool? = none) {
         self.version = version
         self.compress = compress
         self.compressionLevel = compressionLevel
         self.fileIdentifier = fileIdentifier
         self.limits = limits
+        let form = crossReference ?? (compress && version >= .V1_5 ? CrossReferenceForm.Stream : CrossReferenceForm.Table)
+        self.crossReference = form
+        self.objectStreams = objectStreams ?? (compress && form == .Stream)
     }
 }

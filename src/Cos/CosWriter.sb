@@ -4,9 +4,17 @@ import Sable.Crypto
 import Sable.IO
 import Sable.IO.Compression
 
-/// A PDF file written to a sink as it is made (ISO 32000-1 7.5): the
+/// A PDF file written to a sink as it is made (ISO 32000-2 7.5): the
 /// header, each indirect object as soon as it is complete, then the
-/// cross-reference table and the trailer.
+/// cross-reference section, a table and trailer or a cross-reference
+/// stream, as the options say.
+///
+/// When the options ask for object streams (7.5.7), an object that may go
+/// in one is packed into the current object stream instead of being written
+/// at once; the stream is written when it holds 100 objects, and at
+/// `finish`. A stream object never goes in one, nor an object written with
+/// `inObjectStream: false`. So at most 100 small objects are held, and the
+/// file is still given to the sink as it is made.
 ///
 /// The sink is the caller's: a file, a socket, a `MemoryStream`. It need not
 /// be seekable; the writer counts the bytes for every offset it needs, and
@@ -43,6 +51,23 @@ import Sable.IO.Compression
 /// assert(file.contains("1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n"))
 /// assert(file.hasSuffix("%%EOF\n"))
 /// ```
+///
+/// Compressed, the same objects go in an object stream, and the file ends
+/// with a cross-reference stream:
+///
+/// ```sable
+/// let writer = CosWriter(sink: MemoryStream())
+/// let catalog = try! writer.reserve()
+/// var root = CosDictionary()
+/// root.set(CosName.Type, .name("Catalog"))
+/// try! writer.write(.Dictionary(root), as: catalog)
+/// try! writer.finish(root: catalog, info: none)
+/// let file = String.fromUtf8Lossy(writer.sink.bytes)
+/// assert(file.contains("2 0 obj\n<</Type/ObjStm/N 1/First 4/Filter/FlateDecode/Length "))
+/// assert(file.contains("3 0 obj\n<</Type/XRef/Size 4/Root 1 0 R/ID[<"))
+/// assert(file.contains("/W[1 1 2]/Filter/FlateDecode/DecodeParms<</Predictor 12/Columns 4>>"))
+/// assert(!file.contains("trailer"))
+/// ```
 public final class CosWriter<W: Writer> {
     /// The sink written to.
     public private(set) var sink: W
@@ -56,9 +81,12 @@ public final class CosWriter<W: Writer> {
     // How many bytes the sink has been given.
     var flushed: Int
 
-    // The offset of each object, by its number less one; -1 for one
-    // reserved and not yet written.
-    var offsets: Int[>..]
+    // Where each object is, by its number less one; none for one reserved
+    // and not yet written.
+    var entries: CrossReferenceEntry?[>..]
+
+    // The object stream being filled; its number is 0 while none is.
+    var packer: ObjectStreamWriter
 
     // The MD5 of what has been written, for the file identifier.
     var digest: Insecure.Md5
@@ -78,7 +106,8 @@ public final class CosWriter<W: Writer> {
         self.options = options
         self.pending = []
         self.flushed = 0
-        self.offsets = []
+        self.entries = []
+        self.packer = ObjectStreamWriter(number: 0)
         self.digest = Insecure.Md5()
         self.failure = none
         self.started = false
@@ -93,15 +122,21 @@ public final class CosWriter<W: Writer> {
     /// given in order from 1, all of generation 0.
     public fn reserve() throws(CosError) -> ObjectReference {
         try usable()
-        try options.limits.checkIndirectObjects(offsets.count + 1)
-        offsets.append(-1)
-        return ObjectReference(number: offsets.count)
+        try options.limits.checkIndirectObjects(entries.count + 1)
+        entries.append(none)
+        return ObjectReference(number: entries.count)
     }
 
     /// An indirect object (7.3.10) written under a reserved number: `N 0
-    /// obj`, the object, `endobj`. A stream is written as
-    /// `writeStream(_:as:)` writes it.
-    public fn write(_ object: CosObject, as reference: ObjectReference) throws(CosError) {
+    /// obj`, the object, `endobj`; or, when the options ask for object
+    /// streams, packed into one (7.5.7). A stream is written as
+    /// `writeStream(_:as:)` writes it, never in an object stream.
+    ///
+    /// `inObjectStream: false` writes the object directly whatever the
+    /// options say: the encryption dictionary (7.6.2) must be, and in a
+    /// linearised file the linearisation dictionary, the catalog and the
+    /// pages (Annex F) must be.
+    public fn write(_ object: CosObject, as reference: ObjectReference, inObjectStream: Bool = true) throws(CosError) {
         if case .Stream(let stream) = object {
             try writeStream(stream, as: reference)
             return
@@ -110,6 +145,11 @@ public final class CosWriter<W: Writer> {
         // Encoded first, so that an object refused leaves nothing written.
         var encoder = CosEncoder(limits: options.limits)
         try encoder.object(object)
+        if inObjectStream && options.objectStreams {
+            try pack(encoder.bytes, as: reference)
+            return
+        }
+
         try begin(reference)
         try emit(encoder.bytes)
         try emit("\nendobj\n".utf8.toArray())
@@ -162,56 +202,216 @@ public final class CosWriter<W: Writer> {
         try emit("\nendobj\n".utf8.toArray())
     }
 
-    /// The cross-reference table (7.5.4) and the trailer (7.5.5), and the
-    /// sink flushed. Every reserved number must have been written
-    /// (`CosError.UnwrittenObject` names the first that was not).
+    /// The objects still held in an object stream written, then the
+    /// cross-reference section, and the sink flushed. Every reserved number
+    /// must have been written (`CosError.UnwrittenObject` names the first
+    /// that was not).
     ///
-    /// The trailer's `/ID` (14.4) is always written: two 16-byte strings,
-    /// both the MD5 of every byte before the trailer, unless the options
+    /// The section is the table (7.5.4) and the trailer (7.5.5), or a
+    /// cross-reference stream (7.5.8) whose dictionary is the trailer, as
+    /// the options say. Either way the trailer names `/Root`, `/Info` and
+    /// `/Encrypt` where they are given, and `/ID` (14.4) always: two 16-byte
+    /// strings, both the MD5 of every byte before the trailer (before the
+    /// cross-reference stream's object, for a stream), unless the options
     /// give the first.
-    public fn finish(root: ObjectReference, info: ObjectReference?) throws(CosError) {
+    ///
+    /// The encryption dictionary must have been written outside any object
+    /// stream (7.6.2): one packed into one is `CosError.Invalid`, a bug in
+    /// what wrote it.
+    public fn finish(root: ObjectReference, info: ObjectReference?, encrypt: ObjectReference? = none) throws(CosError) {
         try usable()
         try start()
+        if packer.count > 0 {
+            try flushObjectStream()
+        }
+
         var i = 0
-        while i < offsets.count {
-            if offsets[i] < 0 {
+        while i < entries.count {
+            if entries[i] == none {
                 throw CosError.UnwrittenObject(number: i + 1)
             }
 
             i += 1
         }
 
-        // One subsection from 0; each entry 20 bytes, its end of line CR LF
-        // (7.5.4). Entry 0 heads the (empty) list of free objects.
+        if let encrypt = encrypt {
+            if encrypt.number < 1 || encrypt.number > entries.count || encrypt.generation != 0 {
+                throw CosError.Invalid(what: "the encryption dictionary, object \(encrypt.number) \(encrypt.generation), was not written")
+            }
+
+            if case .Some(.Compressed(_, _)) = entries[encrypt.number - 1] {
+                throw CosError.Invalid(what: "the encryption dictionary, object \(encrypt.number), is in an object stream")
+            }
+        }
+
+        if options.crossReference == .Table {
+            try finishTable(root: root, info: info, encrypt: encrypt)
+        } else {
+            try finishStream(root: root, info: info, encrypt: encrypt)
+        }
+
+        try flush()
+        finished = true
+    }
+
+    // One subsection from 0; each entry 20 bytes, its end of line CR LF
+    // (7.5.4). Entry 0 heads the (empty) list of free objects. Then the
+    // trailer, `startxref` and `%%EOF`.
+    fn finishTable(root: ObjectReference, info: ObjectReference?, encrypt: ObjectReference?) throws(CosError) {
         let table = bytesWritten
         var xref: U8[>..] = []
-        xref.append(utf8: "xref\n0 \(offsets.count + 1)\n0000000000 65535 f\r\n")
-        for offset in offsets {
-            xref.append(utf8: "\(offset:010) 00000 n\r\n")
+        xref.append(utf8: "xref\n0 \(entries.count + 1)\n")
+        xref.append(utf8: CrossReferenceEntry.Free(next: 0, generation: 65535).tableLine!)
+        for entry in entries {
+            // Only a cross-reference stream can list a packed object, and
+            // the options refuse object streams without one.
+            guard let line = entry!.tableLine else {
+                throw CosError.Invalid(what: "a cross-reference table cannot list an object in an object stream")
+            }
+
+            xref.append(utf8: line)
         }
 
         try emit(xref)
 
+        var encoder = CosEncoder(limits: options.limits)
+        encoder.raw("trailer\n".utf8.toArray())
+        var trailer = CosDictionary()
+        addTrailer(into: &trailer, size: entries.count + 1, root: root, info: info, encrypt: encrypt)
+        try encoder.dictionary(trailer)
+        // Nothing follows %%EOF but its end of line (ISO 19005-2 6.1.3).
+        encoder.raw("\nstartxref\n\(table)\n%%EOF\n".utf8.toArray())
+        try emit(encoder.bytes, hashed: false)
+    }
+
+    // The cross-reference stream (7.5.8): an object of its own, listing
+    // itself. Its entries are big-endian fields of the fewest bytes that
+    // hold the largest value of each, in one subsection from 0 (/Index's
+    // default, so left out); compressed with Flate after the PNG Up
+    // predictor, which turns the rising offsets into small differences.
+    // It is never encrypted (7.6.2), and its /Length is direct.
+    fn finishStream(root: ObjectReference, info: ObjectReference?, encrypt: ObjectReference?) throws(CosError) {
+        let reference = try reserve()
+        let offset = bytesWritten
+        entries[reference.number - 1] = .InUse(offset: offset, generation: 0)
+
+        var all: CrossReferenceEntry[>..] = [.Free(next: 0, generation: 65535)]
+        for entry in entries {
+            all.append(entry!)
+        }
+
+        var second = 0
+        var third = 0
+        for entry in all {
+            let (_, b, c) = entry.fields
+            second = b > second ? b : second
+            third = c > third ? c : third
+        }
+
+        let widths = [1, CosWriter.width(second), CosWriter.width(third)]
+        let columns = widths[0] + widths[1] + widths[2]
+        var data: U8[>..] = []
+        data.reserveCapacity(all.count * columns)
+        for entry in all {
+            let (a, b, c) = entry.fields
+            CosWriter.field(a, width: widths[0], into: &data)
+            CosWriter.field(b, width: widths[1], into: &data)
+            CosWriter.field(c, width: widths[2], into: &data)
+        }
+
+        var dictionary = CosDictionary()
+        dictionary.set(CosName.Type, .name("XRef"))
+        addTrailer(into: &dictionary, size: all.count, root: root, info: info, encrypt: encrypt)
+        dictionary.set(CosName("W"), .Array(CosArray([.Integer(widths[0] as I64), .Integer(widths[1] as I64), .Integer(widths[2] as I64)])))
+
+        var parameters = CosDictionary()
+        parameters.set(CosName("Predictor"), .Integer(12))
+        parameters.set(CosName("Columns"), .Integer(columns as I64))
+        var encoded: U8[>..] = []
+        do {
+            let chain = try FilterChain([.Flate], parameters: [parameters])
+            encoded = try chain.encode(data, compressionLevel: options.compressionLevel)
+            chain.write(to: &dictionary)
+        } catch {
+            throw CosError.Invalid(what: "the cross-reference stream could not be compressed: \(error.description())")
+        }
+
+        dictionary.set(CosName.Length, .Integer(encoded.count as I64))
+
+        var encoder = CosEncoder(limits: options.limits)
+        encoder.raw("\(reference.number) 0 obj\n".utf8.toArray())
+        try encoder.dictionary(dictionary)
+        encoder.raw("\nstream\n".utf8.toArray())
+        try emit(encoder.bytes, hashed: false)
+        try emit(encoded, hashed: false)
+        // Nothing follows %%EOF but its end of line (ISO 19005-2 6.1.3).
+        try emit("\nendstream\nendobj\nstartxref\n\(offset)\n%%EOF\n".utf8.toArray(), hashed: false)
+    }
+
+    // The trailer's entries (7.5.5, Table 15) added to the dictionary, the
+    // file identifier computed from every byte hashed so far.
+    fn addTrailer(into trailer: inout CosDictionary, size: Int, root: ObjectReference, info: ObjectReference?, encrypt: ObjectReference?) {
         let identifier = digest.finalize().bytes
         let permanent = options.fileIdentifier ?? identifier
 
-        var trailer = CosDictionary()
-        trailer.set(CosName.Size, .Integer((offsets.count + 1) as I64))
+        trailer.set(CosName.Size, .Integer(size as I64))
         trailer.set(CosName.Root, .Reference(root))
         if let info = info {
             trailer.set(CosName.Info, .Reference(info))
         }
 
-        trailer.set(CosName.ID, .Array(CosArray([.String(CosString.binary(permanent)), .String(CosString.binary(identifier))])))
+        if let encrypt = encrypt {
+            trailer.set(CosName.Encrypt, .Reference(encrypt))
+        }
 
-        var encoder = CosEncoder(limits: options.limits)
-        encoder.raw("trailer\n".utf8.toArray())
-        try encoder.dictionary(trailer)
-        // Nothing follows %%EOF but its end of line (ISO 19005-2 6.1.3).
-        encoder.raw("\nstartxref\n\(table)\n%%EOF\n".utf8.toArray())
-        try emit(encoder.bytes, hashed: false)
-        try flush()
-        finished = true
+        trailer.set(CosName.ID, .Array(CosArray([.String(CosString.binary(permanent)), .String(CosString.binary(identifier))])))
+    }
+
+    // The fewest bytes that hold the value, at least one.
+    static fn width(_ value: Int) -> Int {
+        var bytes = 1
+        var rest = value >> 8
+        while rest > 0 {
+            bytes += 1
+            rest >>= 8
+        }
+
+        return bytes
+    }
+
+    // The value as so many big-endian bytes.
+    static fn field(_ value: Int, width: Int, into data: inout U8[>..]) {
+        var shift = (width - 1) * 8
+        while shift >= 0 {
+            data.append(((value >> shift) & 0xFF) as U8)
+            shift -= 8
+        }
+    }
+
+    // An encoded object added to the current object stream, one opened
+    // under the next number if none is; the stream written when it is full.
+    fn pack(_ bytes: U8[:], as reference: ObjectReference) throws(CosError) {
+        try usable()
+        try check(reference)
+        try start()
+        if packer.number == 0 {
+            packer = ObjectStreamWriter(number: (try reserve()).number)
+        }
+
+        let index = packer.add(bytes, number: reference.number)
+        entries[reference.number - 1] = .Compressed(stream: packer.number, index: index)
+        if packer.isFull {
+            try flushObjectStream()
+        }
+    }
+
+    // The current object stream written under its number, and a new one
+    // left to be opened.
+    fn flushObjectStream() throws(CosError) {
+        let stream = packer.stream(compressionLevel: options.compressionLevel)
+        let reference = ObjectReference(number: packer.number)
+        packer = ObjectStreamWriter(number: 0)
+        try writeStream(stream, as: reference)
     }
 
     // Throws what made the writer unusable, if anything has.
@@ -227,8 +427,18 @@ public final class CosWriter<W: Writer> {
 
     // The header (7.5.2): the version, and a comment of four bytes above 127
     // so that tools treat the file as binary (ISO 19005-2 6.1.2).
+    // A cross-reference stream needs PDF 1.5 (7.5.8), and object streams
+    // need a cross-reference stream to list them (7.5.7).
     fn start() throws(CosError) {
         if !started {
+            if options.crossReference == .Stream && options.version < .V1_5 {
+                throw CosError.Invalid(what: "a cross-reference stream needs PDF 1.5 or later, not \(options.version.text)")
+            }
+
+            if options.objectStreams && options.crossReference != .Stream {
+                throw CosError.Invalid(what: "object streams need a cross-reference stream")
+            }
+
             started = true
             var header: U8[>..] = []
             header.append(utf8: "%PDF-\(options.version.text)\n")
@@ -237,19 +447,25 @@ public final class CosWriter<W: Writer> {
         }
     }
 
-    // The object's number checked, its offset kept and `N G obj` written.
-    fn begin(_ reference: ObjectReference) throws(CosError) {
-        try usable()
-        if reference.number < 1 || reference.number > offsets.count || reference.generation != 0 {
+    // The object's number checked: reserved by the caller (not the number
+    // the writer keeps for its open object stream), of generation 0 (which
+    // an object stream needs too, 7.5.7), and not yet written.
+    fn check(_ reference: ObjectReference) throws(CosError) {
+        if reference.number < 1 || reference.number > entries.count || reference.generation != 0 || reference.number == packer.number {
             throw CosError.Invalid(what: "object \(reference.number) \(reference.generation) was not reserved")
         }
 
-        if offsets[reference.number - 1] >= 0 {
+        if entries[reference.number - 1] != none {
             throw CosError.Invalid(what: "object \(reference.number) is written already")
         }
+    }
 
+    // The object's number checked, its offset kept and `N G obj` written.
+    fn begin(_ reference: ObjectReference) throws(CosError) {
+        try usable()
+        try check(reference)
         try start()
-        offsets[reference.number - 1] = bytesWritten
+        entries[reference.number - 1] = .InUse(offset: bytesWritten, generation: 0)
         try emit("\(reference.number) 0 obj\n".utf8.toArray())
     }
 

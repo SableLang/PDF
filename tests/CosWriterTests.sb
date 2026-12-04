@@ -197,14 +197,14 @@ fn everyOffsetOfTheTableIsItsObject() {
 
 @test
 fn theTrailerNamesTheRootTheInfoAndTheIdentifier() {
-    let file = text(rendered(pages: 1))
+    let file = text(rendered(pages: 1, compress: false))
     expect(file.contains("trailer\n<</Size 7/Root 1 0 R/Info 6 0 R/ID[<"))
     expect(file.hasSuffix("%%EOF\n"))
 }
 
 @test
 fn anInfoDictionaryIsLeftOutWhenThereIsNone() {
-    let writer = CosWriter(sink: MemoryStream())
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
     let root = try! writer.reserve()
     try! writer.write(.Dictionary(CosDictionary()), as: root)
     try! writer.finish(root: root, info: none)
@@ -289,7 +289,7 @@ fn aCompressedDocumentIsAtLeastFiveTimesSmaller() {
 
 @test
 fn theIdentifierIsTheMd5OfTheFileAndBothStringsAreEqual() {
-    let file = rendered(pages: 2)
+    let file = rendered(pages: 2, compress: false)
     let (first, second) = identifiers(file)
     expect(first.count == 32 && second.count == 32)
     expect(first == second)
@@ -339,7 +339,7 @@ fn aGivenIdentifierIsTheFirstString() {
 
 @test
 fn bytesWrittenCountsWhatIsHeldToo() {
-    let writer = CosWriter(sink: MemoryStream())
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
     expect(writer.bytesWritten == 0)
     let root = try! writer.reserve()
     try! writer.write(.Integer(1), as: root)
@@ -498,7 +498,7 @@ fn pdfAAllowsAt8388607Objects() {
 
 @test
 fn pdfALimitsApplyToEveryObjectWritten() {
-    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(limits: CosLimits.PdfA))
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false, limits: CosLimits.PdfA))
     let root = try! writer.reserve()
     expectThrows(saying: "string length is 40000, past the limit of 32767") {
         try writer.write(.String(CosString(bytes: U8[>..](repeating: 0x41, count: 40000))), as: root)
@@ -620,5 +620,510 @@ fn qpdfFindsNothingWrongWithTheFiles() throws {
         try File.writeBytes(path, bytes)
         let completed = try Process.run("qpdf", ["--check", path])
         expect(completed.succeeded, "qpdf --check \(name): \(completed.output) \(completed.errors)")
+    }
+}
+
+// Object streams and the cross-reference stream (ISO 32000-2 7.5.7, 7.5.8),
+// followed back from `startxref` as a reader would: every entry of the
+// stream to its object, directly or through the object stream it is in.
+
+// The integer after `key` in the text.
+fn integer(_ key: String, in dictionary: String) -> Int? {
+    let bytes = dictionary.utf8.toArray()
+    guard let at = find(key, in: bytes) else {
+        return none
+    }
+
+    var end = at + key.utf8.count
+    while end < bytes.count && bytes[end] >= 0x30 && bytes[end] <= 0x39 {
+        end += 1
+    }
+
+    return try? Int.parse(text(bytes[(at + key.utf8.count)..<end]))
+}
+
+// The dictionary of the stream object at the offset, as text, and its data.
+fn streamObject(at offset: Int, in file: U8[:]) -> (String, U8[>..]) {
+    let start = find("\nstream\n", in: file, from: offset)!
+    let dictionary = text(file[offset..<start])
+    let length = integer("/Length ", in: dictionary)!
+    let data = file[(start + 8)..<(start + 8 + length)].toArray()
+    return (dictionary, data)
+}
+
+// The offset `startxref` names.
+fn startxref(_ file: U8[:]) -> Int {
+    let at = find("startxref\n", in: file)!
+    return try! Int.parse(text(file[(at + 10)..<(find("\n%%EOF", in: file, from: at)!)]))
+}
+
+// The entries of the file's cross-reference stream, each its three fields,
+// and its dictionary.
+fn crossReferenceStream(_ file: U8[:]) throws -> ((Int, Int, Int)[>..], String) {
+    let (dictionary, data) = streamObject(at: startxref(file), in: file)
+    let w = dictionary.utf8.toArray()
+    let opening = find("/W[", in: w)! + 3
+    let closing = find("]", in: w, from: opening)!
+    var widths: Int[>..] = []
+    for part in text(w[opening..<closing]).split(" ") {
+        widths.append(try Int.parse(part))
+    }
+
+    var parameters = CosDictionary()
+    parameters.set(CosName("Predictor"), .Integer(12))
+    parameters.set(CosName("Columns"), .Integer((widths[0] + widths[1] + widths[2]) as I64))
+    let decoded = try FilterChain([.Flate], parameters: [parameters]).decode(data)
+    let size = widths[0] + widths[1] + widths[2]
+    expect(decoded.count % size == 0)
+    var entries: (Int, Int, Int)[>..] = []
+    var at = 0
+    while at < decoded.count {
+        var fields = [0, 0, 0]
+        var k = 0
+        for f in 0..<3 {
+            for _ in 0..<widths[f] {
+                fields[f] = fields[f] * 256 + (decoded[at + k] as Int)
+                k += 1
+            }
+        }
+
+        entries.append((fields[0], fields[1], fields[2]))
+        at += size
+    }
+
+    return (entries, dictionary)
+}
+
+// The numbers and objects of the object stream at the offset, each as text.
+fn objectStream(at offset: Int, in file: U8[:]) throws -> (Int, String)[>..] {
+    let (dictionary, data) = streamObject(at: offset, in: file)
+    expect(dictionary.contains("/Type/ObjStm/N "))
+    expect(!dictionary.contains("/Extends"))
+    let n = integer("/N ", in: dictionary)!
+    let first = integer("/First ", in: dictionary)!
+    let decoded = try Zlib.decompress(data)
+    let header = text(decoded[0..<first]).trimmed().split(" ")
+    expect(header.count == 2 * n)
+    var objects: (Int, String)[>..] = []
+    var i = 0
+    while i < n {
+        let start = first + (try Int.parse(header[2 * i + 1]))
+        let end = i + 1 < n ? first + (try Int.parse(header[2 * i + 3])) : decoded.count
+        objects.append((try Int.parse(header[2 * i]), text(decoded[start..<end]).trimmed()))
+        i += 1
+    }
+
+    return objects
+}
+
+// Every entry followed to its object: the object as text, by number.
+fn followed(_ file: U8[:]) throws -> [Int: String] {
+    let (entries, _) = try crossReferenceStream(file)
+    var objects: [Int: String] = [:]
+    var number = 1
+    while number < entries.count {
+        let (type, second, third) = entries[number]
+        if type == 1 {
+            expect(third == 0)
+            let header = "\(number) 0 obj\n"
+            expect(text(file[second..<(second + header.utf8.count)]) == header, "object \(number) is not at \(second)")
+            let end = find("endobj", in: file, from: second)!
+            objects[number] = text(file[(second + header.utf8.count)..<end])
+        } else {
+            expect(type == 2, "object \(number) has type \(type)")
+            let (streamType, offset, _) = entries[second]
+            expect(streamType == 1, "object stream \(second) is not written directly")
+            let packed = try objectStream(at: offset, in: file)
+            expect(third < packed.count)
+            let (packedNumber, object) = packed[third]
+            expect(packedNumber == number, "index \(third) of stream \(second) is \(packedNumber), not \(number)")
+            objects[number] = object
+        }
+
+        number += 1
+    }
+
+    return objects
+}
+
+@test
+fn everyEntryOfTheStreamIsItsObject() throws {
+    let file = rendered(pages: 3)
+    let (entries, dictionary) = try crossReferenceStream(file)
+    expect(entries[0] == (0, 0, 65535))
+    expect(integer("/Size ", in: dictionary) == entries.count)
+
+    // The stream lists itself, at the offset startxref names.
+    let last = entries.count - 1
+    expect(entries[last] == (1, startxref(file), 0))
+    expect(dictionary.hasPrefix("\(last) 0 obj\n<</Type/XRef/Size \(entries.count)/Root 1 0 R"))
+    // Objects 1 to 3 are reserved first; the object stream opened by the
+    // first page dictionary takes 6.
+    expect(dictionary.contains("/Root 1 0 R/Info 11 0 R/ID[<"))
+    expect(dictionary.contains("]/W[1 2 2]/Filter/FlateDecode/DecodeParms<</Predictor 12/Columns 5>>/Length "))
+    expect(!dictionary.contains("/Index"))
+
+    let objects = try followed(file)
+    expect(objects.count == entries.count - 1)
+    expect(objects[1] == "<</Type/Catalog/Pages 2 0 R>>")
+    expect(objects[3] == "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>")
+}
+
+@test
+fn smallObjectsArePackedAndStreamsAreNot() throws {
+    let file = rendered(pages: 3)
+    let (entries, _) = try crossReferenceStream(file)
+    let objects = try followed(file)
+    var number = 1
+    while number < entries.count {
+        let (type, _, _) = entries[number]
+        let object = objects[number]!
+        if object.contains("\nstream\n") {
+            expect(type == 1, "stream \(number) is in an object stream")
+        } else {
+            expect(type == 2, "object \(number) is not in an object stream: \(object)")
+        }
+
+        number += 1
+    }
+}
+
+@test
+fn theWidthsAreTheFewestThatHoldTheFields() throws {
+    // Offsets past 65535 need three bytes; indices and generations two.
+    let writer = CosWriter(sink: MemoryStream())
+    let root = try writer.reserve()
+    try writer.write(.Dictionary(CosDictionary()), as: root)
+    let big = try writer.reserve()
+    try writer.writeStream(CosStream(data: U8[>..](repeating: 0x41, count: 100000), state: .Encoded), as: big)
+    try writer.finish(root: root, info: none)
+    let (entries, dictionary) = try crossReferenceStream(writer.sink.bytes)
+    expect(dictionary.contains("/W[1 3 2]"))
+    expect(entries.count == 5)
+    _ = try followed(writer.sink.bytes)
+
+    // A small file without object streams: one byte of offset.
+    let small = CosWriter(sink: MemoryStream(), options: CosWriteOptions(objectStreams: false))
+    let catalog = try small.reserve()
+    try small.write(.Dictionary(CosDictionary()), as: catalog)
+    try small.finish(root: catalog, info: none)
+    expect(text(small.sink.bytes).contains("/W[1 1 2]"))
+    _ = try followed(small.sink.bytes)
+}
+
+@test
+fn anObjectStreamHoldsAHundredObjectsAtMost() throws {
+    let writer = CosWriter(sink: MemoryStream())
+    let root = try writer.reserve()
+    try writer.write(.Dictionary(CosDictionary()), as: root)
+    var i = 0
+    while i < 249 {
+        try writer.write(.Integer(i as I64), as: try writer.reserve())
+        i += 1
+    }
+
+    try writer.finish(root: root, info: none)
+    let file = writer.sink.bytes
+    let all = text(file)
+    expect(all.split("/Type/ObjStm/N 100/").count == 3)
+    expect(all.contains("/Type/ObjStm/N 50/"))
+    let objects = try followed(file)
+    var values: [String: Bool] = [:]
+    var number = 1
+    while let object = objects[number] {
+        values[object] = true
+        number += 1
+    }
+
+    var value = 0
+    while value < 249 {
+        expect(values["\(value)"] != none, "\(value) is not in the file")
+        value += 1
+    }
+}
+
+@test
+fn aFullObjectStreamIsWrittenAtOnce() {
+    let writer = CosWriter(sink: MemoryStream())
+    var i = 0
+    while i < 99 {
+        try! writer.write(.Null, as: try! writer.reserve())
+        i += 1
+    }
+
+    // 99 objects held: only the header is written.
+    expect(writer.bytesWritten == 15)
+    try! writer.write(.Null, as: try! writer.reserve())
+    expect(writer.bytesWritten > 15)
+    let root = try! writer.reserve()
+    try! writer.write(.Null, as: root, inObjectStream: false)
+    try! writer.finish(root: root, info: none)
+    let file = text(writer.sink.bytes)
+    expect(file.contains("<</Type/ObjStm/N 100/"))
+    // The full stream is written before the object after it.
+    expect(find("/Type/ObjStm", in: writer.sink.bytes)! < find("102 0 obj", in: writer.sink.bytes)!)
+}
+
+@test
+fn anObjectKeptOutOfObjectStreamsIsWrittenDirectly() throws {
+    let writer = CosWriter(sink: MemoryStream())
+    let catalog = try writer.reserve()
+    let other = try writer.reserve()
+    var root = CosDictionary()
+    root.set(CosName.Type, .Name(CosName.Catalog))
+    try writer.write(.Dictionary(root), as: catalog, inObjectStream: false)
+    try writer.write(.Integer(7), as: other)
+    try writer.finish(root: catalog, info: none)
+    let file = writer.sink.bytes
+    expect(text(file).contains("1 0 obj\n<</Type/Catalog>>\nendobj\n"))
+    let (entries, _) = try crossReferenceStream(file)
+    expect(entries[1].0 == 1)
+    expect(entries[2].0 == 2)
+}
+
+@test
+fn theEncryptionDictionaryIsNeverInAnObjectStream() throws {
+    // Packed by mistake: refused, as the bug it is.
+    let packed = CosWriter(sink: MemoryStream())
+    let root = try packed.reserve()
+    let encrypt = try packed.reserve()
+    try packed.write(.Dictionary(CosDictionary()), as: root)
+    try packed.write(.Dictionary(CosDictionary()), as: encrypt)
+    expectThrows(saying: "the encryption dictionary, object 2, is in an object stream") {
+        try packed.finish(root: root, info: none, encrypt: encrypt)
+    }
+
+    // Written directly, it is named in the trailer.
+    let direct = CosWriter(sink: MemoryStream())
+    let catalog = try direct.reserve()
+    let dictionary = try direct.reserve()
+    try direct.write(.Dictionary(CosDictionary()), as: catalog)
+    try direct.write(.Dictionary(CosDictionary()), as: dictionary, inObjectStream: false)
+    try direct.finish(root: catalog, info: none, encrypt: dictionary)
+    let file = direct.sink.bytes
+    expect(text(file).contains("/Root 1 0 R/Encrypt 2 0 R/ID[<"))
+    let (entries, _) = try crossReferenceStream(file)
+    expect(entries[2].0 == 1)
+
+    // And in a table's trailer.
+    let table = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+    let tableRoot = try table.reserve()
+    let tableEncrypt = try table.reserve()
+    try table.write(.Dictionary(CosDictionary()), as: tableRoot)
+    try table.write(.Dictionary(CosDictionary()), as: tableEncrypt)
+    try table.finish(root: tableRoot, info: none, encrypt: tableEncrypt)
+    expect(text(table.sink.bytes).contains("trailer\n<</Size 3/Root 1 0 R/Encrypt 2 0 R/ID[<"))
+}
+
+@test
+fn anEncryptionDictionaryNeverWrittenIsRefused() {
+    let writer = CosWriter(sink: MemoryStream())
+    let root = try! writer.reserve()
+    try! writer.write(.Dictionary(CosDictionary()), as: root)
+    expectThrows(saying: "the encryption dictionary, object 9 0, was not written") {
+        try writer.finish(root: root, info: none, encrypt: ObjectReference(number: 9))
+    }
+}
+
+@test
+fn onlyGenerationZeroGoesInAnObjectStream() {
+    let writer = CosWriter(sink: MemoryStream())
+    _ = try! writer.reserve()
+    expectThrows(saying: "object 1 1 was not reserved") {
+        try writer.write(.Null, as: ObjectReference(number: 1, generation: 1))
+    }
+}
+
+@test
+fn theObjectStreamsNumberIsNotTheCallers() {
+    let writer = CosWriter(sink: MemoryStream())
+    let first = try! writer.reserve()
+    try! writer.write(.Null, as: first)
+    // Number 2 is the open object stream's.
+    expectThrows(saying: "object 2 0 was not reserved") {
+        try writer.write(.Null, as: ObjectReference(number: 2))
+    }
+
+    expectThrows(saying: "object 2 0 was not reserved") {
+        try writer.writeStream(CosStream(data: []), as: ObjectReference(number: 2))
+    }
+
+    expect(try! writer.reserve() == ObjectReference(number: 3))
+}
+
+@test
+fn anObjectStreamsLengthIsDirect() throws {
+    let file = rendered(pages: 2)
+    let (entries, _) = try crossReferenceStream(file)
+    var streams = 0
+    for entry in entries {
+        if entry.0 == 2 {
+            let (_, offset, _) = entries[entry.1]
+            let (dictionary, _) = streamObject(at: offset, in: file)
+            expect(dictionary.contains("/Filter/FlateDecode/Length "))
+            expect(!dictionary.contains(" R>>"))
+            streams += 1
+        }
+    }
+
+    expect(streams > 0)
+}
+
+@test
+fn aCrossReferenceStreamNeedsPdf15() {
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(version: .V1_4, crossReference: .Stream))
+    let root = try! writer.reserve()
+    expectThrows(saying: "a cross-reference stream needs PDF 1.5 or later, not 1.4") {
+        try writer.write(.Null, as: root)
+    }
+
+    expectThrows(saying: "a cross-reference stream needs PDF 1.5 or later, not 1.4") {
+        try writer.finish(root: root, info: none)
+    }
+}
+
+@test
+fn objectStreamsNeedACrossReferenceStream() {
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(crossReference: .Table, objectStreams: true))
+    let root = try! writer.reserve()
+    expectThrows(saying: "object streams need a cross-reference stream") {
+        try writer.write(.Null, as: root)
+    }
+}
+
+@test
+fn theStreamsIdentifierIsTheMd5OfWhatPrecedesIt() {
+    let file = rendered(pages: 2)
+    let (first, second) = identifiers(file)
+    expect(first == second)
+    expect(first == "\(Insecure.Md5.hash(file[0..<startxref(file)]))".uppercased())
+}
+
+@test
+fn anUncompressedDocumentHasNeither() {
+    let file = text(rendered(pages: 2, compress: false))
+    expect(!file.contains("/ObjStm"))
+    expect(!file.contains("/XRef"))
+    expect(file.contains("\nxref\n0 "))
+}
+
+// A tagged document's structure as many small dictionaries: a structure
+// element for each paragraph, its marked content and its parent.
+fn tagged<W: Writer>(pages: Int, into writer: CosWriter<W>) throws(CosError) {
+    let catalog = try writer.reserve()
+    let tree = try writer.reserve()
+    let structure = try writer.reserve()
+    let font = try writer.reserve()
+    var kids = CosArray()
+    var elements = CosArray()
+    var page = 0
+    while page < pages {
+        let contents = try writer.reserve()
+        try writer.writeStream(CosStream(data: content(page: page, lines: 20)), as: contents)
+        let leaf = try writer.reserve()
+        var paragraph = 0
+        while paragraph < 20 {
+            var element = CosDictionary()
+            element.set(CosName.Type, .name("StructElem"))
+            element.set(CosName("S"), .name("P"))
+            element.set(CosName("P"), .Reference(structure))
+            element.set(CosName("Pg"), .Reference(leaf))
+            element.set(CosName("K"), .Integer(paragraph as I64))
+            let reference = try writer.reserve()
+            try writer.write(.Dictionary(element), as: reference)
+            elements.append(.Reference(reference))
+            paragraph += 1
+        }
+
+        var dictionary = CosDictionary()
+        dictionary.set(CosName.Type, .Name(CosName.Page))
+        dictionary.set(CosName.Parent, .Reference(tree))
+        dictionary.set(CosName.MediaBox, .Array(CosArray.numbers([0.0, 0, 595.28, 841.89])))
+        // A page has resources (7.7.3.3, Table 31): the font its text uses.
+        var fonts = CosDictionary()
+        fonts.set(CosName("F1"), .Reference(font))
+        var resources = CosDictionary()
+        resources.set(CosName.Font, .Dictionary(fonts))
+        dictionary.set(CosName.Resources, .Dictionary(resources))
+        dictionary.set(CosName.Contents, .Reference(contents))
+        dictionary.set(CosName("StructParents"), .Integer(page as I64))
+        try writer.write(.Dictionary(dictionary), as: leaf)
+        kids.append(.Reference(leaf))
+        page += 1
+    }
+
+    var helvetica = CosDictionary()
+    helvetica.set(CosName.Type, .Name(CosName.Font))
+    helvetica.set(CosName.Subtype, .name("Type1"))
+    helvetica.set(CosName("BaseFont"), .name("Helvetica"))
+    try writer.write(.Dictionary(helvetica), as: font)
+
+    var root = CosDictionary()
+    root.set(CosName.Type, .name("StructTreeRoot"))
+    root.set(CosName("K"), .Array(elements))
+    try writer.write(.Dictionary(root), as: structure)
+
+    var pagesDictionary = CosDictionary()
+    pagesDictionary.set(CosName.Type, .Name(CosName.Pages))
+    pagesDictionary.set(CosName.Kids, .Array(kids))
+    pagesDictionary.set(CosName.Count, .Integer(pages as I64))
+    try writer.write(.Dictionary(pagesDictionary), as: tree)
+
+    var catalogDictionary = CosDictionary()
+    catalogDictionary.set(CosName.Type, .Name(CosName.Catalog))
+    catalogDictionary.set(CosName.Pages, .Reference(tree))
+    catalogDictionary.set(CosName("StructTreeRoot"), .Reference(structure))
+    try writer.write(.Dictionary(catalogDictionary), as: catalog)
+    try writer.finish(root: catalog, info: none)
+}
+
+fn renderedTagged(pages: Int, options: CosWriteOptions) -> U8[>..] {
+    let writer = CosWriter(sink: MemoryStream(), options: options)
+    try! tagged(pages: pages, into: writer)
+    return writer.sink.bytes
+}
+
+@test
+fn aTaggedHundredPageDocumentIsSmallerWithObjectStreams() throws {
+    let packed = renderedTagged(pages: 100, options: CosWriteOptions())
+    let plain = renderedTagged(pages: 100, options: CosWriteOptions(crossReference: .Table, objectStreams: false))
+    expect(packed.count * 2 < plain.count, "\(packed.count) bytes against \(plain.count)")
+    let objects = try followed(packed)
+    // The caller's objects, 22 object streams of 2104 small ones, and the
+    // cross-reference stream.
+    expect(objects.count == 4 + 100 * 22 + 22 + 1)
+}
+
+@test
+fn aDocumentWithObjectStreamsIsTheSameEveryTime() {
+    let reference = renderedTagged(pages: 5, options: CosWriteOptions())
+    let renders = (0..<64).parallel.withDegree(16).map { (_: Int) -> U8[>..] in renderedTagged(pages: 5, options: CosWriteOptions()) }
+    var differing = 0
+    for render in renders {
+        if render != reference {
+            differing += 1
+        }
+    }
+
+    expect(differing == 0, "\(differing) renders differ from the serial one")
+}
+
+@test
+fn qpdfFindsNothingWrongWithObjectAndCrossReferenceStreams() throws {
+    try skip(if: !qpdfIsInstalled(), "qpdf is not installed; CI installs it and runs this check")
+    let directory = "target/cos-writer-tests"
+    try Directory.create(directory, recursive: true)
+    let files: (String, U8[>..])[>..] = [
+        ("tagged-object-streams.pdf", renderedTagged(pages: 12, options: CosWriteOptions())),
+        ("tagged-stream-only.pdf", renderedTagged(pages: 12, options: CosWriteOptions(objectStreams: false))),
+        ("tagged-table.pdf", renderedTagged(pages: 12, options: CosWriteOptions(compress: false))),
+    ]
+
+    for (name, bytes) in files {
+        let path = "\(directory)/\(name)"
+        try File.writeBytes(path, bytes)
+        let completed = try Process.run("qpdf", ["--check", path])
+        expect(completed.succeeded, "qpdf --check \(name): \(completed.output) \(completed.errors)")
+        expect(!completed.output.contains("WARNING"), "qpdf --check \(name): \(completed.output)")
     }
 }
