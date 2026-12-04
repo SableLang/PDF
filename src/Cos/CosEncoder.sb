@@ -12,8 +12,11 @@ module Pdf.Cos
 /// Numbers are never written with an exponent, which PDF has none of
 /// (7.3.3). An integer is written in decimal. A real is written in the
 /// shortest digits that read back as the same value, in plain notation: no
-/// trailing zeros, no trailing point, a `0` before the point, a whole value
-/// as an integer and `-0` as `0`. A magnitude below 10^-6 is written `0`: it
+/// trailing zeros, a `0` before the point, and `-0` as `0`. A whole value
+/// is written as an integer while it is one a reader can hold (Annex C:
+/// below 2^31 in magnitude), and past that with `.0`, which keeps it a real:
+/// without a point it would be an integer token too large for any reader
+/// (7.3.3). A magnitude below 10^-6 is written `0`: it
 /// has no visible effect, and plain notation would spend up to 45 digits on
 /// an F32 denormal.
 ///
@@ -101,7 +104,7 @@ public struct CosEncoder: Sendable {
     /// try! encoder.real(1e20)
     /// try! encoder.real(-0.0)
     /// try! encoder.real(2.5e-7)
-    /// assert(encoder.text == "0.30000000000000004 100000000000000000000 0 0")
+    /// assert(encoder.text == "0.30000000000000004 100000000000000000000.0 0 0")
     /// ```
     public mutating fn real(_ value: F64) throws(CosError) {
         try limits.checkReal(value)
@@ -109,8 +112,13 @@ public struct CosEncoder: Sendable {
         let magnitude = value < 0 ? -value : value
         if magnitude < 0.000001 {
             bytes.append(0x30)
-        } else if magnitude < 1e15 && value == value.rounded(.TowardZero) {
-            bytes.append(utf8: "\(value as I64)")
+        } else if value == value.rounded(.TowardZero) {
+            if magnitude < CosEncoder.integerBound {
+                bytes.append(utf8: "\(value as I64)")
+            } else {
+                CosEncoder.plain("\(value)", into: &bytes)
+                bytes.append(utf8: ".0")
+            }
         } else {
             CosEncoder.plain("\(value)", into: &bytes)
         }
@@ -134,8 +142,13 @@ public struct CosEncoder: Sendable {
         let magnitude = value < 0 ? -value : value
         if magnitude < 0.000001 {
             bytes.append(0x30)
-        } else if magnitude < 16777216 && value == value.rounded(.TowardZero) {
-            bytes.append(utf8: "\(value as I64)")
+        } else if value == value.rounded(.TowardZero) {
+            if F64(magnitude) < CosEncoder.integerBound {
+                bytes.append(utf8: "\(value as I64)")
+            } else {
+                CosEncoder.plain("\(value)", into: &bytes)
+                bytes.append(utf8: ".0")
+            }
         } else {
             CosEncoder.plain("\(value)", into: &bytes)
         }
@@ -319,6 +332,10 @@ public struct CosEncoder: Sendable {
 
         return length
     }
+
+    // 2^31: a whole real below it in magnitude is written as an integer,
+    // which every reader holds (Annex C); at or past it, with `.0`.
+    static let integerBound: F64 = 2147483648
 
     // The shortest digits of a finite number, as Sable writes them
     // (`1.5`, `1e+20`, `2.5e-07`), in plain notation, appended.
