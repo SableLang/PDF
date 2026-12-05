@@ -1,0 +1,85 @@
+module BoxShadowTests
+
+// BoxShadow: QuestPDF's box shadow (#48), its shape moved and grown, its
+// radii grown with it, the blur-to-sigma rule of #3's proposal, and its
+// coverage rasterised and blurred at a resolution.
+
+import Sable.Testing
+import Sable.Drawing
+import Sable.Math.Geometry
+import Pdf.Content
+
+@test
+fn theShapeIsTheBoxMovedAndGrown() {
+    let shadow = BoxShadow(box: RectF(x: 10, y: 20, width: 30, height: 40), color: Color.black, offsetX: -5, offsetY: 5, spread: 3)
+    expect(shadow.shape == RectF(x: 2, y: 22, width: 36, height: 46))
+    expect(shadow.path.bounds == shadow.shape)
+}
+
+@test
+fn aNegativeSpreadShrinksItToNothingAtMost() {
+    let shadow = BoxShadow(box: RectF(x: 0, y: 0, width: 4, height: 10), color: Color.black, spread: -3)
+    expect(shadow.shape == RectF(x: 3, y: 3, width: 0, height: 4))
+}
+
+@test
+fn theRadiiGrowWithTheSpreadAndSquareCornersStaySquare() {
+    let radii = CornerRadii(topLeft: SizeF(width: 4, height: 4), topRight: SizeF.zero, bottomRight: SizeF(width: 2, height: 2), bottomLeft: SizeF.zero)
+    let shadow = BoxShadow(box: RectF(x: 0, y: 0, width: 50, height: 50), radii: radii, color: Color.black, spread: 2)
+    let expected = CornerRadii(topLeft: SizeF(width: 6, height: 6), topRight: SizeF.zero, bottomRight: SizeF(width: 4, height: 4), bottomLeft: SizeF.zero).path(in: shadow.shape)
+    expect(shadow.path == expected)
+    let shrunk = BoxShadow(box: RectF(x: 0, y: 0, width: 50, height: 50), radii: radii, color: Color.black, spread: -10)
+    expect(shrunk.path == CornerRadii(all: 0).path(in: shrunk.shape))
+}
+
+@test
+fn theSigmaFollowsSkiasRule() {
+    expect(BoxShadow.shadowSigma(blur: 0) == 0)
+    expect(BoxShadow.shadowSigma(blur: -1) == 0)
+    expect((BoxShadow.shadowSigma(blur: 3) - 2.23205).abs() < 0.0001)
+}
+
+@test
+fn theExtentReachesThreeSigmas() {
+    let shadow = BoxShadow(box: RectF(x: 0, y: 0, width: 10, height: 10), color: Color.black, blur: 4)
+    // σ = 2.8094: three of them, rounded up, is 9.
+    expect(shadow.isBlurred)
+    expect(shadow.extent == RectF(x: -9, y: -9, width: 28, height: 28))
+    let (width, height) = shadow.pixelSize(dpi: 288)
+    expect(width == 112 && height == 112)
+}
+
+@test
+fn anEmptyShadowIsOnePixel() {
+    let shadow = BoxShadow(box: RectF(x: 0, y: 0, width: 0, height: 0), color: Color.black)
+    let (width, height) = shadow.pixelSize(dpi: 72)
+    expect(width == 1 && height == 1)
+}
+
+@test
+fn theCoverageIsFullInsideAndFadesOutside() {
+    let shadow = BoxShadow(box: RectF(x: 0, y: 0, width: 20, height: 10), color: Color.black, blur: 2)
+    let coverage = shadow.coverage(dpi: 144)
+    let (width, height) = shadow.pixelSize(dpi: 144)
+    expect(coverage.width == width && coverage.height == height)
+    let middle = coverage[coverage.width / 2, coverage.height / 2].value
+    expect(middle >= 250, "\(middle)")
+    expect(coverage[0, 0].value == 0)
+    // Across the edge it falls, and it is symmetric.
+    let row = coverage.height / 2
+    var previous: U8 = 0
+    for x in 0..<(coverage.width / 2) {
+        let value = coverage[x, row].value
+        expect(value >= previous, "not rising at \(x)")
+        previous = value
+        expect(value == coverage[coverage.width - 1 - x, row].value, "not symmetric at \(x)")
+    }
+}
+
+@test
+fn anUnblurredCoverageIsTheShapeAlone() {
+    let shadow = BoxShadow(box: RectF(x: 0, y: 0, width: 2, height: 2), color: Color.black)
+    let coverage = shadow.coverage(dpi: 72)
+    expect(coverage.width == 2 && coverage.height == 2)
+    expect(coverage[0, 0].value == 255 && coverage[1, 1].value == 255)
+}

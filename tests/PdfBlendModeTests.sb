@@ -1,0 +1,61 @@
+module PdfBlendModeTests
+
+// PdfBlendMode: PDF's sixteen blend modes (ISO 32000-2 11.3.5), their
+// names, which are separable, and what Sable.Drawing's modes map to.
+
+import Sable.Testing
+import Sable.Drawing
+import Pdf.Cos
+import Pdf.Content
+
+@test
+fn thereAreSixteenModesTwelveSeparable() {
+    expect(PdfBlendMode.all.count == 16)
+    var separable = 0
+    for mode in PdfBlendMode.all {
+        if mode.isSeparable {
+            separable += 1
+        }
+    }
+
+    expect(separable == 12)
+}
+
+@test
+fn eachModeIsNamedAsPdfNamesIt() {
+    let names = ["Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten", "ColorDodge", "ColorBurn", "HardLight", "SoftLight", "Difference", "Exclusion", "Hue", "Saturation", "Color", "Luminosity"]
+    let all = PdfBlendMode.all
+    for index in 0..<all.count {
+        expect(all[index].name == CosName(names[index]), "\(all[index])")
+    }
+}
+
+@test
+fn theSeparableModesOfSableDrawingMapByName() {
+    let modes: BlendMode[>..] = [.Multiply, .Screen, .Overlay, .Darken, .Lighten, .ColorDodge, .ColorBurn, .HardLight, .SoftLight, .Difference, .Exclusion]
+    for mode in modes {
+        guard let pdf = PdfBlendMode.from(mode) else {
+            fail("\(mode) has no PDF mode")
+            continue
+        }
+
+        expect(pdf.name.text == "\(mode)", "\(mode)")
+    }
+
+    expect(PdfBlendMode.from(.SourceOver) == .Normal)
+}
+
+@test
+fn porterDuffOperatorsHaveNoPdfMode() {
+    let operators: BlendMode[>..] = [.Clear, .Copy, .Destination, .SourceIn, .SourceOut, .SourceAtop, .DestinationOver, .DestinationIn, .DestinationOut, .DestinationAtop, .Xor, .Lighter]
+    for mode in operators {
+        expect(PdfBlendMode.from(mode) == none, "\(mode)")
+    }
+}
+
+@test
+fn theGraphicsStateSetsTheMode() {
+    var encoder = CosEncoder()
+    try! encoder.dictionary(PdfBlendMode.Luminosity.graphicsState)
+    expect(encoder.text == "<</Type/ExtGState/BM/Luminosity>>")
+}

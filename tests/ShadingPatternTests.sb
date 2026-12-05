@@ -1,0 +1,46 @@
+module ShadingPatternTests
+
+// ShadingPattern: a shading as a colour (ISO 32000-2 8.7.3.3), its matrix
+// into the default space written unless it is the identity, and written
+// once per document.
+
+import Sable.Testing
+import Sable.Drawing
+import Sable.Math.Geometry
+import Pdf.Cos
+import Pdf.Content
+
+fn shading() -> Shading {
+    return Shading(coords: [0, 0, 10, 0], function: PdfFunction.gradient([GradientStop(0, Color.black), GradientStop(1, Color.white)]))
+}
+
+fn text(_ dictionary: CosDictionary) -> String {
+    var encoder = CosEncoder()
+    try! encoder.dictionary(dictionary)
+    return encoder.text
+}
+
+@test
+fn theIdentityMatrixIsLeftOut() {
+    var pool = ResourcePool()
+    let pattern = ShadingPattern(shading())
+    expect(text(pattern.dictionary(in: &pool)) == "<</Type/Pattern/PatternType 2/Shading 2 0 R>>")
+}
+
+@test
+fn theMatrixIsWritten() {
+    var pool = ResourcePool()
+    let pattern = ShadingPattern(shading(), matrix: Matrix3x2(1, 0, 0, -1, 0, 792))
+    expect(text(pattern.dictionary(in: &pool)) == "<</Type/Pattern/PatternType 2/Shading 2 0 R/Matrix[1 0 0 -1 0 792]>>")
+}
+
+@test
+fn onePatternPerMatrixEachWrittenOnce() {
+    var pool = ResourcePool()
+    let a = ShadingPattern(shading(), matrix: Matrix3x2(translation: Vector2(1, 0))).reference(in: &pool)
+    let b = ShadingPattern(shading(), matrix: Matrix3x2(translation: Vector2(2, 0))).reference(in: &pool)
+    let again = ShadingPattern(shading(), matrix: Matrix3x2(translation: Vector2(1, 0))).reference(in: &pool)
+    expect(a != b && a == again)
+    // One function, one shading, two patterns.
+    expect(pool.count == 4)
+}

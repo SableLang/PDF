@@ -1,0 +1,158 @@
+module PdfFunctionTests
+
+// PdfFunction: a gradient's stops as Type 2 functions stitched by a Type 3
+// (ISO 32000-2 7.10): sorted, clamped, held to the ends, hard edges with no
+// zero-width piece; spreads repeated and reflected over periods; each
+// function written once per document.
+
+import Sable.Testing
+import Sable.Drawing
+import Pdf.Cos
+import Pdf.Content
+
+let red: Color = Color.rgba(1, 0, 0)
+let green: Color = Color.rgba(0, 1, 0)
+let blue: Color = Color.rgba(0, 0, 1)
+
+fn exponential(_ c0: F32[>..], _ c1: F32[>..]) -> PdfFunction {
+    return .Exponential(c0: c0, c1: c1, exponent: 1)
+}
+
+fn text(_ object: CosObject) -> String {
+    var encoder = CosEncoder()
+    try! encoder.object(object)
+    return encoder.text
+}
+
+@test
+fn twoStopsAreOneExponentialFunction() {
+    expect(PdfFunction.gradient([GradientStop(0, red), GradientStop(1, blue)]) == exponential([1, 0, 0], [0, 0, 1]))
+}
+
+@test(arguments: [3, 5])
+fn evenlySpacedStopsAreStitchedAtTheInnerOffsets(count: Int) {
+    var stops: GradientStop[>..] = []
+    let colours = [red, green, blue, Color.white, Color.black]
+    for index in 0..<count {
+        stops.append(GradientStop(F32(index) / F32(count - 1), colours[index]))
+    }
+
+    guard case .Stitching(let from, let to, let functions, let bounds, let encode) = PdfFunction.gradient(stops) else {
+        fail("not stitched")
+        return
+    }
+
+    expect(from == 0 && to == 1)
+    expect(functions.count == count - 1)
+    expect(bounds.count == count - 2)
+    for index in 0..<bounds.count {
+        expect(bounds[index] == F32(index + 1) / F32(count - 1))
+    }
+
+    expect(encode.count == (count - 1) * 2)
+}
+
+@test
+fn stopsAreSortedStablyAndClamped() {
+    let f = PdfFunction.gradient([GradientStop(1.5, blue), GradientStop(-1, red), GradientStop(0.5, green)])
+    expect(f == PdfFunction.Stitching(from: 0, to: 1, functions: [exponential([1, 0, 0], [0, 1, 0]), exponential([0, 1, 0], [0, 0, 1])], bounds: [0.5], encode: [0, 1, 0, 1]))
+}
+
+@test
+fn theEndColoursAreHeldToZeroAndOne() {
+    let f = PdfFunction.gradient([GradientStop(0.25, red), GradientStop(0.75, blue)])
+    let expected = PdfFunction.Stitching(
+        from: 0,
+        to: 1,
+        functions: [exponential([1, 0, 0], [1, 0, 0]), exponential([1, 0, 0], [0, 0, 1]), exponential([0, 0, 1], [0, 0, 1])],
+        bounds: [0.25, 0.75],
+        encode: [0, 1, 0, 1, 0, 1],
+    )
+    expect(f == expected)
+}
+
+@test
+fn aHardEdgeHasNoZeroWidthPiece() {
+    let f = PdfFunction.gradient([GradientStop(0, red), GradientStop(0.5, red), GradientStop(0.5, blue), GradientStop(1, blue)])
+    expect(f == PdfFunction.Stitching(from: 0, to: 1, functions: [exponential([1, 0, 0], [1, 0, 0]), exponential([0, 0, 1], [0, 0, 1])], bounds: [0.5], encode: [0, 1, 0, 1]))
+    guard case .Stitching(_, _, _, let bounds, _) = f else {
+        fail("not stitched")
+        return
+    }
+
+    for index in 1..<bounds.count {
+        expect(bounds[index] > bounds[index - 1])
+    }
+}
+
+@test
+fn degenerateStopsAreOneColour() {
+    expect(PdfFunction.gradient([]) == exponential([0, 0, 0], [0, 0, 0]))
+    expect(PdfFunction.alphas([]) == exponential([1], [1]))
+    expect(PdfFunction.gradient([GradientStop(0.3, green)]) == PdfFunction.Stitching(from: 0, to: 1, functions: [exponential([0, 1, 0], [0, 1, 0]), exponential([0, 1, 0], [0, 1, 0])], bounds: [0.3], encode: [0, 1, 0, 1]))
+    expect(PdfFunction.gradient([GradientStop(0, red), GradientStop(0, blue)]) == exponential([0, 0, 1], [0, 0, 1]))
+    expect(PdfFunction.gradient([GradientStop(1, red)]) == exponential([1, 0, 0], [1, 0, 0]))
+    expect(PdfFunction.gradient([GradientStop(0.5, red), GradientStop(0.5, blue)]).outputs == 3)
+}
+
+@test
+fn colourComponentsAreClamped() {
+    expect(PdfFunction.gradient([GradientStop(0, Color(r: 2, g: -1, b: 0.5)), GradientStop(1, blue)]) == exponential([1.0, 0, 0.5], [0, 0, 1]))
+}
+
+@test
+fn alphasAreGreys() {
+    let f = PdfFunction.alphas([GradientStop(0, Color.rgba(1, 0, 0, 0)), GradientStop(0.5, Color.rgba(0, 1, 0, 0.5)), GradientStop(1, Color.rgba(0, 0, 1, 1))])
+    expect(f.outputs == 1)
+    expect(f == PdfFunction.Stitching(from: 0, to: 1, functions: [exponential([0], [0.5]), exponential([0.5], [1])], bounds: [0.5], encode: [0, 1, 0, 1]))
+}
+
+@test
+fn repeatRunsEveryPeriodForward() {
+    let f = exponential([0], [1])
+    expect(f.spread(.Repeat, from: -2, to: 1) == PdfFunction.Stitching(from: -2, to: 1, functions: [f, f, f], bounds: [-1, 0], encode: [0, 1, 0, 1, 0, 1]))
+    expect(f.spread(.Repeat, from: 0, to: 1) == f)
+    expect(f.spread(.Repeat, from: 1, to: 1) == f)
+}
+
+@test
+fn reflectRunsTheOddPeriodsBackward() {
+    let f = exponential([0], [1])
+    expect(f.spread(.Reflect, from: -2, to: 1) == PdfFunction.Stitching(from: -2, to: 1, functions: [f, f, f], bounds: [-1, 0], encode: [0, 1, 1, 0, 0, 1]))
+}
+
+@test
+fn periodsAreLimited() {
+    let f = exponential([0], [1])
+    guard case .Stitching(let from, let to, let functions, _, _) = f.spread(.Repeat, from: 0, to: 10000) else {
+        fail("not stitched")
+        return
+    }
+
+    expect(from == 0 && to == F32(PdfFunction.maxPeriods))
+    expect(functions.count == PdfFunction.maxPeriods)
+}
+
+@test
+fn aFunctionIsWrittenOncePerDocument() {
+    var pool = ResourcePool()
+    let f = PdfFunction.gradient([GradientStop(0, red), GradientStop(0.5, green), GradientStop(1, red)])
+    let first = f.reference(in: &pool)
+    let again = f.reference(in: &pool)
+    expect(first == again)
+    // The two pieces and the stitching function.
+    expect(pool.count == 3)
+    let written = text(pool.document.resolve(first)!)
+    expect(written == "<</FunctionType 3/Domain[0 1]/Functions[1 0 R 2 0 R]/Bounds[0.5]/Encode[0 1 0 1]>>", written)
+    expect(text(pool.document.resolve(ObjectReference(number: 1))!) == "<</FunctionType 2/Domain[0 1]/C0[1 0 0]/C1[0 1 0]/N 1>>")
+}
+
+@test
+fn aRepeatedFunctionNamesItsPieceOnce() {
+    var pool = ResourcePool()
+    let f = exponential([0.1], [0.9]).spread(.Reflect, from: 0, to: 3)
+    let reference = f.reference(in: &pool)
+    expect(pool.count == 2)
+    expect(text(pool.document.resolve(reference)!) == "<</FunctionType 3/Domain[0 3]/Functions[1 0 R 1 0 R 1 0 R]/Bounds[1 2]/Encode[0 1 1 0 0 1]>>")
+    expect(text(pool.document.resolve(ObjectReference(number: 1))!) == "<</FunctionType 2/Domain[0 1]/C0[0.1]/C1[0.9]/N 1>>")
+}

@@ -1,0 +1,56 @@
+module Pdf.Content
+
+import Pdf.Cos
+import Sable.Math.Geometry
+
+/// A shading pattern (ISO 32000-2 8.7.3.3): a shading as a colour, for
+/// strokes drawn with a gradient (`/Pattern CS /P0 SCN`, #48's `Line`).
+///
+/// A pattern's matrix maps its space to the **default** coordinate space of
+/// the page or form it is used in, not to the current user space (8.7.2):
+/// `ContentWriter.strokeGradient` sets it to the matrix in effect where
+/// the pattern is used, the gradient's own transform before it, so one is
+/// made per distinct matrix.
+///
+/// ```sable
+/// let shading = Shading(coords: [0, 0, 10, 0], function: PdfFunction.Exponential(c0: [0], c1: [1], exponent: 1), isGray: true)
+/// let pattern = ShadingPattern(shading, matrix: Matrix3x2(translation: Vector2(0, 100)))
+/// var pool = ResourcePool()
+/// var encoder = CosEncoder()
+/// try! encoder.dictionary(pattern.dictionary(in: &pool))
+/// assert(encoder.text == "<</Type/Pattern/PatternType 2/Shading 2 0 R/Matrix[1 0 0 1 0 100]>>")
+/// ```
+@derive(Equatable, Debug)
+public struct ShadingPattern: Sendable {
+    /// The shading the pattern paints.
+    public var shading: Shading
+
+    /// What maps the pattern's space to the default coordinate space.
+    public var matrix: Matrix3x2
+
+    /// The shading under the matrix.
+    public init(_ shading: Shading, matrix: Matrix3x2 = Matrix3x2.identity) {
+        self.shading = shading
+        self.matrix = matrix
+    }
+
+    /// The pattern's dictionary (Table 76), its shading added to the pool;
+    /// the matrix is left out when it is the identity.
+    public fn dictionary(in pool: inout ResourcePool) -> CosDictionary {
+        var dictionary = CosDictionary()
+        dictionary.set(CosName.Type, .name("Pattern"))
+        dictionary.set(CosName("PatternType"), .Integer(2))
+        dictionary.set(CosName.Shading, .Reference(shading.reference(in: &pool)))
+        if !ContentWriter.isIdentity(matrix) {
+            dictionary.set(CosName("Matrix"), .Array(ContentWriter.matrixArray(matrix)))
+        }
+
+        return dictionary
+    }
+
+    /// The pattern added to the pool, once per document.
+    public fn reference(in pool: inout ResourcePool) -> ObjectReference {
+        let dictionary = self.dictionary(in: &pool)
+        return pool.add(.Dictionary(dictionary))
+    }
+}

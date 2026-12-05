@@ -1,0 +1,163 @@
+module Pdf.Content
+
+import Sable.Drawing
+import Sable.Math.Geometry
+
+/// A box's shadow, as QuestPDF's `BoxShadowStyle` gives it (#48): the box's
+/// rounded rectangle moved by the offset, grown by the spread, blurred and
+/// filled with the colour.
+///
+/// Without blur it is a vector path, `path`. PDF has no blur, so with one it
+/// is drawn as Skia's PDF back end drew it: the rectangle's coverage
+/// rasterised at a resolution (`DocumentSettings.imageRasterDpi`, 288 by
+/// default) and blurred by a Gaussian of `shadowSigma(blur:)` (`coverage`),
+/// then drawn over `extent` as an image of the colour whose soft mask is
+/// that coverage (`ContentWriter.drawShadow`). Shadows are background
+/// artifacts for tagging (#21).
+///
+/// ```sable
+/// let shadow = BoxShadow(box: RectF(x: 10, y: 10, width: 20, height: 10), color: Color.black, offsetX: 2, offsetY: 3, spread: 1)
+/// assert(shadow.shape == RectF(x: 11, y: 12, width: 22, height: 12))
+/// assert(!shadow.isBlurred && shadow.extent == shadow.shape)
+/// ```
+@derive(Equatable, Debug)
+public struct BoxShadow: Sendable {
+    /// The box that casts it, in the canvas's coordinates.
+    public var box: RectF
+
+    /// The box's corner radii.
+    public var radii: CornerRadii
+
+    /// How far it is moved right.
+    public var offsetX: F32
+
+    /// How far it is moved down.
+    public var offsetY: F32
+
+    /// How far it grows past the box on every side, its radii with it (CSS
+    /// Backgrounds 3, 7.1.1); a negative spread shrinks it.
+    public var spread: F32
+
+    /// How far it is blurred: 0 for a sharp edge.
+    public var blur: F32
+
+    /// Its colour, alpha included.
+    public var color: Color
+
+    /// The shadow of the box.
+    public init(box: RectF, radii: CornerRadii = CornerRadii(all: 0), color: Color, offsetX: F32 = 0, offsetY: F32 = 0, spread: F32 = 0, blur: F32 = 0) {
+        self.box = box
+        self.radii = radii
+        self.offsetX = offsetX
+        self.offsetY = offsetY
+        self.spread = spread
+        self.blur = blur
+        self.color = color
+    }
+
+    /// The standard deviation of the Gaussian a blur is drawn with, in the
+    /// blur's units, following #3's proposal: one rule for every back end,
+    /// Skia's conversion of a blur radius to a sigma,
+    /// `σ = 0.57735 × blur + 0.5` (1/√3 of the radius, and half a unit)
+    /// [inferred from Skia's `SkBlurMask::ConvertRadiusToSigma`], 0 for no
+    /// blur.
+    ///
+    /// ```sable
+    /// assert(BoxShadow.shadowSigma(blur: 0) == 0)
+    /// assert((BoxShadow.shadowSigma(blur: 10) - 6.2735).abs() < 0.00001)
+    /// ```
+    public static fn shadowSigma(blur: F32) -> F32 {
+        if !(blur > 0) {
+            return 0
+        }
+
+        return 0.57735 * blur + 0.5
+    }
+
+    /// Whether it is blurred, and so drawn as an image.
+    public var isBlurred: Bool => blur > 0
+
+    /// Its rectangle, unblurred: the box moved and grown.
+    public var shape: RectF {
+        get {
+            let grow = spread
+            var width = box.width + grow * 2
+            var height = box.height + grow * 2
+            width = width > 0 ? width : 0
+            height = height > 0 ? height : 0
+            return RectF(x: box.x + offsetX - grow, y: box.y + offsetY - grow, width: width, height: height)
+        }
+    }
+
+    /// Its outline, unblurred: the shape with the radii grown by the
+    /// spread, a square corner staying square.
+    public var path: Path2D {
+        get {
+            let grown = CornerRadii(
+                topLeft: BoxShadow.grown(radii.topLeft, spread),
+                topRight: BoxShadow.grown(radii.topRight, spread),
+                bottomRight: BoxShadow.grown(radii.bottomRight, spread),
+                bottomLeft: BoxShadow.grown(radii.bottomLeft, spread),
+            )
+            return grown.path(in: shape)
+        }
+    }
+
+    /// Where it is drawn: the shape, grown by three sigmas each side when
+    /// it is blurred, as far as the Gaussian reaches.
+    public var extent: RectF {
+        get {
+            let reach = (BoxShadow.shadowSigma(blur: blur) * 3).ceiling()
+            let s = shape
+            return RectF(x: s.x - reach, y: s.y - reach, width: s.width + reach * 2, height: s.height + reach * 2)
+        }
+    }
+
+    /// How many pixels the extent is across and down at the resolution, in
+    /// dots per inch: at least one each way.
+    public fn pixelSize(dpi: F32) -> (Int, Int) {
+        let e = extent
+        let scale = dpi / 72
+        let width = (e.width * scale).ceiling() as Int
+        let height = (e.height * scale).ceiling() as Int
+        return (width > 1 ? width : 1, height > 1 ? height : 1)
+    }
+
+    /// The shape's coverage of each pixel of the extent at the resolution,
+    /// blurred: 255 where the shadow is full, 0 where there is none. Its
+    /// first row is the extent's top.
+    ///
+    /// ```sable
+    /// let shadow = BoxShadow(box: RectF(x: 0, y: 0, width: 10, height: 10), color: Color.black, blur: 2)
+    /// let coverage = shadow.coverage(dpi: 72)
+    /// assert(shadow.extent == RectF(x: -5, y: -5, width: 20, height: 20))
+    /// assert(coverage.width == 20 && coverage.height == 20)
+    /// assert(coverage[10, 10].value > 250 && coverage[0, 0].value == 0)
+    /// ```
+    public fn coverage(dpi: F32 = 288) -> Image<L8> {
+        let (width, height) = pixelSize(dpi: dpi)
+        let e = extent
+        let scale = dpi / 72
+        var canvas = Canvas(width: width, height: height)
+        canvas.transform = Matrix3x2(translation: Vector2(-e.x, -e.y)) * Matrix3x2(scale: Vector2(scale, scale))
+        canvas.fill(path, with: .Solid(Color.white))
+        let drawn = canvas.image
+        let mask = Image<L8>(width: width, height: height) { x, y in L8(value: drawn[x, y].a) }
+        let sigma = BoxShadow.shadowSigma(blur: blur) * scale
+        if !(sigma > 0) {
+            return mask
+        }
+
+        return mask.gaussianBlurred(sigma: sigma, space: .Srgb)
+    }
+
+    static fn grown(_ radius: SizeF, _ by: F32) -> SizeF {
+        if radius.width <= 0 || radius.height <= 0 {
+            return SizeF.zero
+        }
+
+        let width = radius.width + by
+        let height = radius.height + by
+        return SizeF(width: width > 0 ? width : 0, height: height > 0 ? height : 0)
+    }
+}

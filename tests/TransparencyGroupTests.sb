@@ -1,0 +1,31 @@
+module TransparencyGroupTests
+
+// TransparencyGroup: the group dictionary (ISO 32000-2 11.6.6, Table 145),
+// isolated and knockout written only when true, and a page's group.
+
+import Sable.Testing
+import Pdf.Cos
+import Pdf.Content
+
+fn text(_ dictionary: CosDictionary) -> String {
+    var encoder = CosEncoder()
+    try! encoder.dictionary(dictionary)
+    return encoder.text
+}
+
+@test
+fn aPagesGroupBlendsInRgb() {
+    expect(text(TransparencyGroup.page.dictionary) == "<</Type/Group/S/Transparency/CS/DeviceRGB>>")
+    expect(!TransparencyGroup.page.isolated && !TransparencyGroup.page.knockout)
+}
+
+@test
+fn isolatedAndKnockoutAreWrittenWhenTrue() {
+    let group = TransparencyGroup(colorSpace: CosName("DeviceGray"), isolated: true, knockout: true)
+    expect(text(group.dictionary) == "<</Type/Group/S/Transparency/CS/DeviceGray/I true/K true>>")
+}
+
+@test
+fn theColourSpaceMayBeLeftOut() {
+    expect(text(TransparencyGroup(colorSpace: none).dictionary) == "<</Type/Group/S/Transparency>>")
+}

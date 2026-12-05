@@ -1,0 +1,277 @@
+module Pdf.Content
+
+import Pdf.Cos
+import Sable.Drawing
+
+/// A function a shading takes its colours from (ISO 32000-2 7.10): the two
+/// kinds a gradient needs. Type 0 (sampled) and Type 4 (PostScript
+/// calculator) functions are never written; a parsed file keeps its own as
+/// they are.
+///
+/// A gradient's stops become one Type 2 function per pair of adjacent
+/// stops, stitched by a Type 3 where there are more than two:
+/// `gradient(_:)` for the colours, `alphas(_:)` for the alphas a soft mask
+/// draws (#17 §3). `spread(_:from:to:)` repeats or reflects a function over
+/// periods, for SVG's `spreadMethod`, which PDF has no spelling for.
+///
+/// Each function is written as an indirect object, once per document,
+/// through a `ResourcePool`: the sub-functions of a stitching function are
+/// references, so a gradient repeated over many periods names its function
+/// many times and writes it once.
+///
+/// ```sable
+/// let red = Color.rgba(1, 0, 0)
+/// let blue = Color.rgba(0, 0, 1)
+/// let f = PdfFunction.gradient([GradientStop(0, red), GradientStop(1, blue)])
+/// assert(f == PdfFunction.Exponential(c0: [1, 0, 0], c1: [0, 0, 1], exponent: 1))
+/// var pool = ResourcePool()
+/// let reference = f.reference(in: &pool)
+/// var encoder = CosEncoder()
+/// try! encoder.object(pool.document.resolve(reference)!)
+/// assert(encoder.text == "<</FunctionType 2/Domain[0 1]/C0[1 0 0]/C1[0 0 1]/N 1>>")
+/// ```
+@derive(Equatable, Debug)
+public union PdfFunction: Sendable {
+    /// Type 2, exponential interpolation (7.10.3) over the domain 0 to 1:
+    /// `c0 + t^exponent × (c1 − c0)`, a component of each output per entry.
+    Exponential(c0: F32[>..], c1: F32[>..], exponent: F32)
+
+    /// Type 3, stitching (7.10.4): the domain from `from` to `to` cut at
+    /// the bounds, each piece mapped to its function's domain by a pair of
+    /// `encode`.
+    Stitching(from: F32, to: F32, functions: PdfFunction[>..], bounds: F32[>..], encode: F32[>..])
+
+    /// The red, green and blue of the stops, each clamped to 0 to 1: a
+    /// function from the gradient's parameter to a `/DeviceRGB` colour.
+    ///
+    /// The stops are sorted by offset, keeping the order of equal ones;
+    /// offsets are clamped to 0 to 1, and the colour of the first stop is
+    /// held from 0 to it, the last's from it to 1. Two stops at the same
+    /// offset are a hard edge: the functions either side meet there, and
+    /// the zero-width piece between them, which some readers reject, is
+    /// not written. No stop is black; one stop is its colour throughout.
+    ///
+    /// ```sable
+    /// let f = PdfFunction.gradient([
+    ///     GradientStop(1, Color.rgba(0, 0, 1)),
+    ///     GradientStop(0, Color.rgba(1, 0, 0)),
+    ///     GradientStop(0.5, Color.rgba(0, 1, 0)),
+    /// ])
+    /// let pieces: PdfFunction[>..] = [
+    ///     .Exponential(c0: [1, 0, 0], c1: [0, 1, 0], exponent: 1),
+    ///     .Exponential(c0: [0, 1, 0], c1: [0, 0, 1], exponent: 1),
+    /// ]
+    /// assert(f == PdfFunction.Stitching(from: 0, to: 1, functions: pieces, bounds: [0.5], encode: [0, 1, 0, 1]))
+    /// ```
+    public static fn gradient(_ stops: GradientStop[:]) -> PdfFunction {
+        return PdfFunction.interpolating(stops, alpha: false)
+    }
+
+    /// The alphas of the stops, as `gradient(_:)` takes their colours: a
+    /// function to a `/DeviceGray` grey whose luminosity is the alpha, for
+    /// the group of a soft mask.
+    ///
+    /// ```sable
+    /// let f = PdfFunction.alphas([GradientStop(0, Color.rgba(1, 0, 0, 1)), GradientStop(1, Color.rgba(1, 0, 0, 0.25))])
+    /// assert(f == PdfFunction.Exponential(c0: [1], c1: [0.25], exponent: 1))
+    /// ```
+    public static fn alphas(_ stops: GradientStop[:]) -> PdfFunction {
+        return PdfFunction.interpolating(stops, alpha: true)
+    }
+
+    /// The most periods `spread(_:from:to:)` repeats a function over.
+    public static let maxPeriods = 256
+
+    /// The function repeated over the periods from `from` to `to`, each of
+    /// length 1, as one stitching function whose domain is them (7.10.4):
+    /// with `Spread.Repeat` each period runs the function forward; with
+    /// `Spread.Reflect` the odd ones run it backward, as `Spread.apply`
+    /// has it. `Spread.Pad` gives the function itself, as does a range of
+    /// one period from 0. At most `maxPeriods` periods are written, from
+    /// `from`: beyond them the shading's `/Extend` holds the last colour.
+    ///
+    /// ```sable
+    /// let f = PdfFunction.Exponential(c0: [0], c1: [1], exponent: 1)
+    /// let reflected = f.spread(.Reflect, from: -1, to: 2)
+    /// assert(reflected == PdfFunction.Stitching(from: -1, to: 2, functions: [f, f, f], bounds: [0, 1], encode: [1, 0, 0, 1, 1, 0]))
+    /// assert(f.spread(.Pad, from: -1, to: 2) == f)
+    /// ```
+    public fn spread(_ spread: Spread, from: Int, to: Int) -> PdfFunction {
+        var last = to
+        if last - from > PdfFunction.maxPeriods {
+            last = from + PdfFunction.maxPeriods
+        }
+
+        if spread == .Pad || last <= from || (from == 0 && last == 1) {
+            return self
+        }
+
+        var functions: PdfFunction[>..] = []
+        var bounds: F32[>..] = []
+        var encode: F32[>..] = []
+        var period = from
+        while period < last {
+            functions.append(self)
+            if period > from {
+                bounds.append(F32(period))
+            }
+
+            let backward = spread == .Reflect && (period % 2 != 0)
+            encode.append(backward ? 1 : 0)
+            encode.append(backward ? 0 : 1)
+            period += 1
+        }
+
+        return .Stitching(from: F32(from), to: F32(last), functions: functions, bounds: bounds, encode: encode)
+    }
+
+    /// How many outputs it has: three for a colour, one for an alpha.
+    public var outputs: Int {
+        get {
+            return match self {
+                case .Exponential(let c0, _, _)            => c0.count
+                case .Stitching(_, _, let functions, _, _) => functions.isEmpty ? 0 : functions[0].outputs
+            }
+        }
+    }
+
+    /// The function's dictionary, its sub-functions added to the pool.
+    public fn dictionary(in pool: inout ResourcePool) -> CosDictionary {
+        var dictionary = CosDictionary()
+        match self {
+            case .Exponential(let c0, let c1, let exponent) => {
+                dictionary.set(CosName("FunctionType"), .Integer(2))
+                dictionary.set(CosName("Domain"), .Array(PdfFunction.numbers([0, 1])))
+                dictionary.set(CosName("C0"), .Array(PdfFunction.numbers(c0)))
+                dictionary.set(CosName("C1"), .Array(PdfFunction.numbers(c1)))
+                dictionary.set(CosName("N"), PdfFunction.number(exponent))
+            }
+            case .Stitching(let from, let to, let functions, let bounds, let encode) => {
+                var references = CosArray()
+                for function in functions {
+                    references.append(.Reference(function.reference(in: &pool)))
+                }
+
+                dictionary.set(CosName("FunctionType"), .Integer(3))
+                dictionary.set(CosName("Domain"), .Array(PdfFunction.numbers([from, to])))
+                dictionary.set(CosName("Functions"), .Array(references))
+                dictionary.set(CosName("Bounds"), .Array(PdfFunction.numbers(bounds)))
+                dictionary.set(CosName("Encode"), .Array(PdfFunction.numbers(encode)))
+            }
+        }
+
+        return dictionary
+    }
+
+    /// The function added to the pool: the reference an equal function got
+    /// before, or a new one.
+    public fn reference(in pool: inout ResourcePool) -> ObjectReference {
+        let dictionary = self.dictionary(in: &pool)
+        return pool.add(.Dictionary(dictionary))
+    }
+
+    // The stops' colours or alphas, interpolated piece by piece.
+    static fn interpolating(_ stops: GradientStop[:], alpha: Bool) -> PdfFunction {
+        let sorted = PdfFunction.sorted(stops)
+        if sorted.isEmpty {
+            let black: F32[>..] = alpha ? [1] : [0, 0, 0]
+            return .Exponential(c0: black, c1: black, exponent: 1)
+        }
+
+        // The stops with the first's colour held from 0 and the last's to 1.
+        var offsets: F32[>..] = []
+        var values: F32[>..][>..] = []
+        if sorted[0].offset > 0 {
+            offsets.append(0)
+            values.append(PdfFunction.components(sorted[0].color, alpha: alpha))
+        }
+
+        for stop in sorted {
+            offsets.append(stop.offset)
+            values.append(PdfFunction.components(stop.color, alpha: alpha))
+        }
+
+        if sorted[sorted.count - 1].offset < 1 {
+            offsets.append(1)
+            values.append(PdfFunction.components(sorted[sorted.count - 1].color, alpha: alpha))
+        }
+
+        if offsets.count == 1 {
+            return .Exponential(c0: values[0], c1: values[0], exponent: 1)
+        }
+
+        // A piece per pair of adjacent stops, but none of zero width: the
+        // hard edge is where the pieces either side of it meet.
+        var functions: PdfFunction[>..] = []
+        var starts: F32[>..] = []
+        for index in 0..<(offsets.count - 1) {
+            if offsets[index + 1] > offsets[index] {
+                functions.append(.Exponential(c0: values[index], c1: values[index + 1], exponent: 1))
+                starts.append(offsets[index])
+            }
+        }
+
+        if functions.isEmpty {
+            // Every stop at one offset: the last colour throughout.
+            let last = values[values.count - 1]
+            return .Exponential(c0: last, c1: last, exponent: 1)
+        }
+
+        if functions.count == 1 {
+            return functions[0]
+        }
+
+        var bounds: F32[>..] = []
+        var encode: F32[>..] = []
+        for index in 0..<functions.count {
+            if index > 0 {
+                bounds.append(starts[index])
+            }
+
+            encode.append(0)
+            encode.append(1)
+        }
+
+        return .Stitching(from: 0, to: 1, functions: functions, bounds: bounds, encode: encode)
+    }
+
+    // The stops with their offsets clamped to 0 to 1, sorted by offset,
+    // equal ones in the order given (an insertion sort: stops are few).
+    static fn sorted(_ stops: GradientStop[:]) -> GradientStop[>..] {
+        var result: GradientStop[>..] = []
+        for stop in stops {
+            var offset = stop.offset
+            if !(offset >= 0) {
+                offset = 0
+            } else if offset > 1 {
+                offset = 1
+            }
+
+            let clamped = GradientStop(offset, stop.color)
+            var position = result.count
+            while position > 0 && result[position - 1].offset > offset {
+                position -= 1
+            }
+
+            result.insert(clamped, at: position)
+        }
+
+        return result
+    }
+
+    static fn components(_ color: Color, alpha: Bool) -> F32[>..] {
+        if alpha {
+            return [ContentWriter.unit(color.a)]
+        }
+
+        return [ContentWriter.unit(color.r), ContentWriter.unit(color.g), ContentWriter.unit(color.b)]
+    }
+
+    static fn number(_ value: F32) -> CosObject {
+        return ContentWriter.real(value)
+    }
+
+    static fn numbers(_ values: F32[:]) -> CosArray {
+        return ContentWriter.reals(values)
+    }
+}

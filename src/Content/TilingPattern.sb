@@ -1,0 +1,118 @@
+module Pdf.Content
+
+import Pdf.Cos
+import Sable.Drawing
+import Sable.Math
+import Sable.Math.Geometry
+
+/// A coloured tiling pattern with constant spacing (ISO 32000-2 8.7.3.2):
+/// one cell drawn by a content stream of its own, repeated every `xStep`
+/// across and `yStep` up. What it is used for: the overflow debugger's red
+/// stripes (#53), SVG's `<pattern>` (#36), image fills (#19).
+/// Uncoloured patterns (`/PaintType 2`) are never written.
+///
+/// Its matrix maps the pattern's space to the default coordinate space of
+/// the page or form it is used in (8.7.2): `ContentWriter.fillPattern`
+/// puts the matrix in effect where it is used after the pattern's own.
+///
+/// ```sable
+/// let cell = ContentWriter()
+/// cell.setFillColor(Color.rgba(1, 0, 0))
+/// cell.rect(RectF(x: 0, y: 0, width: 2, height: 4))
+/// try! cell.fill(.NonZero)
+/// let pattern = try! TilingPattern(cell: cell, bounds: RectF(x: 0, y: 0, width: 4, height: 4))
+/// let stream = pattern.stream
+/// assert(stream.dictionary.int(CosName("PatternType")) == 1)
+/// assert(stream.dictionary.number(CosName("XStep")) == 4)
+/// assert(String.fromUtf8Lossy(stream.data) == "1 0 0 rg 0 0 2 4 re f\n")
+/// ```
+@derive(Equatable, Debug)
+public struct TilingPattern: Sendable {
+    /// The cell, in the pattern's space: what is drawn of the content.
+    public var bounds: RectF
+
+    /// How far apart the cells are, across.
+    public var xStep: F32
+
+    /// How far apart the cells are, up.
+    public var yStep: F32
+
+    /// What maps the pattern's space to the default coordinate space.
+    public var matrix: Matrix3x2
+
+    /// The content stream that draws the cell.
+    public var content: U8[>..]
+
+    /// The resources the content names.
+    public var resources: CosDictionary
+
+    /// The pattern of the cell's content, the cells side by side unless
+    /// steps are given.
+    public init(bounds: RectF, content: U8[>..], resources: CosDictionary = CosDictionary(), xStep: F32? = none, yStep: F32? = none, matrix: Matrix3x2 = Matrix3x2.identity) {
+        self.bounds = bounds
+        self.xStep = xStep ?? bounds.width
+        self.yStep = yStep ?? bounds.height
+        self.matrix = matrix
+        self.content = content
+        self.resources = resources
+    }
+
+    /// The pattern of what the writer drew, finished, with its resources.
+    public init(cell: ContentWriter, bounds: RectF, xStep: F32? = none, yStep: F32? = none, matrix: Matrix3x2 = Matrix3x2.identity) throws(ContentError) {
+        let content = try cell.finish()
+        self.init(bounds: bounds, content: content, resources: cell.resources.dictionary, xStep: xStep, yStep: yStep, matrix: matrix)
+    }
+
+    /// Stripes of the colour, `width` wide with `gap` between them, at the
+    /// angle in degrees from the x axis: the cell is one stripe and one gap,
+    /// turned by the matrix. The overflow debugger (#53) fills the area its
+    /// content overflows with them, in its own colour.
+    ///
+    /// ```sable
+    /// let stripes = TilingPattern.stripes(color: Color.rgba(1, 0, 0, 0.5), width: 2, gap: 3)
+    /// assert(stripes.xStep == 5 && stripes.bounds == RectF(x: 0, y: 0, width: 5, height: 5))
+    /// assert(String.fromUtf8Lossy(stripes.content) == "1 0 0 rg/G0 gs 0 0 2 5 re f\n")
+    /// ```
+    public static fn stripes(color: Color, width: F32, gap: F32, angle: F32 = 45) -> TilingPattern {
+        let period = width + gap
+        let cell = ContentWriter()
+        cell.setFillColor(color)
+        cell.rect(RectF(x: 0, y: 0, width: width, height: period))
+        try! cell.fill(.NonZero)
+        let radians = F32(F64(angle) * F64.pi / 180)
+        return try! TilingPattern(cell: cell, bounds: RectF(x: 0, y: 0, width: period, height: period), matrix: Matrix3x2(rotation: radians))
+    }
+
+    /// The pattern under another matrix: its own, then the one given.
+    public fn placed(under transform: Matrix3x2) -> TilingPattern {
+        var result = self
+        result.matrix = matrix * transform
+        return result
+    }
+
+    /// The pattern's stream (Table 75): `/PaintType 1`, `/TilingType 1`,
+    /// the matrix left out when it is the identity.
+    public var stream: CosStream {
+        get {
+            var dictionary = CosDictionary()
+            dictionary.set(CosName.Type, .name("Pattern"))
+            dictionary.set(CosName("PatternType"), .Integer(1))
+            dictionary.set(CosName("PaintType"), .Integer(1))
+            dictionary.set(CosName("TilingType"), .Integer(1))
+            dictionary.set(CosName("BBox"), .Array(ContentWriter.box(bounds)))
+            dictionary.set(CosName("XStep"), ContentWriter.real(xStep))
+            dictionary.set(CosName("YStep"), ContentWriter.real(yStep))
+            dictionary.set(CosName.Resources, .Dictionary(resources))
+            if !ContentWriter.isIdentity(matrix) {
+                dictionary.set(CosName("Matrix"), .Array(ContentWriter.matrixArray(matrix)))
+            }
+
+            return CosStream(dictionary: dictionary, data: content)
+        }
+    }
+
+    /// The pattern added to the pool, once per document.
+    public fn reference(in pool: inout ResourcePool) -> ObjectReference {
+        return pool.add(.Stream(stream))
+    }
+}
