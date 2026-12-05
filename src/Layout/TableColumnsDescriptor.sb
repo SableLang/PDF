@@ -1,0 +1,83 @@
+module Pdf.Layout
+
+/// What the closure of `TableDescriptor.columns(_:)` defines a table's
+/// columns with, one call per column from the first to the last: QuestPDF's
+/// `TableColumnsDescriptor`. Made only by `columns(_:)`.
+///
+/// A call with a bad argument records a compose error and adds no column.
+///
+/// ```sable
+/// let root = Container.detached()
+/// root.table { table in
+///     table.columns { columns in
+///         columns.fixed(50)
+///         columns.flex()
+///         columns.fixed(-1)
+///     }
+///     _ = table.cell()
+/// }
+///
+/// assert(root.composeErrors.messages == ["The fixed column width cannot be negative."])
+/// ```
+public final class TableColumnsDescriptor {
+    /// The columns defined, in call order.
+    package var columns: TableColumnDefinition[>..] = []
+
+    let errors: ComposeErrors
+
+    /// A descriptor that records its compose errors in `errors`.
+    package init(errors: ComposeErrors) {
+        self.errors = errors
+    }
+
+    /// Adds a column `width` points wide (QuestPDF `Fixed`). 0 is allowed:
+    /// the column takes no space, which hides it. A negative width records
+    /// "The fixed column width cannot be negative."; a width that is not a
+    /// finite number, "The fixed column width must be a finite number.".
+    ///
+    /// ```sable
+    /// let descriptor = TableColumnsDescriptor(errors: ComposeErrors())
+    /// descriptor.fixed(0)
+    /// descriptor.fixed(144)
+    /// assert(descriptor.columns == [TableColumnDefinition(fixed: 0, weight: 0), TableColumnDefinition(fixed: 144, weight: 0)])
+    /// ```
+    public fn fixed(_ width: F32) {
+        if !width.isFinite {
+            errors.record("The fixed column width must be a finite number.")
+            return
+        }
+
+        if width < 0 {
+            errors.record("The fixed column width cannot be negative.")
+            return
+        }
+
+        columns.append(TableColumnDefinition(fixed: width, weight: 0))
+    }
+
+    /// Adds a column that takes a share of the width the fixed columns
+    /// leave, in proportion to `weight` (QuestPDF `Flex`): a column of
+    /// weight 2 is twice as wide as one of weight 1. A weight not above zero
+    /// records "Flex column weight must be greater than zero."; one that is
+    /// not a finite number, "Flex column weight must be a finite number.".
+    ///
+    /// ```sable
+    /// let descriptor = TableColumnsDescriptor(errors: ComposeErrors())
+    /// descriptor.flex()
+    /// descriptor.flex(3)
+    /// assert(descriptor.columns[0].weight == 1 && descriptor.columns[1].weight == 3)
+    /// ```
+    public fn flex(_ weight: F32 = 1) {
+        if !weight.isFinite {
+            errors.record("Flex column weight must be a finite number.")
+            return
+        }
+
+        if weight <= 0 {
+            errors.record("Flex column weight must be greater than zero.")
+            return
+        }
+
+        columns.append(TableColumnDefinition(fixed: 0, weight: weight))
+    }
+}

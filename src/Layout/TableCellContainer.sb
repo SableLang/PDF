@@ -1,0 +1,161 @@
+module Pdf.Layout
+
+/// A cell of a table, and the container its content goes in: QuestPDF's
+/// `ITableCellContainer` and its `TableCell` in one. `TableDescriptor.cell()`
+/// and `TableCellDescriptor.cell()` make it; every container method applies
+/// to it, and these place it, all answering the cell so the chain goes on.
+///
+/// Positions and spans count from 1. A cell whose row or column is not set
+/// is placed by the table (`Container.table(_:)` tells how); a cell spans
+/// one row and one column unless told otherwise. A call with 0 records a
+/// compose error and changes nothing.
+///
+/// ```sable
+/// let root = Container.detached()
+/// var cell: TableCellContainer? = none
+/// root.table { table in
+///     table.columns { columns in
+///         columns.flex()
+///         columns.flex()
+///     }
+///     cell = table.cell().row(2).column(1).columnSpan(2)
+/// }
+///
+/// assert(cell!.rowNumber == 2 && cell!.columnNumber == 1 && cell!.spannedColumns == 2 && cell!.spannedRows == 1)
+/// assert(cell!.companionHint() == "R=2   C=1 (span 2)")
+/// ```
+public final class TableCellContainer: Container {
+    /// The row the cell starts on, from 1; 0 until it is set or placed.
+    package var rowNumber = 0
+
+    /// The column the cell starts in, from 1; 0 until it is set or placed.
+    package var columnNumber = 0
+
+    /// How many rows the cell spans; 1 by default.
+    package var spannedRows = 1
+
+    /// How many columns the cell spans; 1 by default.
+    package var spannedColumns = 1
+
+    /// The cell's place in the order its part of the table declared its
+    /// cells: where cells overlap, the later one is drawn over the earlier
+    /// (#3, row 11).
+    package var order = 0
+
+    /// Whether the cell heads its row in tagged output (`TH`, #21, #52).
+    package var isHorizontalHeader = false
+
+    /// Whether the cell has been drawn in full: the paging state the table
+    /// keeps for it.
+    package var isFullyRendered = false
+
+    /// The last row the cell spans.
+    package var lastRow: Int => rowNumber + spannedRows - 1
+
+    /// The last column the cell spans.
+    package var lastColumn: Int => columnNumber + spannedColumns - 1
+
+    /// Puts the cell in column `value`, counted from 1 (QuestPDF `Column`).
+    /// 0 records "The cell column position cannot be 0. Columns are numbered
+    /// starting with 1. To let the table choose the column, do not call the
+    /// Column method.".
+    ///
+    /// ```sable
+    /// let cell = TableCellContainer()
+    /// assert(cell.column(3).columnNumber == 3)
+    /// ```
+    public fn column(_ value: U32) -> TableCellContainer {
+        if value == 0 {
+            composeErrors.record("The cell column position cannot be 0. Columns are numbered starting with 1. To let the table choose the column, do not call the Column method.")
+            return self
+        }
+
+        columnNumber = value as Int
+        return self
+    }
+
+    /// Makes the cell span `value` columns (QuestPDF `ColumnSpan`). 0
+    /// records "The cell column span cannot be 0. A cell spans at least one
+    /// column.".
+    ///
+    /// ```sable
+    /// let cell = TableCellContainer()
+    /// _ = cell.columnSpan(0)
+    /// assert(cell.spannedColumns == 1 && cell.composeErrors.messages.count == 1)
+    /// ```
+    public fn columnSpan(_ value: U32) -> TableCellContainer {
+        if value == 0 {
+            composeErrors.record("The cell column span cannot be 0. A cell spans at least one column.")
+            return self
+        }
+
+        spannedColumns = value as Int
+        return self
+    }
+
+    /// Puts the cell in row `value`, counted from 1 (QuestPDF `Row`). 0
+    /// records "The cell row position cannot be 0. Rows are numbered
+    /// starting with 1. To let the table choose the row, do not call the Row
+    /// method.".
+    ///
+    /// ```sable
+    /// let cell = TableCellContainer()
+    /// assert(cell.row(4).rowNumber == 4)
+    /// ```
+    public fn row(_ value: U32) -> TableCellContainer {
+        if value == 0 {
+            composeErrors.record("The cell row position cannot be 0. Rows are numbered starting with 1. To let the table choose the row, do not call the Row method.")
+            return self
+        }
+
+        rowNumber = value as Int
+        return self
+    }
+
+    /// Makes the cell span `value` rows (QuestPDF `RowSpan`). 0 records "The
+    /// cell row span cannot be 0. A cell spans at least one row.".
+    ///
+    /// ```sable
+    /// let cell = TableCellContainer()
+    /// assert(cell.rowSpan(3).spannedRows == 3)
+    /// ```
+    public fn rowSpan(_ value: U32) -> TableCellContainer {
+        if value == 0 {
+            composeErrors.record("The cell row span cannot be 0. A cell spans at least one row.")
+            return self
+        }
+
+        spannedRows = value as Int
+        return self
+    }
+
+    /// Marks a body cell as the header of its row (QuestPDF
+    /// `SemanticHorizontalHeader`): a `TH` in tagged output, which the cells
+    /// to its right refer to. It changes nothing in the layout; the tags
+    /// themselves come with the structure tree (#21, #52).
+    ///
+    /// ```sable
+    /// let cell = TableCellContainer()
+    /// assert(cell.semanticHorizontalHeader().isHorizontalHeader)
+    /// ```
+    public fn semanticHorizontalHeader() -> TableCellContainer {
+        isHorizontalHeader = true
+        return self
+    }
+
+    /// Where the cell is: `R=2   C=1`, with ` (span n)` after a row or
+    /// column it spans more than one of (QuestPDF's).
+    package override fn companionHint() -> String? {
+        let rows = spannedRows > 1 ? " (span \(spannedRows))" : ""
+        let columns = spannedColumns > 1 ? " (span \(spannedColumns))" : ""
+        return "R=\(rowNumber)\(rows)   C=\(columnNumber)\(columns)"
+    }
+
+    /// The cell's position and spans, as the table's messages give them.
+    package var details: String => "Row \(rowNumber), Column \(columnNumber), RowSpan \(spannedRows), ColumnSpan \(spannedColumns)"
+
+    /// Whether the two cells cover a common place.
+    package fn overlaps(_ other: TableCellContainer) -> Bool {
+        return columnNumber <= other.lastColumn && other.columnNumber <= lastColumn && rowNumber <= other.lastRow && other.rowNumber <= lastRow
+    }
+}

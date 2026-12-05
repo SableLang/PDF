@@ -1,0 +1,43 @@
+module Pdf.Layout
+
+/// What the closures of `TableDescriptor.header(_:)` and `footer(_:)` add
+/// cells with: QuestPDF's `TableCellDescriptor`. Made only by those.
+///
+/// ```sable
+/// let root = Container.detached()
+/// root.table { table in
+///     table.columns { columns in
+///         columns.flex()
+///     }
+///     table.header { header in
+///         _ = header.cell()
+///     }
+///     _ = table.cell()
+/// }
+///
+/// assert(root.child is RepeatingHeaderFooter)
+/// ```
+public final class TableCellDescriptor {
+    /// The part of the table the cells go in.
+    package let part: Table
+
+    let errors: ComposeErrors
+
+    /// A descriptor that adds cells to `part` and records their compose
+    /// errors in `errors`.
+    package init(part: Table, errors: ComposeErrors) {
+        self.part = part
+        self.errors = errors
+    }
+
+    /// Adds a cell after the others and returns it.
+    ///
+    /// ```sable
+    /// let descriptor = TableCellDescriptor(part: Table(), errors: ComposeErrors())
+    /// let cell = descriptor.cell()
+    /// assert(descriptor.part.cells.count == 1 && descriptor.part.cells[0] === cell)
+    /// ```
+    public fn cell(file: String = #file, line: Int = #line, function: String = #function) -> TableCellContainer {
+        return part.add(errors: errors, file: file, line: line, function: function)
+    }
+}
