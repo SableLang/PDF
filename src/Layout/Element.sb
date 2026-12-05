@@ -83,7 +83,7 @@ public open abstract class Element {
 
     /// The element's type name, without its module: `Container`, `Padding`.
     /// A forwarded wrap's path is made of these.
-    package var elementName: String {
+    package open var elementName: String {
         get {
             let name = type(of: self).name
             let segments = name.split(separator: '.')
@@ -122,6 +122,150 @@ public open abstract class Element {
     package fn releaseResources() {
         visitChildren { element in
             element.releaseOwnResources()
+        }
+    }
+
+    /// Puts the layout cache over what below this element may be cached, and
+    /// answers whether all of it, this element included, may be (QuestPDF
+    /// `ApplyCaching`): the generator's caching pass (#43), which wraps the
+    /// root itself when the answer is yes.
+    ///
+    /// By default an element may be cached when every child may be, and
+    /// every child is asked, even after one says no, since asking also
+    /// caches further down. When some may and some may not, each child that
+    /// may is wrapped in a `SnapshotCacheRecorderProxy` and the answer is
+    /// no. A leaf may be cached.
+    ///
+    /// What may not be cached overrides this and answers no: text with a
+    /// page number (#41), a dynamic component, lazy content not built to be
+    /// cached (#51), a multi-column and a row with an auto item whose
+    /// content may not be (#45), which also take out the proxies below them
+    /// (`removeProxies(of:)`).
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// let inner = root.container()
+    /// assert(root.applyCaching())
+    /// assert(root.child === inner)
+    /// ```
+    package open fn applyCaching() -> Bool {
+        var cacheable: Element[>..] = []
+        var all = true
+        for child in children() {
+            if child.applyCaching() {
+                cacheable.append(child)
+            } else {
+                all = false
+            }
+        }
+
+        if all {
+            return true
+        }
+
+        createProxy { child in
+            if child is Empty {
+                return child
+            }
+
+            for candidate in cacheable {
+                if candidate === child {
+                    return SnapshotCacheRecorderProxy(child)
+                }
+            }
+
+            return child
+        }
+
+        return false
+    }
+
+    /// Takes every proxy (`ElementProxy`) out of the tree below this
+    /// element, putting its child back in its place, and releases what each
+    /// held (QuestPDF `RemoveExistingProxies`).
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// let inner = root.container()
+    /// root.createProxy { child in ElementProxy(ElementProxy(child)) }
+    /// root.removeProxies()
+    /// assert(root.child === inner)
+    /// ```
+    package fn removeProxies() {
+        removeProxies { _ in true }
+    }
+
+    /// Takes the proxies of the kind out of the tree below this element, as
+    /// `removeProxies()` does, and leaves the others.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// let inner = root.container()
+    /// root.createProxy { child in SnapshotCacheRecorderProxy(ElementProxy(child)) }
+    /// root.removeProxies(of: SnapshotCacheRecorderProxy.self)
+    /// assert(root.child is ElementProxy && root.child.children()[0] === inner)
+    /// ```
+    package fn removeProxies<T: ElementProxy>(of kind: T.Type) {
+        removeProxies { proxy in proxy is T }
+    }
+
+    fn removeProxies(where removed: (ElementProxy) -> Bool) {
+        createProxy { child in
+            var current = child
+            while true {
+                guard let proxy = current as? ElementProxy else {
+                    break
+                }
+
+                if !removed(proxy) {
+                    break
+                }
+
+                proxy.releaseOwnResources()
+                current = proxy.child
+            }
+
+            return current
+        }
+
+        for child in children() {
+            child.removeProxies(where: removed)
+        }
+    }
+
+    /// The elements of the kind in the tree below this element, this one
+    /// included, as a forest: each under the nearest one of the kind above
+    /// it, the topmost as roots, in order (QuestPDF `ExtractElementsOfType`).
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// root.createProxy { child in ElementProxy(child) }
+    /// let proxy = root.child as! ElementProxy
+    /// proxy.createProxy { child in ElementProxy(child) }
+    /// let forest = root.extractElements(of: ElementProxy.self)
+    /// assert(forest.count == 1 && forest[0].value === proxy && forest[0].children.count == 1)
+    /// ```
+    package fn extractElements<T: Element>(of kind: T.Type) -> TreeNode<T>[>..] {
+        var roots: TreeNode<T>[>..] = []
+        extractElements(of: kind, under: none, into: &roots)
+        return roots
+    }
+
+    fn extractElements<T: Element>(of kind: T.Type, under parent: TreeNode<T>?, into roots: inout TreeNode<T>[>..]) {
+        var below = parent
+        if let found = self as? T {
+            let node = TreeNode(found)
+            if let above = parent {
+                _ = above.add(node)
+            } else {
+                roots.append(node)
+            }
+
+            below = node
+        }
+
+        for child in children() {
+            child.extractElements(of: kind, under: below, into: &roots)
         }
     }
 

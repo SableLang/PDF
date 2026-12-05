@@ -1,0 +1,208 @@
+module SnapshotCacheRecorderProxyTests
+
+// SnapshotCacheRecorderProxy: a plan measured once per page and size, on a
+// discard canvas; the first pass recorded and played, the second replayed
+// with the paging state put where drawing would leave it; drawn again where
+// the matrix or the Z index differs or nothing was recorded; everything
+// forgotten when resources are released.
+
+import Sable.Testing
+import Sable.Drawing.{ Color, PointF, RectF, SizeF }
+import Sable.Math.Geometry
+import Pdf.Canvas
+import Pdf.Layout
+
+final class Leaf: Element, Stateful {
+    var measures = 0
+    var draws = 0
+    var step = 0
+    var kinds: CanvasKind[>..] = []
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        measures += 1
+        kinds.append(canvas!.kind)
+        return SpacePlan.fullRender(width: 10, height: 10)
+    }
+
+    override fn draw(_ available: Size) {
+        draws += 1
+        step += 1
+        var target = canvas!
+        kinds.append(target.kind)
+        target.drawRectangle(at: PointF.zero, size: SizeF(width: 10, height: 10), paint: CanvasPaint(color: Color.red))
+    }
+
+    fn resetState(hard: Bool) {
+        step = 0
+    }
+
+    fn saveState() -> any Any => step
+
+    fn restoreState(_ state: any Any) {
+        step = state as! Int
+    }
+}
+
+let space = Size(width: 100, height: 100)
+
+fn page() -> RecordingCanvas {
+    let canvas = RecordingCanvas(width: 100, height: 100)
+    canvas.zIndex = 0
+    return canvas
+}
+
+fn proxy(_ leaf: Leaf, _ context: PageContext, _ canvas: any DrawingCanvas) -> SnapshotCacheRecorderProxy {
+    let cache = SnapshotCacheRecorderProxy(leaf)
+    cache.pageContext = context
+    cache.canvas = canvas
+    leaf.canvas = canvas
+    return cache
+}
+
+@test
+fn aPlanIsMeasuredOncePerPageAndSize() {
+    let leaf = Leaf()
+    let context = PageContext()
+    let cache = proxy(leaf, context, page())
+    context.incrementPageNumber()
+    _ = cache.measure(space)
+    _ = cache.measure(space)
+    expect(leaf.measures == 1)
+    _ = cache.measure(Size(width: 100, height: 50))
+    expect(leaf.measures == 2)
+    context.incrementPageNumber()
+    expect(cache.measure(space) == SpacePlan.fullRender(width: 10, height: 10))
+    expect(leaf.measures == 3)
+}
+
+@test
+fn aMissIsMeasuredOnADiscardCanvas() {
+    let leaf = Leaf()
+    let cache = proxy(leaf, PageContext(), page())
+    _ = cache.measure(space)
+    expect(leaf.kinds == [CanvasKind.Discard])
+    expect(leaf.canvas?.kind == CanvasKind.Recording)
+}
+
+@test
+fn theFirstPassRecordsAndDraws() {
+    let leaf = Leaf()
+    let context = PageContext()
+    let target = page()
+    let cache = proxy(leaf, context, target)
+    context.incrementPageNumber()
+    cache.draw(space)
+    expect(leaf.draws == 1 && leaf.kinds == [CanvasKind.Recording])
+    expect(cache.recordedPages == [1])
+    expect(target.snapshot().list.count == 1)
+}
+
+@test
+fn theSecondPassReplaysAndRestoresTheState() {
+    let leaf = Leaf()
+    let context = PageContext()
+    let first = TrackingCanvas(kind: .Semantic)
+    let cache = proxy(leaf, context, first)
+    context.incrementPageNumber()
+    cache.draw(space)
+    context.incrementPageNumber()
+    cache.draw(space)
+    expect(leaf.step == 2 && cache.recordedPages == [1, 2])
+
+    context.proceedToNextRenderingPhase()
+    leaf.resetState(hard: true)
+    let second = page()
+    cache.canvas = second
+    leaf.canvas = second
+    context.incrementPageNumber()
+    cache.draw(space)
+    expect(leaf.draws == 2)
+    expect(leaf.step == 1)
+    expect(cache.recordedPages == [2])
+    let list = second.snapshot().list
+    expect(list.count == 1 && list.bounds(at: 0) == RectF(x: -1, y: -1, width: 12, height: 12))
+}
+
+@test
+fn aSubtreeUnderAnotherMatrixIsDrawnAgain() {
+    let leaf = Leaf()
+    let context = PageContext()
+    let cache = proxy(leaf, context, page())
+    context.incrementPageNumber()
+    cache.draw(space)
+    context.proceedToNextRenderingPhase()
+    leaf.resetState(hard: true)
+
+    let second = page()
+    second.translate(PointF(x: 0, y: 20))
+    cache.canvas = second
+    leaf.canvas = second
+    context.incrementPageNumber()
+    cache.draw(space)
+    expect(leaf.draws == 2 && leaf.step == 1)
+    expect(cache.recordedPages.isEmpty)
+    expect(second.snapshot().list.bounds(at: 1) == RectF(x: -1, y: 19, width: 12, height: 12))
+}
+
+@test
+fn aSubtreeOnAnotherLayerIsDrawnAgain() {
+    let leaf = Leaf()
+    let context = PageContext()
+    let cache = proxy(leaf, context, page())
+    context.incrementPageNumber()
+    cache.draw(space)
+    context.proceedToNextRenderingPhase()
+
+    let second = page()
+    second.zIndex = 3
+    cache.canvas = second
+    leaf.canvas = second
+    context.incrementPageNumber()
+    cache.draw(space)
+    expect(leaf.draws == 2)
+}
+
+@test
+fn aPageNotRecordedIsDrawn() {
+    let leaf = Leaf()
+    let context = PageContext()
+    let cache = proxy(leaf, context, page())
+    context.proceedToNextRenderingPhase()
+    context.incrementPageNumber()
+    cache.draw(space)
+    expect(leaf.draws == 1 && cache.recordedPages.isEmpty)
+}
+
+@test
+fn withNoCanvasTheChildIsDrawn() {
+    let leaf = Leaf()
+    let cache = SnapshotCacheRecorderProxy(leaf)
+    leaf.canvas = page()
+    cache.draw(space)
+    expect(leaf.draws == 1 && cache.recordedPages.isEmpty)
+}
+
+@test
+fn releasingForgetsPlansAndRecordings() {
+    let leaf = Leaf()
+    let context = PageContext()
+    let cache = proxy(leaf, context, page())
+    context.incrementPageNumber()
+    _ = cache.measure(space)
+    cache.draw(space)
+    cache.releaseOwnResources()
+    expect(cache.recordedPages.isEmpty)
+    _ = cache.measure(space)
+    expect(leaf.measures == 2)
+}
+
+@test
+fn releasingTheTreeReachesTheProxy() {
+    let leaf = Leaf()
+    let context = PageContext()
+    let cache = proxy(leaf, context, page())
+    context.incrementPageNumber()
+    cache.draw(space)
+    cache.releaseResources()
+    expect(cache.recordedPages.isEmpty)
+}

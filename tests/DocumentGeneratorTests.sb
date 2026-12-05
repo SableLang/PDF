@@ -1,0 +1,809 @@
+module DocumentGeneratorTests
+
+// DocumentGenerator: the two passes (the page count known in the second,
+// sections and captured positions of the first read in the second, every
+// callback run twice), merged documents with original and continuous page
+// numbers, the page loop (a page of each measured size, the end after a
+// full render, no page for an empty root, the page limit of #3's row 13),
+// the layout error's three messages, the errors of drawing and of the back
+// end, resources released whatever happens, the content direction pass,
+// and the layout cache: the same pages with it and without, a subtree that
+// moves between the passes included, and what it leaves uncached; the same
+// pages generated on two threads at once.
+//
+// The elements here stand in for those of #41, #44 and #45 (page, column,
+// page-number text) until they land.
+
+import Sable.Testing
+import Sable.Concurrency
+import Sable.Drawing.{ Color, Paint, PointF, RectF, SizeF }
+import Sable.IO
+import Pdf.Canvas
+import Pdf.Layout
+
+// ---- A back end that keeps its pages ------------------------------------------
+
+struct Failure: Error {
+    let reason: String
+
+    fn description() -> String => reason
+}
+
+fn isLayout(_ error: DocumentError?) -> Bool {
+    if let found = error {
+        return match found {
+            case .Layout(_) => true
+            default         => false
+        }
+    }
+
+    return false
+}
+
+fn isIo(_ error: DocumentError?) -> Bool {
+    if let found = error {
+        return match found {
+            case .Io(_) => true
+            default     => false
+        }
+    }
+
+    return false
+}
+
+final class PagesCanvas: DocumentCanvas {
+    let proxy = ProxyCanvas(target: TrackingCanvas(kind: .Discard))
+    var recorder: RecordingCanvas? = none
+    var sizes: SizeF[>..] = []
+    var pages: PageSnapshot[>..] = []
+    var events: String[>..] = []
+    var failEndPage: (any Error)? = none
+    var failEndDocument = false
+
+    var drawingCanvas: any DrawingCanvas => proxy
+
+    fn beginDocument() {
+        events.append("begin")
+    }
+
+    fn endDocument() throws {
+        events.append("end")
+        if failEndDocument {
+            throw Failure(reason: "end")
+        }
+    }
+
+    fn beginPage(size: SizeF) {
+        let page = RecordingCanvas(width: size.width, height: size.height)
+        page.zIndex = 0
+        recorder = page
+        proxy.target = page
+        sizes.append(size)
+    }
+
+    fn endPage() throws {
+        if let error = failEndPage {
+            throw error
+        }
+
+        pages.append(recorder!.snapshot())
+        proxy.target = TrackingCanvas(kind: .Discard)
+    }
+}
+
+// What a page shows, whatever the commands that put it there: each filled
+// path's paint and the area it covers, in order. The elements here only
+// fill.
+@derive(Equatable, Debug)
+struct Drawn {
+    let paint: Paint
+    let bounds: RectF
+}
+
+fn drawn(_ page: PageSnapshot) -> Drawn[>..] {
+    let list = page.list
+    var all: Drawn[>..] = []
+    for index in 0..<list.count {
+        if case .FillPath(_, let paint, _) = list.command(at: index) {
+            all.append(Drawn(paint: list.paint(at: paint), bounds: list.bounds(at: index)))
+        }
+    }
+
+    return all
+}
+
+fn drawn(_ canvas: PagesCanvas) -> Drawn[>..][>..] {
+    var all: Drawn[>..][>..] = []
+    for page in canvas.pages {
+        all.append(drawn(page))
+    }
+
+    return all
+}
+
+// ---- Elements -----------------------------------------------------------------
+
+// A page of a fixed size around its content, as #44's page does.
+final class Page: Element {
+    let size: Size
+    var child: Element
+
+    init(width: F32, height: F32, _ content: Element) {
+        size = Size(width: width, height: height)
+        child = content
+        super.init()
+    }
+
+    override fn children() -> Element[>..] => [child]
+
+    override fn createProxy(_ wrap: (Element) -> Element) {
+        child = wrap(child)
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        let plan = child.measure(size)
+        return match plan.type {
+            case .Wrap          => plan
+            case .Empty         => plan
+            case .PartialRender => SpacePlan.partialRender(size)
+            case .FullRender    => SpacePlan.fullRender(size)
+        }
+    }
+
+    override fn draw(_ available: Size) {
+        child.draw(size)
+    }
+}
+
+// Lines of a height, as many on a page as fit, each a rectangle.
+final class Lines: Element, Stateful {
+    let count: Int
+    let lineHeight: F32
+    let color: Color
+    var next = 0
+    var draws = 0
+    var resets = 0
+
+    init(_ count: Int, lineHeight: F32 = 10, color: Color = Color.blue) {
+        self.count = count
+        self.lineHeight = lineHeight
+        self.color = color
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        let left = count - next
+        if left == 0 {
+            return SpacePlan.empty()
+        }
+
+        let fits = (available.height / lineHeight + Size.epsilon).floor() as Int
+        if fits <= 0 {
+            return SpacePlan.wrap("No line fits.")
+        }
+
+        if fits < left {
+            return SpacePlan.partialRender(width: 50, height: (fits as F32) * lineHeight)
+        }
+
+        return SpacePlan.fullRender(width: 50, height: (left as F32) * lineHeight)
+    }
+
+    override fn draw(_ available: Size) {
+        draws += 1
+        var target = canvas!
+        var y: F32 = 0
+        while next < count && y + lineHeight <= available.height + Size.epsilon {
+            target.drawRectangle(at: PointF(x: 0, y: y), size: SizeF(width: 50, height: lineHeight - 2), paint: CanvasPaint(color: color))
+            y += lineHeight
+            next += 1
+        }
+    }
+
+    fn resetState(hard: Bool) {
+        resets += 1
+        next = 0
+    }
+
+    fn saveState() -> any Any => next
+
+    fn restoreState(_ state: any Any) {
+        next = state as! Int
+    }
+}
+
+// A header over a body, the header on every page: what #45's column with a
+// repeated header does, cut down. The body is moved down by the header's
+// height.
+final class Stack: Element {
+    var header: Element
+    var body: Element
+
+    init(header: Element, body: Element) {
+        self.header = header
+        self.body = body
+        super.init()
+    }
+
+    override fn children() -> Element[>..] => [header, body]
+
+    override fn createProxy(_ wrap: (Element) -> Element) {
+        header = wrap(header)
+        body = wrap(body)
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        let top = header.measure(available)
+        let plan = body.measure(Size(width: available.width, height: available.height - top.height))
+        if plan.type == .Wrap || plan.type == .Empty {
+            return plan
+        }
+
+        let size = Size(width: available.width, height: top.height + plan.height)
+        return plan.type == .FullRender ? SpacePlan.fullRender(size) : SpacePlan.partialRender(size)
+    }
+
+    override fn draw(_ available: Size) {
+        let top = header.measure(available)
+        header.draw(Size(width: available.width, height: top.height))
+        var target = canvas!
+        target.save()
+        target.translate(PointF(x: 0, y: top.height))
+        body.draw(Size(width: available.width, height: available.height - top.height))
+        target.restore()
+    }
+}
+
+// "Page n of m", as page-number text (#41): never cached, and taller once
+// the page count is known when `growsWithTotal`, so what is below it moves
+// between the passes.
+final class PageNumber: Element, PageContextAware {
+    var pageContext = PageContext()
+    let growsWithTotal: Bool
+    var seen: String[>..] = []
+    var calls = 0
+
+    init(growsWithTotal: Bool = false) {
+        self.growsWithTotal = growsWithTotal
+        super.init()
+    }
+
+    var height: F32 => growsWithTotal && !pageContext.isInitialRenderingPhase ? 20 : 10
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        return SpacePlan.fullRender(width: 40, height: height)
+    }
+
+    override fn draw(_ available: Size) {
+        calls += 1
+        let total = pageContext.isInitialRenderingPhase ? "?" : "\(pageContext.documentLength)"
+        seen.append("\(pageContext.currentPage)/\(total)")
+        var target = canvas!
+        target.drawRectangle(at: PointF.zero, size: SizeF(width: 40, height: height - 1), paint: CanvasPaint(color: Color.red))
+    }
+
+    override fn applyCaching() -> Bool => false
+}
+
+// Records a section and captures its position where it is drawn, and reads
+// another's back.
+final class Sectioned: Element, PageContextAware {
+    var pageContext = PageContext()
+    let name: String
+    let reads: String
+    var read: String[>..] = []
+
+    init(_ name: String, reads: String) {
+        self.name = name
+        self.reads = reads
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan => SpacePlan.fullRender(width: 1, height: 1)
+
+    override fn draw(_ available: Size) {
+        pageContext.setSectionPage(name)
+        pageContext.captureContentPosition(PageElementLocation(id: name, pageNumber: pageContext.currentPage, x: 0, y: 0, width: 1, height: 1))
+        if let location = pageContext.location(reads) {
+            read.append("\(reads)@\(location.pageStart) \(pageContext.capturedPositions(id: reads).count)")
+        } else {
+            read.append("\(reads)@none")
+        }
+    }
+}
+
+// Two elements, one after the other, each on pages of its own until it is
+// drawn in full: enough of a column to put things on different pages.
+final class Sequence: Element, Stateful {
+    var items: Element[>..]
+    var current = 0
+
+    init(_ items: Element[>..]) {
+        self.items = items
+        super.init()
+    }
+
+    override fn children() -> Element[>..] => items
+
+    override fn createProxy(_ wrap: (Element) -> Element) {
+        for index in 0..<items.count {
+            items[index] = wrap(items[index])
+        }
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        if current >= items.count {
+            return SpacePlan.empty()
+        }
+
+        let plan = items[current].measure(available)
+        if plan.type == .FullRender && current < items.count - 1 {
+            return SpacePlan.partialRender(plan.size)
+        }
+
+        return plan
+    }
+
+    override fn draw(_ available: Size) {
+        let plan = items[current].measure(available)
+        items[current].draw(available)
+        if plan.type == .FullRender {
+            current += 1
+        }
+    }
+
+    fn resetState(hard: Bool) {
+        current = 0
+    }
+
+    fn saveState() -> any Any => current
+
+    fn restoreState(_ state: any Any) {
+        current = state as! Int
+    }
+}
+
+// Measures as it is told, records a failure where it is told, counts what
+// it releases.
+final class Probe: Element, PageContextAware {
+    var pageContext = PageContext()
+    var plan: SpacePlan = SpacePlan.fullRender(width: 10, height: 10)
+    var failOnMeasure: DocumentError? = none
+    var failOnDraw: DocumentError? = none
+    var released = 0
+    var direction: ContentDirection? = none
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        if let error = failOnMeasure {
+            pageContext.fail(error)
+        }
+
+        return plan
+    }
+
+    override fn draw(_ available: Size) {
+        if let error = failOnDraw {
+            pageContext.fail(error)
+        }
+    }
+
+    override fn releaseOwnResources() {
+        released += 1
+    }
+}
+
+final class Directed: Element, ContentDirectionAware {
+    var contentDirection: ContentDirection = .LeftToRight
+
+    override fn measure(_ available: Size) -> SpacePlan => SpacePlan.fullRender(width: 0, height: 0)
+
+    override fn draw(_ available: Size) { }
+}
+
+fn uncached() -> GenerationOptions {
+    var options = GenerationOptions()
+    options.enableCaching = false
+    return options
+}
+
+fn render(_ root: Element, options: GenerationOptions = GenerationOptions()) -> PagesCanvas {
+    let canvas = PagesCanvas()
+    _ = try! DocumentGenerator.renderDocument(root, to: canvas, options: options)
+    return canvas
+}
+
+fn layoutError(_ root: Element, options: GenerationOptions = GenerationOptions(), canvas: PagesCanvas = PagesCanvas()) -> DocumentError? {
+    do {
+        _ = try DocumentGenerator.renderDocument(root, to: canvas, options: options)
+        return none
+    } catch {
+        return error
+    }
+}
+
+// ---- Two passes ---------------------------------------------------------------
+
+@test
+fn theSecondPassKnowsThePageCountOnEveryPage() {
+    let number = PageNumber()
+    let root = Page(width: 100, height: 60, Stack(header: number, body: Lines(12)))
+    let canvas = render(root)
+    expect(canvas.sizes.count == 3)
+    expect(number.seen == ["1/?", "2/?", "3/?", "1/3", "2/3", "3/3"])
+}
+
+@test
+fn sectionsAndPositionsOfTheFirstPassAreReadInTheSecond() {
+    // "early" reads "late", which is drawn on the second page: unknown in the
+    // first pass, known in the second.
+    let early = Sectioned("early", reads: "late")
+    let late = Sectioned("late", reads: "early")
+    let root = Page(width: 100, height: 100, Sequence([early, late]))
+    _ = try! DocumentGenerator.renderDocument(root, to: PagesCanvas(), options: uncached())
+    expect(early.read == ["late@none", "late@2 1"])
+    expect(late.read == ["early@1 1", "early@1 2"])
+}
+
+@test
+fn everyCallbackRunsOncePerPass() {
+    let number = PageNumber()
+    _ = render(Page(width: 100, height: 100, number), options: uncached())
+    expect(number.calls == 2)
+}
+
+@test
+fn statefulElementsAreResetHardBeforeEachPass() {
+    let lines = Lines(3)
+    _ = render(Page(width: 100, height: 100, lines), options: uncached())
+    expect(lines.resets == 2)
+    expect(lines.draws == 2)
+}
+
+@test
+fn theContextReturnedHasTheCountAndTheSecondPhase() {
+    let context = try! DocumentGenerator.renderDocument(Page(width: 100, height: 30, Lines(7)), to: PagesCanvas())
+    expect(context.documentLength == 3)
+    expect(context.currentPage == 3)
+    expect(!context.isInitialRenderingPhase)
+}
+
+// ---- The page loop ------------------------------------------------------------
+
+@test
+fn everyPageHasItsMeasuredSize() {
+    // The first page holds what fits in 30 points, the second the rest.
+    let root = Sequence([Page(width: 100, height: 30, Lines(2)), Page(width: 300, height: 400, Lines(1))])
+    let canvas = render(root)
+    expect(canvas.sizes == [SizeF(width: 100, height: 30), SizeF(width: 300, height: 400)])
+    expect(canvas.events == ["begin", "end"])
+}
+
+@test
+fn theLoopStopsAfterAFullRender() {
+    let probe = Probe()
+    let canvas = render(probe)
+    expect(canvas.sizes == [SizeF(width: 10, height: 10)])
+    expect(canvas.pages.count == 1)
+}
+
+@test
+fn aRootWithNothingLeftGivesNoPage() {
+    let probe = Probe()
+    probe.plan = SpacePlan.empty()
+    let canvas = PagesCanvas()
+    let context = try! DocumentGenerator.renderDocument(probe, to: canvas)
+    expect(canvas.sizes.isEmpty)
+    expect(context.currentPage == 0)
+}
+
+@test
+fn aDocumentPastThePageLimitIsALayoutError() {
+    var options = GenerationOptions()
+    options.pageLimit = 5
+    let canvas = PagesCanvas()
+    let error = layoutError(Page(width: 100, height: 10, Lines(100)), options: options, canvas: canvas)
+    expect(error?.description() == "The document has more than 5 pages, the limit the Pdf.Settings.pageLimit setting allows. Its content may never fit on a page, or an element may keep rendering in part without making progress.")
+    // The first pass stops; the document's canvas never begins.
+    expect(canvas.events.isEmpty)
+}
+
+@test
+fn aDocumentOfExactlyThePageLimitIsGenerated() {
+    var options = GenerationOptions()
+    options.pageLimit = 5
+    let canvas = PagesCanvas()
+    _ = try! DocumentGenerator.renderDocument(Page(width: 100, height: 10, Lines(5)), to: canvas, options: options)
+    expect(canvas.pages.count == 5)
+}
+
+// ---- The layout error ---------------------------------------------------------
+
+let introduction = "The provided document content contains conflicting size constraints. For example, some elements may require more space than is available. \n\n"
+
+@test
+fn aWrappingRootIsTheLayoutErrorWithDetailedErrorsOff() {
+    let canvas = PagesCanvas()
+    let error = layoutError(Page(width: 100, height: 5, Lines(1)), canvas: canvas)
+    expect(error?.description() == introduction + "To further investigate the location of the root cause, please set the Pdf.Settings.enableDetailedLayoutErrors flag to true. The library will generate additional debugging information such as probable code problem location and detailed layout measurement overview.")
+    expect(isLayout(error))
+}
+
+@test
+fn aWrappingRootWithDetailedErrorsAndNoRootCause() {
+    var options = GenerationOptions()
+    options.enableDetailedLayoutErrors = true
+    let error = layoutError(Page(width: 100, height: 5, Lines(1)), options: options)
+    expect(error?.description() == introduction + "The library was unable to find the root cause of the layout overflow.")
+}
+
+@test
+fn theLayoutErrorWithARootCause() {
+    let message = DocumentGenerator.layoutErrorMessage(detailedLayoutErrors: true, rootCause: (ancestors: "Page\nLines", measurement: "Lines (Wrap)\nLegend"))
+    expect(message == introduction + "The layout issue is likely present in the following part of the document: \n\nPage\nLines\n\nTo learn more, please analyse the document measurement of the problematic location: \n\nLines (Wrap)\nLegend\n\nThis detailed information is generated because the Pdf.Settings.enableDetailedLayoutErrors flag is enabled. ")
+}
+
+@test
+fn aWrapInTheSecondPassEndsTheDocument() {
+    // Taller in the second pass, the header leaves no room for a line.
+    let root = Page(width: 100, height: 25, Stack(header: PageNumber(growsWithTotal: true), body: Lines(2)))
+    let canvas = PagesCanvas()
+    let error = layoutError(root, canvas: canvas)
+    expect(isLayout(error))
+    expect(canvas.events == ["begin", "end"])
+}
+
+// ---- Errors -------------------------------------------------------------------
+
+@test
+fn aFailureRecordedWhileMeasuringIsThrownAsItIs() {
+    let probe = Probe()
+    probe.failOnMeasure = DocumentError.Layout(message: "The dynamic content does not fit.")
+    expect(layoutError(probe)?.description() == "The dynamic content does not fit.")
+}
+
+@test
+fn aDrawingErrorRecordedWhileDrawingIsThrownUnchanged() {
+    let probe = Probe()
+    probe.failOnDraw = DocumentError.Drawing(message: "A glyph is missing.", cause: none)
+    let canvas = PagesCanvas()
+    let error = layoutError(probe, canvas: canvas)
+    expect(error?.description() == "A glyph is missing.")
+    expect(error?.source == none)
+    expect(probe.released == 1)
+}
+
+@test
+fn anotherErrorRecordedWhileDrawingIsWrapped() {
+    let probe = Probe()
+    probe.failOnDraw = DocumentError.Compose(message: "inner")
+    let error = layoutError(probe)
+    expect(error?.description() == "An exception occurred during document drawing.")
+    expect(error?.source != none)
+}
+
+@test
+fn anOutputThatCannotBeWrittenIsAnIoError() {
+    let canvas = PagesCanvas()
+    canvas.failEndPage = IoError.Failed(path: "the disk is full")
+    let probe = Probe()
+    let error = layoutError(probe, canvas: canvas)
+    expect(error?.description() == IoError.Failed(path: "the disk is full").description())
+    expect(isIo(error))
+
+    expect(canvas.events == ["begin", "end"])
+    expect(probe.released == 1)
+}
+
+@test
+fn anyOtherBackEndFailureIsADrawingError() {
+    let canvas = PagesCanvas()
+    canvas.failEndPage = Failure(reason: "the encoder broke")
+    let error = layoutError(Probe(), canvas: canvas)
+    expect(error?.description() == "An exception occurred during document drawing.")
+    expect((error?.source as? Failure)?.reason == "the encoder broke")
+}
+
+@test
+fn aBackEndThatFailsToEndTheDocumentIsADrawingError() {
+    let canvas = PagesCanvas()
+    canvas.failEndDocument = true
+    let error = layoutError(Probe(), canvas: canvas)
+    expect(error?.description() == "An exception occurred during document drawing.")
+}
+
+@test
+fn drawingErrorKeepsDrawingAndIoErrors() {
+    let drawing = DocumentError.Drawing(message: "d", cause: none)
+    expect(DocumentGenerator.drawingError(drawing).description() == "d")
+    let io = DocumentError.Io(IoError.Interrupted)
+    expect(DocumentGenerator.drawingError(io).description() == io.description())
+    expect(isIo(DocumentGenerator.drawingError(IoError.Interrupted)))
+}
+
+@test
+fn resourcesAreReleasedOnSuccess() {
+    let probe = Probe()
+    _ = render(probe)
+    expect(probe.released == 1)
+}
+
+@test
+fn resourcesAreReleasedOnALayoutError() {
+    let probe = Probe()
+    probe.plan = SpacePlan.wrap("never")
+    _ = layoutError(probe)
+    expect(probe.released == 1)
+}
+
+// ---- Merged documents ---------------------------------------------------------
+
+// A part: its section on its first page, then its lines. The parts are
+// rendered uncached, so the sections read again in the second pass, not
+// replayed.
+fn part(_ lines: Int, _ number: PageNumber, _ section: Sectioned) -> Element {
+    return Page(width: 100, height: 30, Stack(header: number, body: Sequence([section, Lines(lines)])))
+}
+
+@test
+fn mergedPartsKeepTheirOwnPageNumbersByDefault() {
+    let first = PageNumber()
+    let second = PageNumber()
+    let firstSection = Sectioned("intro", reads: "intro")
+    let secondSection = Sectioned("intro", reads: "intro")
+    let canvas = PagesCanvas()
+    let contexts = try! DocumentGenerator.renderMergedDocument([part(3, first, firstSection), part(5, second, secondSection)], to: canvas, options: uncached())
+    // The first part: its section, then two pages of lines; the second: its
+    // section, then three.
+    expect(canvas.pages.count == 7)
+    expect(canvas.events == ["begin", "end"])
+    expect(contexts.count == 2 && contexts[0] !== contexts[1])
+    expect(first.seen == ["1/?", "2/?", "3/?", "1/3", "2/3", "3/3"])
+    expect(second.seen == ["1/?", "2/?", "3/?", "4/?", "1/4", "2/4", "3/4", "4/4"])
+    expect(firstSection.read == ["intro@1 1", "intro@1 2"])
+    expect(secondSection.read == ["intro@1 1", "intro@1 2"])
+}
+
+@test
+fn mergedPartsNumberedContinuously() {
+    let first = PageNumber()
+    let second = PageNumber()
+    let firstSection = Sectioned("intro", reads: "intro")
+    let secondSection = Sectioned("intro", reads: "intro")
+    let canvas = PagesCanvas()
+    let contexts = try! DocumentGenerator.renderMergedDocument([part(3, first, firstSection), part(5, second, secondSection)], to: canvas, options: uncached(), continuousPageNumbers: true)
+    expect(canvas.pages.count == 7)
+    expect(contexts[0] === contexts[1] && contexts[0].documentLength == 7)
+    expect(first.seen == ["1/?", "2/?", "3/?", "1/7", "2/7", "3/7"])
+    expect(second.seen == ["4/?", "5/?", "6/?", "7/?", "4/7", "5/7", "6/7", "7/7"])
+    // Each part's "intro" is its own: the second's is on its first page,
+    // page 4. Captured positions are the document's, both parts' together.
+    expect(firstSection.read == ["intro@1 1", "intro@1 3"])
+    expect(secondSection.read == ["intro@4 2", "intro@4 4"])
+}
+
+@test
+fn aFailingPartReleasesEveryPart() {
+    let good = Probe()
+    let bad = Probe()
+    bad.plan = SpacePlan.wrap("never")
+    var caught = false
+    do {
+        _ = try DocumentGenerator.renderMergedDocument([good, bad], to: PagesCanvas())
+    } catch {
+        caught = true
+    }
+
+    expect(caught)
+    expect(good.released == 1 && bad.released == 1)
+}
+
+@test
+fn mergedPartsAreReleasedOnceEach() {
+    let first = Probe()
+    let second = Probe()
+    _ = try! DocumentGenerator.renderMergedDocument([first, second], to: PagesCanvas())
+    expect(first.released == 1 && second.released == 1)
+}
+
+// ---- Preparing ----------------------------------------------------------------
+
+@test
+fn theDocumentsDirectionReachesEveryAwareElement() {
+    let inner = Directed()
+    let root = Container.detached()
+    _ = root.container().attach(inner)
+    var options = GenerationOptions()
+    options.contentDirection = .RightToLeft
+    _ = DocumentGenerator.configureContent(root, options: options)
+    expect(inner.contentDirection == .RightToLeft)
+    options.contentDirection = none
+    inner.contentDirection = .LeftToRight
+    _ = DocumentGenerator.configureContent(root, options: options)
+    expect(inner.contentDirection == .LeftToRight)
+}
+
+@test
+fn everyElementGetsTheCanvasAndTheContext() {
+    let probe = Probe()
+    let root = Container.detached()
+    _ = root.attach(probe)
+    let context = PageContext()
+    DocumentGenerator.injectDependencies(root, canvas: TrackingCanvas(kind: .Semantic), context: context)
+    expect(probe.pageContext === context)
+    expect(probe.canvas?.kind == CanvasKind.Semantic)
+}
+
+// ---- Caching ------------------------------------------------------------------
+
+@test
+fn aCachedDocumentDrawsWhatAnUncachedOneDoes() {
+    let cached = render(Page(width: 100, height: 45, Lines(10)))
+    let plain = render(Page(width: 100, height: 45, Lines(10)), options: uncached())
+    expect(cached.sizes == plain.sizes)
+    expect(cached.pages.count == 3)
+    expect(drawn(cached) == drawn(plain))
+}
+
+@test
+fn theSecondPassReplaysWhatTheFirstRecorded() {
+    let lines = Lines(10)
+    _ = render(Page(width: 100, height: 45, lines))
+    // Drawn on three pages in the first pass, replayed in the second.
+    expect(lines.draws == 3)
+}
+
+@test
+fn aSubtreeThatMovesBetweenThePassesIsDrawnWhereItIs() {
+    fn document() -> Element {
+        return Page(width: 100, height: 60, Stack(header: PageNumber(growsWithTotal: true), body: Lines(8, color: Color.green)))
+    }
+
+    let cached = render(document())
+    let plain = render(document(), options: uncached())
+    expect(cached.pages.count == plain.pages.count)
+    expect(drawn(cached) == drawn(plain))
+    // The lines are below the taller header on the first page.
+    expect(drawn(cached)[0][1].bounds == RectF(x: -1, y: 19, width: 52, height: 10))
+}
+
+@test
+fn pageNumbersAreNotCachedButWhatIsBesideThemIs() {
+    let number = PageNumber()
+    let lines = Lines(3)
+    let stack = Stack(header: number, body: lines)
+    let root = DocumentGenerator.configureContent(stack, options: GenerationOptions())
+    expect(root === stack)
+    expect(stack.header === number)
+    expect(stack.body is SnapshotCacheRecorderProxy)
+    expect(stack.body.children()[0] === lines)
+}
+
+// ---- Determinism --------------------------------------------------------------
+
+// Every command of every page, as text: a list is not Sendable, its text
+// is, to come back from a thread.
+fn described(_ canvas: PagesCanvas) -> String {
+    var text = ""
+    for page in canvas.pages {
+        let list = page.list
+        text += "page\n"
+        for index in 0..<list.count {
+            text += list.command(at: index).debugDescription() + " " + list.bounds(at: index).debugDescription() + "\n"
+        }
+    }
+
+    return text
+}
+
+fn movingDocument() -> String {
+    return described(render(Page(width: 100, height: 60, Stack(header: PageNumber(growsWithTotal: true), body: Lines(30)))))
+}
+
+@test
+fn documentsGeneratedOnTwoThreadsAreTheDocumentGeneratedAlone() {
+    let serial = movingDocument()
+    let first = Thread.spawn { () -> String in movingDocument() }
+    let second = Thread.spawn { () -> String in movingDocument() }
+    expect(serial.count > 1000)
+    expect(first.join() == serial && second.join() == serial)
+}

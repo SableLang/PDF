@@ -1,0 +1,52 @@
+module Pdf.Layout
+
+/// What the generator (`DocumentGenerator`, #43) is told by the document and
+/// the library's settings: nothing in `Pdf.Layout` reads a global, so `Pdf`
+/// (#44) fills one of these from `Settings` and `DocumentSettings` and hands
+/// it over.
+///
+/// - `enableCaching`: put the layout cache (`SnapshotCacheRecorderProxy`)
+///   over the subtrees that may be cached, so the second pass replays what
+///   the first recorded (QuestPDF `Settings.EnableCaching`, on by default).
+/// - `enableDetailedLayoutErrors`: when the content does not fit, look for
+///   the element at fault and describe it in the layout error (QuestPDF
+///   `Settings.EnableDetailedLayoutErrors`, off by default; the search is
+///   #53's).
+/// - `pageLimit`: how many pages a document may have before generation stops
+///   with a layout error, so that content which never fits, or an element
+///   that renders in part forever without progress, ends instead of running
+///   on (#3, row 13: QuestPDF has no limit).
+/// - `contentDirection`: the document's direction, given to every
+///   `ContentDirectionAware` element below no direction of its own
+///   (QuestPDF `DocumentSettings.ContentDirection`, left to right). `none`
+///   leaves each element's own, as content built during layout is prepared
+///   (#51).
+///
+/// ```sable
+/// var options = GenerationOptions()
+/// assert(options.enableCaching && !options.enableDetailedLayoutErrors)
+/// assert(options.pageLimit == 100_000 && options.contentDirection == .LeftToRight)
+/// options.pageLimit = 10
+/// assert(options.pageLimit == 10)
+/// ```
+@derive(Equatable, Debug)
+package struct GenerationOptions: Sendable {
+    /// The page limit by default: 100 000 pages (#3, row 13).
+    package static let defaultPageLimit = 100_000
+
+    /// Whether the layout cache is used; true by default.
+    package var enableCaching: Bool = true
+
+    /// Whether a layout error describes where the content does not fit;
+    /// false by default.
+    package var enableDetailedLayoutErrors: Bool = false
+
+    /// The most pages a document may have; `defaultPageLimit` by default.
+    package var pageLimit: Int = GenerationOptions.defaultPageLimit
+
+    /// The document's content direction; left to right by default.
+    package var contentDirection: ContentDirection? = ContentDirection.LeftToRight
+
+    /// The options by default.
+    package init() { }
+}

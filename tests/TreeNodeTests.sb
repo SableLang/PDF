@@ -1,0 +1,46 @@
+module TreeNodeTests
+
+// TreeNode: children in order, the parent held, ancestors to the root,
+// pre-order visits and flattening.
+
+import Sable.Testing
+import Pdf.Layout
+
+@test
+fn aNodeAddedKnowsItsParent() {
+    let root = TreeNode(1)
+    let child = root.add(TreeNode(2))
+    expect(child.parent === root)
+    expect(root.parent == none)
+    expect(root.children.count == 1 && root.children[0] === child)
+}
+
+@test
+fn ancestorsGoToTheRoot() {
+    let root = TreeNode("a")
+    let middle = root.add(TreeNode("b"))
+    let leaf = middle.add(TreeNode("c"))
+    let ancestors = leaf.ancestors()
+    expect(ancestors.count == 2 && ancestors[0] === middle && ancestors[1] === root)
+    expect(root.ancestors().isEmpty)
+}
+
+@test
+fn visitAndFlattenArePreOrder() {
+    let root = TreeNode(0)
+    let first = root.add(TreeNode(1))
+    _ = first.add(TreeNode(2))
+    _ = root.add(TreeNode(3))
+    var values: Int[>..] = []
+    root.visit { node in
+        values.append(node.value)
+    }
+
+    expect(values == [0, 1, 2, 3])
+    var flattened: Int[>..] = []
+    for node in root.flatten() {
+        flattened.append(node.value)
+    }
+
+    expect(flattened == values)
+}
