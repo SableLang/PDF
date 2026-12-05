@@ -8,7 +8,6 @@ module InlinedTests
 // row 7) and the paging state.
 
 import Sable.Testing
-import Sable.Drawing.{ PointF }
 import Sable.Math.Geometry
 import Pdf.Canvas
 import Pdf.Layout
@@ -53,7 +52,7 @@ final class Log {
 final class Mock: Element {
     let id: String
     let log: Log
-    var child: Element = Empty.shared
+    var child: Element = Empty()
 
     init(_ id: String, _ log: Log) {
         self.id = id
@@ -175,34 +174,6 @@ final class Continuous: Element, Stateful {
     }
 }
 
-// Draws its child as big as the child measured, to the right when content
-// flows right to left: #46's shrink(), until it lands.
-final class Shrink: Element, ContentDirectionAware {
-    var child: Element = Empty.shared
-    var contentDirection: ContentDirection = .LeftToRight
-
-    override fn children() -> Element[>..] => [child]
-
-    override fn createProxy(_ wrap: (Element) -> Element) {
-        child = wrap(child)
-    }
-
-    override fn measure(_ available: Size) -> SpacePlan => child.measure(available)
-
-    override fn draw(_ available: Size) {
-        let plan = child.measure(available)
-        if plan.type == .Empty || plan.type == .Wrap {
-            return
-        }
-
-        var target = canvas!
-        let x = contentDirection == .RightToLeft ? available.width - plan.width : 0
-        target.translate(PointF(x: x, y: 0))
-        child.draw(plan.size)
-        target.translate(PointF(x: -x, y: 0))
-    }
-}
-
 struct Outcome {
     let pages: Page[>..]
     let error: String?
@@ -286,7 +257,7 @@ fn expectPages(_ outcome: Outcome, _ expected: Page[>..], file: String = #file, 
 
 // ---- Building ------------------------------------------------------------------
 
-fn mock(_ log: Log, _ container: Container, _ id: String, _ child: Element = Empty.shared) {
+fn mock(_ log: Log, _ container: Container, _ id: String, _ child: Element = Empty()) {
     let mock = container.attach(Mock(id, log))
     mock.child = child
 }
@@ -521,9 +492,9 @@ fn emptyItemsTakeNoSpacing() {
     let root = inlined { inlined in
         inlined.spacing(10)
         mock(log, inlined.item(), "a", Solid(100, 30))
-        _ = inlined.item().attach(Gone())
+        _ = inlined.item().showIf({ _ in false })
         mock(log, inlined.item(), "b", Solid(100, 30))
-        _ = inlined.item().attach(Gone())
+        _ = inlined.item().showIf({ _ in false })
     }
 
     // QuestPDF puts the spacing on both sides of the hidden item too.
@@ -534,8 +505,8 @@ fn emptyItemsTakeNoSpacing() {
 fn onlyEmptyItemsTakeNoRoom() {
     let root = inlined { inlined in
         inlined.spacing(10)
-        _ = inlined.item().attach(Gone())
-        _ = inlined.item().attach(Gone())
+        _ = inlined.item().showIf({ _ in false })
+        _ = inlined.item().showIf({ _ in false })
     }
 
     let element = root.child as! Inlined
@@ -577,11 +548,4 @@ fn inlinedSupportsStatefulOperations() {
     element.restoreState(1)
     element.resetState(hard: true)
     expect(element.saveState() as! Int == 0)
-}
-
-// Hidden content: what showIf(false) measures (#47).
-final class Gone: Element {
-    override fn measure(_ available: Size) -> SpacePlan => SpacePlan.empty()
-
-    override fn draw(_ available: Size) { }
 }

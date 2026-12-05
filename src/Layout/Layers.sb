@@ -6,10 +6,10 @@ module Pdf.Layout
 /// One layer is the primary one: it alone decides how much room the
 /// element takes and how it pages, and its wrap is the element's. The
 /// others are drawn in the full space on every page the primary layer is
-/// drawn on, started again from the top on each page once drawn in full
-/// (QuestPDF puts them in `repeat()`, #47). Layers are drawn in the order
-/// they were declared, each over the ones before; a layer that does not fit
-/// on a page is left out there.
+/// drawn on, started again from the top on each page once drawn in full:
+/// `LayersDescriptor.layer()` puts their content in `repeat()`, as QuestPDF
+/// does. Layers are drawn in the order they were declared, each over the
+/// ones before; a layer that does not fit on a page is left out there.
 ///
 /// ```sable
 /// let root = Container.detached()
@@ -71,20 +71,14 @@ package final class Layers: Element {
         return plan
     }
 
-    /// Draws every layer that fits, in order, in the full space; a
-    /// secondary layer drawn in full starts again on the next page.
+    /// Draws every layer that fits, in order, in the full space.
     package override fn draw(_ available: Size) {
         for layer in layers {
-            let plan = layer.measure(available)
-            if plan.type == .Wrap {
+            if layer.measure(available).type == .Wrap {
                 continue
             }
 
             layer.draw(available)
-            if !layer.isPrimary && plan.type == .FullRender {
-                // What repeat() (#47) does once its content is drawn in full.
-                layer.resetStatefulElements(hard: false)
-            }
         }
     }
 }

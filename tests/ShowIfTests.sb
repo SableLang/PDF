@@ -112,7 +112,7 @@ fn theSamePagesWithTheLayoutCache() {
 fn itIsNeverCachedButItsChildMayBe() {
     let element = ShowIf { _ in true }
     expect(!element.applyCaching())
-    expect(element.child === Empty.shared)
+    expect(element.child is Empty)
     let inner = Container.detached()
     element.child = inner
     expect(!element.applyCaching())
@@ -140,7 +140,7 @@ fn showIfFalseDropsWhatIsComposedIntoIt() {
     let dropped = root.showIf(false)
     expect(dropped !== root)
     dropped.pageBreak()
-    expect(root.child === Empty.shared)
+    expect(root.child is Empty)
     // A misuse inside is still the document's.
     dropped.pageBreak()
     expect(root.composeErrors.messages.count == 1)

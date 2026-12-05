@@ -7,13 +7,8 @@ module ColumnTests
 // postponed by KeepTogether and EnsureSpace with horizontal padding; the
 // tolerance; the wraps; a column in a repeated header and in a
 // multi-column; the descriptor's validation, items, proxies and state.
-//
-// The elements of #46 and #47 these tests need (shrink, padding,
-// keepTogether, ensureSpace, pageBreak, showIf, a repeating header) are
-// stood in for below, after their issues' descriptions, until they land.
 
 import Sable.Testing
-import Sable.Drawing.{ PointF }
 import Sable.Math.Geometry
 import Pdf
 import Pdf.Canvas
@@ -59,7 +54,7 @@ final class Log {
 final class Mock: Element {
     let id: String
     let log: Log
-    var child: Element = Empty.shared
+    var child: Element = Empty()
 
     init(_ id: String, _ log: Log) {
         self.id = id
@@ -181,34 +176,6 @@ final class Continuous: Element, Stateful {
     }
 }
 
-// Draws its child as big as the child measured, to the right when content
-// flows right to left: #46's shrink(), until it lands.
-final class Shrink: Element, ContentDirectionAware {
-    var child: Element = Empty.shared
-    var contentDirection: ContentDirection = .LeftToRight
-
-    override fn children() -> Element[>..] => [child]
-
-    override fn createProxy(_ wrap: (Element) -> Element) {
-        child = wrap(child)
-    }
-
-    override fn measure(_ available: Size) -> SpacePlan => child.measure(available)
-
-    override fn draw(_ available: Size) {
-        let plan = child.measure(available)
-        if plan.type == .Empty || plan.type == .Wrap {
-            return
-        }
-
-        var target = canvas!
-        let x = contentDirection == .RightToLeft ? available.width - plan.width : 0
-        target.translate(PointF(x: x, y: 0))
-        child.draw(plan.size)
-        target.translate(PointF(x: -x, y: 0))
-    }
-}
-
 struct Outcome {
     let pages: Page[>..]
     let error: String?
@@ -290,197 +257,18 @@ fn expectPages(_ outcome: Outcome, _ expected: Page[>..], file: String = #file, 
     expect(same(outcome.pages, expected), "pages: \(outcome.pages)\nexpected: \(expected)", file: file, line: line)
 }
 
-// ---- Stand-ins for #46 and #47 -------------------------------------------------
-
-// A container element with one child, measured and drawn as it is.
-open class Wrapper: Element {
-    var child: Element = Empty.shared
-
-    override fn children() -> Element[>..] => [child]
-
-    override fn createProxy(_ wrap: (Element) -> Element) {
-        child = wrap(child)
-    }
-
-    override fn measure(_ available: Size) -> SpacePlan => child.measure(available)
-
-    override fn draw(_ available: Size) {
-        child.draw(available)
-    }
-}
-
-// paddingLeft(10).
-final class PaddingLeft: Wrapper {
-    let left: F32 = 10
-
-    override fn measure(_ available: Size) -> SpacePlan {
-        let plan = child.measure(Size(width: available.width - left, height: available.height))
-        return match plan.type {
-            case .PartialRender => SpacePlan.partialRender(width: plan.width + left, height: plan.height)
-            case .FullRender    => SpacePlan.fullRender(width: plan.width + left, height: plan.height)
-            default             => plan
-        }
-    }
-
-    override fn draw(_ available: Size) {
-        var target = canvas!
-        target.translate(PointF(x: left, y: 0))
-        child.draw(Size(width: available.width - left, height: available.height))
-        target.translate(PointF(x: -left, y: 0))
-    }
-}
-
-// keepTogether(), and ensureSpace(_:) when `minHeight` is set.
-final class KeepTogether: Wrapper, Stateful {
-    let minHeight: F32?
-    var isFirstPageRendered = false
-
-    init(minHeight: F32? = none) {
-        self.minHeight = minHeight
-        super.init()
-    }
-
-    fn fits(_ plan: SpacePlan) -> Bool {
-        if plan.type == .Empty || plan.type == .FullRender {
-            return true
-        }
-
-        if let least = minHeight {
-            return plan.type == .PartialRender && plan.height >= least
-        }
-
-        return false
-    }
-
-    override fn measure(_ available: Size) -> SpacePlan {
-        let plan = child.measure(available)
-        if isFirstPageRendered || fits(plan) {
-            return plan
-        }
-
-        return SpacePlan.partialRender(width: 0, height: 0)
-    }
-
-    override fn draw(_ available: Size) {
-        if isFirstPageRendered || fits(child.measure(available)) {
-            child.draw(available)
-        }
-
-        isFirstPageRendered = true
-    }
-
-    fn resetState(hard: Bool) {
-        if hard {
-            isFirstPageRendered = false
-        }
-    }
-
-    fn saveState() -> any Any => isFirstPageRendered
-
-    fn restoreState(_ state: any Any) {
-        isFirstPageRendered = state as! Bool
-    }
-}
-
-// pageBreak().
-final class PageBreak: Element, Stateful {
-    var isRendered = false
-
-    override fn measure(_ available: Size) -> SpacePlan {
-        if isRendered {
-            return SpacePlan.empty()
-        }
-
-        return SpacePlan.partialRender(width: 0, height: 0)
-    }
-
-    override fn draw(_ available: Size) {
-        isRendered = true
-    }
-
-    fn resetState(hard: Bool) {
-        isRendered = false
-    }
-
-    fn saveState() -> any Any => isRendered
-
-    fn restoreState(_ state: any Any) {
-        isRendered = state as! Bool
-    }
-}
-
-// showIf(false).
-final class Hidden: Wrapper {
-    override fn measure(_ available: Size) -> SpacePlan => SpacePlan.empty()
-
-    override fn draw(_ available: Size) { }
-}
-
-// repeatingHeader(_:): the header over the content on every page, started
-// again once drawn in full.
-final class HeaderAndContent: Element {
-    var header: Element = Empty.shared
-    var content: Element = Empty.shared
-
-    override fn children() -> Element[>..] => [header, content]
-
-    override fn measure(_ available: Size) -> SpacePlan {
-        let top = header.measure(available)
-        let plan = content.measure(Size(width: available.width, height: available.height - top.height))
-        if plan.type == .Empty || plan.type == .Wrap {
-            return plan
-        }
-
-        let size = Size(width: top.width.max(other: plan.width), height: top.height + plan.height)
-        return plan.type == .FullRender ? SpacePlan.fullRender(size) : SpacePlan.partialRender(size)
-    }
-
-    override fn draw(_ available: Size) {
-        let top = header.measure(available)
-        let plan = content.measure(Size(width: available.width, height: available.height - top.height))
-        let width = top.width.max(other: plan.width)
-        header.draw(Size(width: width, height: top.height))
-        if top.type == .FullRender {
-            header.resetStatefulElements(hard: false)
-        }
-
-        var target = canvas!
-        target.translate(PointF(x: 0, y: top.height))
-        content.draw(Size(width: width, height: plan.height))
-        target.translate(PointF(x: 0, y: -top.height))
-    }
-}
-
 // ---- Building ------------------------------------------------------------------
 
 // Mocks `id` in `container`, over `child`.
-fn mock(_ log: Log, _ container: Container, _ id: String, _ child: Element = Empty.shared) {
+fn mock(_ log: Log, _ container: Container, _ id: String, _ child: Element = Empty()) {
     let mock = container.attach(Mock(id, log))
     mock.child = child
-}
-
-// A shrink() in `container`, and the container inside it.
-fn shrink(_ container: Container) -> Container {
-    let shrink = container.attach(Shrink())
-    let inner = Container.detached()
-    inner.composeErrors.handOver(to: container.composeErrors)
-    shrink.child = inner
-    return inner
-}
-
-// `wrapper` in `container`, and the container inside it.
-fn wrap(_ container: Container, _ wrapper: Wrapper) -> Container {
-    _ = container.attach(wrapper)
-    let inner = Container.detached()
-    inner.composeErrors.handOver(to: container.composeErrors)
-    wrapper.child = inner
-    return inner
 }
 
 // A column in a shrink() of a new root, built by `build`.
 fn shrunkColumn(_ build: (ColumnDescriptor) -> Void) -> Container {
     let root = Container.detached()
-    shrink(root).column(build)
+    root.shrink().column(build)
     return root
 }
 
@@ -683,7 +471,7 @@ fn pageBreakDoesNotLeaveSpacingAtTopOfNextPage() {
     let root = shrunkColumn { column in
         column.spacing(10)
         mock(log, column.item(), "a", Solid(50, 30))
-        _ = column.item().attach(PageBreak())
+        column.item().pageBreak()
         mock(log, column.item(), "b", Solid(50, 20))
     }
 
@@ -727,9 +515,9 @@ fn itemsHiddenWithShowIfDoNotConsumeSpacing() {
     let log = Log()
     let root = shrunkColumn { column in
         column.spacing(10)
-        _ = wrap(column.item(), Hidden()).attach(Solid(50, 20))
+        _ = column.item().showIf({ _ in false }).attach(Solid(50, 20))
         mock(log, column.item(), "a", Solid(50, 30))
-        _ = wrap(column.item(), Hidden()).attach(Solid(50, 20))
+        _ = column.item().showIf({ _ in false }).attach(Solid(50, 20))
         mock(log, column.item(), "b", Solid(50, 20))
     }
 
@@ -784,7 +572,7 @@ fn postponedItemWithHorizontalPaddingInsideRow() {
     let root = Container.detached()
     root.row { row in
         row.flexItem().column { column in
-            let kept = wrap(wrap(column.item(), PaddingLeft()), KeepTogether())
+            let kept = column.item().paddingLeft(10).keepTogether()
             mock(log, kept, "a", Continuous(50, 150))
         }
     }
@@ -802,7 +590,7 @@ fn postponedItemWithHorizontalPaddingInsideNestedColumn() {
     let root = Container.detached()
     root.column { outer in
         outer.item().column { column in
-            let kept = wrap(wrap(column.item(), PaddingLeft()), KeepTogether(minHeight: 120))
+            let kept = column.item().paddingLeft(10).ensureSpace(120)
             mock(log, kept, "a", Continuous(50, 150))
         }
     }
@@ -822,7 +610,7 @@ fn postponedItemWithHorizontalPaddingPrecededByOtherItemInsideNestedColumn() {
         outer.item().column { column in
             column.spacing(10)
             mock(log, column.item(), "a", Solid(50, 30))
-            mock(log, wrap(wrap(column.item(), PaddingLeft()), KeepTogether()), "b", Continuous(50, 150))
+            mock(log, column.item().paddingLeft(10).keepTogether(), "b", Continuous(50, 150))
         }
     }
 
@@ -841,7 +629,7 @@ fn postponedItemWithHorizontalPaddingWhenRemainingSpaceIsSmallerThanSpacing() {
         outer.item().column { column in
             column.spacing(10)
             mock(log, column.item(), "a", Solid(50, 95))
-            mock(log, wrap(wrap(column.item(), PaddingLeft()), KeepTogether()), "b", Continuous(50, 150))
+            mock(log, column.item().paddingLeft(10).keepTogether(), "b", Continuous(50, 150))
         }
     }
 
@@ -918,18 +706,15 @@ fn fullyRenderedColumnTakesNoSpaceOnFollowingPages() {
 fn columnInsideRepeatedHeaderIsRenderedOnEveryPage() {
     let log = Log()
     let root = Container.detached()
-    let element = root.attach(HeaderAndContent())
-    let header = Container.detached()
-    header.column { column in
-        column.spacing(5)
-        mock(log, column.item(), "a", Solid(50, 10))
-        mock(log, column.item(), "b", Solid(50, 10))
+    let content = root.repeatingHeader { header in
+        header.column { column in
+            column.spacing(5)
+            mock(log, column.item(), "a", Solid(50, 10))
+            mock(log, column.item(), "b", Solid(50, 10))
+        }
     }
 
-    element.header = header
-    let content = Container.detached()
     mock(log, content, "content", Continuous(50, 120))
-    element.content = content
 
     expectPages(run(root, log, 100, 100), [
         page(50, 100, [at("a", 0, 0, 50, 10), at("b", 0, 15, 50, 10), at("content", 0, 25, 50, 75)]),

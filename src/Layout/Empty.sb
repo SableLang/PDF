@@ -1,7 +1,12 @@
 module Pdf.Layout
 
-/// No content: the child of every container until one is given, shared by
-/// all of them. QuestPDF's `Empty` element.
+/// No content: the child of every container until one is given. QuestPDF's
+/// `Empty` element.
+///
+/// Each container has its own, though it holds nothing: generation writes
+/// the page's canvas into every element of a document, so an element shared
+/// by every document would be written by each document generated at the
+/// same time (a data race, seen as a crash or as another document's canvas).
 ///
 /// It measures as a full render of no size, not as `SpacePlan.empty()`: "an
 /// element with nothing in it" and "nothing left to draw" are different
@@ -10,15 +15,12 @@ module Pdf.Layout
 /// space, it wraps.
 ///
 /// ```sable
-/// let empty = Empty.shared
+/// let empty = Empty()
 /// assert(empty.measure(Size.zero) == SpacePlan.fullRender(width: 0, height: 0))
 /// assert(empty.measure(Size(width: -1, height: 10)).wrapReason == "The available space is negative.")
 /// assert(!empty.isEmpty)
 /// ```
 package final class Empty: Element {
-    /// The one empty element.
-    package static let shared = Empty()
-
     /// A full render of no size, or a wrap if `available` is negative.
     package override fn measure(_ available: Size) -> SpacePlan {
         if available.isNegative {

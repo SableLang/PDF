@@ -11,7 +11,6 @@ module MultiColumnTests
 // Not covered: text inside keeping its paragraph cache (#41 has not landed).
 
 import Sable.Testing
-import Sable.Drawing.{ PointF }
 import Sable.Math.Geometry
 import Pdf.Canvas
 import Pdf.Layout
@@ -56,7 +55,7 @@ final class Log {
 final class Mock: Element {
     let id: String
     let log: Log
-    var child: Element = Empty.shared
+    var child: Element = Empty()
 
     init(_ id: String, _ log: Log) {
         self.id = id
@@ -178,34 +177,6 @@ final class Continuous: Element, Stateful {
     }
 }
 
-// Draws its child as big as the child measured, to the right when content
-// flows right to left: #46's shrink(), until it lands.
-final class Shrink: Element, ContentDirectionAware {
-    var child: Element = Empty.shared
-    var contentDirection: ContentDirection = .LeftToRight
-
-    override fn children() -> Element[>..] => [child]
-
-    override fn createProxy(_ wrap: (Element) -> Element) {
-        child = wrap(child)
-    }
-
-    override fn measure(_ available: Size) -> SpacePlan => child.measure(available)
-
-    override fn draw(_ available: Size) {
-        let plan = child.measure(available)
-        if plan.type == .Empty || plan.type == .Wrap {
-            return
-        }
-
-        var target = canvas!
-        let x = contentDirection == .RightToLeft ? available.width - plan.width : 0
-        target.translate(PointF(x: x, y: 0))
-        child.draw(plan.size)
-        target.translate(PointF(x: -x, y: 0))
-    }
-}
-
 struct Outcome {
     let pages: Page[>..]
     let error: String?
@@ -289,7 +260,7 @@ fn expectPages(_ outcome: Outcome, _ expected: Page[>..], file: String = #file, 
 
 // ---- Building ------------------------------------------------------------------
 
-fn mock(_ log: Log, _ container: Container, _ id: String, _ child: Element = Empty.shared) {
+fn mock(_ log: Log, _ container: Container, _ id: String, _ child: Element = Empty()) {
     let mock = container.attach(Mock(id, log))
     mock.child = child
 }
@@ -351,10 +322,7 @@ fn dynamicComponent() {
     let log = Log()
     let counter = Counter()
     let root = Container.detached()
-    let shrink = root.attach(Shrink())
-    let inner = Container.detached()
-    shrink.child = inner
-    inner.multiColumn { columns in
+    root.shrink().multiColumn { columns in
         mock(log, columns.content(), "dynamic", counter)
     }
 

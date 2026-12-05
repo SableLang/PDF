@@ -6,7 +6,9 @@ module Pdf.Layout
 extension Container {
     /// Places a multi-column here, built by `build`: one flow of content
     /// poured into several columns side by side, optionally balanced on the
-    /// last page (`MultiColumn`). QuestPDF's `MultiColumn`.
+    /// last page (`MultiColumn`). QuestPDF's `MultiColumn`. Balanced, it is
+    /// put in `shrinkVertical()`, so that it is drawn at the height it
+    /// measured.
     ///
     /// ```sable
     /// let root = Container.detached()
@@ -15,11 +17,13 @@ extension Container {
     ///     _ = columns.content()
     /// }
     ///
-    /// assert((root.child as! MultiColumn).balanceHeight)
+    /// let shrunk = root.child as! Shrink
+    /// assert(shrunk.vertical && (shrunk.child as! MultiColumn).balanceHeight)
     /// ```
     public fn multiColumn(file: String = #file, line: Int = #line, function: String = #function, _ build: (MultiColumnDescriptor) -> Void) {
         let descriptor = MultiColumnDescriptor(errors: composeErrors)
         build(descriptor)
-        _ = attach(descriptor.multiColumn, file: file, line: line, function: function)
+        let target = descriptor.multiColumn.balanceHeight ? shrinkVertical(file: file, line: line, function: function) : self
+        _ = target.attach(descriptor.multiColumn, file: file, line: line, function: function)
     }
 }

@@ -8,10 +8,9 @@ module RepeatingHeaderFooterTests
 // their chaining, and pages: the header and footer on every page the
 // content is on and not after it, the footer following the content.
 //
-// The stand-in elements below are #55's and #45's until those land.
+// The stand-in elements below are #55's until it lands.
 
 import Sable.Testing
-import Sable.Drawing.{ PointF }
 import Sable.Math.Geometry.{ Matrix3x2, Vector2 }
 import Pdf.Canvas
 import Pdf.Layout
@@ -154,7 +153,7 @@ fn repeatingHeaderComposesTheHeaderInARepeat() {
     expect(element.content === content)
     let repeated = element.header.children()[0] as! RepeatContent
     expect(repeated.context == .PageHeader && repeated.child is PageBreak)
-    expect(element.footer.children()[0] === Empty.shared)
+    expect(element.footer.children()[0] is Empty)
     expect(element.codeLocation != none)
 }
 
@@ -165,7 +164,7 @@ fn repeatingFooterComposesTheFooterInARepeat() {
     let element = root.child as! RepeatingHeaderFooter
     expect(element.content === content)
     expect((element.footer.children()[0] as! RepeatContent).context == .PageFooter)
-    expect(element.header.children()[0] === Empty.shared)
+    expect(element.header.children()[0] is Empty)
 }
 
 @test
@@ -204,7 +203,7 @@ fn theHeaderAndFooterAreOnEveryPageOfTheContent() {
             .attach(content)
     }
 
-    let context = render(Page(width: 100, height: 100, Column([block, after])))
+    let context = render(Page(width: 100, height: 100, columnOf([block, after])))
     expect(context.documentLength == 4)
     expect(content.log == ["1:8", "2:8", "3:4"])
     // Not after the content is done: page 4 has what follows only.
@@ -378,95 +377,14 @@ fn composed(_ build: (Container) -> Void) -> Element {
     return slot
 }
 
-// Items one under the other, as many on a page as fit; the first that
-// fits only in part, or not at all, ends the page: enough of #45's column.
-final class Column: Element, Stateful {
-    var items: Element[>..]
-    var current = 0
-
-    init(_ items: Element[>..]) {
-        self.items = items
-        super.init()
-    }
-
-    override fn children() -> Element[>..] => items
-
-    override fn createProxy(_ wrap: (Element) -> Element) {
-        for index in 0..<items.count {
-            items[index] = wrap(items[index])
+// Items one under the other in a column, nothing between them.
+fn columnOf(_ items: Element[>..]) -> Element {
+    let root = Container.detached()
+    root.column { column in
+        for item in items {
+            _ = column.item().attach(item)
         }
     }
 
-    // The plans of the items that go on this page, from `current`.
-    fn layout(_ available: Size) -> SpacePlan[>..] {
-        var plans: SpacePlan[>..] = []
-        var top: F32 = 0
-        var index = current
-        while index < items.count {
-            let plan = items[index].measure(Size(width: available.width, height: available.height - top))
-            if plan.type == .Wrap {
-                break
-            }
-
-            plans.append(plan)
-            top += plan.height
-            if plan.type == .PartialRender {
-                break
-            }
-
-            index += 1
-        }
-
-        return plans
-    }
-
-    override fn measure(_ available: Size) -> SpacePlan {
-        if current >= items.count {
-            return SpacePlan.empty()
-        }
-
-        let plans = layout(available)
-        if plans.isEmpty {
-            return SpacePlan.wrap("No item fits.")
-        }
-
-        var height: F32 = 0
-        for plan in plans {
-            height += plan.height
-        }
-
-        let last = plans[plans.count - 1]
-        if current + plans.count == items.count && last.type != .PartialRender {
-            return SpacePlan.fullRender(width: available.width, height: height)
-        }
-
-        return SpacePlan.partialRender(width: available.width, height: height)
-    }
-
-    override fn draw(_ available: Size) {
-        let plans = layout(available)
-        let first = current
-        var top: F32 = 0
-        var target = canvas!
-        for index in 0..<plans.count {
-            target.save()
-            target.translate(PointF(x: 0, y: top))
-            items[first + index].draw(Size(width: available.width, height: plans[index].height))
-            target.restore()
-            top += plans[index].height
-            if plans[index].type != .PartialRender {
-                current += 1
-            }
-        }
-    }
-
-    fn resetState(hard: Bool) {
-        current = 0
-    }
-
-    fn saveState() -> any Any => current
-
-    fn restoreState(_ state: any Any) {
-        current = state as! Int
-    }
+    return root
 }

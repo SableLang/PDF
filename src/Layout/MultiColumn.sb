@@ -24,10 +24,13 @@ import Pdf.Canvas
 /// **Balancing** (`balanceHeight`): on the last page, when all that is left
 /// fits, the columns are made as short as they can be with the content
 /// still fitting — found in 8 rounds of bisection — so the text ends level
-/// rather than filling the first columns. Other pages are full.
+/// rather than filling the first columns. Other pages are full. The
+/// element is drawn at that height by the `shrinkVertical()`
+/// `multiColumn(_:)` puts around it.
 ///
 /// **The spacer** is drawn in the gap after each column the content is
-/// drawn in but the last (a vertical rule, say), from the top on every gap.
+/// drawn in but the last (a vertical rule, say), from the top on every gap:
+/// `MultiColumnDescriptor.spacer()` makes it repeated content.
 ///
 /// A multi-column and what is in it are never cached (#43): its content is
 /// drawn more often than it is shown.
@@ -46,10 +49,10 @@ import Pdf.Canvas
 /// ```
 package final class MultiColumn: Element, ContentDirectionAware {
     /// The content poured into the columns.
-    package var content: Element = Empty.shared
+    package var content: Element = Empty()
 
     /// What is drawn in each gap between two used columns.
-    package var spacer: Element = Empty.shared
+    package var spacer: Element = Empty()
 
     /// How many columns: 2 unless set.
     package var columnCount = 2
@@ -123,46 +126,31 @@ package final class MultiColumn: Element, ContentDirectionAware {
         return SpacePlan.fullRender(width: available.width, height: balanced.tallest)
     }
 
-    /// Draws the content column by column, and the spacer in the gaps
-    /// between the columns used. Balanced, the columns are as tall as the
-    /// element measured (QuestPDF wraps it in `shrinkVertical()`, #46, to
-    /// the same end).
+    /// Draws the content column by column in all the space given, and the
+    /// spacer in the gaps between the columns used. Balanced, the element
+    /// is drawn at the height it measured because `multiColumn(_:)` puts it
+    /// in `shrinkVertical()`, as QuestPDF does.
     package override fn draw(_ available: Size) {
-        var space = available
-        if balanceHeight {
-            let plan = measure(available)
-            if plan.type == .Empty || plan.type == .Wrap {
-                return
-            }
-
-            space = Size(width: available.width, height: plan.height)
-        }
-
         point(content, at: canvas)
-        let width = columnWidth(space.width)
+        let width = columnWidth(available.width)
         let rightToLeft = contentDirection == .RightToLeft
         var offset: F32 = 0
         for column in 0..<columnCount {
-            let plan = content.measure(Size(width: width, height: space.height))
+            let plan = content.measure(Size(width: width, height: available.height))
             if plan.type == .Empty || plan.type == .Wrap {
                 break
             }
 
-            let x = rightToLeft ? space.width - offset - width : offset
+            let x = rightToLeft ? available.width - offset - width : offset
             drawElement(content, at: x, size: Size(width: width, height: plan.height))
             offset += width
             if plan.type == .FullRender || column == columnCount - 1 {
                 break
             }
 
-            let gap = Size(width: spacing, height: space.height)
-            let spacerPlan = spacer.measure(gap)
-            if spacerPlan.type != .Wrap {
-                drawElement(spacer, at: rightToLeft ? space.width - offset - spacing : offset, size: gap)
-                if spacerPlan.type == .FullRender {
-                    // What repeat() (#47) does once its content is drawn in full.
-                    spacer.resetStatefulElements(hard: false)
-                }
+            let gap = Size(width: spacing, height: available.height)
+            if spacer.measure(gap).type != .Wrap {
+                drawElement(spacer, at: rightToLeft ? available.width - offset - spacing : offset, size: gap)
             }
 
             offset += spacing

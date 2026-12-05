@@ -7,10 +7,12 @@ module EmptyTests
 import Sable.Testing
 import Pdf.Layout
 
+// No element is shared between documents, so documents can be generated
+// in parallel (DocumentSourceGenerationTests).
 @test
-fn itIsShared() {
-    expect(Empty.shared === Empty.shared)
-    expect(Container.detached().child === Empty.shared)
+fn eachContainerHasItsOwn() {
+    expect(Container.detached().child !== Container.detached().child)
+    expect(Container.detached().child is Empty)
 }
 
 @test(arguments: [
@@ -19,7 +21,7 @@ fn itIsShared() {
     Size(width: -0.009, height: 0),
 ])
 fn measuresAsAFullRenderOfNoSize(_ available: Size) {
-    expect(Empty.shared.measure(available) == SpacePlan.fullRender(width: 0, height: 0))
+    expect(Empty().measure(available) == SpacePlan.fullRender(width: 0, height: 0))
 }
 
 @test(arguments: [
@@ -27,18 +29,18 @@ fn measuresAsAFullRenderOfNoSize(_ available: Size) {
     Size(width: 10, height: -5),
 ])
 fn wrapsInANegativeSpace(_ available: Size) {
-    let plan = Empty.shared.measure(available)
+    let plan = Empty().measure(available)
     expect(plan.type == .Wrap)
     expect(plan.wrapReason == "The available space is negative.")
 }
 
 @test
 fn isNotEmpty() {
-    expect(!Empty.shared.isEmpty)
+    expect(!Empty().isEmpty)
 }
 
 @test
 fn drawsNothing() {
-    Empty.shared.draw(Size(width: 10, height: 10))
-    expect(Empty.shared.children().isEmpty)
+    Empty().draw(Size(width: 10, height: 10))
+    expect(Empty().children().isEmpty)
 }

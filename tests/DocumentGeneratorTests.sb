@@ -11,8 +11,8 @@ module DocumentGeneratorTests
 // moves between the passes included, and what it leaves uncached; the same
 // pages generated on two threads at once.
 //
-// The elements here stand in for those of #41, #44 and #45 (page, column,
-// page-number text) until they land.
+// The elements here stand in for those of #41 and #44 (page, page-number
+// text) until they land.
 
 import Sable.Testing
 import Sable.Concurrency
@@ -212,46 +212,11 @@ final class Lines: Element, Stateful {
     }
 }
 
-// A header over a body, the header on every page: what #45's column with a
-// repeated header does, cut down. The body is moved down by the header's
-// height.
-final class Stack: Element {
-    var header: Element
-    var body: Element
-
-    init(header: Element, body: Element) {
-        self.header = header
-        self.body = body
-        super.init()
-    }
-
-    override fn children() -> Element[>..] => [header, body]
-
-    override fn createProxy(_ wrap: (Element) -> Element) {
-        header = wrap(header)
-        body = wrap(body)
-    }
-
-    override fn measure(_ available: Size) -> SpacePlan {
-        let top = header.measure(available)
-        let plan = body.measure(Size(width: available.width, height: available.height - top.height))
-        if plan.type == .Wrap || plan.type == .Empty {
-            return plan
-        }
-
-        let size = Size(width: available.width, height: top.height + plan.height)
-        return plan.type == .FullRender ? SpacePlan.fullRender(size) : SpacePlan.partialRender(size)
-    }
-
-    override fn draw(_ available: Size) {
-        let top = header.measure(available)
-        header.draw(Size(width: available.width, height: top.height))
-        var target = canvas!
-        target.save()
-        target.translate(PointF(x: 0, y: top.height))
-        body.draw(Size(width: available.width, height: available.height - top.height))
-        target.restore()
-    }
+// A header over a body, the header on every page: a repeating header.
+fn headed(header: Element, body: Element) -> Element {
+    let root = Container.detached()
+    _ = root.repeatingHeader { top in _ = top.attach(header) }.attach(body)
+    return root
 }
 
 // "Page n of m", as page-number text (#41): never cached, and taller once
@@ -312,55 +277,21 @@ final class Sectioned: Element, PageContextAware {
     }
 }
 
-// Two elements, one after the other, each on pages of its own until it is
-// drawn in full: enough of a column to put things on different pages.
-final class Sequence: Element, Stateful {
-    var items: Element[>..]
-    var current = 0
-
-    init(_ items: Element[>..]) {
-        self.items = items
-        super.init()
-    }
-
-    override fn children() -> Element[>..] => items
-
-    override fn createProxy(_ wrap: (Element) -> Element) {
+// Elements one after another, each on pages of its own until it is drawn
+// in full: a column with a page break between its items.
+fn sequence(_ items: Element[>..]) -> Element {
+    let root = Container.detached()
+    root.column { column in
         for index in 0..<items.count {
-            items[index] = wrap(items[index])
+            if index > 0 {
+                column.item().pageBreak()
+            }
+
+            _ = column.item().attach(items[index])
         }
     }
 
-    override fn measure(_ available: Size) -> SpacePlan {
-        if current >= items.count {
-            return SpacePlan.empty()
-        }
-
-        let plan = items[current].measure(available)
-        if plan.type == .FullRender && current < items.count - 1 {
-            return SpacePlan.partialRender(plan.size)
-        }
-
-        return plan
-    }
-
-    override fn draw(_ available: Size) {
-        let plan = items[current].measure(available)
-        items[current].draw(available)
-        if plan.type == .FullRender {
-            current += 1
-        }
-    }
-
-    fn resetState(hard: Bool) {
-        current = 0
-    }
-
-    fn saveState() -> any Any => current
-
-    fn restoreState(_ state: any Any) {
-        current = state as! Int
-    }
+    return root
 }
 
 // Measures as it is told, records a failure where it is told, counts what
@@ -426,7 +357,7 @@ fn layoutError(_ root: Element, options: GenerationOptions = GenerationOptions()
 @test
 fn theSecondPassKnowsThePageCountOnEveryPage() {
     let number = PageNumber()
-    let root = Page(width: 100, height: 60, Stack(header: number, body: Lines(12)))
+    let root = Page(width: 100, height: 60, headed(header: number, body: Lines(12)))
     let canvas = render(root)
     expect(canvas.sizes.count == 3)
     expect(number.seen == ["1/?", "2/?", "3/?", "1/3", "2/3", "3/3"])
@@ -438,7 +369,7 @@ fn sectionsAndPositionsOfTheFirstPassAreReadInTheSecond() {
     // first pass, known in the second.
     let early = Sectioned("early", reads: "late")
     let late = Sectioned("late", reads: "early")
-    let root = Page(width: 100, height: 100, Sequence([early, late]))
+    let root = Page(width: 100, height: 100, sequence([early, late]))
     _ = try! DocumentGenerator.renderDocument(root, to: PagesCanvas(), options: uncached())
     expect(early.read == ["late@none", "late@2 1"])
     expect(late.read == ["early@1 1", "early@1 2"])
@@ -472,7 +403,7 @@ fn theContextReturnedHasTheCountAndTheSecondPhase() {
 @test
 fn everyPageHasItsMeasuredSize() {
     // The first page holds what fits in 30 points, the second the rest.
-    let root = Sequence([Page(width: 100, height: 30, Lines(2)), Page(width: 300, height: 400, Lines(1))])
+    let root = sequence([Page(width: 100, height: 30, Lines(2)), Page(width: 300, height: 400, Lines(1))])
     let canvas = render(root)
     expect(canvas.sizes == [SizeF(width: 100, height: 30), SizeF(width: 300, height: 400)])
     expect(canvas.events == ["begin", "end"])
@@ -545,7 +476,7 @@ fn theLayoutErrorWithARootCause() {
 @test
 fn aWrapInTheSecondPassEndsTheDocument() {
     // Taller in the second pass, the header leaves no room for a line.
-    let root = Page(width: 100, height: 25, Stack(header: PageNumber(growsWithTotal: true), body: Lines(2)))
+    let root = Page(width: 100, height: 25, headed(header: PageNumber(growsWithTotal: true), body: Lines(2)))
     let canvas = PagesCanvas()
     let error = layoutError(root, canvas: canvas)
     expect(isLayout(error))
@@ -641,7 +572,7 @@ fn resourcesAreReleasedOnALayoutError() {
 // rendered uncached, so the sections read again in the second pass, not
 // replayed.
 fn part(_ lines: Int, _ number: PageNumber, _ section: Sectioned) -> Element {
-    return Page(width: 100, height: 30, Stack(header: number, body: Sequence([section, Lines(lines)])))
+    return Page(width: 100, height: 30, headed(header: number, body: sequence([section, Lines(lines)])))
 }
 
 @test
@@ -755,7 +686,7 @@ fn theSecondPassReplaysWhatTheFirstRecorded() {
 @test
 fn aSubtreeThatMovesBetweenThePassesIsDrawnWhereItIs() {
     fn document() -> Element {
-        return Page(width: 100, height: 60, Stack(header: PageNumber(growsWithTotal: true), body: Lines(8, color: Color.green)))
+        return Page(width: 100, height: 60, headed(header: PageNumber(growsWithTotal: true), body: Lines(8, color: Color.green)))
     }
 
     let cached = render(document())
@@ -770,12 +701,15 @@ fn aSubtreeThatMovesBetweenThePassesIsDrawnWhereItIs() {
 fn pageNumbersAreNotCachedButWhatIsBesideThemIs() {
     let number = PageNumber()
     let lines = Lines(3)
-    let stack = Stack(header: number, body: lines)
+    let stack = headed(header: number, body: lines)
     let root = DocumentGenerator.configureContent(stack, options: GenerationOptions())
     expect(root === stack)
-    expect(stack.header === number)
-    expect(stack.body is SnapshotCacheRecorderProxy)
-    expect(stack.body.children()[0] === lines)
+    // The header's container, its repeat() and the page number, uncached;
+    // the body's container cached.
+    let element = (stack as! Container).child as! RepeatingHeaderFooter
+    expect(element.header.children()[0].children()[0] === number)
+    expect(element.content is SnapshotCacheRecorderProxy)
+    expect(element.content.children()[0].children()[0] === lines)
 }
 
 // ---- Determinism --------------------------------------------------------------
@@ -796,7 +730,7 @@ fn described(_ canvas: PagesCanvas) -> String {
 }
 
 fn movingDocument() -> String {
-    return described(render(Page(width: 100, height: 60, Stack(header: PageNumber(growsWithTotal: true), body: Lines(30)))))
+    return described(render(Page(width: 100, height: 60, headed(header: PageNumber(growsWithTotal: true), body: Lines(30)))))
 }
 
 @test

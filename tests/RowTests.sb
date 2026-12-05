@@ -12,13 +12,11 @@ module RowTests
 // they get the row's own height (#3, row 6). In every test below the row is
 // drawn as tall as it measured, so the expectations are QuestPDF's.
 //
-// #46's shrink() and the width and height constraints are stood in for
-// below until they land. QuestPDF's layout tests that expect the wrap of a
-// constraint inside an item read it from the detailed layout error (#53);
-// here the row's own wrap is checked, and the constraint's below it.
+// QuestPDF's layout tests that expect the wrap of a constraint inside an
+// item read it from the detailed layout error (#53); here the row's own
+// wrap is checked, and the constraint's below it.
 
 import Sable.Testing
-import Sable.Drawing.{ PointF }
 import Sable.Math.Geometry
 import Pdf
 import Pdf.Canvas
@@ -64,7 +62,7 @@ final class Log {
 final class Mock: Element {
     let id: String
     let log: Log
-    var child: Element = Empty.shared
+    var child: Element = Empty()
 
     init(_ id: String, _ log: Log) {
         self.id = id
@@ -186,34 +184,6 @@ final class Continuous: Element, Stateful {
     }
 }
 
-// Draws its child as big as the child measured, to the right when content
-// flows right to left: #46's shrink(), until it lands.
-final class Shrink: Element, ContentDirectionAware {
-    var child: Element = Empty.shared
-    var contentDirection: ContentDirection = .LeftToRight
-
-    override fn children() -> Element[>..] => [child]
-
-    override fn createProxy(_ wrap: (Element) -> Element) {
-        child = wrap(child)
-    }
-
-    override fn measure(_ available: Size) -> SpacePlan => child.measure(available)
-
-    override fn draw(_ available: Size) {
-        let plan = child.measure(available)
-        if plan.type == .Empty || plan.type == .Wrap {
-            return
-        }
-
-        var target = canvas!
-        let x = contentDirection == .RightToLeft ? available.width - plan.width : 0
-        target.translate(PointF(x: x, y: 0))
-        child.draw(plan.size)
-        target.translate(PointF(x: -x, y: 0))
-    }
-}
-
 struct Outcome {
     let pages: Page[>..]
     let error: String?
@@ -295,53 +265,34 @@ fn expectPages(_ outcome: Outcome, _ expected: Page[>..], file: String = #file, 
     expect(same(outcome.pages, expected), "pages: \(outcome.pages)\nexpected: \(expected)", file: file, line: line)
 }
 
-// ---- Stand-ins for #46 --------------------------------------------------------
-
-// width(_:) and height(_:) over no content.
-final class Sized: Element {
-    let width: F32?
-    let height: F32?
-
-    init(width: F32? = none, height: F32? = none) {
-        self.width = width
-        self.height = height
-        super.init()
-    }
-
-    override fn measure(_ available: Size) -> SpacePlan {
-        if let least = width {
-            if least.isGreater(than: available.width) {
-                return SpacePlan.wrap("The available horizontal space is less than the minimum width.")
-            }
-        }
-
-        if let least = height {
-            if least.isGreater(than: available.height) {
-                return SpacePlan.wrap("The available vertical space is less than the minimum height.")
-            }
-        }
-
-        return SpacePlan.fullRender(width: width ?? 0, height: height ?? 0)
-    }
-
-    override fn draw(_ available: Size) { }
-}
-
 // ---- Building ------------------------------------------------------------------
 
-fn mock(_ log: Log, _ container: Container, _ id: String, _ child: Element = Empty.shared) {
+fn mock(_ log: Log, _ container: Container, _ id: String, _ child: Element = Empty()) {
     let mock = container.attach(Mock(id, log))
     mock.child = child
+}
+
+// width(_:) and height(_:) over no content, which keep their size all the
+// same.
+fn sized(width: F32? = none, height: F32? = none) -> Element {
+    let root = Container.detached()
+    var box = root
+    if let value = width {
+        box = box.width(value)
+    }
+
+    if let value = height {
+        box = box.height(value)
+    }
+
+    _ = box.enforceSizeWhenEmpty()
+    return root.child
 }
 
 // A row in a shrink() of a new root, built by `build`.
 fn shrunkRow(_ build: (RowDescriptor) -> Void) -> Container {
     let root = Container.detached()
-    let shrink = root.attach(Shrink())
-    let inner = Container.detached()
-    inner.composeErrors.handOver(to: root.composeErrors)
-    shrink.child = inner
-    inner.row(build)
+    root.shrink().row(build)
     return root
 }
 
@@ -351,7 +302,7 @@ fn shrunkRow(_ build: (RowDescriptor) -> Void) -> Container {
 fn singleFixedItem() {
     let log = Log()
     let root = shrunkRow { row in
-        mock(log, row.fixedItem(40), "a", Sized(height: 30))
+        mock(log, row.fixedItem(40), "a", sized(height: 30))
     }
 
     expectPages(run(root, log, 100, 100), [page(40, 30, [at("a", 0, 0, 40, 30)])])
@@ -361,9 +312,9 @@ fn singleFixedItem() {
 fn multipleFixedItems() {
     let log = Log()
     let root = shrunkRow { row in
-        mock(log, row.fixedItem(20), "a", Sized(height: 30))
-        mock(log, row.fixedItem(30), "b", Sized(height: 40))
-        mock(log, row.fixedItem(40), "c", Sized(height: 20))
+        mock(log, row.fixedItem(20), "a", sized(height: 30))
+        mock(log, row.fixedItem(30), "b", sized(height: 40))
+        mock(log, row.fixedItem(40), "c", sized(height: 20))
     }
 
     expectPages(run(root, log, 100, 100), [page(90, 40, [at("a", 0, 0, 20, 40), at("b", 20, 0, 30, 40), at("c", 50, 0, 40, 40)])])
@@ -373,7 +324,7 @@ fn multipleFixedItems() {
 fn singleFlexItem() {
     let log = Log()
     let root = shrunkRow { row in
-        mock(log, row.flexItem(), "a", Sized(height: 30))
+        mock(log, row.flexItem(), "a", sized(height: 30))
     }
 
     expectPages(run(root, log, 100, 100), [page(100, 30, [at("a", 0, 0, 100, 30)])])
@@ -383,8 +334,8 @@ fn singleFlexItem() {
 fn twoFlexItems() {
     let log = Log()
     let root = shrunkRow { row in
-        mock(log, row.flexItem(2), "a", Sized(height: 40))
-        mock(log, row.flexItem(3), "b", Sized(height: 50))
+        mock(log, row.flexItem(2), "a", sized(height: 40))
+        mock(log, row.flexItem(3), "b", sized(height: 50))
     }
 
     expectPages(run(root, log, 100, 100), [page(100, 50, [at("a", 0, 0, 40, 50), at("b", 40, 0, 60, 50)])])
@@ -394,7 +345,7 @@ fn twoFlexItems() {
 fn singleAutoItem() {
     let log = Log()
     let root = shrunkRow { row in
-        mock(log, row.autoItem(), "a", Sized(width: 60, height: 40))
+        mock(log, row.autoItem(), "a", sized(width: 60, height: 40))
     }
 
     expectPages(run(root, log, 100, 100), [page(60, 40, [at("a", 0, 0, 60, 40)])])
@@ -404,9 +355,9 @@ fn singleAutoItem() {
 fn flexItemFillsRemainingSpace() {
     let log = Log()
     let root = shrunkRow { row in
-        mock(log, row.fixedItem(20), "a", Sized(height: 30))
-        mock(log, row.fixedItem(30), "b", Sized(height: 50))
-        mock(log, row.flexItem(), "c", Sized(height: 40))
+        mock(log, row.fixedItem(20), "a", sized(height: 30))
+        mock(log, row.fixedItem(30), "b", sized(height: 50))
+        mock(log, row.flexItem(), "c", sized(height: 40))
     }
 
     expectPages(run(root, log, 100, 100), [page(100, 50, [at("a", 0, 0, 20, 50), at("b", 20, 0, 30, 50), at("c", 50, 0, 50, 50)])])
@@ -416,9 +367,9 @@ fn flexItemFillsRemainingSpace() {
 fn flexItemsSplitRemainingSpaceAccordingToWeights() {
     let log = Log()
     let root = shrunkRow { row in
-        mock(log, row.fixedItem(30), "a", Sized(height: 60))
-        mock(log, row.flexItem(4), "b", Sized(height: 40))
-        mock(log, row.flexItem(3), "c", Sized(height: 30))
+        mock(log, row.fixedItem(30), "a", sized(height: 60))
+        mock(log, row.flexItem(4), "b", sized(height: 40))
+        mock(log, row.flexItem(3), "c", sized(height: 30))
     }
 
     expectPages(run(root, log, 100, 100), [page(100, 60, [at("a", 0, 0, 30, 60), at("b", 30, 0, 40, 60), at("c", 70, 0, 30, 60)])])
@@ -428,14 +379,14 @@ fn flexItemsSplitRemainingSpaceAccordingToWeights() {
 fn complexItems() {
     let log = Log()
     let root = shrunkRow { row in
-        mock(log, row.fixedItem(30), "a", Sized(height: 60))
-        mock(log, row.flexItem(1), "b", Sized(height: 40))
-        mock(log, row.flexItem(2), "c", Sized(height: 30))
-        mock(log, row.fixedItem(20), "d", Sized(height: 30))
-        mock(log, row.flexItem(3), "e", Sized(height: 20))
-        mock(log, row.flexItem(2), "f", Sized(height: 70))
-        mock(log, row.autoItem(), "g", Sized(width: 40, height: 50))
-        mock(log, row.autoItem(), "h", Sized(width: 30, height: 40))
+        mock(log, row.fixedItem(30), "a", sized(height: 60))
+        mock(log, row.flexItem(1), "b", sized(height: 40))
+        mock(log, row.flexItem(2), "c", sized(height: 30))
+        mock(log, row.fixedItem(20), "d", sized(height: 30))
+        mock(log, row.flexItem(3), "e", sized(height: 20))
+        mock(log, row.flexItem(2), "f", sized(height: 70))
+        mock(log, row.autoItem(), "g", sized(width: 40, height: 50))
+        mock(log, row.autoItem(), "h", sized(width: 30, height: 40))
     }
 
     expectPages(run(root, log, 200, 100), [
@@ -467,7 +418,7 @@ fn oneItemSpansTwoPages() {
 fn oneItemRequiresTwoPages() {
     let log = Log()
     let root = shrunkRow { row in
-        mock(log, row.flexItem(2), "a", Sized(height: 30))
+        mock(log, row.flexItem(2), "a", sized(height: 30))
         mock(log, row.flexItem(3), "b", Continuous(0, 140))
     }
 
@@ -495,12 +446,12 @@ fn itemsRequireMultiplePages() {
 @test
 fn itemHeightExceedsAvailableHeight() {
     let root = shrunkRow { row in
-        _ = row.fixedItem(40).attach(Sized(height: 50))
-        _ = row.fixedItem(40).attach(Sized(height: 200))
+        _ = row.fixedItem(40).attach(sized(height: 50))
+        _ = row.fixedItem(40).attach(sized(height: 200))
     }
 
     expect(run(root, Log(), 100, 100).error == "One of the items does not fit (even partially) in the available space.")
-    expect(Sized(height: 200).measure(Size(width: 40, height: 100)).wrapReason == "The available vertical space is less than the minimum height.")
+    expect(sized(height: 200).measure(Size(width: 40, height: 100)).wrapReason == "The available vertical space is less than the minimum height.")
 }
 
 // ---- Spacing -------------------------------------------------------------------
@@ -548,7 +499,7 @@ fn spacingDoesNotFitInAvailableSpace() {
     let root = shrunkRow { row in
         row.spacing(20)
         for _ in 0..<3 {
-            _ = row.fixedItem(30).attach(Sized(height: 50))
+            _ = row.fixedItem(30).attach(sized(height: 50))
         }
     }
 
@@ -595,9 +546,9 @@ fn notEnoughSpaceForFlexItemsAfterApplyingSpacing() {
 fn rightToLeftDirection() {
     let log = Log()
     let root = shrunkRow { row in
-        mock(log, row.fixedItem(20), "a", Sized(height: 30))
-        mock(log, row.fixedItem(30), "b", Sized(height: 40))
-        mock(log, row.fixedItem(40), "c", Sized(height: 20))
+        mock(log, row.fixedItem(20), "a", sized(height: 30))
+        mock(log, row.fixedItem(30), "b", sized(height: 40))
+        mock(log, row.fixedItem(40), "c", sized(height: 20))
     }
 
     expectPages(run(root, log, 100, 100, direction: .RightToLeft), [page(90, 40, [at("a", 80, 0, 20, 40), at("b", 50, 0, 30, 40), at("c", 10, 0, 40, 40)])])
@@ -617,12 +568,12 @@ fn fixedItemOfTooLargeSize() {
 @test
 fn fixedItemHasChildOfTooLargeSize() {
     let root = shrunkRow { row in
-        _ = row.fixedItem(30).attach(Sized(width: 20))
-        _ = row.fixedItem(40).attach(Sized(width: 200))
+        _ = row.fixedItem(30).attach(sized(width: 20))
+        _ = row.fixedItem(40).attach(sized(width: 200))
     }
 
     expect(run(root, Log(), 100, 100).error == "One of the items does not fit (even partially) in the available space.")
-    expect(Sized(width: 200).measure(Size(width: 40, height: 100)).wrapReason == "The available horizontal space is less than the minimum width.")
+    expect(sized(width: 200).measure(Size(width: 40, height: 100)).wrapReason == "The available horizontal space is less than the minimum width.")
 }
 
 @test
@@ -639,8 +590,8 @@ fn sumOfFixedItemsExceedsAvailableWidth() {
 @test
 fn flexItemHasChildOfTooLargeSize() {
     let root = shrunkRow { row in
-        _ = row.flexItem(2).attach(Sized(width: 30))
-        _ = row.flexItem(3).attach(Sized(width: 200))
+        _ = row.flexItem(2).attach(sized(width: 30))
+        _ = row.flexItem(3).attach(sized(width: 200))
     }
 
     expect(run(root, Log(), 100, 100).error == "One of the items does not fit (even partially) in the available space.")
@@ -650,7 +601,7 @@ fn flexItemHasChildOfTooLargeSize() {
 fn autoItemHasChildOfTooLargeSize() {
     let root = shrunkRow { row in
         _ = row.fixedItem(30)
-        _ = row.autoItem().attach(Sized(width: 80))
+        _ = row.autoItem().attach(sized(width: 80))
     }
 
     expect(run(root, Log(), 100, 100).error == "The content requires more horizontal space than available.")
@@ -659,9 +610,9 @@ fn autoItemHasChildOfTooLargeSize() {
 @test
 fn sumOfAutoItemsExceedsAvailableWidth() {
     let root = shrunkRow { row in
-        _ = row.autoItem().attach(Sized(width: 30))
-        _ = row.autoItem().attach(Sized(width: 40))
-        _ = row.autoItem().attach(Sized(width: 50))
+        _ = row.autoItem().attach(sized(width: 30))
+        _ = row.autoItem().attach(sized(width: 40))
+        _ = row.autoItem().attach(sized(width: 50))
     }
 
     expect(run(root, Log(), 100, 100).error == "The content requires more horizontal space than available.")
@@ -671,7 +622,7 @@ fn sumOfAutoItemsExceedsAvailableWidth() {
 fn sumOfVariousItemsExceedsAvailableWidth() {
     let root = shrunkRow { row in
         _ = row.fixedItem(60)
-        _ = row.autoItem().attach(Sized(width: 50))
+        _ = row.autoItem().attach(sized(width: 50))
     }
 
     expect(run(root, Log(), 100, 100).error == "The content requires more horizontal space than available.")
@@ -895,8 +846,8 @@ fn itemsAreDrawnAtTheRowsOwnHeight() {
     let log = Log()
     let root = Container.detached()
     root.row { row in
-        mock(log, row.fixedItem(30), "a", Sized(height: 20))
-        mock(log, row.fixedItem(30), "b", Sized(height: 35))
+        mock(log, row.fixedItem(30), "a", sized(height: 20))
+        mock(log, row.fixedItem(30), "b", sized(height: 35))
     }
 
     // QuestPDF would draw both 100 tall, the height the row is given.
@@ -968,7 +919,7 @@ fn aRowWithAnUncacheableAutoItemIsNotCached() {
 fn aRowOfCacheableItemsIsCached() {
     let root = Container.detached()
     root.row { row in
-        _ = row.autoItem().attach(Sized(width: 10, height: 10))
+        _ = row.autoItem().attach(sized(width: 10, height: 10))
         _ = row.flexItem().container()
     }
 

@@ -7,7 +7,6 @@ module LayersTests
 // again on every page of a three-page primary layer, and the validation.
 
 import Sable.Testing
-import Sable.Drawing.{ PointF }
 import Sable.Math.Geometry
 import Pdf.Canvas
 import Pdf.Layout
@@ -52,7 +51,7 @@ final class Log {
 final class Mock: Element {
     let id: String
     let log: Log
-    var child: Element = Empty.shared
+    var child: Element = Empty()
 
     init(_ id: String, _ log: Log) {
         self.id = id
@@ -171,34 +170,6 @@ final class Continuous: Element, Stateful {
 
     fn restoreState(_ state: any Any) {
         offset = state as! F32
-    }
-}
-
-// Draws its child as big as the child measured, to the right when content
-// flows right to left: #46's shrink(), until it lands.
-final class Shrink: Element, ContentDirectionAware {
-    var child: Element = Empty.shared
-    var contentDirection: ContentDirection = .LeftToRight
-
-    override fn children() -> Element[>..] => [child]
-
-    override fn createProxy(_ wrap: (Element) -> Element) {
-        child = wrap(child)
-    }
-
-    override fn measure(_ available: Size) -> SpacePlan => child.measure(available)
-
-    override fn draw(_ available: Size) {
-        let plan = child.measure(available)
-        if plan.type == .Empty || plan.type == .Wrap {
-            return
-        }
-
-        var target = canvas!
-        let x = contentDirection == .RightToLeft ? available.width - plan.width : 0
-        target.translate(PointF(x: x, y: 0))
-        child.draw(plan.size)
-        target.translate(PointF(x: -x, y: 0))
     }
 }
 
@@ -438,7 +409,7 @@ fn drawWhenSecondaryLayerWrapsSkipsThatLayer2() {
 
 // ---- Added -----------------------------------------------------------------------
 
-fn mock(_ log: Log, _ container: Container, _ id: String, _ child: Element = Empty.shared) {
+fn mock(_ log: Log, _ container: Container, _ id: String, _ child: Element = Empty()) {
     let mock = container.attach(Mock(id, log))
     mock.child = child
 }

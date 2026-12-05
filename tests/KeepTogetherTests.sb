@@ -7,10 +7,9 @@ module KeepTogetherTests
 // page split on the second (no endless loop), and the first-page flag kept
 // inside a repeating header over three pages.
 //
-// The stand-in elements below are #55's and #45's until those land.
+// The stand-in elements below are #55's until it lands.
 
 import Sable.Testing
-import Sable.Drawing.{ PointF }
 import Sable.Math.Geometry.{ Matrix3x2, Vector2 }
 import Pdf.Canvas
 import Pdf.Layout
@@ -84,7 +83,7 @@ fn keepTogetherAttachesTheElement() {
 fn contentThatWouldSplitMovesWholeToTheNextPage() {
     let before = Lines(5)
     let content = Lines(6)
-    let column = Column([before, composed { slot in _ = slot.keepTogether().attach(content) }])
+    let column = columnOf([before, composed { slot in _ = slot.keepTogether().attach(content) }])
     let context = render(Page(width: 100, height: 100, column))
     expect(context.documentLength == 2)
     expect(before.log == ["1:5"])
@@ -95,7 +94,7 @@ fn contentThatWouldSplitMovesWholeToTheNextPage() {
 fn contentThatFitsStaysHere() {
     let before = Lines(4)
     let content = Lines(6)
-    let column = Column([before, composed { slot in _ = slot.keepTogether().attach(content) }])
+    let column = columnOf([before, composed { slot in _ = slot.keepTogether().attach(content) }])
     expect(render(Page(width: 100, height: 100, column)).documentLength == 1)
     expect(content.log == ["1:6"])
 }
@@ -104,7 +103,7 @@ fn contentThatFitsStaysHere() {
 fn contentTallerThanAPageSplitsOnTheSecond() {
     let before = Lines(5)
     let content = Lines(15)
-    let column = Column([before, composed { slot in _ = slot.keepTogether().attach(content) }])
+    let column = columnOf([before, composed { slot in _ = slot.keepTogether().attach(content) }])
     let context = render(Page(width: 100, height: 100, column))
     expect(context.documentLength == 3)
     expect(content.log == ["2:10", "3:5"])
@@ -276,97 +275,16 @@ fn composed(_ build: (Container) -> Void) -> Element {
     return slot
 }
 
-// Items one under the other, as many on a page as fit; the first that
-// fits only in part, or not at all, ends the page: enough of #45's column.
-final class Column: Element, Stateful {
-    var items: Element[>..]
-    var current = 0
-
-    init(_ items: Element[>..]) {
-        self.items = items
-        super.init()
-    }
-
-    override fn children() -> Element[>..] => items
-
-    override fn createProxy(_ wrap: (Element) -> Element) {
-        for index in 0..<items.count {
-            items[index] = wrap(items[index])
+// Items one under the other in a column, nothing between them.
+fn columnOf(_ items: Element[>..]) -> Element {
+    let root = Container.detached()
+    root.column { column in
+        for item in items {
+            _ = column.item().attach(item)
         }
     }
 
-    // The plans of the items that go on this page, from `current`.
-    fn layout(_ available: Size) -> SpacePlan[>..] {
-        var plans: SpacePlan[>..] = []
-        var top: F32 = 0
-        var index = current
-        while index < items.count {
-            let plan = items[index].measure(Size(width: available.width, height: available.height - top))
-            if plan.type == .Wrap {
-                break
-            }
-
-            plans.append(plan)
-            top += plan.height
-            if plan.type == .PartialRender {
-                break
-            }
-
-            index += 1
-        }
-
-        return plans
-    }
-
-    override fn measure(_ available: Size) -> SpacePlan {
-        if current >= items.count {
-            return SpacePlan.empty()
-        }
-
-        let plans = layout(available)
-        if plans.isEmpty {
-            return SpacePlan.wrap("No item fits.")
-        }
-
-        var height: F32 = 0
-        for plan in plans {
-            height += plan.height
-        }
-
-        let last = plans[plans.count - 1]
-        if current + plans.count == items.count && last.type != .PartialRender {
-            return SpacePlan.fullRender(width: available.width, height: height)
-        }
-
-        return SpacePlan.partialRender(width: available.width, height: height)
-    }
-
-    override fn draw(_ available: Size) {
-        let plans = layout(available)
-        let first = current
-        var top: F32 = 0
-        var target = canvas!
-        for index in 0..<plans.count {
-            target.save()
-            target.translate(PointF(x: 0, y: top))
-            items[first + index].draw(Size(width: available.width, height: plans[index].height))
-            target.restore()
-            top += plans[index].height
-            if plans[index].type != .PartialRender {
-                current += 1
-            }
-        }
-    }
-
-    fn resetState(hard: Bool) {
-        current = 0
-    }
-
-    fn saveState() -> any Any => current
-
-    fn restoreState(_ state: any Any) {
-        current = state as! Int
-    }
+    return root
 }
 
 // Logs "page:<what read answers>" when drawn in the second pass.

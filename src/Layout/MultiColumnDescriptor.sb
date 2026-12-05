@@ -86,20 +86,21 @@ public final class MultiColumnDescriptor {
         }
 
         hasContent = true
-        let content = made(file: file, line: line, function: function)
+        let content = made(Container(), file: file, line: line, function: function)
         multiColumn.content = content
         return content
     }
 
     /// The container of what is drawn in each gap between two columns the
     /// content is drawn in (a vertical rule, say), from the top in every
-    /// gap. A second call records "The 'MultiColumn.Spacer' layer has
+    /// gap: the spacer is repeated content (`repeat()`), as QuestPDF has
+    /// it. A second call records "The 'MultiColumn.Spacer' layer has
     /// already been defined. Please call this method only once.".
     ///
     /// ```sable
     /// let root = Container.detached()
     /// root.multiColumn { columns in
-    ///     _ = columns.spacer()
+    ///     assert(columns.spacer() is RepeatContent)
     ///     _ = columns.spacer()
     /// }
     ///
@@ -113,13 +114,12 @@ public final class MultiColumnDescriptor {
         // QuestPDF also marks the spacer a layout artifact; that mark is
         // #52's.
         hasSpacer = true
-        let spacer = made(file: file, line: line, function: function)
+        let spacer = made(RepeatContent(), file: file, line: line, function: function)
         multiColumn.spacer = spacer
         return spacer
     }
 
-    fn made(file: String, line: Int, function: String) -> Container {
-        let container = Container()
+    fn made(_ container: Container, file: String, line: Int, function: String) -> Container {
         container.codeLocation = SourceLocation(file: file, line: line, function: function, name: none)
         container.composeErrors.handOver(to: errors)
         return container

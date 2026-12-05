@@ -15,7 +15,9 @@ fn layersInOrder() {
     let main = descriptor.primaryLayer()
     let above = descriptor.layer()
     let layers = descriptor.layers.layers
-    expect(layers.count == 3 && layers[0] === below && layers[1] === main && layers[2] === above)
+    // A secondary layer's content goes in its repeat().
+    expect(layers.count == 3 && layers[0].child === below && layers[1] === main && layers[2].child === above)
+    expect(below is RepeatContent && above is RepeatContent)
     expect(layers[1].isPrimary && !layers[0].isPrimary && layers[0].codeLocation != none)
     expect(descriptor.layers.primary === main)
 }
