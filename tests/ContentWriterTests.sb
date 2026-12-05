@@ -1285,14 +1285,11 @@ fn aPageWithTransparencyIsTheSameEveryTimeAndReadsBack() throws {
 
 @test
 fn aPageWithTransparencyPassesQpdfCheck() throws {
-    try skip(if: !qpdfIsInstalled(), "qpdf is not installed; CI installs it and runs this check")
-    let directory = "target/content-writer-tests"
-    try Directory.create(directory, recursive: true)
+    try ExternalValidator.qpdf.require()
     for compress in [false, true] {
-        let path = "\(directory)/transparency-\(compress ? "compressed" : "plain").pdf"
-        try File.writeBytes(path, try written(try transparencyDocument(), compress: compress))
-        let completed = try Process.run("qpdf", ["--check", path])
-        expect(completed.succeeded, "qpdf --check \(path): \(completed.output) \(completed.errors)")
+        let name = "transparency-\(compress ? "compressed" : "plain").pdf"
+        let path = try ExternalValidator.file(try written(try transparencyDocument(), compress: compress), named: name, suite: "content-writer")
+        try ExternalValidator.qpdf.validate(path, ["--check"]).expectPassed()
     }
 }
 

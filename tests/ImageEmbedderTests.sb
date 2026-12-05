@@ -11,10 +11,10 @@ module ImageEmbedderTests
 import Sable.Testing
 import Sable.Drawing
 import Sable.IO
-import Sable.Process
 import Pdf.Cos
 import Pdf.Content
 import Pdf.Images
+import Pdf.Testing
 
 // ---- Fixtures ---------------------------------------------------------------
 
@@ -697,27 +697,15 @@ fn theSameImagesGiveTheSameBytes() throws {
 
 // ---- External checks ---------------------------------------------------------
 
-fn qpdfIsInstalled() -> Bool {
-    if let completed = try? Process.run("qpdf", ["--version"]) {
-        return completed.succeeded
-    }
-
-    return false
-}
-
 @test
 fn qpdfFindsNothingWrongWithTheImages() throws {
-    try skip(if: !qpdfIsInstalled(), "qpdf is not installed; CI installs it and runs this check")
-    let directory = "target/image-embedder-tests"
-    try Directory.create(directory, recursive: true)
+    try ExternalValidator.qpdf.require()
     for compress in [false, true] {
         let output = Output(compress: compress)
         _ = output.add(try output.embedder.embed(jpeg: Jpeg.encode(photo(), quality: 75), into: output.writer))
         _ = output.add(try output.embedder.embed(jpeg: handMade([30, 60, 90, 120], adobe: 0, extra: exif(6)), into: output.writer))
         _ = output.add(try output.embedder.embed(Image<Rgba8>(width: 3, height: 3) { (x, y) in Rgba8(r: (x * 80) as U8, g: 0, b: (y * 80) as U8, a: 128) }, iccProfile: profile("RGB "), into: output.writer))
-        let path = "\(directory)/images-\(compress).pdf"
-        try File.writeBytes(path, try output.file(pages: 2))
-        let completed = try Process.run("qpdf", ["--check", path])
-        expect(completed.succeeded, "qpdf --check \(path): \(completed.output) \(completed.errors)")
+        let path = try ExternalValidator.file(try output.file(pages: 2), named: "images-\(compress).pdf", suite: "image-embedder")
+        try ExternalValidator.qpdf.validate(path, ["--check"]).expectPassed()
     }
 }
