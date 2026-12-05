@@ -1,0 +1,151 @@
+module ColorHexTests
+
+// Color+Hex: QuestPDF's colour on Sable.Drawing's Color — its hex parser
+// (ColorParser), its text form, the integer conversion of #3 row 12, and
+// its byte components, kept exactly.
+
+import Sable.Testing
+import Sable.Drawing
+import Pdf.Canvas
+
+// ---- The parser -------------------------------------------------------------
+
+@test(arguments: [
+    ("F80", U32(0xFFFF8800)),
+    ("#f80", U32(0xFFFF8800)),
+    ("20CF", U32(0x2200CCFF)),
+    ("#20cf", U32(0x2200CCFF)),
+    ("FF8800", U32(0xFFFF8800)),
+    ("#ff8800", U32(0xFFFF8800)),
+    ("#Ab12eF", U32(0xFFAB12EF)),
+    ("80FF8800", U32(0x80FF8800)),
+    ("#00000000", U32(0)),
+    ("#80ff8800", U32(0x80FF8800)),
+    ("##FFF", U32(0xFFFFFFFF)),
+    ("###0f80", U32(0x00FF8800)),
+    ("  #FF8800  ", U32(0xFFFF8800)),
+    ("\t20CF\n", U32(0x2200CCFF)),
+])
+fn everyFormIsRead(_ text: String, _ value: U32) throws {
+    expect(try Color.fromHex(text) == Color(value), "'\(text)'")
+}
+
+@test(arguments: ["", "   ", "\t\n", "#", "##", "F", "#FF", "FFFFF", "#FFFFFFF", "FFFFFFFFF", "#GGG", "#FF88ZZ", "# FFF", "FF 880", "0x FF8800", "#12345678 9"])
+fn otherTextThrowsQuestPdfsMessage(_ text: String) {
+    expectThrows(ColorParseError.InvalidFormat(text)) {
+        _ = try Color.fromHex(text)
+    }
+
+    do {
+        _ = try Color.fromHex(text)
+    } catch {
+        expect(error.description() == "The provided value '\(text)' is not a valid hex color. The following formats are supported: #RGB, #ARGB, #RRGGBB, #AARRGGBB. The hash sign is optional so the following formats are also valid: RGB, ARGB, RRGGBB, AARRGGBB. For example #FF8800 is a solid orange color, while #20CF is a barely visible aqua color.")
+    }
+}
+
+@test
+fn anyTextIsReadOrRefusedWithoutStopping() {
+    forAll { (text: String) in
+        do {
+            let color = try Color.fromHex(text)
+            expect(try Color.fromHex(color.description) == color)
+        } catch {
+            expect(error == ColorParseError.InvalidFormat(text))
+        }
+    }
+}
+
+@test
+fn everyValueReadsBackFromItsText() {
+    forAll(Gen<U32>.number(in: (0 as U32)...U32.max), cases: 10000) { (bits: U32) in
+        expect(try! Color.fromHex(Color(bits).description) == Color(bits))
+    }
+}
+
+// ---- Components and constructors -------------------------------------------
+
+@test
+fn theValueIsKeptAsItIs() {
+    let color = Color(0x80FF_8801)
+    expect(color.argb == 0x80FF_8801)
+    expect(color.rgba8.a == 0x80 && color.rgba8.r == 0xFF && color.rgba8.g == 0x88 && color.rgba8.b == 0x01)
+    expect(Color(0).argb == 0 && Color(0).rgba8.a == 0 && Color(0) == Color.transparent)
+}
+
+@test
+fn componentsMakeTheValue() {
+    expect(Color.fromRgb(0x12, 0x34, 0x56) == Color(0xFF12_3456))
+    expect(Color.fromArgb(0, 0x12, 0x34, 0x56) == Color(0x0012_3456))
+    expect(Color.fromArgb(0xAB, 0xCD, 0xEF, 0x01).argb == 0xABCD_EF01)
+}
+
+@test(arguments: [
+    (U32(0xFF8800), U32(0xFFFF8800)),
+    (U32(0), U32(0xFF000000)),
+    (U32(0x00FFFFFF), U32(0xFFFFFFFF)),
+    (U32(0x01000000), U32(0x01000000)),
+    (U32(0x20FF8800), U32(0x20FF8800)),
+    (U32(0xFFFFFFFF), U32(0xFFFFFFFF)),
+])
+fn anIntegerAtOrBelowFfffffIsOpaque(_ value: U32, _ expected: U32) {
+    expect(Color.fromUInt(value) == Color(expected))
+}
+
+@test
+fn colorZeroIsTransparentAndFromUIntZeroIsNot() {
+    expect(Color(0).rgba8.a == 0)
+    expect(Color.fromUInt(0).rgba8.a == 255)
+    expect(Color.fromUInt(0xFF8800) == Color(0xFFFF_8800))
+}
+
+// ---- Alpha ------------------------------------------------------------------
+
+@test
+fn aFractionalAlphaIsSableDrawingsAndKeptAsItIs() {
+    // Not QuestPDF's: it truncates 0.5 to the byte 127 and stops outside 0
+    // to 1. Sable.Drawing's withAlpha keeps the fraction (#54).
+    let color = Color(0xFF11_2233).withAlpha(F32(0.5))
+    expect(color.a == 0.5 && color.rgba8.a == 128)
+    expect((color.argb & 0x00FF_FFFF) == 0x0011_2233)
+    expect(Color(0xFF11_2233).withAlpha(F32(1)).rgba8.a == 255)
+}
+
+// ---- Text -------------------------------------------------------------------
+
+@test(arguments: [
+    (U32(0xFFFF8800), "#FF8800"),
+    (U32(0xFF000000), "#000000"),
+    (U32(0xFFABCDEF), "#ABCDEF"),
+    (U32(0x80FF8800), "#80FF8800"),
+    (U32(0), "#00000000"),
+    (U32(0xFE0A0B0C), "#FE0A0B0C"),
+])
+fn opaqueColoursHaveSixDigitsAndOthersEight(_ value: U32, _ text: String) {
+    expect(Color(value).description == text)
+}
+
+@test
+fn equalityAndHashingAreByValue() {
+    expect(Color(0xFF12_3456) == Color.fromRgb(0x12, 0x34, 0x56))
+    expect(Color(0xFF12_3456) != Color(0xFE12_3456))
+}
+
+// ---- Sable.Drawing ----------------------------------------------------------
+
+@test
+fn bytesAreKeptExactlyBySableDrawing() {
+    forAll(Gen<U32>.number(in: (0 as U32)...U32.max), cases: 10000) { (bits: U32) in
+        let color = Color(bits)
+        expect(color.argb == bits)
+        expect(color.rgba8 == Rgba8(r: U8.truncating(bits >> 16), g: U8.truncating(bits >> 8), b: U8.truncating(bits), a: U8.truncating(bits >> 24)))
+    }
+}
+
+@test
+fn hexIsCssAndDescriptionIsQuestPdfs() {
+    let color = Color(0x80FF_8800)
+    expect(color.hex == "#ff880080")
+    expect(color.description == "#80FF8800")
+    expect(Color.parse("#ff880080")! == color)
+    expect(try! Color.fromHex("#80FF8800") == color)
+}

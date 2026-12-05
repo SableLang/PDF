@@ -1,0 +1,67 @@
+module Pdf
+
+import Pdf.Layout.{ Size }
+
+/// The size of a page, in points: QuestPDF's `PageSize`. `PageSizes` holds
+/// the standard ones; `Length` and the `mm()`, `cm()` and `inch()`
+/// extensions convert other units, as in `PageSize(210.mm(), 297.mm())`.
+///
+/// A negative side stops the program, with QuestPDF's message; zero is
+/// taken, as QuestPDF takes it, although its message says "greater than 0".
+/// The page descriptor still makes a page at least 3 points each way (#44).
+///
+/// ```sable
+/// let card = PageSize(85.mm(), 55.mm())
+/// assert(card.landscape().width > card.landscape().height)
+/// assert(PageSizes.a4.landscape() == PageSize(842, 595))
+/// assert(PageSizes.a4.size.width == 595)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct PageSize: Sendable {
+    /// The width, in points.
+    public let width: F32
+
+    /// The height, in points.
+    public let height: F32
+
+    /// A page `width` by `height` points. A negative side stops the program
+    /// with "Page width must be greater than 0." or "Page height must be
+    /// greater than 0.".
+    ///
+    /// ```sable
+    /// assert(PageSize(100, 0).height == 0)
+    /// ```
+    public init(_ width: F32, _ height: F32) {
+        precondition(width >= 0, "Page width must be greater than 0.")
+        precondition(height >= 0, "Page height must be greater than 0.")
+        self.width = width
+        self.height = height
+    }
+
+    /// The same page standing up: the shorter side is the width.
+    ///
+    /// ```sable
+    /// assert(PageSize(842, 595).portrait() == PageSize(595, 842))
+    /// assert(PageSize(595, 842).portrait() == PageSize(595, 842))
+    /// ```
+    public fn portrait() -> PageSize {
+        return PageSize(width < height ? width : height, width < height ? height : width)
+    }
+
+    /// The same page lying down: the longer side is the width.
+    ///
+    /// ```sable
+    /// assert(PageSize(595, 842).landscape() == PageSize(842, 595))
+    /// assert(PageSize(842, 595).landscape() == PageSize(842, 595))
+    /// ```
+    public fn landscape() -> PageSize {
+        return PageSize(width < height ? height : width, width < height ? width : height)
+    }
+
+    /// The page as layout's `Size`: what QuestPDF converts it to implicitly.
+    ///
+    /// ```sable
+    /// assert(PageSizes.letter.size == Size(width: 612, height: 792))
+    /// ```
+    public var size: Size => Size(width: width, height: height)
+}

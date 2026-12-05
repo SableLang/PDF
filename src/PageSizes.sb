@@ -1,0 +1,185 @@
+module Pdf
+
+/// The standard page sizes, in points, as QuestPDF has them (`PageSizes`):
+/// ISO 216's A and B series, ISO 269's C series, envelopes and cards, North
+/// American paper and ANSI's architectural sizes, 50 in all. Each is
+/// portrait but `ledger`; `portrait()` and `landscape()` turn one.
+///
+/// Names are spelled as Sable spells them: QuestPDF's `ARCH_A` is `archA`
+/// and its `EnvDL` is `envDL`. One differs from QuestPDF in its value: it
+/// has `Tabloid` landscape and `Ledger` portrait, and they are swapped here,
+/// `tabloid` 11 × 17 in and `ledger` 17 × 11 in (#3 row 36).
+///
+/// ```sable
+/// assert(PageSizes.a4 == PageSize(595, 842))
+/// assert(PageSizes.letter.landscape() == PageSize(792, 612))
+/// assert(PageSizes.tabloid == PageSizes.ledger.portrait())
+/// ```
+public struct PageSizes {
+    init() { }
+
+    /// Points in an inch: 72, the unit PDF measures in (ISO 32000-2 8.3.2.3).
+    public static let pointsPerInch: F32 = 72
+
+    // ISO 216's A series.
+
+    /// A0: 2384 × 3370 points.
+    public static let a0 = PageSize(2384, 3370)
+
+    /// A1: 1684 × 2384 points.
+    public static let a1 = PageSize(1684, 2384)
+
+    /// A2: 1191 × 1684 points.
+    public static let a2 = PageSize(1191, 1684)
+
+    /// A3: 842 × 1191 points.
+    public static let a3 = PageSize(842, 1191)
+
+    /// A4: 595 × 842 points.
+    public static let a4 = PageSize(595, 842)
+
+    /// A5: 420 × 595 points.
+    public static let a5 = PageSize(420, 595)
+
+    /// A6: 298 × 420 points.
+    public static let a6 = PageSize(298, 420)
+
+    /// A7: 210 × 298 points.
+    public static let a7 = PageSize(210, 298)
+
+    /// A8: 147 × 210 points.
+    public static let a8 = PageSize(147, 210)
+
+    /// A9: 105 × 147 points.
+    public static let a9 = PageSize(105, 147)
+
+    /// A10: 74 × 105 points.
+    public static let a10 = PageSize(74, 105)
+
+    // ISO 216's B series.
+
+    /// B0: 2835 × 4008 points.
+    public static let b0 = PageSize(2835, 4008)
+
+    /// B1: 2004 × 2835 points.
+    public static let b1 = PageSize(2004, 2835)
+
+    /// B2: 1417 × 2004 points.
+    public static let b2 = PageSize(1417, 2004)
+
+    /// B3: 1001 × 1417 points.
+    public static let b3 = PageSize(1001, 1417)
+
+    /// B4: 709 × 1001 points.
+    public static let b4 = PageSize(709, 1001)
+
+    /// B5: 499 × 709 points.
+    public static let b5 = PageSize(499, 709)
+
+    /// B6: 354 × 499 points.
+    public static let b6 = PageSize(354, 499)
+
+    /// B7: 249 × 354 points.
+    public static let b7 = PageSize(249, 354)
+
+    /// B8: 176 × 249 points.
+    public static let b8 = PageSize(176, 249)
+
+    /// B9: 125 × 176 points.
+    public static let b9 = PageSize(125, 176)
+
+    /// B10: 88 × 125 points.
+    public static let b10 = PageSize(88, 125)
+
+    // ISO 269's C series, for envelopes.
+
+    /// C0: 2599 × 3677 points.
+    public static let c0 = PageSize(2599, 3677)
+
+    /// C1: 1837 × 2599 points.
+    public static let c1 = PageSize(1837, 2599)
+
+    /// C2: 1298 × 1837 points.
+    public static let c2 = PageSize(1298, 1837)
+
+    /// C3: 918 × 1298 points.
+    public static let c3 = PageSize(918, 1298)
+
+    /// C4: 649 × 918 points.
+    public static let c4 = PageSize(649, 918)
+
+    /// C5: 459 × 649 points.
+    public static let c5 = PageSize(459, 649)
+
+    /// C6: 323 × 459 points.
+    public static let c6 = PageSize(323, 459)
+
+    /// C7: 230 × 323 points.
+    public static let c7 = PageSize(230, 323)
+
+    /// C8: 162 × 230 points.
+    public static let c8 = PageSize(162, 230)
+
+    /// C9: 113 × 162 points.
+    public static let c9 = PageSize(113, 162)
+
+    /// C10: 79 × 113 points.
+    public static let c10 = PageSize(79, 113)
+
+    // Envelopes and cards.
+
+    /// The No. 10 envelope, 4⅛ × 9½ in: 297 × 684 points.
+    public static let env10 = PageSize(297, 684)
+
+    /// The C4 envelope, as `c4`: 649 × 918 points.
+    public static let envC4 = PageSize(649, 918)
+
+    /// The DL envelope, 110 × 220 mm: 312 × 624 points.
+    public static let envDL = PageSize(312, 624)
+
+    /// A postcard, 100 × 148 mm: 284 × 419 points.
+    public static let postcard = PageSize(284, 419)
+
+    // North American paper.
+
+    /// Executive, 7¼ × 10½ in: 522 × 756 points.
+    public static let executive = PageSize(522, 756)
+
+    /// US Letter, 8½ × 11 in: 612 × 792 points.
+    public static let letter = PageSize(612, 792)
+
+    /// US Legal, 8½ × 14 in: 612 × 1008 points.
+    public static let legal = PageSize(612, 1008)
+
+    /// Ledger, 17 × 11 in, landscape. QuestPDF has it portrait, 792 × 1224: it is the sheet `tabloid` is, and the two are told apart here by their orientation as their names are used (#3 row 36): 1224 × 792 points.
+    public static let ledger = PageSize(1224, 792)
+
+    /// Tabloid, 11 × 17 in, portrait. QuestPDF has it landscape, 1224 × 792: it is the sheet `ledger` is, and the two are told apart here by their orientation as their names are used (#3 row 36): 792 × 1224 points.
+    public static let tabloid = PageSize(792, 1224)
+
+    // ANSI's architectural sizes.
+
+    /// ARCH A: 648 × 864 points.
+    public static let archA = PageSize(648, 864)
+
+    /// ARCH B: 864 × 1296 points.
+    public static let archB = PageSize(864, 1296)
+
+    /// ARCH C: 1296 × 1728 points.
+    public static let archC = PageSize(1296, 1728)
+
+    /// ARCH D: 1728 × 2592 points.
+    public static let archD = PageSize(1728, 2592)
+
+    /// ARCH E: 2592 × 3456 points.
+    public static let archE = PageSize(2592, 3456)
+
+    /// ARCH E1: 2160 × 3024 points.
+    public static let archE1 = PageSize(2160, 3024)
+
+    /// ARCH E2: 1872 × 2736 points.
+    public static let archE2 = PageSize(1872, 2736)
+
+    /// ARCH E3: 1944 × 2808 points.
+    public static let archE3 = PageSize(1944, 2808)
+}

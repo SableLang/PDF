@@ -1,0 +1,92 @@
+module PageSizesTests
+
+// PageSizes: QuestPDF's 50 sizes, as #54's table gives them, with Tabloid
+// and Ledger swapped as #3 row 36 decided.
+
+import Sable.Testing
+import Pdf
+
+let sizes: (PageSize, F32, F32)[>..] = [
+    (PageSizes.a0, F32(2384), F32(3370)),
+    (PageSizes.a1, F32(1684), F32(2384)),
+    (PageSizes.a2, F32(1191), F32(1684)),
+    (PageSizes.a3, F32(842), F32(1191)),
+    (PageSizes.a4, F32(595), F32(842)),
+    (PageSizes.a5, F32(420), F32(595)),
+    (PageSizes.a6, F32(298), F32(420)),
+    (PageSizes.a7, F32(210), F32(298)),
+    (PageSizes.a8, F32(147), F32(210)),
+    (PageSizes.a9, F32(105), F32(147)),
+    (PageSizes.a10, F32(74), F32(105)),
+    (PageSizes.b0, F32(2835), F32(4008)),
+    (PageSizes.b1, F32(2004), F32(2835)),
+    (PageSizes.b2, F32(1417), F32(2004)),
+    (PageSizes.b3, F32(1001), F32(1417)),
+    (PageSizes.b4, F32(709), F32(1001)),
+    (PageSizes.b5, F32(499), F32(709)),
+    (PageSizes.b6, F32(354), F32(499)),
+    (PageSizes.b7, F32(249), F32(354)),
+    (PageSizes.b8, F32(176), F32(249)),
+    (PageSizes.b9, F32(125), F32(176)),
+    (PageSizes.b10, F32(88), F32(125)),
+    (PageSizes.c0, F32(2599), F32(3677)),
+    (PageSizes.c1, F32(1837), F32(2599)),
+    (PageSizes.c2, F32(1298), F32(1837)),
+    (PageSizes.c3, F32(918), F32(1298)),
+    (PageSizes.c4, F32(649), F32(918)),
+    (PageSizes.c5, F32(459), F32(649)),
+    (PageSizes.c6, F32(323), F32(459)),
+    (PageSizes.c7, F32(230), F32(323)),
+    (PageSizes.c8, F32(162), F32(230)),
+    (PageSizes.c9, F32(113), F32(162)),
+    (PageSizes.c10, F32(79), F32(113)),
+    (PageSizes.env10, F32(297), F32(684)),
+    (PageSizes.envC4, F32(649), F32(918)),
+    (PageSizes.envDL, F32(312), F32(624)),
+    (PageSizes.postcard, F32(284), F32(419)),
+    (PageSizes.executive, F32(522), F32(756)),
+    (PageSizes.letter, F32(612), F32(792)),
+    (PageSizes.legal, F32(612), F32(1008)),
+    (PageSizes.ledger, F32(1224), F32(792)),
+    (PageSizes.tabloid, F32(792), F32(1224)),
+    (PageSizes.archA, F32(648), F32(864)),
+    (PageSizes.archB, F32(864), F32(1296)),
+    (PageSizes.archC, F32(1296), F32(1728)),
+    (PageSizes.archD, F32(1728), F32(2592)),
+    (PageSizes.archE, F32(2592), F32(3456)),
+    (PageSizes.archE1, F32(2160), F32(3024)),
+    (PageSizes.archE2, F32(1872), F32(2736)),
+    (PageSizes.archE3, F32(1944), F32(2808)),
+]
+
+@test
+fn everySizeIsTheTables() {
+    expect(sizes.count == 50)
+    for (size, width, height) in sizes {
+        expect(size.width == width && size.height == height, "\(size.debugDescription())")
+    }
+}
+
+@test
+fn everySizeButLedgerIsPortrait() {
+    for (size, _, _) in sizes {
+        if size == PageSizes.ledger {
+            expect(size.landscape() == size)
+        } else {
+            expect(size.portrait() == size)
+        }
+    }
+}
+
+@test
+fn tabloidIsPortraitAndLedgerLandscapeUnlikeQuestPdf() {
+    expect(PageSizes.tabloid == PageSize(11.inch(), 17.inch()))
+    expect(PageSizes.ledger == PageSize(17.inch(), 11.inch()))
+    expect(PageSizes.tabloid.landscape() == PageSizes.ledger)
+}
+
+@test
+fn thereAreSeventyTwoPointsToTheInch() {
+    expect(PageSizes.pointsPerInch == 72)
+    expect(PageSizes.letter == PageSize(8.5.inch(), 11.inch()))
+}

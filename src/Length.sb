@@ -1,0 +1,56 @@
+module Pdf
+
+/// Lengths in other units as points, the unit every size here is in:
+/// QuestPDF's `Length`. The `mm()`, `cm()` and `inch()` extensions on `Int`,
+/// `F32` and `F64` give the same values.
+///
+/// A value is made an `F32` first and multiplied in single precision, as
+/// QuestPDF does, so the results are its own to the bit. Negative lengths
+/// convert as well. QuestPDF's obsolete `Unit` and the overloads taking it
+/// are not here (#3 row 45).
+///
+/// ```sable
+/// assert(Length.inch(1) == 72)
+/// assert(Length.mm(25.4) == 72)
+/// assert(Length.cm(2.54) == 72)
+/// assert(Length.mm(10) == 10.mm())
+/// ```
+public struct Length {
+    init() { }
+
+    /// Points in an inch: 72 (ISO 32000-2 8.3.2.3).
+    public static let pointsPerInch: F32 = 72
+
+    /// Points in a centimetre: 72 / 2.54, in single precision.
+    public static let pointsPerCentimetre: F32 = F32(72) / F32(2.54)
+
+    /// Points in a millimetre: 7.2 / 2.54, in single precision.
+    public static let pointsPerMillimetre: F32 = F32(7.2) / F32(2.54)
+
+    /// Millimetres as points.
+    ///
+    /// ```sable
+    /// assert(Length.mm(210) == F32(210) * Length.pointsPerMillimetre)
+    /// ```
+    public static fn mm(_ value: F64) -> F32 {
+        return F32(value) * Length.pointsPerMillimetre
+    }
+
+    /// Centimetres as points.
+    ///
+    /// ```sable
+    /// assert(Length.cm(-1) == -Length.pointsPerCentimetre)
+    /// ```
+    public static fn cm(_ value: F64) -> F32 {
+        return F32(value) * Length.pointsPerCentimetre
+    }
+
+    /// Inches as points.
+    ///
+    /// ```sable
+    /// assert(Length.inch(8.5) == 612)
+    /// ```
+    public static fn inch(_ value: F64) -> F32 {
+        return F32(value) * Length.pointsPerInch
+    }
+}
