@@ -1,0 +1,379 @@
+module Pdf.Content
+
+import Pdf.Cos
+import Sable.Drawing
+import Sable.Math.Geometry
+
+/// Painting with more than a colour (#17): gradients as shadings, shading
+/// patterns and soft masks; tiling patterns; form XObjects and their
+/// group opacity; box shadows. The objects they need are added once per
+/// document to a `ResourcePool` and named in the writer's resources.
+extension ContentWriter {
+    /// The name of the object as a resource of the kind in this stream's
+    /// resources: the name it was given before, or the next.
+    public fn resourceName(for object: CosObject, as kind: ResourceKind) -> CosName {
+        return resources.name(for: object, as: kind)
+    }
+
+    /// The path being built, filled with the paint (ISO 32000-2 8.7.4.2,
+    /// #17 §3): a colour as `fill(_:)` fills it; a linear or radial
+    /// gradient as a shading painted with `sh` inside the path as a clip,
+    /// `q … W n /S0 sh Q`, its own transform concatenated before `sh`.
+    ///
+    /// A gradient's alphas are not a shading's: where every stop has the
+    /// same alpha, below 1, it is the fill alpha of an ExtGState (`/ca`);
+    /// where they differ, the shading is drawn under a luminosity soft mask
+    /// whose isolated group paints the same gradient's alphas as greys
+    /// (11.6.5). A conic gradient and an image pattern are
+    /// `ContentError.Unsupported`: they are drawn as images (#19).
+    ///
+    /// ```sable
+    /// let writer = ContentWriter()
+    /// var pool = ResourcePool()
+    /// let gradient = LinearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 10, y: 0),
+    ///     stops: [GradientStop(0, Color.rgba(1, 0, 0)), GradientStop(1, Color.rgba(0, 0, 1))])
+    /// writer.rect(RectF(x: 0, y: 0, width: 10, height: 10))
+    /// try! writer.fill(.Linear(gradient), rule: .NonZero, pool: &pool)
+    /// assert(String.fromUtf8Lossy(try! writer.finish()) == "q 0 0 10 10 re W n\n/S0 sh\nQ")
+    /// ```
+    public fn fill(_ source: Paint, rule: FillRule, pool: inout ResourcePool) throws(ContentError) {
+        if case .Solid(let color) = source {
+            setFillColor(color)
+            try fill(rule)
+            return
+        }
+
+        if !hasPath {
+            return
+        }
+
+        let area = pendingBounds
+        guard let gradient = try gradientParts(source, covering: area) else {
+            return
+        }
+
+        endText()
+        try save()
+        try applyGradientAlpha(gradient, stroking: false, covering: area, pool: &pool)
+        try paint(rule == .EvenOdd ? "W* n" : "W n")
+        if !gradient.transform.isIdentity {
+            try concat(gradient.transform)
+        }
+
+        try shading(resources.name(for: .Reference(gradient.shading.reference(in: &pool)), as: .Shading))
+        try restore()
+    }
+
+    /// The path being built, stroked with the paint (8.7.3.3): a colour as
+    /// `stroke()` strokes it; a gradient as a shading pattern, the stroke
+    /// colour `/Pattern CS /P0 SCN`, whose matrix is the gradient's own
+    /// transform under the matrix in effect, as a pattern's is given in the
+    /// default space (8.7.2). Its alphas are written as `fill` writes them,
+    /// the stroke alpha (`/CA`) for a uniform one.
+    ///
+    /// ```sable
+    /// let writer = ContentWriter(pageHeight: 100)
+    /// var pool = ResourcePool()
+    /// let gradient = LinearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 10, y: 0),
+    ///     stops: [GradientStop(0, Color.black), GradientStop(1, Color.white)])
+    /// writer.path(Path2D.parse("M0 5 L10 5")!)
+    /// try! writer.stroke(.Linear(gradient), pool: &pool)
+    /// assert(String.fromUtf8Lossy(try! writer.finish()) == "1 0 0 -1 0 100 cm\n/Pattern CS/P0 SCN 4 M 0 5 m 10 5 l S\n")
+    /// ```
+    public fn stroke(_ source: Paint, pool: inout ResourcePool) throws(ContentError) {
+        if case .Solid(let color) = source {
+            setStrokeColor(color)
+            try stroke()
+            return
+        }
+
+        if !hasPath || !(wanted.lineWidth > 0) {
+            discardPath()
+            return
+        }
+
+        let width = wanted.lineWidth
+        let reach = width / 2 * (wanted.miterLimit > 1.5 ? wanted.miterLimit : 1.5)
+        let line = pendingBounds
+        let area = RectF(x: line.x - reach, y: line.y - reach, width: line.width + reach * 2, height: line.height + reach * 2)
+        guard let gradient = try gradientParts(source, covering: area) else {
+            return
+        }
+
+        endText()
+        let masked = gradient.alpha == none
+        if masked {
+            try save()
+            try applyGradientAlpha(gradient, stroking: true, covering: area, pool: &pool)
+        }
+
+        let pattern = ShadingPattern(gradient.shading, matrix: gradient.transform * currentTransform)
+        let name = resources.name(for: .Reference(pattern.reference(in: &pool)), as: .Pattern)
+        let before = wanted.stroke
+        setStrokePattern(name, alpha: gradient.alpha ?? 1)
+        try stroke()
+        wanted.stroke = before
+        if masked {
+            try restore()
+        }
+    }
+
+    /// The path being built, filled with the tiling pattern (8.7.3.2), the
+    /// pattern placed under the matrix in effect: the overflow debugger's
+    /// stripes (#53), an SVG `<pattern>` (#36).
+    ///
+    /// ```sable
+    /// let writer = ContentWriter()
+    /// var pool = ResourcePool()
+    /// writer.rect(RectF(x: 0, y: 0, width: 50, height: 20))
+    /// try! writer.fill(TilingPattern.stripes(color: Color.rgba(1, 0, 0), width: 2, gap: 2), rule: .NonZero, pool: &pool)
+    /// assert(String.fromUtf8Lossy(try! writer.finish()) == "/Pattern cs/P0 scn 0 0 50 20 re f\n")
+    /// ```
+    public fn fill(_ pattern: TilingPattern, rule: FillRule, pool: inout ResourcePool) throws(ContentError) {
+        if !hasPath {
+            return
+        }
+
+        let placed = pattern.placed(under: currentTransform)
+        let name = resources.name(for: .Reference(placed.reference(in: &pool)), as: .Pattern)
+        let before = wanted.fill
+        setFillPattern(name)
+        try fill(rule)
+        wanted.fill = before
+    }
+
+    /// `Do`: the form XObject drawn under the matrix in effect, with the
+    /// fill alpha (`/ca`) and the blend mode set: a transparency group so
+    /// drawn is group opacity (11.4.8; SVG's `opacity` on a group).
+    ///
+    /// ```sable
+    /// var pool = ResourcePool()
+    /// let content = ContentWriter()
+    /// content.rect(RectF(x: 0, y: 0, width: 5, height: 5))
+    /// try! content.fill(.NonZero)
+    /// let group = try! FormXObject(content: content, bounds: RectF(x: 0, y: 0, width: 5, height: 5), group: TransparencyGroup(isolated: true))
+    /// let writer = ContentWriter()
+    /// try! writer.drawForm(group.reference(in: &pool), alpha: 0.5)
+    /// assert(String.fromUtf8Lossy(try! writer.finish()) == "/G0 gs/X0 Do\n")
+    /// assert(writer.usesTransparency)
+    /// ```
+    public fn drawForm(_ form: ObjectReference, alpha: F32 = 1) throws(ContentError) {
+        endText()
+        let stroke = inEffect.strokeAlpha != inEffect.strokeAlpha ? wanted.stroke.alpha : inEffect.strokeAlpha
+        try useAlpha(fill: ContentWriter.unit(alpha), stroke: stroke)
+        try xobject(resources.name(for: .Reference(form), as: .Form))
+    }
+
+    /// The shadow (#17 §7): without blur, its path filled with its colour;
+    /// with one, its blurred coverage at the resolution, in dots per inch,
+    /// as the soft mask (`/SMask`, 11.6.5.3) of an image of its colour,
+    /// drawn over its extent. The colour's alpha scales the coverage.
+    ///
+    /// ```sable
+    /// let writer = ContentWriter()
+    /// var pool = ResourcePool()
+    /// let shadow = BoxShadow(box: RectF(x: 0, y: 0, width: 10, height: 10), color: Color.black, blur: 2)
+    /// try! writer.drawShadow(shadow, pool: &pool, dpi: 72)
+    /// assert(String.fromUtf8Lossy(try! writer.finish()) == "q 20 0 0 -20 -5 15 cm/I0 Do Q\n")
+    /// assert(pool.count == 2)
+    /// ```
+    public fn drawShadow(_ shadow: BoxShadow, pool: inout ResourcePool, dpi: F32 = 288) throws(ContentError) {
+        if !shadow.isBlurred {
+            let before = wanted.fill
+            setFillColor(shadow.color)
+            path(shadow.path)
+            try fill(.NonZero)
+            wanted.fill = before
+            return
+        }
+
+        let coverage = shadow.coverage(dpi: dpi)
+        let alpha = ContentWriter.unit(shadow.color.a)
+        var mask: U8[>..] = []
+        var colour: U8[>..] = []
+        let r = ContentWriter.byte(shadow.color.r)
+        let g = ContentWriter.byte(shadow.color.g)
+        let b = ContentWriter.byte(shadow.color.b)
+        for y in 0..<coverage.height {
+            for value in coverage.row(y) {
+                mask.append(alpha >= 1 ? value.value : U8((F32(value.value) * alpha).rounded(.ToNearestOrAwayFromZero)))
+                colour.append(r)
+                colour.append(g)
+                colour.append(b)
+            }
+        }
+
+        let smask = pool.add(.Stream(ContentWriter.image(width: coverage.width, height: coverage.height, space: "DeviceGray", data: mask, smask: none)))
+        let image = pool.add(.Stream(ContentWriter.image(width: coverage.width, height: coverage.height, space: "DeviceRGB", data: colour, smask: smask)))
+        usesTransparency = true
+        let before = wanted.fill
+        setFillColor(Color.black)
+        try self.image(resources.name(for: .Reference(image), as: .Image), in: shadow.extent)
+        wanted.fill = before
+    }
+
+    // ---- The parts ----------------------------------------------------------
+
+    // The bounds of the path being built.
+    var pendingBounds: RectF {
+        get {
+            var result: RectF? = none
+            for shape in pending {
+                let bounds = match shape {
+                    case .Rect(let r) => r
+                    case .Path(let p) => p.bounds
+                }
+
+                if let so = result {
+                    let left = so.minX.minimum(bounds.minX)
+                    let top = so.minY.minimum(bounds.minY)
+                    let right = so.maxX.maximum(bounds.maxX)
+                    let bottom = so.maxY.maximum(bounds.maxY)
+                    result = RectF(x: left, y: top, width: right - left, height: bottom - top)
+                } else {
+                    result = bounds
+                }
+            }
+
+            return result ?? RectF(x: 0, y: 0, width: 0, height: 0)
+        }
+    }
+
+    // The shading, the transform and the alpha treatment of a gradient
+    // paint, or none (and the path dropped) where it is nothing to draw.
+    fn gradientParts(_ paint: Paint, covering area: RectF) throws(ContentError) -> GradientParts? {
+        match paint {
+            case .Linear(let g) => {
+                return GradientParts(shading: Shading.linear(g, covering: area), mask: Shading.linear(g, covering: area, alpha: true), transform: g.transform, alpha: ContentWriter.uniformAlpha(g.stops))
+            }
+            case .Radial(let g) => {
+                return GradientParts(shading: Shading.radial(g, covering: area), mask: Shading.radial(g, covering: area, alpha: true), transform: g.transform, alpha: ContentWriter.uniformAlpha(g.stops))
+            }
+            case .Conic(_) => {
+                discardPath()
+                throw ContentError.Unsupported(what: "a conic gradient")
+            }
+            case .Pattern(_) => {
+                discardPath()
+                throw ContentError.Unsupported(what: "an image pattern")
+            }
+            case _ => return none
+        }
+    }
+
+    // The gradient's alpha, inside the `q` the drawing is in: the fill or
+    // stroke alpha where it is uniform, a soft mask where it is not.
+    fn applyGradientAlpha(_ gradient: GradientParts, stroking: Bool, covering area: RectF, pool: inout ResourcePool) throws(ContentError) {
+        if let alpha = gradient.alpha {
+            let fill = inEffect.fillAlpha != inEffect.fillAlpha ? wanted.fill.alpha : inEffect.fillAlpha
+            let stroke = inEffect.strokeAlpha != inEffect.strokeAlpha ? wanted.stroke.alpha : inEffect.strokeAlpha
+            try useAlpha(fill: stroking ? fill : alpha, stroke: stroking ? alpha : stroke)
+            return
+        }
+
+        try useBlend()
+        let group = ContentWriter()
+        if !gradient.transform.isIdentity {
+            try group.concat(gradient.transform)
+        }
+
+        try group.shading(group.resourceName(for: .Reference(gradient.mask.reference(in: &pool)), as: .Shading))
+        let form = try FormXObject(content: group, bounds: area, group: TransparencyGroup(colorSpace: CosName("DeviceGray"), isolated: true))
+        let mask = SoftMask.Luminosity(group: form.reference(in: &pool), backdrop: [0])
+        // The mask's ExtGState sets no alpha: the ones in effect stay known.
+        let fill = inEffect.fillAlpha
+        let stroke = inEffect.strokeAlpha
+        try setGraphicsState(resources.name(for: .Dictionary(mask.graphicsState), as: .ExtGState))
+        inEffect.fillAlpha = fill
+        inEffect.strokeAlpha = stroke
+        usesTransparency = true
+    }
+
+    // The alpha every stop has, or none where they differ.
+    static fn uniformAlpha(_ stops: GradientStop[:]) -> F32? {
+        if stops.isEmpty {
+            return 1
+        }
+
+        let first = ContentWriter.unit(stops[0].color.a)
+        for stop in stops {
+            if ContentWriter.unit(stop.color.a) != first {
+                return none
+            }
+        }
+
+        return first
+    }
+
+    // An image XObject of 8-bit samples (8.9.5), always compressed.
+    static fn image(width: Int, height: Int, space: String, data: U8[>..], smask: ObjectReference?) -> CosStream {
+        var dictionary = CosDictionary()
+        dictionary.set(CosName.Type, .name("XObject"))
+        dictionary.set(CosName.Subtype, .name("Image"))
+        dictionary.set(CosName("Width"), .Integer(width as I64))
+        dictionary.set(CosName("Height"), .Integer(height as I64))
+        dictionary.set(CosName.ColorSpace, .name(space))
+        dictionary.set(CosName("BitsPerComponent"), .Integer(8))
+        if let mask = smask {
+            dictionary.set(CosName("SMask"), .Reference(mask))
+        }
+
+        return CosStream(dictionary: dictionary, data: data, compression: .Always)
+    }
+
+    static fn byte(_ value: F32) -> U8 {
+        return U8((ContentWriter.unit(value) * 255).rounded(.ToNearestOrAwayFromZero))
+    }
+
+    // ---- Numbers as objects -------------------------------------------------
+
+    // A number as an object: an integer where it is whole, otherwise the
+    // real of its shortest F32 digits, so that 0.1 is written 0.1 and not
+    // as the F64 nearest the F32.
+    static fn real(_ value: F32) -> CosObject {
+        if value == value.rounded(.TowardZero) && value >= -2147483648.0 && value <= 2147483647.0 {
+            return .Integer(value as I64)
+        }
+
+        if let parsed = try? F64.parse("\(value)") {
+            return .Real(parsed)
+        }
+
+        return .Real(F64(value))
+    }
+
+    static fn reals(_ values: F32[:]) -> CosArray {
+        var array = CosArray()
+        for value in values {
+            array.append(ContentWriter.real(value))
+        }
+
+        return array
+    }
+
+    // A rectangle as a box array, `[left bottom right top]` (7.9.5).
+    static fn box(_ rect: RectF) -> CosArray {
+        return ContentWriter.reals([rect.minX, rect.minY, rect.maxX, rect.maxY])
+    }
+
+    static fn matrixArray(_ m: Matrix3x2) -> CosArray {
+        return ContentWriter.reals([m.m11, m.m12, m.m21, m.m22, m.m31, m.m32])
+    }
+
+    static fn isIdentity(_ m: Matrix3x2) -> Bool {
+        return m == Matrix3x2.identity
+    }
+}
+
+// A gradient paint as the writer draws it.
+struct GradientParts: Sendable {
+    // Its colours, and its alphas as greys.
+    var shading: Shading
+    var mask: Shading
+
+    // What moves its coordinates to the path's.
+    var transform: Matrix3x2
+
+    // The alpha of every stop, or none where they differ.
+    var alpha: F32?
+}

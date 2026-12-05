@@ -848,3 +848,460 @@ fn axial() -> CosDictionary {
     shading.set(CosName("Function"), .Dictionary(function))
     return shading
 }
+
+// ---- Gradients, patterns, masks, forms and shadows (#17) --------------------
+
+fn stops(_ count: Int, alpha: F32 = 1) -> GradientStop[>..] {
+    let colours = [Color.rgba(1, 0, 0, alpha), Color.rgba(0, 1, 0, alpha), Color.rgba(0, 0, 1, alpha), Color.rgba(1, 1, 0, alpha), Color.rgba(0, 1, 1, alpha)]
+    var result: GradientStop[>..] = []
+    for index in 0..<count {
+        result.append(GradientStop(F32(index) / F32(count - 1), colours[index]))
+    }
+
+    return result
+}
+
+fn objectText(_ object: CosObject) -> String {
+    var encoder = CosEncoder()
+    match object {
+        case .Stream(let stream) => try! encoder.dictionary(stream.dictionary)
+        case _                   => try! encoder.object(object)
+    }
+
+    return encoder.text
+}
+
+// The object a resource of the writer names, from the pool's document.
+fn resource(_ writer: ContentWriter, _ name: String, as kind: ResourceKind, in pool: ResourcePool) -> CosObject? {
+    guard let named = writer.resources.object(named: CosName(name), as: kind) else {
+        return none
+    }
+
+    return named.resolved(pool.document)
+}
+
+// QuestPDF's visual tests of `StyledBox` and `Line` gradients, re-created:
+// two, three and five stops, at the angles from 0° to 90°.
+@test(arguments: [2, 3, 5])
+fn aGradientFillIsAShadingInsideThePathAtEveryAngle(stopCount: Int) {
+    var angle: F32 = 0
+    while angle <= 90 {
+        let box = RectF(x: 10, y: 20, width: 200, height: 100)
+        let (start, end) = Shading.gradientLine(angle: angle, in: box)
+        let writer = ContentWriter(pageHeight: 842)
+        var pool = ResourcePool()
+        writer.rect(box)
+        try! writer.fill(.Linear(LinearGradient(from: start, to: end, stops: stops(stopCount))), rule: .NonZero, pool: &pool)
+        let ops = operations(writer)
+        expect(names(ops) == ["cm", "q", "re", "W", "n", "sh", "Q"], "\(angle)°: \(names(ops))")
+        guard let shading = resource(writer, "S0", as: .Shading, in: pool)?.dictionaryValue else {
+            fail("\(angle)°: no shading")
+            return
+        }
+
+        expect(shading.int(CosName("ShadingType")) == 2)
+        expect(shading.array(CosName("Coords")) == ContentWriterTests.reals([start.x, start.y, end.x, end.y]), "\(angle)°")
+        let function = shading.dictionary(CosName("Function"), resolver: pool.document)!
+        expect(function.int(CosName("FunctionType")) == (stopCount == 2 ? 2 : 3))
+        if stopCount > 2 {
+            expect(function.array(CosName("Functions"))?.count == stopCount - 1)
+            expect(function.array(CosName("Bounds"))?.count == stopCount - 2)
+        }
+
+        expect(!writer.usesTransparency)
+        angle += 15
+    }
+}
+
+fn reals(_ values: F32[:]) -> CosArray {
+    var array = CosArray()
+    for value in values {
+        var encoder = CosEncoder()
+        try! encoder.real(value)
+        var parser = ContentParser()
+        let parsed = try! parser.parse("\(encoder.text) n".utf8.toArray())
+        array.append(parsed[0].operands[0])
+    }
+
+    return array
+}
+
+@test(arguments: [2, 3, 5])
+fn aGradientStrokeIsAShadingPatternUnderTheMatrixInEffect(stopCount: Int) {
+    var angle: F32 = 0
+    while angle <= 90 {
+        let (start, end) = Shading.gradientLine(angle: angle, in: RectF(x: 0, y: 0, width: 100, height: 0))
+        let writer = ContentWriter(pageHeight: 842)
+        var pool = ResourcePool()
+        try! writer.apply(transform: Matrix3x2(translation: Vector2(30, 40)), clips: [])
+        writer.setLineWidth(4)
+        writer.path(Path2D.parse("M0 0 L100 0")!)
+        try! writer.stroke(.Linear(LinearGradient(from: start, to: end, stops: stops(stopCount))), pool: &pool)
+        let ops = operations(writer)
+        expect(count("SCN", in: ops) == 1 && count("CS", in: ops) == 1 && count("S", in: ops) == 1, "\(angle)°")
+        let pattern = resource(writer, "P0", as: .Pattern, in: pool)!.dictionaryValue!
+        expect(pattern.int(CosName("PatternType")) == 2)
+        // The page's flip, then the element's translation.
+        expect(pattern.array(CosName("Matrix")) == CosArray.numbers([1, 0, 0, -1, 30, 802]), "\(angle)°: \(objectText(.Dictionary(pattern)))")
+        angle += 15
+    }
+}
+
+@test
+fn aStrokeLeavesTheStrokeColourAsItWas() {
+    let writer = ContentWriter()
+    var pool = ResourcePool()
+    writer.setStrokeColor(Color.rgba(1, 0, 0))
+    writer.path(Path2D.parse("M0 0 L10 0")!)
+    try! writer.stroke(.Linear(LinearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 10, y: 0), stops: stops(2))), pool: &pool)
+    writer.path(Path2D.parse("M0 0 L10 0")!)
+    try! writer.stroke()
+    expect(text(writer) == "/Pattern CS/P0 SCN 4 M 0 0 m 10 0 l S\n1 0 0 RG 0 0 m 10 0 l S\n")
+}
+
+@test
+fn aGradientWithAUniformAlphaUsesTheConstantAlphaOnly() {
+    let writer = ContentWriter()
+    var pool = ResourcePool()
+    writer.rect(RectF(x: 0, y: 0, width: 10, height: 10))
+    try! writer.fill(.Linear(LinearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 10, y: 0), stops: stops(3, alpha: 0.5))), rule: .NonZero, pool: &pool)
+    expect(text(writer) == "q/G0 gs 0 0 10 10 re W n\n/S0 sh\nQ")
+    expect(objectText(resource(writer, "G0", as: .ExtGState, in: pool)!) == "<</Type/ExtGState/ca 0.5/CA 1>>")
+    expect(writer.usesTransparency)
+    expect(writer.resources.object(named: CosName("G1"), as: .ExtGState) == none)
+
+    let stroked = ContentWriter()
+    stroked.path(Path2D.parse("M0 0 L10 0")!)
+    try! stroked.stroke(.Linear(LinearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 10, y: 0), stops: stops(2, alpha: 0.25))), pool: &pool)
+    expect(text(stroked) == "/Pattern CS/P0 SCN/G0 gs 4 M 0 0 m 10 0 l S\n")
+    expect(objectText(resource(stroked, "G0", as: .ExtGState, in: pool)!) == "<</Type/ExtGState/ca 1/CA 0.25>>")
+}
+
+@test
+fn aGradientWithVaryingAlphaIsDrawnUnderALuminositySoftMask() {
+    let writer = ContentWriter()
+    var pool = ResourcePool()
+    let stops: GradientStop[>..] = [GradientStop(0, Color.rgba(1, 0, 0, 1)), GradientStop(1, Color.rgba(0, 0, 1, 0))]
+    writer.rect(RectF(x: 0, y: 0, width: 10, height: 10))
+    try! writer.fill(.Linear(LinearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 10, y: 0), stops: stops)), rule: .NonZero, pool: &pool)
+    expect(text(writer) == "q/G0 gs 0 0 10 10 re W n\n/S0 sh\nQ")
+    expect(writer.usesTransparency)
+    let state = resource(writer, "G0", as: .ExtGState, in: pool)!.dictionaryValue!
+    let mask = state.dictionary(CosName("SMask"))!
+    expect(mask.name(CosName("S")) == CosName("Luminosity"))
+    expect(mask.array(CosName("BC")) == CosArray([.Integer(0)]))
+    let group = mask.stream(CosName("G"), resolver: pool.document)!
+    expect(objectText(.Stream(group)).contains("/Group<</Type/Group/S/Transparency/CS/DeviceGray/I true>>"))
+    expect(group.dictionary.array(CosName("BBox")) == CosArray.numbers([0, 0, 10, 10]))
+    expect(String.fromUtf8Lossy(group.data) == "/S0 sh\n")
+    let grey = group.dictionary.dictionary(CosName.Resources)!.dictionary(CosName.Shading)!.resolved(CosName("S0"), resolver: pool.document)!.dictionaryValue!
+    expect(grey.name(CosName.ColorSpace) == CosName("DeviceGray"))
+    let alphas = grey.dictionary(CosName("Function"), resolver: pool.document)!
+    expect(alphas.array(CosName("C0")) == CosArray([.Integer(1)]) && alphas.array(CosName("C1")) == CosArray([.Integer(0)]))
+}
+
+@test
+fn aStrokeWithVaryingAlphaIsMaskedInsideItsOwnSave() {
+    let writer = ContentWriter()
+    var pool = ResourcePool()
+    let stops: GradientStop[>..] = [GradientStop(0, Color.rgba(1, 0, 0, 1)), GradientStop(1, Color.rgba(0, 0, 1, 0))]
+    writer.setLineWidth(2)
+    writer.path(Path2D.parse("M0 0 L10 0")!)
+    try! writer.stroke(.Linear(LinearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 10, y: 0), stops: stops)), pool: &pool)
+    expect(text(writer) == "q/G0 gs/Pattern CS/P0 SCN 2 w 4 M 0 0 m 10 0 l S\nQ")
+    let group = resource(writer, "G0", as: .ExtGState, in: pool)!.dictionaryValue!.dictionary(CosName("SMask"))!.stream(CosName("G"), resolver: pool.document)!
+    // The line's bounds, grown by half its width times the mitre limit.
+    expect(group.dictionary.array(CosName("BBox")) == CosArray.numbers([-4, -4, 14, 4]))
+}
+
+@test
+fn aGradientsTransformIsConcatenatedBeforeTheShading() {
+    let writer = ContentWriter()
+    var pool = ResourcePool()
+    let gradient = RadialGradient(center: PointF(x: 0, y: 0), radius: 1, stops: stops(2), transform: Matrix3x2(scale: Vector2(5, 10)))
+    writer.rect(RectF(x: -5, y: -10, width: 10, height: 20))
+    try! writer.fill(.Radial(gradient), rule: .EvenOdd, pool: &pool)
+    expect(text(writer) == "q -5 -10 10 20 re W* n\n5 0 0 10 0 0 cm/S0 sh\nQ")
+    expect(resource(writer, "S0", as: .Shading, in: pool)!.dictionaryValue!.int(CosName("ShadingType")) == 3)
+}
+
+@test
+fn conicGradientsAndImagePatternsAreNotShadings() {
+    let writer = ContentWriter()
+    var pool = ResourcePool()
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    expectThrows { try writer.fill(.Conic(ConicGradient(center: PointF(x: 0, y: 0), stops: stops(2))), rule: .NonZero, pool: &pool) }
+    writer.path(Path2D.parse("M0 0 L1 0")!)
+    let image = Image<Rgba8>(width: 1, height: 1, fill: Rgba8(r: 0, g: 0, b: 0, a: 255))
+    expectThrows { try writer.stroke(.Pattern(ImagePattern(image)), pool: &pool) }
+    // Nothing of either path is left to be painted.
+    try! writer.fill(.NonZero)
+    expect(text(writer) == "")
+}
+
+@test
+fn aSolidPaintIsAColour() {
+    let writer = ContentWriter()
+    var pool = ResourcePool()
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.fill(.Solid(Color.rgba(1, 0, 0)), rule: .NonZero, pool: &pool)
+    writer.path(Path2D.parse("M0 0 L1 0")!)
+    try! writer.stroke(.Solid(Color.rgba(0, 0, 1)), pool: &pool)
+    expect(text(writer) == "1 0 0 rg 0 0 1 1 re f\n0 0 1 RG 4 M 0 0 m 1 0 l S\n")
+    expect(pool.count == 0)
+}
+
+@test
+fn nothingIsPaintedWithNoPathOrNoWidth() {
+    let writer = ContentWriter()
+    var pool = ResourcePool()
+    let gradient = Paint.Linear(LinearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 1, y: 0), stops: stops(2)))
+    try! writer.fill(gradient, rule: .NonZero, pool: &pool)
+    try! writer.stroke(gradient, pool: &pool)
+    writer.setLineWidth(0)
+    writer.path(Path2D.parse("M0 0 L1 0")!)
+    try! writer.stroke(gradient, pool: &pool)
+    try! writer.fill(TilingPattern.stripes(color: Color.black, width: 1, gap: 1), rule: .NonZero, pool: &pool)
+    expect(text(writer) == "")
+    expect(pool.count == 0)
+}
+
+@test
+fn theOverflowStripesAreATilingPatternUnderTheMatrixInEffect() {
+    let writer = ContentWriter(pageHeight: 100)
+    var pool = ResourcePool()
+    try! writer.apply(transform: Matrix3x2(translation: Vector2(10, 10)), clips: [])
+    writer.rect(RectF(x: 0, y: 0, width: 50, height: 20))
+    try! writer.fill(TilingPattern.stripes(color: Color.rgba(1, 0, 0, 0.5), width: 2, gap: 2), rule: .NonZero, pool: &pool)
+    writer.setFillColor(Color.black)
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.fill(.NonZero)
+    let ops = operations(writer)
+    expect(count("cs", in: ops) == 1 && count("scn", in: ops) == 1)
+    let pattern = resource(writer, "P0", as: .Pattern, in: pool)!.streamValue!
+    expect(pattern.dictionary.int(CosName("PatternType")) == 1 && pattern.dictionary.int(CosName("PaintType")) == 1)
+    let expected = TilingPattern.stripes(color: Color.rgba(1, 0, 0, 0.5), width: 2, gap: 2).matrix * Matrix3x2(1, 0, 0, -1, 10, 90)
+    var encoder = CosEncoder()
+    try! encoder.array(pattern.dictionary.array(CosName("Matrix"))!)
+    var wanted = CosEncoder()
+    try! wanted.array(CosArray([realObject(expected.m11), realObject(expected.m12), realObject(expected.m21), realObject(expected.m22), realObject(expected.m31), realObject(expected.m32)]))
+    expect(encoder.text == wanted.text, "\(encoder.text) \(wanted.text)")
+    // After the stripes, black is a colour again.
+    expect(text(writer).contains("0 g "))
+}
+
+fn realObject(_ value: F32) -> CosObject {
+    return ContentWriterTests.reals([value])[0]
+}
+
+@test
+fn aBlendModeIsSetWhereItIsUsedAndRestoredWithItsSave() {
+    let writer = ContentWriter()
+    try! writer.save()
+    writer.setBlendMode(.Multiply)
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.fill(.NonZero)
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.fill(.NonZero)
+    try! writer.restore()
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.fill(.NonZero)
+    writer.setBlendMode(.Normal)
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.fill(.NonZero)
+    expect(text(writer) == "q/G0 gs 0 0 1 1 re f\n0 0 1 1 re f\nQ/G0 gs 0 0 1 1 re f\n/G1 gs 0 0 1 1 re f\n")
+    expect(writer.resources.object(named: CosName("G1"), as: .ExtGState) == .Dictionary(PdfBlendMode.Normal.graphicsState))
+}
+
+@test
+fn aNormalBlendModeAndOpaqueColoursAreNotTransparency() {
+    let writer = ContentWriter()
+    writer.setBlendMode(.Normal)
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.fill(.NonZero)
+    expect(!writer.usesTransparency)
+    writer.setFillColor(Color.rgba(0, 0, 0, 0.5))
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.fill(.NonZero)
+    expect(writer.usesTransparency)
+}
+
+@test
+fn theCurrentTransformFollowsTheMatricesAndTheirSaves() {
+    let writer = ContentWriter(pageHeight: 100)
+    expect(writer.currentTransform == Matrix3x2(1, 0, 0, -1, 0, 100))
+    try! writer.apply(transform: Matrix3x2(translation: Vector2(5, 5)), clips: [])
+    expect(writer.currentTransform == Matrix3x2(1, 0, 0, -1, 5, 95))
+    try! writer.save()
+    try! writer.concat(Matrix3x2(scale: Vector2(2, 2)))
+    expect(writer.currentTransform == Matrix3x2(2, 0, 0, -2, 5, 95))
+    try! writer.restore()
+    expect(writer.currentTransform == Matrix3x2(1, 0, 0, -1, 5, 95))
+    try! writer.apply(transform: Matrix3x2.identity, clips: [])
+    expect(writer.currentTransform == Matrix3x2(1, 0, 0, -1, 0, 100))
+}
+
+@test
+fn aFormIsDrawnWithGroupOpacity() {
+    var pool = ResourcePool()
+    let content = ContentWriter()
+    content.rect(RectF(x: 0, y: 0, width: 5, height: 5))
+    try! content.fill(.NonZero)
+    let form = try! FormXObject(content: content, bounds: RectF(x: 0, y: 0, width: 5, height: 5), group: TransparencyGroup(isolated: true))
+    let reference = form.reference(in: &pool)
+    let writer = ContentWriter()
+    try! writer.drawForm(reference)
+    try! writer.drawForm(reference, alpha: 0.25)
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.fill(.NonZero)
+    expect(text(writer) == "/X0 Do\n/G0 gs/X0 Do\n/G1 gs 0 0 1 1 re f\n")
+    expect(writer.resourceName(for: .Reference(reference), as: .Form) == CosName("X0"))
+}
+
+@test
+fn anUnblurredShadowIsAPath() {
+    let writer = ContentWriter()
+    var pool = ResourcePool()
+    writer.setFillColor(Color.rgba(0, 0, 1))
+    try! writer.drawShadow(BoxShadow(box: RectF(x: 0, y: 0, width: 10, height: 10), color: Color.rgba(0, 0, 0, 0.5), offsetX: 2, offsetY: 2), pool: &pool)
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.fill(.NonZero)
+    let ops = operations(writer)
+    expect(count("Do", in: ops) == 0 && count("f", in: ops) == 2)
+    expect(pool.count == 0)
+    expect(text(writer).hasSuffix("0 0 1 rg/G1 gs 0 0 1 1 re f\n"))
+}
+
+@test
+fn aBlurredShadowIsAnImageWithASoftMaskAtTheResolution() {
+    let writer = ContentWriter()
+    var pool = ResourcePool()
+    let shadow = BoxShadow(box: RectF(x: 0, y: 0, width: 10, height: 10), color: Color.rgba(0.2, 0.4, 0.6, 0.5), blur: 2)
+    try! writer.drawShadow(shadow, pool: &pool)
+    expect(writer.usesTransparency)
+    let image = resource(writer, "I0", as: .Image, in: pool)!.streamValue!
+    let (width, height) = shadow.pixelSize(dpi: 288)
+    expect(image.dictionary.int(CosName("Width")) == width && width == 80)
+    expect(image.dictionary.int(CosName("Height")) == height)
+    expect(image.dictionary.name(CosName.ColorSpace) == CosName("DeviceRGB"))
+    expect(image.compression == .Always)
+    expect(image.data.count == width * height * 3)
+    expect(image.data[0] == 51 && image.data[1] == 102 && image.data[2] == 153)
+    let mask = image.dictionary.stream(CosName("SMask"), resolver: pool.document)!
+    expect(mask.dictionary.name(CosName.ColorSpace) == CosName("DeviceGray"))
+    expect(mask.data.count == width * height)
+    // Half the colour's alpha where the coverage is full.
+    let middle = mask.data[(height / 2) * width + width / 2]
+    expect(middle >= 125 && middle <= 128, "\(middle)")
+    expect(text(writer) == "q 20 0 0 -20 -5 15 cm/I0 Do Q\n")
+}
+
+// ---- A page with transparency qpdf reads ------------------------------------
+
+// A page drawn with every kind of #17's painting, in a document whose
+// objects come from the pool.
+fn transparencyDocument() throws -> CosDocument {
+    var pool = ResourcePool()
+    let writer = ContentWriter(pageHeight: 300)
+    let box = RectF(x: 20, y: 20, width: 160, height: 60)
+    let (start, end) = Shading.gradientLine(angle: 45, in: box)
+    writer.rect(box)
+    try writer.fill(.Linear(LinearGradient(from: start, to: end, stops: stops(5))), rule: .NonZero, pool: &pool)
+    writer.rect(RectF(x: 200, y: 20, width: 80, height: 60))
+    try writer.fill(.Linear(LinearGradient(from: PointF(x: 200, y: 0), to: PointF(x: 280, y: 0), stops: [GradientStop(0, Color.rgba(1, 0, 0, 1)), GradientStop(1, Color.rgba(1, 0, 0, 0))])), rule: .NonZero, pool: &pool)
+    writer.setLineWidth(6)
+    writer.path(Path2D.parse("M20 110 L280 110")!)
+    try writer.stroke(.Linear(LinearGradient(from: PointF(x: 20, y: 0), to: PointF(x: 280, y: 0), stops: stops(3))), pool: &pool)
+    writer.rect(RectF(x: 20, y: 130, width: 100, height: 50))
+    try writer.fill(.Radial(RadialGradient(center: PointF(x: 70, y: 155), radius: 10, stops: stops(2), spread: .Reflect)), rule: .NonZero, pool: &pool)
+    writer.rect(RectF(x: 140, y: 130, width: 140, height: 50))
+    try writer.fill(TilingPattern.stripes(color: Color.rgba(1, 0, 0, 0.5), width: 3, gap: 3), rule: .NonZero, pool: &pool)
+    try writer.drawShadow(BoxShadow(box: RectF(x: 30, y: 200, width: 80, height: 60), radii: CornerRadii(all: 8), color: Color.rgba(0, 0, 0, 0.6), offsetX: 4, offsetY: 4, blur: 6), pool: &pool, dpi: 72)
+    let group = ContentWriter()
+    group.setFillColor(Color.rgba(0, 0.5, 0))
+    group.rect(RectF(x: 0, y: 0, width: 50, height: 50))
+    try group.fill(.NonZero)
+    let form = try FormXObject(content: group, bounds: RectF(x: 0, y: 0, width: 50, height: 50), group: TransparencyGroup(isolated: true))
+    try writer.apply(transform: Matrix3x2(translation: Vector2(200, 200)), clips: [])
+    writer.setBlendMode(.Multiply)
+    try writer.drawForm(form.reference(in: &pool), alpha: 0.5)
+    let data = try writer.finish()
+
+    var document = pool.document
+    let contents = document.add(.Stream(CosStream(data: data)))
+    var page = CosDictionary()
+    page.set(CosName.Type, .name("Page"))
+    page.set(CosName.MediaBox, .Array(CosArray.numbers([0, 0, 300, 300])))
+    page.set(CosName.Resources, .Dictionary(writer.resources.dictionary))
+    page.set(CosName.Contents, .Reference(contents))
+    if writer.usesTransparency {
+        page.set(CosName("Group"), .Dictionary(TransparencyGroup.page.dictionary))
+    }
+
+    let pageReference = document.add(.Dictionary(page))
+    var pages = CosDictionary()
+    pages.set(CosName.Type, .name("Pages"))
+    pages.set(CosName.Kids, .Array(CosArray([.Reference(pageReference)])))
+    pages.set(CosName.Count, .Integer(1))
+    let pagesReference = document.add(.Dictionary(pages))
+    page.set(CosName.Parent, .Reference(pagesReference))
+    document.set(.Dictionary(page), at: pageReference)
+    var catalog = CosDictionary()
+    catalog.set(CosName.Type, .name("Catalog"))
+    catalog.set(CosName.Pages, .Reference(pagesReference))
+    document.trailer.set(CosName.Root, .Reference(document.add(.Dictionary(catalog))))
+    return document
+}
+
+fn written(_ document: CosDocument, compress: Bool) throws -> U8[>..] {
+    var file = MemoryStream()
+    try document.write(to: &file, options: CosWriteOptions(compress: compress))
+    return file.bytes
+}
+
+@test
+fn aPageWithTransparencyIsTheSameEveryTimeAndReadsBack() throws {
+    let first = try written(try transparencyDocument(), compress: true)
+    let second = try written(try transparencyDocument(), compress: true)
+    expect(first == second)
+    let parsed = try CosDocument.parse(first)
+    expect(parsed.warnings.isEmpty, "\(parsed.warnings.count) warning(s)")
+    let page = parsed.pages[0]
+    expect(page.dictionary.dictionary(CosName("Group")) == TransparencyGroup.page.dictionary)
+    let resources = page.resources!
+    for category in [CosName.ExtGState, CosName.Pattern, CosName.Shading, CosName.XObject] {
+        expect(resources.dictionary(category) != none, "\(category.text)")
+    }
+
+    let contents = page.dictionary.stream(CosName.Contents, resolver: parsed)!
+    var parser = ContentParser()
+    let ops = try parser.parse(try contents.decodedData(resolver: parsed))
+    expect(parser.warnings.isEmpty)
+    expect(ContentParser.isSaveRestoreBalanced(ops))
+    for name in ["sh", "SCN", "scn", "Do", "gs"] {
+        expect(count(name, in: ops) > 0, name)
+    }
+}
+
+@test
+fn aPageWithTransparencyPassesQpdfCheck() throws {
+    try skip(if: !qpdfIsInstalled(), "qpdf is not installed; CI installs it and runs this check")
+    let directory = "target/content-writer-tests"
+    try Directory.create(directory, recursive: true)
+    for compress in [false, true] {
+        let path = "\(directory)/transparency-\(compress ? "compressed" : "plain").pdf"
+        try File.writeBytes(path, try written(try transparencyDocument(), compress: compress))
+        let completed = try Process.run("qpdf", ["--check", path])
+        expect(completed.succeeded, "qpdf --check \(path): \(completed.output) \(completed.errors)")
+    }
+}
+
+@test
+fn anImageAfterAnExternalGraphicsStateWritesAKnownStrokeAlpha() {
+    let writer = ContentWriter()
+    try! writer.setGraphicsState(CosName("G9"))
+    try! writer.image(CosName("I0"), in: RectF(x: 0, y: 0, width: 1, height: 1))
+    let state = writer.resources.object(named: CosName("G0"), as: .ExtGState)!.dictionaryValue!
+    expect(state.number(CosName("CA")) == 1)
+    _ = try! writer.finish()
+}

@@ -1,0 +1,281 @@
+module Pdf.Content
+
+import Pdf.Cos
+import Sable.Drawing
+import Sable.Math
+import Sable.Math.Geometry
+
+/// A smooth shading (ISO 32000-2 8.7.4.5): the two kinds gradients are
+/// written as, axial (Type 2) for linear gradients and radial (Type 3) for
+/// radial ones, in `/DeviceRGB` for colours or `/DeviceGray` for the alphas
+/// a soft mask draws. Function-based shadings (Type 1) and the meshes
+/// (Types 4–7) are never written; a parsed file keeps its own as they are.
+///
+/// Its coordinates are those of the space it is painted in: the current
+/// user space for `sh` (8.7.4.2), the pattern space for a shading pattern
+/// (8.7.3.1). A `Sable.Drawing` gradient's own coordinates are moved to the
+/// path's by its `transform`, which the writer concatenates before `sh`.
+///
+/// `Spread.Pad` is `/Extend [true true]`. `Spread.Repeat` and
+/// `Spread.Reflect` have no PDF spelling: the function is repeated over as
+/// many periods as cover the painted area, its domain and coordinates
+/// widened to them (`PdfFunction.spread(_:from:to:)`).
+///
+/// ```sable
+/// let gradient = LinearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 100, y: 0), stops: [
+///     GradientStop(0, Color.rgba(1, 0, 0)), GradientStop(1, Color.rgba(0, 0, 1)),
+/// ])
+/// let shading = Shading.linear(gradient, covering: RectF(x: 0, y: 0, width: 100, height: 20))
+/// assert(shading.shadingType == 2 && shading.coords == [0, 0, 100, 0])
+/// var pool = ResourcePool()
+/// var encoder = CosEncoder()
+/// try! encoder.dictionary(shading.dictionary(in: &pool))
+/// assert(encoder.text == "<</ShadingType 2/ColorSpace/DeviceRGB/Coords[0 0 100 0]/Function 1 0 R/Extend[true true]>>")
+/// ```
+@derive(Equatable, Debug)
+public struct Shading: Sendable {
+    /// `[x0 y0 x1 y1]` for an axial shading, the line from where the
+    /// parameter is the domain's start to where it is its end;
+    /// `[x0 y0 r0 x1 y1 r1]` for a radial one, the two circles.
+    public var coords: F32[>..]
+
+    /// The colour, or the grey, at each value of the parameter.
+    public var function: PdfFunction
+
+    /// The parameter's values at the start and the end of `coords`, two
+    /// numbers: 0 and 1 unless a spread widened them.
+    public var domain: F32[>..]
+
+    /// Whether the colours at the ends are held beyond them.
+    public var extend: Bool
+
+    /// Whether it is in `/DeviceGray`, for a soft mask's group, rather than
+    /// `/DeviceRGB`.
+    public var isGray: Bool
+
+    /// The axial shading along the line, or the radial one between two
+    /// circles when `coords` has six entries.
+    public init(coords: F32[>..], function: PdfFunction, domain: F32[>..] = [0, 1], extend: Bool = true, isGray: Bool = false) {
+        self.coords = coords
+        self.function = function
+        self.domain = domain
+        self.extend = extend
+        self.isGray = isGray
+    }
+
+    /// 2 for an axial shading, 3 for a radial one (Table 77).
+    public var shadingType: Int => coords.count == 6 ? 3 : 2
+
+    /// The linear gradient as an axial shading in its own coordinates, its
+    /// colours (or, with `alpha`, its alphas as greys), covering the
+    /// rectangle of the path's coordinates where it is painted: what its
+    /// spread repeats over.
+    ///
+    /// A gradient whose two points are one is its last stop's colour
+    /// throughout, as SVG paints it (SVG 1.1 13.2.2).
+    ///
+    /// ```sable
+    /// let gradient = LinearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 10, y: 0),
+    ///     stops: [GradientStop(0, Color.black), GradientStop(1, Color.white)], spread: .Repeat)
+    /// let shading = Shading.linear(gradient, covering: RectF(x: 0, y: 0, width: 25, height: 5))
+    /// assert(shading.domain == [0, 3] && shading.coords == [0, 0, 30, 0])
+    /// ```
+    public static fn linear(_ gradient: LinearGradient, covering area: RectF, alpha: Bool = false) -> Shading {
+        let base = alpha ? PdfFunction.alphas(gradient.stops) : PdfFunction.gradient(gradient.stops)
+        let start = gradient.start
+        let dx = gradient.end.x - start.x
+        let dy = gradient.end.y - start.y
+        let squared = dx * dx + dy * dy
+        if !(squared > 0) {
+            return Shading(coords: [start.x, start.y, start.x + 1, start.y], function: Shading.last(base), isGray: alpha)
+        }
+
+        // The parameter at each corner of the area, in the gradient's
+        // coordinates.
+        var low: F32 = 0
+        var high: F32 = 1
+        for corner in Shading.corners(area, in: gradient.transform) {
+            let t = ((corner.x - start.x) * dx + (corner.y - start.y) * dy) / squared
+            low = low.minimum(t)
+            high = high.maximum(t)
+        }
+
+        let function = base.spread(gradient.spread, from: Shading.floor(low), to: Shading.ceiling(high))
+        let (from, to) = Shading.domain(of: function, base: base)
+        if from == 0 && to == 1 {
+            return Shading(coords: [start.x, start.y, gradient.end.x, gradient.end.y], function: function, isGray: alpha)
+        }
+
+        return Shading(
+            coords: [start.x + dx * from, start.y + dy * from, start.x + dx * to, start.y + dy * to],
+            function: function,
+            domain: [from, to],
+            isGray: alpha,
+        )
+    }
+
+    /// The radial gradient as a radial shading from its focal circle to its
+    /// outer one, as `linear(_:covering:alpha:)` makes an axial one. A
+    /// spread repeats outward only: the parameter of a circle within the
+    /// focal one is below 0, where the focal colour is held.
+    ///
+    /// ```sable
+    /// let gradient = RadialGradient(center: PointF(x: 50, y: 50), radius: 50,
+    ///     stops: [GradientStop(0, Color.white), GradientStop(1, Color.black)])
+    /// let shading = Shading.radial(gradient, covering: RectF(x: 0, y: 0, width: 100, height: 100))
+    /// assert(shading.shadingType == 3 && shading.coords == [50, 50, 0, 50, 50, 50])
+    /// ```
+    public static fn radial(_ gradient: RadialGradient, covering area: RectF, alpha: Bool = false) -> Shading {
+        let base = alpha ? PdfFunction.alphas(gradient.stops) : PdfFunction.gradient(gradient.stops)
+        let focus = gradient.focus
+        let center = gradient.center
+        let r0 = gradient.focalRadius > 0 ? gradient.focalRadius : 0
+        let r1 = gradient.radius > 0 ? gradient.radius : 0
+        if !(r1 > 0) && !(r0 > 0) {
+            return Shading(coords: [focus.x, focus.y, 0, center.x, center.y, 1], function: Shading.last(base), isGray: alpha)
+        }
+
+        // The circle at t has its centre t of the way from the focus to the
+        // centre and its radius t of the way from r0 to r1, so it holds a
+        // point p once r0 + t(r1 − r0) ≥ |p − focus| + t|centre − focus|.
+        var high: F32 = 1
+        if gradient.spread != .Pad {
+            let cx = center.x - focus.x
+            let cy = center.y - focus.y
+            let grows = (r1 - r0) - (cx * cx + cy * cy).squareRoot()
+            if grows > 0 {
+                for corner in Shading.corners(area, in: gradient.transform) {
+                    let px = corner.x - focus.x
+                    let py = corner.y - focus.y
+                    high = high.maximum(((px * px + py * py).squareRoot() - r0) / grows)
+                }
+            } else {
+                high = F32(PdfFunction.maxPeriods)
+            }
+        }
+
+        let function = base.spread(gradient.spread, from: 0, to: Shading.ceiling(high))
+        let (_, to) = Shading.domain(of: function, base: base)
+        if to == 1 {
+            return Shading(coords: [focus.x, focus.y, r0, center.x, center.y, r1], function: function, isGray: alpha)
+        }
+
+        return Shading(
+            coords: [focus.x, focus.y, r0, focus.x + (center.x - focus.x) * to, focus.y + (center.y - focus.y) * to, r0 + (r1 - r0) * to],
+            function: function,
+            domain: [0, to],
+            isGray: alpha,
+        )
+    }
+
+    /// The gradient line of a CSS-style angle across the box, following
+    /// #3's proposal for QuestPDF's `StyledBox` gradients (#48): 0° points
+    /// up, angles turn clockwise (90° points right), the line passes through
+    /// the box's centre, and its length is the box projected on it, so the
+    /// first and last stops fall on the corners (CSS Images 3, 3.1.1).
+    /// QuestPDF's own rule degenerates near 90° and 270°; this one does not.
+    /// The box is in the canvas's y-down coordinates.
+    ///
+    /// ```sable
+    /// let box = RectF(x: 0, y: 0, width: 100, height: 50)
+    /// let (start, end) = Shading.gradientLine(angle: 90, in: box)
+    /// assert(start == PointF(x: 0, y: 25) && end == PointF(x: 100, y: 25))
+    /// let (top, bottom) = Shading.gradientLine(angle: 180, in: box)
+    /// assert(top == PointF(x: 50, y: 0) && bottom == PointF(x: 50, y: 50))
+    /// ```
+    public static fn gradientLine(angle degrees: F32, in box: RectF) -> (PointF, PointF) {
+        let radians = F64(degrees) * F64.pi / 180
+        let sine = Shading.snapped(F64.sin(radians))
+        let cosine = Shading.snapped(F64.cos(radians))
+        let width = F64(box.width)
+        let height = F64(box.height)
+        let half = ((width * sine).abs() + (height * cosine).abs()) / 2
+        let cx = F64(box.x) + width / 2
+        let cy = F64(box.y) + height / 2
+        let dx = sine * half
+        let dy = -cosine * half
+        return (PointF(x: F32(cx - dx), y: F32(cy - dy)), PointF(x: F32(cx + dx), y: F32(cy + dy)))
+    }
+
+    /// The shading's dictionary (Tables 77, 79 and 80), its function added
+    /// to the pool.
+    public fn dictionary(in pool: inout ResourcePool) -> CosDictionary {
+        var dictionary = CosDictionary()
+        dictionary.set(CosName("ShadingType"), .Integer(shadingType as I64))
+        dictionary.set(CosName.ColorSpace, .name(isGray ? "DeviceGray" : "DeviceRGB"))
+        dictionary.set(CosName("Coords"), .Array(ContentWriter.reals(coords)))
+        if domain != [0, 1] {
+            dictionary.set(CosName("Domain"), .Array(ContentWriter.reals(domain)))
+        }
+
+        dictionary.set(CosName("Function"), .Reference(function.reference(in: &pool)))
+        if extend {
+            dictionary.set(CosName("Extend"), .Array(CosArray([.Boolean(true), .Boolean(true)])))
+        }
+
+        return dictionary
+    }
+
+    /// The shading added to the pool, once per document.
+    public fn reference(in pool: inout ResourcePool) -> ObjectReference {
+        let dictionary = self.dictionary(in: &pool)
+        return pool.add(.Dictionary(dictionary))
+    }
+
+    // The function's domain: the base's 0 to 1, or the periods a spread
+    // put it over.
+    static fn domain(of function: PdfFunction, base: PdfFunction) -> (F32, F32) {
+        if function != base {
+            if case .Stitching(let from, let to, _, _, _) = function {
+                return (from, to)
+            }
+        }
+
+        return (0, 1)
+    }
+
+    // The function's value at 1, throughout.
+    static fn last(_ function: PdfFunction) -> PdfFunction {
+        return match function {
+            case .Exponential(_, let c1, _)            => .Exponential(c0: c1, c1: c1, exponent: 1)
+            case .Stitching(_, _, let functions, _, _) => functions.isEmpty ? function : Shading.last(functions[functions.count - 1])
+        }
+    }
+
+    // The area's corners moved into the gradient's coordinates: by the
+    // inverse of its transform, or as they are when it has none.
+    static fn corners(_ area: RectF, in transform: Matrix3x2) -> PointF[>..] {
+        let inverse = transform.inverted() ?? Matrix3x2.identity
+        var result: PointF[>..] = []
+        for corner in [PointF(x: area.minX, y: area.minY), PointF(x: area.maxX, y: area.minY), PointF(x: area.maxX, y: area.maxY), PointF(x: area.minX, y: area.maxY)] {
+            let moved = inverse.transformPosition(Vector2(corner.x, corner.y))
+            result.append(PointF(x: moved.x, y: moved.y))
+        }
+
+        return result
+    }
+
+    static fn floor(_ value: F32) -> Int {
+        let bound = F32(PdfFunction.maxPeriods)
+        return value < -bound ? -PdfFunction.maxPeriods : value.floor() as Int
+    }
+
+    static fn ceiling(_ value: F32) -> Int {
+        let bound = F32(PdfFunction.maxPeriods)
+        return value > bound ? PdfFunction.maxPeriods : value.ceiling() as Int
+    }
+
+    // A sine or cosine within rounding of 0 or ±1 made it, so that the
+    // right angles give exact lines.
+    static fn snapped(_ value: F64) -> F64 {
+        if value.abs() < 0.000000000001 {
+            return 0
+        }
+
+        if (value.abs() - 1).abs() < 0.000000000001 {
+            return value > 0 ? 1 : -1
+        }
+
+        return value
+    }
+}

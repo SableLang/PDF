@@ -1,0 +1,183 @@
+module ShadingTests
+
+// Shading: linear gradients as axial shadings and radial ones as radial
+// shadings (ISO 32000-2 8.7.4.5), their spreads widened over the area they
+// cover, and the CSS-style gradient line of #3's proposal at every multiple
+// of 15°.
+
+import Sable.Testing
+import Sable.Drawing
+import Sable.Math
+import Sable.Math.Geometry
+import Pdf.Cos
+import Pdf.Content
+
+fn stops() -> GradientStop[>..] {
+    return [GradientStop(0, Color.rgba(1, 0, 0)), GradientStop(1, Color.rgba(0, 0, 1))]
+}
+
+fn text(_ dictionary: CosDictionary) -> String {
+    var encoder = CosEncoder()
+    try! encoder.dictionary(dictionary)
+    return encoder.text
+}
+
+fn near(_ a: F32, _ b: F32) -> Bool {
+    return (a - b).abs() < 0.001
+}
+
+@test
+fn aPaddedLinearGradientIsItsLineExtended() {
+    let gradient = LinearGradient(from: PointF(x: 10, y: 20), to: PointF(x: 30, y: 40), stops: stops())
+    let shading = Shading.linear(gradient, covering: RectF(x: 0, y: 0, width: 100, height: 100))
+    expect(shading.shadingType == 2)
+    expect(shading.coords == [10, 20, 30, 40])
+    expect(shading.domain == [0, 1])
+    expect(shading.extend && !shading.isGray)
+    var pool = ResourcePool()
+    expect(text(shading.dictionary(in: &pool)) == "<</ShadingType 2/ColorSpace/DeviceRGB/Coords[10 20 30 40]/Function 1 0 R/Extend[true true]>>")
+}
+
+@test
+fn aRepeatedLinearGradientCoversTheAreaBothWays() {
+    let gradient = LinearGradient(from: PointF(x: 10, y: 0), to: PointF(x: 20, y: 0), stops: stops(), spread: .Repeat)
+    let shading = Shading.linear(gradient, covering: RectF(x: 0, y: 0, width: 35, height: 5))
+    expect(shading.domain == [-1, 3])
+    expect(shading.coords == [0, 0, 40, 0])
+    var pool = ResourcePool()
+    let written = text(shading.dictionary(in: &pool))
+    expect(written.contains("/Domain[-1 3]"), written)
+    guard case .Stitching(let from, let to, let functions, _, let encode) = shading.function else {
+        fail("not repeated")
+        return
+    }
+
+    expect(from == -1 && to == 3 && functions.count == 4)
+    expect(encode == [0, 1, 0, 1, 0, 1, 0, 1])
+}
+
+@test
+fn aReflectedGradientMovedByItsTransformCoversTheAreaInItsOwnCoordinates() {
+    let gradient = LinearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 1, y: 0), stops: stops(), spread: .Reflect, transform: Matrix3x2(scale: Vector2(10, 10)))
+    let shading = Shading.linear(gradient, covering: RectF(x: 0, y: 0, width: 30, height: 10))
+    expect(shading.domain == [0, 3], "\(shading.domain)")
+    expect(shading.coords == [0, 0, 3, 0])
+    guard case .Stitching(_, _, _, _, let encode) = shading.function else {
+        fail("not reflected")
+        return
+    }
+
+    expect(encode == [0, 1, 1, 0, 0, 1])
+}
+
+@test
+fn aGradientWithOnePointIsItsLastColour() {
+    let gradient = LinearGradient(from: PointF(x: 5, y: 5), to: PointF(x: 5, y: 5), stops: stops())
+    let shading = Shading.linear(gradient, covering: RectF(x: 0, y: 0, width: 10, height: 10))
+    expect(shading.function == PdfFunction.Exponential(c0: [0, 0, 1], c1: [0, 0, 1], exponent: 1))
+    let radial = Shading.radial(RadialGradient(center: PointF(x: 5, y: 5), radius: 0, stops: stops()), covering: RectF(x: 0, y: 0, width: 10, height: 10))
+    expect(radial.function == PdfFunction.Exponential(c0: [0, 0, 1], c1: [0, 0, 1], exponent: 1))
+    let three = Shading.linear(LinearGradient(from: PointF(x: 5, y: 5), to: PointF(x: 5, y: 5), stops: [GradientStop(0, Color.black), GradientStop(0.5, Color.white), GradientStop(1, Color.rgba(1, 0, 0))]), covering: RectF(x: 0, y: 0, width: 1, height: 1))
+    expect(three.function == PdfFunction.Exponential(c0: [1, 0, 0], c1: [1, 0, 0], exponent: 1))
+}
+
+@test
+fn alphaShadingsAreGrey() {
+    let gradient = LinearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 10, y: 0), stops: [GradientStop(0, Color.rgba(1, 0, 0, 0.25)), GradientStop(1, Color.rgba(0, 0, 1, 1))])
+    let shading = Shading.linear(gradient, covering: RectF(x: 0, y: 0, width: 10, height: 10), alpha: true)
+    expect(shading.isGray)
+    expect(shading.function == PdfFunction.Exponential(c0: [0.25], c1: [1], exponent: 1))
+    var pool = ResourcePool()
+    expect(text(shading.dictionary(in: &pool)).contains("/ColorSpace/DeviceGray"))
+}
+
+@test
+fn aRadialGradientRunsFromItsFocalCircleToItsOuterOne() {
+    let gradient = RadialGradient(center: PointF(x: 50, y: 50), radius: 40, focus: PointF(x: 40, y: 50), focalRadius: 5, stops: stops())
+    let shading = Shading.radial(gradient, covering: RectF(x: 0, y: 0, width: 100, height: 100))
+    expect(shading.shadingType == 3)
+    expect(shading.coords == [40, 50, 5, 50, 50, 40])
+    var pool = ResourcePool()
+    expect(text(shading.dictionary(in: &pool)) == "<</ShadingType 3/ColorSpace/DeviceRGB/Coords[40 50 5 50 50 40]/Function 1 0 R/Extend[true true]>>")
+}
+
+@test
+fn aRepeatedRadialGradientGrowsOutward() {
+    let gradient = RadialGradient(center: PointF(x: 0, y: 0), radius: 10, stops: stops(), spread: .Repeat)
+    let shading = Shading.radial(gradient, covering: RectF(x: -25, y: -25, width: 50, height: 50))
+    // The farthest corner is 25√2 ≈ 35.4 away: four periods.
+    expect(shading.domain == [0, 4], "\(shading.domain)")
+    expect(shading.coords == [0, 0, 0, 0, 0, 40])
+}
+
+@test
+fn aRadialGradientWhoseFocusIsOutsideRepeatsAsFarAsItMay() {
+    let gradient = RadialGradient(center: PointF(x: 0, y: 0), radius: 10, focus: PointF(x: 20, y: 0), stops: stops(), spread: .Reflect)
+    let shading = Shading.radial(gradient, covering: RectF(x: 0, y: 0, width: 10, height: 10))
+    expect(shading.domain == [0, F32(PdfFunction.maxPeriods)])
+}
+
+@test
+fn aShadingIsWrittenOncePerDocument() {
+    var pool = ResourcePool()
+    let shading = Shading.linear(LinearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 1, y: 0), stops: stops()), covering: RectF(x: 0, y: 0, width: 1, height: 1))
+    let first = shading.reference(in: &pool)
+    expect(shading.reference(in: &pool) == first)
+    expect(pool.count == 2)
+}
+
+// ---- The gradient line of #3's proposal ------------------------------------
+
+@test
+fn theRightAnglesGiveTheBoxsSides() {
+    let box = RectF(x: 10, y: 20, width: 100, height: 50)
+    let cases: (F32, PointF, PointF)[>..] = [
+        (0, PointF(x: 60, y: 70), PointF(x: 60, y: 20)),
+        (90, PointF(x: 10, y: 45), PointF(x: 110, y: 45)),
+        (180, PointF(x: 60, y: 20), PointF(x: 60, y: 70)),
+        (270, PointF(x: 110, y: 45), PointF(x: 10, y: 45)),
+        (360, PointF(x: 60, y: 70), PointF(x: 60, y: 20)),
+        (-90, PointF(x: 110, y: 45), PointF(x: 10, y: 45)),
+    ]
+    for (angle, start, end) in cases {
+        let (from, to) = Shading.gradientLine(angle: angle, in: box)
+        expect(from == start && to == end, "\(angle)°: \(from) to \(to)")
+    }
+}
+
+@test
+fn everyFifteenDegreesTheLinePassesThroughTheCentreAndReachesTheCorners() {
+    let box = RectF(x: 0, y: 0, width: 200, height: 100)
+    var angle: F32 = 0
+    while angle < 360 {
+        let (start, end) = Shading.gradientLine(angle: angle, in: box)
+        expect(near((start.x + end.x) / 2, 100) && near((start.y + end.y) / 2, 50), "\(angle)°: not through the centre")
+        let radians = F32(F64(angle) * F64.pi / 180)
+        let direction = PointF(x: F32.sin(radians), y: -F32.cos(radians))
+        // Along the direction, the line runs from the nearest corner's
+        // projection to the farthest's.
+        let dx = end.x - start.x
+        let dy = end.y - start.y
+        let length = (dx * dx + dy * dy).squareRoot()
+        var low: F32 = 1000000
+        var high: F32 = -1000000
+        for corner in [PointF(x: 0, y: 0), PointF(x: 200, y: 0), PointF(x: 200, y: 100), PointF(x: 0, y: 100)] {
+            let projected = (corner.x - 100) * direction.x + (corner.y - 50) * direction.y
+            low = low.minimum(projected)
+            high = high.maximum(projected)
+        }
+
+        expect(near(length, high - low), "\(angle)°: length \(length), not \(high - low)")
+        if length > 0 {
+            expect(near(dx / length, direction.x) && near(dy / length, direction.y), "\(angle)°: wrong direction")
+        }
+
+        angle += 15
+    }
+}
+
+@test(arguments: [0, 15, 30, 45, 60, 75, 90])
+fn anAngleFromZeroToNinetyGoesUpAndRight(angle: Int) {
+    let (start, end) = Shading.gradientLine(angle: F32(angle), in: RectF(x: 0, y: 0, width: 100, height: 100))
+    expect(end.x >= start.x && end.y <= start.y, "\(angle)°")
+}

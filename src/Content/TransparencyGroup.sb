@@ -1,0 +1,66 @@
+module Pdf.Content
+
+import Pdf.Cos
+
+/// A transparency group's attributes (ISO 32000-2 11.6.6, Table 145): the
+/// `/Group` of a form XObject drawn as one, or of a page.
+///
+/// A group used for group opacity or as a soft mask's is isolated, so that
+/// it is composited on its own before it is drawn. A page that uses any
+/// transparency gets `page`, so that viewers blend in RGB; ISO 19005-2
+/// 6.2.10 needs a page group colour space where transparency is used and no
+/// output intent matches (#25). `/I` and `/K` are written only when true,
+/// their default being false.
+///
+/// ```sable
+/// var encoder = CosEncoder()
+/// try! encoder.dictionary(TransparencyGroup(isolated: true).dictionary)
+/// assert(encoder.text == "<</Type/Group/S/Transparency/CS/DeviceRGB/I true>>")
+/// ```
+@derive(Equatable, Debug)
+public struct TransparencyGroup: Sendable {
+    /// The group's colour space, `/CS`, in which it is blended: none to
+    /// leave it out.
+    public var colorSpace: CosName?
+
+    /// Whether it is composited on a transparent backdrop of its own
+    /// (11.4.5).
+    public var isolated: Bool
+
+    /// Whether its objects are composited on the group's backdrop rather
+    /// than on each other (11.4.6).
+    public var knockout: Bool
+
+    /// The group of the attributes, blended in `/DeviceRGB` unless another
+    /// space is given.
+    public init(colorSpace: CosName? = CosName("DeviceRGB"), isolated: Bool = false, knockout: Bool = false) {
+        self.colorSpace = colorSpace
+        self.isolated = isolated
+        self.knockout = knockout
+    }
+
+    /// A page's group: non-isolated, in `/DeviceRGB`.
+    public static var page: TransparencyGroup => TransparencyGroup()
+
+    /// The group dictionary.
+    public var dictionary: CosDictionary {
+        get {
+            var dictionary = CosDictionary()
+            dictionary.set(CosName.Type, .name("Group"))
+            dictionary.set(CosName("S"), .name("Transparency"))
+            if let space = colorSpace {
+                dictionary.set(CosName("CS"), .Name(space))
+            }
+
+            if isolated {
+                dictionary.set(CosName("I"), .Boolean(true))
+            }
+
+            if knockout {
+                dictionary.set(CosName("K"), .Boolean(true))
+            }
+
+            return dictionary
+        }
+    }
+}

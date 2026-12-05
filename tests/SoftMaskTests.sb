@@ -1,0 +1,34 @@
+module SoftMaskTests
+
+// SoftMask: luminosity and alpha masks (ISO 32000-2 11.6.5.2, Table 142),
+// the ExtGState that sets one and the one that ends it.
+
+import Sable.Testing
+import Pdf.Cos
+import Pdf.Content
+
+fn text(_ dictionary: CosDictionary) -> String {
+    var encoder = CosEncoder()
+    try! encoder.dictionary(dictionary)
+    return encoder.text
+}
+
+@test
+fn aLuminosityMaskHasItsBackdrop() {
+    let mask = SoftMask.Luminosity(group: ObjectReference(number: 3), backdrop: [0])
+    expect(text(mask.dictionary) == "<</Type/Mask/S/Luminosity/G 3 0 R/BC[0]>>")
+    let bare = SoftMask.Luminosity(group: ObjectReference(number: 3), backdrop: [])
+    expect(text(bare.dictionary) == "<</Type/Mask/S/Luminosity/G 3 0 R>>")
+}
+
+@test
+fn anAlphaMaskHasNoBackdrop() {
+    let mask = SoftMask.Alpha(group: ObjectReference(number: 8))
+    expect(text(mask.dictionary) == "<</Type/Mask/S/Alpha/G 8 0 R>>")
+    expect(text(mask.graphicsState) == "<</Type/ExtGState/SMask<</Type/Mask/S/Alpha/G 8 0 R>>>>")
+}
+
+@test
+fn theClearedStateEndsAnyMask() {
+    expect(text(SoftMask.cleared) == "<</Type/ExtGState/SMask/None>>")
+}

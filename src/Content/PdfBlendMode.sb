@@ -1,0 +1,147 @@
+module Pdf.Content
+
+import Pdf.Cos
+import Sable.Drawing
+
+/// A blend mode as PDF names it (ISO 32000-2 11.3.5, Tables 134 and 135):
+/// `/BM` in an ExtGState.
+///
+/// `Sable.Drawing.BlendMode` has `SourceOver`, which is PDF's `Normal`, and
+/// the eleven other separable modes, which PDF names alike; `from(_:)` maps
+/// them. Its Porter–Duff operators (`Clear`, `Copy`, `SourceIn`, …, `Xor`,
+/// `Lighter`) have no PDF spelling and map to none: what they draw is drawn
+/// with `Normal`. QuestPDF never uses them, nor does SVG 1.1. The four
+/// non-separable modes are PDF's alone; nothing in QuestPDF needs them.
+///
+/// ```sable
+/// assert(PdfBlendMode.from(.SourceOver) == .Normal)
+/// assert(PdfBlendMode.from(.Multiply)?.name == CosName("Multiply"))
+/// assert(PdfBlendMode.from(.Xor) == none)
+/// assert(!PdfBlendMode.Hue.isSeparable)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public enum PdfBlendMode: Sendable {
+    /// The source colour alone, composited over: the default.
+    Normal
+
+    /// The product of the two.
+    Multiply
+
+    /// The complement of the product of the complements.
+    Screen
+
+    /// Multiply or screen, as the backdrop is dark or light.
+    Overlay
+
+    /// The darker of the two.
+    Darken
+
+    /// The lighter of the two.
+    Lighten
+
+    /// The backdrop brightened toward the source.
+    ColorDodge
+
+    /// The backdrop darkened toward the source.
+    ColorBurn
+
+    /// Multiply or screen, as the source is dark or light.
+    HardLight
+
+    /// Darken or lighten, as the source is dark or light.
+    SoftLight
+
+    /// The difference of the two.
+    Difference
+
+    /// A softer difference.
+    Exclusion
+
+    /// The source's hue with the backdrop's saturation and luminosity.
+    Hue
+
+    /// The source's saturation with the backdrop's hue and luminosity.
+    Saturation
+
+    /// The source's hue and saturation with the backdrop's luminosity.
+    Color
+
+    /// The source's luminosity with the backdrop's hue and saturation.
+    Luminosity
+
+    /// Every mode, in the order of Tables 134 and 135.
+    public static var all: PdfBlendMode[>..] => [
+        .Normal, .Multiply, .Screen, .Overlay, .Darken, .Lighten, .ColorDodge, .ColorBurn,
+        .HardLight, .SoftLight, .Difference, .Exclusion, .Hue, .Saturation, .Color, .Luminosity,
+    ]
+
+    /// The mode PDF draws as `Sable.Drawing`'s, or none for a Porter–Duff
+    /// operator other than source-over.
+    public static fn from(_ mode: BlendMode) -> PdfBlendMode? {
+        return match mode {
+            case .SourceOver => .Normal
+            case .Multiply   => .Multiply
+            case .Screen     => .Screen
+            case .Overlay    => .Overlay
+            case .Darken     => .Darken
+            case .Lighten    => .Lighten
+            case .ColorDodge => .ColorDodge
+            case .ColorBurn  => .ColorBurn
+            case .HardLight  => .HardLight
+            case .SoftLight  => .SoftLight
+            case .Difference => .Difference
+            case .Exclusion  => .Exclusion
+            case _           => none
+        }
+    }
+
+    /// Whether it blends each colour component on its own (11.3.5.2).
+    public var isSeparable: Bool {
+        get {
+            return match self {
+                case .Hue, .Saturation, .Color, .Luminosity => false
+                case _                                      => true
+            }
+        }
+    }
+
+    /// Its name, `/Multiply`.
+    public var name: CosName {
+        get {
+            return match self {
+                case .Normal     => CosName("Normal")
+                case .Multiply   => CosName("Multiply")
+                case .Screen     => CosName("Screen")
+                case .Overlay    => CosName("Overlay")
+                case .Darken     => CosName("Darken")
+                case .Lighten    => CosName("Lighten")
+                case .ColorDodge => CosName("ColorDodge")
+                case .ColorBurn  => CosName("ColorBurn")
+                case .HardLight  => CosName("HardLight")
+                case .SoftLight  => CosName("SoftLight")
+                case .Difference => CosName("Difference")
+                case .Exclusion  => CosName("Exclusion")
+                case .Hue        => CosName("Hue")
+                case .Saturation => CosName("Saturation")
+                case .Color      => CosName("Color")
+                case .Luminosity => CosName("Luminosity")
+            }
+        }
+    }
+
+    /// The ExtGState that sets it.
+    ///
+    /// ```sable
+    /// var encoder = CosEncoder()
+    /// try! encoder.dictionary(PdfBlendMode.Screen.graphicsState)
+    /// assert(encoder.text == "<</Type/ExtGState/BM/Screen>>")
+    /// ```
+    public var graphicsState: CosDictionary {
+        get {
+            var state = CosDictionary()
+            state.set(CosName.Type, .name("ExtGState"))
+            state.set(CosName("BM"), .Name(name))
+            return state
+        }
+    }
+}

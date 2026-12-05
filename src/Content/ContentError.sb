@@ -44,6 +44,15 @@ public union ContentError: Error {
     /// limit of ISO 32000-2 Annex C, a name with a null byte.
     Cos(CosError)
 
+    /// A content stream whose filters could not be undone: a page's
+    /// contents read for `FormXObject.fromPage` (7.4).
+    Filter(FilterError)
+
+    /// What a content stream has no spelling for, and that is drawn some
+    /// other way: a conic gradient or an image pattern, which are drawn as
+    /// images (#19), not as shadings.
+    Unsupported(what: String)
+
     /// The writer's error as a content error: `NonFiniteNumber` as itself,
     /// the rest carried.
     public static fn from(_ error: CosError) -> ContentError {
@@ -64,6 +73,8 @@ public union ContentError: Error {
             case .NonFiniteNumber                   => "a number is NaN or infinite, which PDF cannot write"
             case .Malformed(let what, let offset)   => "\(what) at offset \(offset)"
             case .Cos(let error)                    => error.description()
+            case .Filter(let error)                 => error.description()
+            case .Unsupported(let what)             => "\(what) cannot be written as content"
         }
     }
 }

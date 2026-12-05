@@ -1,0 +1,88 @@
+module Pdf.Content
+
+import Pdf.Cos
+
+/// A document and the shared objects its content streams use — functions,
+/// shadings, patterns, soft-mask groups, form XObjects — each added once
+/// however often it is asked for (#17).
+///
+/// An object asked for a second time with the same content, compared by
+/// value, gets the reference it got the first time. References are given in
+/// the order objects are first asked for, by `CosDocument.add`, so the same
+/// drawing gives the same objects under the same numbers on every run.
+///
+/// ```sable
+/// var pool = ResourcePool()
+/// var function = CosDictionary()
+/// function.set(CosName("FunctionType"), .Integer(2))
+/// let first = pool.add(.Dictionary(function))
+/// let again = pool.add(.Dictionary(function))
+/// assert(first == again && pool.count == 1)
+/// assert(pool.document.resolve(first) == .Dictionary(function))
+/// ```
+public struct ResourcePool: Sendable {
+    /// The document the objects are added to.
+    public var document: CosDocument
+
+    // What was added, in order, and the reference each got.
+    var objects: CosObject[>..]
+    var references: ObjectReference[>..]
+
+    // The positions of the objects by a digest of their content, so that a
+    // lookup does not compare every object. Only finding uses it: the order
+    // of references never depends on it.
+    var index: [U64: Int[>..]]
+
+    /// The objects of `document`, which may already hold some: they are
+    /// not shared, only what is added from now on is.
+    public init(document: CosDocument = CosDocument()) {
+        self.document = document
+        self.objects = []
+        self.references = []
+        self.index = [:]
+    }
+
+    /// How many distinct objects were added.
+    public var count: Int => objects.count
+
+    /// The reference of the object: the one an equal object got before, or
+    /// a new one in `document`.
+    public mutating fn add(_ object: CosObject) -> ObjectReference {
+        let key = ResourcePool.digest(object)
+        if let positions = index[key] {
+            for position in positions {
+                if objects[position] == object {
+                    return references[position]
+                }
+            }
+        }
+
+        let reference = document.add(object)
+        var positions = index[key] ?? []
+        positions.append(objects.count)
+        index[key] = positions
+        objects.append(object)
+        references.append(reference)
+        return reference
+    }
+
+    // FNV-1a over the object's content, the stream's data included.
+    static fn digest(_ object: CosObject) -> U64 {
+        var hash: U64 = 0xCBF29CE484222325
+        var encoder = CosEncoder()
+        match object {
+            case .Stream(let stream) => {
+                _ = try? encoder.dictionary(stream.dictionary)
+                encoder.keyword("stream")
+                encoder.raw(stream.data)
+            }
+            case _ => _ = try? encoder.object(object)
+        }
+
+        for byte in encoder.bytes {
+            hash = (hash ^ U64(byte)) &* 0x100000001B3
+        }
+
+        return hash
+    }
+}

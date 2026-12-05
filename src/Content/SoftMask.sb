@@ -1,0 +1,75 @@
+module Pdf.Content
+
+import Pdf.Cos
+
+/// A soft mask (ISO 32000-2 11.6.5.2): the shape or opacity of what is drawn
+/// while it is in effect, from a transparency group, as `/SMask` in an
+/// ExtGState.
+///
+/// A luminosity mask takes each point's opacity from the luminosity of the
+/// group drawn over its backdrop; an alpha mask from the group's own alpha
+/// (SVG's `mask-type: alpha`). The group is a form XObject with an isolated
+/// `TransparencyGroup`; its coordinates are those in effect when the
+/// ExtGState is set by `gs`. The mask stays in effect until the `Q` of the
+/// `q` it was set in, or until `cleared` is set where no `Q` can be placed.
+/// `/TR` is never written.
+///
+/// ```sable
+/// let mask = SoftMask.Luminosity(group: ObjectReference(number: 4), backdrop: [0])
+/// var encoder = CosEncoder()
+/// try! encoder.dictionary(mask.graphicsState)
+/// assert(encoder.text == "<</Type/ExtGState/SMask<</Type/Mask/S/Luminosity/G 4 0 R/BC[0]>>>>")
+/// ```
+@derive(Equatable, Debug)
+public union SoftMask: Sendable {
+    /// The luminosity of the group drawn over the backdrop, a colour in the
+    /// group's colour space (`/BC`; black, `[0]`, for a grey group, makes
+    /// what the group leaves undrawn transparent).
+    Luminosity(group: ObjectReference, backdrop: F32[>..])
+
+    /// The group's alpha.
+    Alpha(group: ObjectReference)
+
+    /// The soft-mask dictionary (Table 142).
+    public var dictionary: CosDictionary {
+        get {
+            var dictionary = CosDictionary()
+            dictionary.set(CosName.Type, .name("Mask"))
+            match self {
+                case .Luminosity(let group, let backdrop) => {
+                    dictionary.set(CosName("S"), .name("Luminosity"))
+                    dictionary.set(CosName("G"), .Reference(group))
+                    if !backdrop.isEmpty {
+                        dictionary.set(CosName("BC"), .Array(ContentWriter.reals(backdrop)))
+                    }
+                }
+                case .Alpha(let group) => {
+                    dictionary.set(CosName("S"), .name("Alpha"))
+                    dictionary.set(CosName("G"), .Reference(group))
+                }
+            }
+
+            return dictionary
+        }
+    }
+
+    /// The ExtGState that sets the mask (Table 57).
+    public var graphicsState: CosDictionary {
+        get {
+            var state = CosDictionary()
+            state.set(CosName.Type, .name("ExtGState"))
+            state.set(CosName("SMask"), .Dictionary(dictionary))
+            return state
+        }
+    }
+
+    /// The ExtGState that ends any mask in effect: `/SMask /None`.
+    public static var cleared: CosDictionary {
+        get {
+            var state = CosDictionary()
+            state.set(CosName.Type, .name("ExtGState"))
+            state.set(CosName("SMask"), .name("None"))
+            return state
+        }
+    }
+}

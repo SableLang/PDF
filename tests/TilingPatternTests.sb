@@ -1,0 +1,63 @@
+module TilingPatternTests
+
+// TilingPattern: a coloured tiling pattern of constant spacing (ISO 32000-2
+// 8.7.3.2): its dictionary, its cell's content and resources, the stripes
+// the overflow debugger fills with, and its matrix placed under another.
+
+import Sable.Testing
+import Sable.Drawing
+import Sable.Math
+import Sable.Math.Geometry
+import Pdf.Cos
+import Pdf.Content
+
+fn text(_ dictionary: CosDictionary) -> String {
+    var encoder = CosEncoder()
+    try! encoder.dictionary(dictionary)
+    return encoder.text
+}
+
+@test
+fn theStreamIsAColouredConstantlySpacedPattern() {
+    let pattern = TilingPattern(bounds: RectF(x: 0, y: 0, width: 4, height: 6), content: "0 0 2 6 re f".utf8.toArray(), xStep: 5)
+    let stream = pattern.stream
+    expect(text(stream.dictionary) == "<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 4 6]/XStep 5/YStep 6/Resources<<>>>>")
+    expect(String.fromUtf8Lossy(stream.data) == "0 0 2 6 re f")
+    expect(stream.compression == .FollowSetting)
+}
+
+@test
+fn theStripesAreTurnedByTheirMatrixAndCarryTheirAlpha() {
+    let stripes = TilingPattern.stripes(color: Color.rgba(1, 0, 0, 0.5), width: 2, gap: 6, angle: 45)
+    expect(stripes.bounds == RectF(x: 0, y: 0, width: 8, height: 8))
+    expect(stripes.xStep == 8 && stripes.yStep == 8)
+    let expected = Matrix3x2(rotation: F32.pi / 4)
+    expect(stripes.matrix.nearEqual(expected))
+    let written = text(stripes.stream.dictionary)
+    expect(written.contains("/Resources<</ExtGState<</G0<</Type/ExtGState/ca 0.5/CA 1>>>>>>"), written)
+    expect(written.contains("/Matrix["), written)
+}
+
+@test
+fn placingAPatternPutsTheMatrixInEffectAfterItsOwn() {
+    let pattern = TilingPattern(bounds: RectF(x: 0, y: 0, width: 1, height: 1), content: [], matrix: Matrix3x2(scale: Vector2(2, 2)))
+    let placed = pattern.placed(under: Matrix3x2(translation: Vector2(10, 0)))
+    expect(placed.matrix == Matrix3x2(2, 0, 0, 2, 10, 0))
+}
+
+@test
+fn aCellWriterLeftUnbalancedIsAnError() {
+    let cell = ContentWriter()
+    try! cell.save()
+    expectThrows { try TilingPattern(cell: cell, bounds: RectF(x: 0, y: 0, width: 1, height: 1)) }
+}
+
+@test
+fn aPatternIsWrittenOncePerDocument() {
+    var pool = ResourcePool()
+    let stripes = TilingPattern.stripes(color: Color.rgba(1, 0, 0), width: 1, gap: 1)
+    let first = stripes.reference(in: &pool)
+    expect(stripes.reference(in: &pool) == first)
+    expect(pool.count == 1)
+    expect(pool.document.resolve(first)?.streamValue != none)
+}

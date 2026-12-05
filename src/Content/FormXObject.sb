@@ -1,0 +1,244 @@
+module Pdf.Content
+
+import Pdf.Cos
+import Sable.Drawing
+import Sable.Math.Geometry
+
+/// A form XObject (ISO 32000-2 8.10): a content stream with its own
+/// resources, drawn by `Do` wherever it is named, as many times as it is.
+///
+/// What it is made for: transparency groups and the groups of soft masks
+/// (with `group`, 11.6.6); pages drawn over or under others (#28), by
+/// `fromPage(_:in:)`; and a drawing a document repeats (#33, #36), written
+/// once. Reference XObjects (8.10.4), PostScript XObjects and groups other
+/// than transparency groups are never written; PDF/A forbids the first two.
+///
+/// `Do` draws it under the current matrix, its own `matrix` first, clipped
+/// to `bounds` (8.10.1).
+///
+/// ```sable
+/// let content = ContentWriter()
+/// content.rect(RectF(x: 0, y: 0, width: 10, height: 10))
+/// try! content.fill(.NonZero)
+/// let form = try! FormXObject(content: content, bounds: RectF(x: 0, y: 0, width: 10, height: 10), group: TransparencyGroup(isolated: true))
+/// var encoder = CosEncoder()
+/// try! encoder.dictionary(form.stream.dictionary)
+/// assert(encoder.text == "<</Type/XObject/Subtype/Form/BBox[0 0 10 10]/Resources<<>>/Group<</Type/Group/S/Transparency/CS/DeviceRGB/I true>>>>")
+/// ```
+@derive(Equatable, Debug)
+public struct FormXObject: Sendable {
+    /// The form's bounding box, in its own space: what is drawn of it.
+    public var bounds: RectF
+
+    /// What maps the form's space to the user space it is drawn in.
+    public var matrix: Matrix3x2
+
+    /// The content stream that draws it.
+    public var content: U8[>..]
+
+    /// The resources the content names.
+    public var resources: CosDictionary
+
+    /// The transparency group it is, or none.
+    public var group: TransparencyGroup?
+
+    /// The form of the content.
+    public init(bounds: RectF, content: U8[>..], resources: CosDictionary = CosDictionary(), matrix: Matrix3x2 = Matrix3x2.identity, group: TransparencyGroup? = none) {
+        self.bounds = bounds
+        self.matrix = matrix
+        self.content = content
+        self.resources = resources
+        self.group = group
+    }
+
+    /// The form of what the writer drew, finished, with its resources.
+    public init(content writer: ContentWriter, bounds: RectF, matrix: Matrix3x2 = Matrix3x2.identity, group: TransparencyGroup? = none) throws(ContentError) {
+        let content = try writer.finish()
+        self.init(bounds: bounds, content: content, resources: writer.resources.dictionary, matrix: matrix, group: group)
+    }
+
+    /// The page as a form, to be drawn over or under another (#28), as qpdf
+    /// makes one for `--overlay` and `--underlay`:
+    ///
+    /// - its content streams, their filters undone, joined with a space
+    ///   between, and wrapped in `q … Q` with as many `q` before and `Q`
+    ///   after as balance it where its own `q` and `Q` do not (8.4.2);
+    /// - its resources as it has them, inherited ones included: their
+    ///   references are the document's, and copying them into another is
+    ///   the object copier's (#27);
+    /// - its crop box as the bounding box, else its media box (14.11.2);
+    /// - the matrix that undoes its `/Rotate`, so that the form draws as
+    ///   the page is shown, its lower-left corner at the origin.
+    ///
+    /// A page with no content is an empty form. Content whose filters fail
+    /// is `ContentError.Filter`.
+    ///
+    /// ```sable
+    /// var document = CosDocument()
+    /// let contents = document.add(.Stream(CosStream(data: "q 0 0 10 10 re f".utf8.toArray())))
+    /// var page = CosDictionary()
+    /// page.set(CosName.Type, .name("Page"))
+    /// page.set(CosName.MediaBox, .Array(CosArray.numbers([0.0, 0, 200, 100])))
+    /// page.set(CosName.Rotate, .Integer(90))
+    /// page.set(CosName.Contents, .Reference(contents))
+    /// let view = PageView(reference: none, dictionary: page, resources: none, mediaBox: CosArray.numbers([0.0, 0, 200, 100]), cropBox: none, rotate: 90)
+    /// let form = try! FormXObject.fromPage(view, in: document)
+    /// assert(String.fromUtf8Lossy(form.content) == "q q 0 0 10 10 re f Q Q")
+    /// assert(form.matrix == Matrix3x2(0, -1, 1, 0, 0, 200))
+    /// ```
+    public static fn fromPage(_ page: PageView, in document: CosDocument) throws(ContentError) -> FormXObject {
+        var streams: CosStream[>..] = []
+        if let contents = page.dictionary.get(CosName.Contents) {
+            match contents.resolved(document) {
+                case .Stream(let stream) => streams.append(stream)
+                case .Array(let array) => {
+                    for element in array.elements {
+                        if let stream = element.resolved(document).streamValue {
+                            streams.append(stream)
+                        }
+                    }
+                }
+                case _ => { }
+            }
+        }
+
+        var joined: U8[>..] = []
+        for stream in streams {
+            var data: U8[>..] = []
+            do {
+                data = try stream.decodedData(resolver: document)
+            } catch {
+                throw ContentError.Filter(error)
+            }
+
+            if !joined.isEmpty {
+                joined.append(0x20)
+            }
+
+            joined.append(contentsOf: data)
+        }
+
+        let bounds = FormXObject.rectangle(page.cropBox ?? page.mediaBox) ?? FormXObject.rectangle(page.mediaBox) ?? RectF(x: 0, y: 0, width: 612, height: 792)
+        return FormXObject(
+            bounds: bounds,
+            content: FormXObject.balanced(joined),
+            resources: page.resources ?? CosDictionary(),
+            matrix: FormXObject.upright(bounds, rotate: page.rotate),
+        )
+    }
+
+    /// The form's stream (Table 93): the matrix left out when it is the
+    /// identity, the group when there is none.
+    public var stream: CosStream {
+        get {
+            var dictionary = CosDictionary()
+            dictionary.set(CosName.Type, .name("XObject"))
+            dictionary.set(CosName.Subtype, .name("Form"))
+            dictionary.set(CosName("BBox"), .Array(ContentWriter.box(bounds)))
+            if !ContentWriter.isIdentity(matrix) {
+                dictionary.set(CosName("Matrix"), .Array(ContentWriter.matrixArray(matrix)))
+            }
+
+            dictionary.set(CosName.Resources, .Dictionary(resources))
+            if let attributes = group {
+                dictionary.set(CosName("Group"), .Dictionary(attributes.dictionary))
+            }
+
+            return CosStream(dictionary: dictionary, data: content)
+        }
+    }
+
+    /// The form added to the pool, once per document.
+    public fn reference(in pool: inout ResourcePool) -> ObjectReference {
+        return pool.add(.Stream(stream))
+    }
+
+    /// The matrix that turns a page of the box back by its `/Rotate`, a
+    /// multiple of 90 clockwise (7.7.3.3), its lower-left corner to the
+    /// origin: the identity, moved, for 0. Any other angle is taken as 0.
+    ///
+    /// ```sable
+    /// let box = RectF(x: 0, y: 0, width: 200, height: 100)
+    /// assert(FormXObject.upright(box, rotate: 180) == Matrix3x2(-1, 0, 0, -1, 200, 100))
+    /// assert(FormXObject.upright(box, rotate: -90) == Matrix3x2(0, 1, -1, 0, 100, 0))
+    /// ```
+    public static fn upright(_ box: RectF, rotate: Int) -> Matrix3x2 {
+        var turn = rotate % 360
+        if turn < 0 {
+            turn += 360
+        }
+
+        let left = box.minX
+        let bottom = box.minY
+        let right = box.maxX
+        let top = box.maxY
+        return match turn {
+            case 90  => Matrix3x2(0, -1, 1, 0, -bottom, right)
+            case 180 => Matrix3x2(-1, 0, 0, -1, right, top)
+            case 270 => Matrix3x2(0, 1, -1, 0, top, -left)
+            case _   => Matrix3x2(translation: Vector2(-left, -bottom))
+        }
+    }
+
+    // The content as it is where its `q` and `Q` balance; otherwise wrapped
+    // in `q … Q`, with a `q` before for each `Q` that closes none and a `Q`
+    // after for each `q` left open. Content the parser cannot read is
+    // taken as balanced.
+    static fn balanced(_ content: U8[>..]) -> U8[>..] {
+        if content.isEmpty {
+            return content
+        }
+
+        var depth = 0
+        var lowest = 0
+        if let names = try? ContentParser.operators(content) {
+            for name in names {
+                if name == "q" {
+                    depth += 1
+                } else if name == "Q" {
+                    depth -= 1
+                    if depth < lowest {
+                        lowest = depth
+                    }
+                }
+            }
+        }
+
+        if depth == 0 && lowest == 0 {
+            return content
+        }
+
+        var result: U8[>..] = []
+        for _ in 0..<(1 - lowest) {
+            result.append(contentsOf: "q ".utf8)
+        }
+
+        result.append(contentsOf: content)
+        for _ in 0..<(depth - lowest + 1) {
+            result.append(contentsOf: " Q".utf8)
+        }
+
+        return result
+    }
+
+    // A box array as a rectangle, its corners in either order (7.9.5), or
+    // none where it is not four numbers.
+    static fn rectangle(_ box: CosArray) -> RectF? {
+        if box.count != 4 {
+            return none
+        }
+
+        var values: F32[>..] = []
+        for element in box.elements {
+            guard let number = element.numberValue else {
+                return none
+            }
+
+            values.append(F32(number))
+        }
+
+        let left = values[0].minimum(values[2])
+        let bottom = values[1].minimum(values[3])
+        return RectF(x: left, y: bottom, width: (values[2] - values[0]).abs(), height: (values[3] - values[1]).abs())
+    }
+}

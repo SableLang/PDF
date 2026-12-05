@@ -75,6 +75,12 @@ public final class ContentWriter {
 
     var inText: Bool
 
+    /// Whether anything drawn so far uses transparency: an alpha below 1, a
+    /// blend mode other than `Normal`, a soft mask. A page whose content
+    /// does gets `TransparencyGroup.page` as its `/Group` (11.6.6; ISO
+    /// 19005-2 6.2.10).
+    public internal(set) var usesTransparency: Bool
+
     /// A content stream naming its resources in `resources`. With a page
     /// height, it is a page's, and begins with the flip to the canvas's
     /// y-down coordinates; without one (a form XObject's, a Type 3 glyph's)
@@ -90,6 +96,7 @@ public final class ContentWriter {
         self.levels = []
         self.marked = []
         self.inText = false
+        self.usesTransparency = false
         wanted.miterLimit = 4
         if let height = pageHeight {
             // 8.3.2.3: the default user space has y up from the bottom-left.
@@ -97,6 +104,7 @@ public final class ContentWriter {
             try! stream.real(height)
             stream.keyword("cm")
             stream.raw([0x0A])
+            inEffect.ctm = Matrix3x2(1, 0, 0, -1, 0, height)
         }
     }
 
@@ -156,7 +164,14 @@ public final class ContentWriter {
         endText()
         try matrix(m)
         stream.keyword("cm")
+        inEffect.ctm = m * inEffect.ctm
     }
+
+    /// The current transformation matrix (8.3.2): what maps the user space
+    /// the next drawing is in to the stream's default space, the page's
+    /// flip included. A pattern's matrix is given in the default space
+    /// (8.7.2), so a pattern used here is placed under it.
+    public var currentTransform: Matrix3x2 => inEffect.ctm
 
     /// The matrix and the clips the next drawing is under, from the
     /// canvas's coordinates, written as the difference from what the stream
@@ -229,6 +244,7 @@ public final class ContentWriter {
             try push(.Matrix(transform))
             try matrix(transform)
             stream.keyword("cm")
+            inEffect.ctm = transform * inEffect.ctm
         }
     }
 
@@ -263,14 +279,30 @@ public final class ContentWriter {
         wanted.phase = phase
     }
 
-    /// `gs`: a named external graphics state applied now (8.4.5): a blend
-    /// mode, a soft mask (#17). The alphas it may set are no longer known,
-    /// so the next drawing writes its own.
+    /// `gs`: a named external graphics state applied now (8.4.5): a soft
+    /// mask (#17). The alphas it may set are no longer known, so the next
+    /// drawing writes its own; a blend mode is set by `setBlendMode`, not
+    /// by this.
     public fn setGraphicsState(_ name: CosName) throws(ContentError) {
         try nameOperand(name)
         stream.keyword("gs")
         inEffect.fillAlpha = F32.nan
         inEffect.strokeAlpha = F32.nan
+    }
+
+    /// The blend mode the next drawing is composited with (11.3.5), set by
+    /// an ExtGState when it is used: `Normal` until set.
+    ///
+    /// ```sable
+    /// let writer = ContentWriter()
+    /// writer.setBlendMode(.Multiply)
+    /// writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    /// try! writer.fill(.NonZero)
+    /// assert(String.fromUtf8Lossy(try! writer.finish()) == "/G0 gs 0 0 1 1 re f\n")
+    /// assert(writer.usesTransparency)
+    /// ```
+    public fn setBlendMode(_ mode: PdfBlendMode) {
+        wanted.blend = mode
     }
 
     /// The colour shapes and text are filled with, its alpha by an
@@ -285,14 +317,15 @@ public final class ContentWriter {
     }
 
     /// A pattern shapes are filled with (`/Pattern cs /P0 scn`, 8.7.3.1),
-    /// opaque: a gradient (#17).
-    public fn setFillPattern(_ name: CosName) {
-        wanted.fill = .Pattern(name)
+    /// its alpha by an ExtGState: a tiling pattern (#17).
+    public fn setFillPattern(_ name: CosName, alpha: F32 = 1) {
+        wanted.fill = .Pattern(name, alpha)
     }
 
-    /// A pattern strokes are drawn with (`/Pattern CS /P0 SCN`).
-    public fn setStrokePattern(_ name: CosName) {
-        wanted.stroke = .Pattern(name)
+    /// A pattern strokes are drawn with (`/Pattern CS /P0 SCN`), its alpha
+    /// by an ExtGState: a gradient (#17).
+    public fn setStrokePattern(_ name: CosName, alpha: F32 = 1) {
+        wanted.stroke = .Pattern(name, alpha)
     }
 
     // ---- Paths (8.5) --------------------------------------------------------
@@ -394,7 +427,7 @@ public final class ContentWriter {
     /// coordinates. Its alpha is the fill alpha.
     public fn image(_ name: CosName, in rect: RectF, alpha: F32 = 1) throws(ContentError) {
         endText()
-        try useAlpha(fill: alpha, stroke: inEffect.strokeAlpha)
+        try useAlpha(fill: alpha, stroke: inEffect.strokeAlpha != inEffect.strokeAlpha ? wanted.stroke.alpha : inEffect.strokeAlpha)
         try checkDepth(levels.count + 1)
         stream.keyword("q")
         try number(rect.width)
@@ -774,7 +807,7 @@ public final class ContentWriter {
                         try colour(c, gray: "g", rgb: "rg")
                     }
                 }
-                case .Pattern(let name) => {
+                case .Pattern(let name, _) => {
                     if !inEffect.fill.isPattern {
                         try nameOperand(CosName.Pattern)
                         stream.keyword("cs")
@@ -800,7 +833,7 @@ public final class ContentWriter {
                         try colour(c, gray: "G", rgb: "RG")
                     }
                 }
-                case .Pattern(let name) => {
+                case .Pattern(let name, _) => {
                     if !inEffect.stroke.isPattern {
                         try nameOperand(CosName.Pattern)
                         stream.keyword("CS")
@@ -856,8 +889,13 @@ public final class ContentWriter {
     // `gs` with an ExtGState for the alpha pair (8.4.5, Table 57), when
     // either differs from what is in effect.
     fn useAlpha(fill: F32, stroke: F32) throws(ContentError) {
+        try useBlend()
         if inEffect.fillAlpha == fill && inEffect.strokeAlpha == stroke {
             return
+        }
+
+        if fill < 1 || stroke < 1 {
+            usesTransparency = true
         }
 
         var state = CosDictionary()
@@ -869,6 +907,24 @@ public final class ContentWriter {
         stream.keyword("gs")
         inEffect.fillAlpha = fill
         inEffect.strokeAlpha = stroke
+    }
+
+    // `gs` with an ExtGState for the blend mode wanted, when it differs
+    // from what is in effect.
+    fn useBlend() throws(ContentError) {
+        let mode = wanted.blend
+        if inEffect.blend == mode {
+            return
+        }
+
+        if mode != .Normal {
+            usesTransparency = true
+        }
+
+        let name = resources.name(for: .Dictionary(mode.graphicsState), as: .ExtGState)
+        try nameOperand(name)
+        stream.keyword("gs")
+        inEffect.blend = mode
     }
 
     // `g`/`G` when red, green and blue are equal (exact, and shorter),
@@ -1029,21 +1085,20 @@ public final class ContentWriter {
 @derive(Equatable, Debug)
 union ContentPaint: Sendable {
     Solid(Color)
-    Pattern(CosName)
+    Pattern(CosName, F32)
 
     var alpha: F32 {
         get {
-            if case .Solid(let c) = self {
-                return ContentWriter.unit(c.a)
+            return match self {
+                case .Solid(let c)          => ContentWriter.unit(c.a)
+                case .Pattern(_, let alpha) => ContentWriter.unit(alpha)
             }
-
-            return 1
         }
     }
 
     var isPattern: Bool {
         get {
-            if case .Pattern(_) = self {
+            if case .Pattern(_, _) = self {
                 return true
             }
 
@@ -1093,6 +1148,11 @@ struct GraphicsParameters: Sendable {
     var fontSize: F32
     var mode: TextRenderMode
 
+    var blend: PdfBlendMode
+
+    // The matrix in effect: only `inEffect`'s is kept.
+    var ctm: Matrix3x2
+
     init() {
         self.fill = .Solid(Color.black)
         self.stroke = .Solid(Color.black)
@@ -1107,6 +1167,8 @@ struct GraphicsParameters: Sendable {
         self.font = none
         self.fontSize = 0
         self.mode = .Fill
+        self.blend = .Normal
+        self.ctm = Matrix3x2.identity
     }
 }
 
