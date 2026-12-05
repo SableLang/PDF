@@ -1,0 +1,26 @@
+module LayersDescriptorTests
+
+// LayersDescriptor: the layers it adds, in order, and the message for a
+// number of primary layers other than one. Layers' own tests are in
+// LayersTests.
+
+import Sable.Testing
+import Pdf.Layout
+
+@test
+fn layersInOrder() {
+    let errors = ComposeErrors()
+    let descriptor = LayersDescriptor(errors: errors)
+    let below = descriptor.layer()
+    let main = descriptor.primaryLayer()
+    let above = descriptor.layer()
+    let layers = descriptor.layers.layers
+    expect(layers.count == 3 && layers[0] === below && layers[1] === main && layers[2] === above)
+    expect(layers[1].isPrimary && !layers[0].isPrimary && layers[0].codeLocation != none)
+    expect(descriptor.layers.primary === main)
+}
+
+@test(arguments: [(0, "none"), (1, "1"), (2, "2"), (12, "12")])
+fn primaryLayerMessage(_ count: Int, _ said: String) {
+    expect(LayersDescriptor.primaryLayerMessage(count: count) == "The Layers component needs to have exactly one primary layer. It has \(said).")
+}

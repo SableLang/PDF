@@ -1,0 +1,74 @@
+module Pdf.Layout
+
+// Container.layers(_:), backgroundLayer(_:) and foregroundLayer(_:): layers
+// drawn over one another (Layers).
+
+extension Container {
+    /// Places layers here, built by `build`: exactly one primary layer,
+    /// which decides the size and the paging, and others drawn under or
+    /// over it on every page (`Layers`). QuestPDF's `Layers`. No primary
+    /// layer, or more than one, records "The Layers component needs to have
+    /// exactly one primary layer. It has none." (or the number).
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// root.layers { layers in
+    ///     _ = layers.primaryLayer()
+    ///     _ = layers.primaryLayer()
+    /// }
+    ///
+    /// assert(root.composeErrors.messages == ["The Layers component needs to have exactly one primary layer. It has 2."])
+    /// ```
+    public fn layers(file: String = #file, line: Int = #line, function: String = #function, _ build: (LayersDescriptor) -> Void) {
+        let descriptor = LayersDescriptor(errors: composeErrors)
+        build(descriptor)
+        descriptor.validate()
+        _ = attach(descriptor.layers, file: file, line: line, function: function)
+    }
+
+    /// Places a layer built by `build` under the content, and returns the
+    /// content's container: the primary layer. QuestPDF's
+    /// `BackgroundLayer`.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// let content = root.backgroundLayer { layer in
+    ///     _ = layer.container()
+    /// }
+    ///
+    /// let layers = root.child as! Layers
+    /// assert(!layers.layers[0].isPrimary && layers.layers[1] === content)
+    /// ```
+    public fn backgroundLayer(file: String = #file, line: Int = #line, function: String = #function, _ build: (Container) -> Void) -> Container {
+        var content: Container? = none
+        layers(file: file, line: line, function: function) { layers in
+            build(layers.layer(file: file, line: line, function: function))
+            content = layers.primaryLayer(file: file, line: line, function: function)
+        }
+
+        return content!
+    }
+
+    /// Places a layer built by `build` over the content, and returns the
+    /// content's container: the primary layer. QuestPDF's
+    /// `ForegroundLayer`.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// let content = root.foregroundLayer { layer in
+    ///     _ = layer.container()
+    /// }
+    ///
+    /// let layers = root.child as! Layers
+    /// assert(layers.layers[0] === content && !layers.layers[1].isPrimary)
+    /// ```
+    public fn foregroundLayer(file: String = #file, line: Int = #line, function: String = #function, _ build: (Container) -> Void) -> Container {
+        var content: Container? = none
+        layers(file: file, line: line, function: function) { layers in
+            content = layers.primaryLayer(file: file, line: line, function: function)
+            build(layers.layer(file: file, line: line, function: function))
+        }
+
+        return content!
+    }
+}

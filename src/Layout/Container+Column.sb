@@ -1,0 +1,26 @@
+module Pdf.Layout
+
+// Container.column(_:): items stacked from the top down (Column).
+
+extension Container {
+    /// Places a column here, built by `build`: items stacked from the top
+    /// down, each as wide as the column, with `spacing` between those that
+    /// have height, continued item by item on the next page (`Column`).
+    /// QuestPDF's `Column`.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// root.column { column in
+    ///     column.spacing(10)
+    ///     _ = column.item()
+    ///     _ = column.item()
+    /// }
+    ///
+    /// assert((root.child as! Column).items.count == 2)
+    /// ```
+    public fn column(file: String = #file, line: Int = #line, function: String = #function, _ build: (ColumnDescriptor) -> Void) {
+        let descriptor = ColumnDescriptor(errors: composeErrors)
+        build(descriptor)
+        _ = attach(descriptor.column, file: file, line: line, function: function)
+    }
+}

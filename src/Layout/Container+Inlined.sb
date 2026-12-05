@@ -1,0 +1,23 @@
+module Pdf.Layout
+
+// Container.inlined(_:): items flowing in lines (Inlined).
+
+extension Container {
+    /// Places items here that flow in lines, as words do, built by `build`
+    /// (`Inlined`). QuestPDF's `Inlined`.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// root.inlined { inlined in
+    ///     inlined.alignCenter()
+    ///     _ = inlined.item()
+    /// }
+    ///
+    /// assert((root.child as! Inlined).alignment == .Center)
+    /// ```
+    public fn inlined(file: String = #file, line: Int = #line, function: String = #function, _ build: (InlinedDescriptor) -> Void) {
+        let descriptor = InlinedDescriptor(errors: composeErrors)
+        build(descriptor)
+        _ = attach(descriptor.inlined, file: file, line: line, function: function)
+    }
+}

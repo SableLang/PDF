@@ -1,0 +1,587 @@
+module InlinedTests
+
+// Inlined: QuestPDF.LayoutTests' InlinedTests, ported: the five alignments,
+// right to left, lines with spacing, a line moved to the next page, a
+// zero-height item stretched, a partly fitting item rejected, and inlined
+// in an auto item of a row. Added (QuestPDF has no unit tests for it): the
+// spacing validation, the baselines, empty items taking no spacing (#3,
+// row 7) and the paging state.
+
+import Sable.Testing
+import Sable.Drawing.{ PointF }
+import Sable.Math.Geometry
+import Pdf.Canvas
+import Pdf.Layout
+
+// ---- The layout test engine ---------------------------------------------------
+//
+// QuestPDF.LayoutTests' LayoutTest, in brief, until #55's engines land: the
+// content is laid out page by page in a fixed space, and each page is
+// checked by the size the content measured and where and how big each
+// mocked element was drawn. A wrap is the error the page loop would raise.
+
+@derive(Equatable, Debug)
+struct Drawn {
+    let id: String
+    let x: F32
+    let y: F32
+    let width: F32
+    let height: F32
+}
+
+fn at(_ id: String, _ x: F32, _ y: F32, _ width: F32, _ height: F32) -> Drawn {
+    return Drawn(id: id, x: x, y: y, width: width, height: height)
+}
+
+@derive(Equatable, Debug)
+struct Page {
+    let width: F32
+    let height: F32
+    let drawn: Drawn[>..]
+}
+
+fn page(_ width: F32, _ height: F32, _ drawn: Drawn[>..] = []) -> Page {
+    return Page(width: width, height: height, drawn: drawn)
+}
+
+final class Log {
+    var drawn: Drawn[>..] = []
+}
+
+// Records where it is drawn and passes everything to its child: QuestPDF's
+// Mock and ElementObserver.
+final class Mock: Element {
+    let id: String
+    let log: Log
+    var child: Element = Empty.shared
+
+    init(_ id: String, _ log: Log) {
+        self.id = id
+        self.log = log
+        super.init()
+    }
+
+    override fn children() -> Element[>..] => [child]
+
+    override fn createProxy(_ wrap: (Element) -> Element) {
+        child = wrap(child)
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan => child.measure(available)
+
+    override fn draw(_ available: Size) {
+        // What is drawn to measure (MultiColumn) is not shown: not kept.
+        let matrix = canvas!.matrix
+        if canvas!.kind != .Discard {
+            log.drawn.append(Drawn(id: id, x: matrix.m31, y: matrix.m32, width: available.width, height: available.height))
+        }
+
+        child.draw(available)
+    }
+}
+
+// A block that fits whole or not at all: QuestPDF's SolidBlock.
+final class Solid: Element, Stateful {
+    let width: F32
+    let height: F32
+    var isRendered = false
+
+    init(_ width: F32, _ height: F32) {
+        self.width = width
+        self.height = height
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        if isRendered {
+            return SpacePlan.empty()
+        }
+
+        if width.isGreater(than: available.width) {
+            return SpacePlan.wrap("The content requires more horizontal space than available.")
+        }
+
+        if height.isGreater(than: available.height) {
+            return SpacePlan.wrap("The content requires more vertical space than available.")
+        }
+
+        return SpacePlan.fullRender(width: width, height: height)
+    }
+
+    override fn draw(_ available: Size) {
+        isRendered = true
+    }
+
+    fn resetState(hard: Bool) {
+        isRendered = false
+    }
+
+    fn saveState() -> any Any => isRendered
+
+    fn restoreState(_ state: any Any) {
+        isRendered = state as! Bool
+    }
+}
+
+// A block that splits over as many pages as it needs: QuestPDF's
+// ContinuousBlock.
+final class Continuous: Element, Stateful {
+    let width: F32
+    let height: F32
+    var offset: F32 = 0
+
+    init(_ width: F32, _ height: F32) {
+        self.width = width
+        self.height = height
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        if width.isGreater(than: available.width) {
+            return SpacePlan.wrap("The content requires more horizontal space than available.")
+        }
+
+        if available.height < Size.epsilon {
+            return SpacePlan.wrap("The content requires more vertical space than available.")
+        }
+
+        let remaining = height - offset
+        if remaining < Size.epsilon {
+            return SpacePlan.fullRender(width: 0, height: 0)
+        }
+
+        if remaining > available.height {
+            return SpacePlan.partialRender(width: width, height: available.height)
+        }
+
+        return SpacePlan.fullRender(width: width, height: remaining)
+    }
+
+    override fn draw(_ available: Size) {
+        offset += (height - offset).min(other: available.height)
+        if offset > height - Size.epsilon {
+            offset = 0
+        }
+    }
+
+    fn resetState(hard: Bool) {
+        offset = 0
+    }
+
+    fn saveState() -> any Any => offset
+
+    fn restoreState(_ state: any Any) {
+        offset = state as! F32
+    }
+}
+
+// Draws its child as big as the child measured, to the right when content
+// flows right to left: #46's shrink(), until it lands.
+final class Shrink: Element, ContentDirectionAware {
+    var child: Element = Empty.shared
+    var contentDirection: ContentDirection = .LeftToRight
+
+    override fn children() -> Element[>..] => [child]
+
+    override fn createProxy(_ wrap: (Element) -> Element) {
+        child = wrap(child)
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan => child.measure(available)
+
+    override fn draw(_ available: Size) {
+        let plan = child.measure(available)
+        if plan.type == .Empty || plan.type == .Wrap {
+            return
+        }
+
+        var target = canvas!
+        let x = contentDirection == .RightToLeft ? available.width - plan.width : 0
+        target.translate(PointF(x: x, y: 0))
+        child.draw(plan.size)
+        target.translate(PointF(x: -x, y: 0))
+    }
+}
+
+struct Outcome {
+    let pages: Page[>..]
+    let error: String?
+}
+
+// Lays `root` out in pages of `width` by `height`, at most 20.
+fn run(_ root: Element, _ log: Log, _ width: F32, _ height: F32, direction: ContentDirection = .LeftToRight) -> Outcome {
+    return run(root, log, width, height, direction: direction) { _ in }
+}
+
+// The same, calling `after` with the page number once each page is drawn.
+fn run(_ root: Element, _ log: Log, _ width: F32, _ height: F32, direction: ContentDirection = .LeftToRight, after: (Int) -> Void) -> Outcome {
+    DocumentGenerator.applyContentDirection(root, direction)
+    let canvas = TrackingCanvas(kind: .Semantic)
+    root.visitChildren { element in
+        element.canvas = canvas
+    }
+
+    root.resetStatefulElements(hard: true)
+    let space = Size(width: width, height: height)
+    var pages: Page[>..] = []
+    for number in 1..<21 {
+        log.drawn = []
+        let plan = root.measure(space)
+        if plan.type == .Wrap {
+            return Outcome(pages: pages, error: plan.wrapReason)
+        }
+
+        if plan.type == .Empty {
+            if number == 1 {
+                pages.append(page(0, 0))
+            }
+
+            break
+        }
+
+        root.draw(space)
+        expect(canvas.matrix == Matrix3x2.identity, "the canvas is put back after drawing")
+        pages.append(Page(width: plan.width, height: plan.height, drawn: log.drawn))
+        after(number)
+        if plan.type == .FullRender {
+            break
+        }
+    }
+
+    return Outcome(pages: pages, error: none)
+}
+
+// Whether two lengths are the same within Size.epsilon.
+fn near(_ a: F32, _ b: F32) -> Bool => (a - b).abs() <= Size.epsilon
+
+fn same(_ actual: Page[>..], _ expected: Page[>..]) -> Bool {
+    if actual.count != expected.count {
+        return false
+    }
+
+    for index in 0..<actual.count {
+        let a = actual[index]
+        let e = expected[index]
+        if !near(a.width, e.width) || !near(a.height, e.height) || a.drawn.count != e.drawn.count {
+            return false
+        }
+
+        for item in 0..<a.drawn.count {
+            let x = a.drawn[item]
+            let y = e.drawn[item]
+            if x.id != y.id || !near(x.x, y.x) || !near(x.y, y.y) || !near(x.width, y.width) || !near(x.height, y.height) {
+                return false
+            }
+        }
+    }
+
+    return true
+}
+
+// Lays the content out and checks the pages against `expected`.
+fn expectPages(_ outcome: Outcome, _ expected: Page[>..], file: String = #file, line: Int = #line) {
+    expect(outcome.error == none, "no layout error: \(outcome.error ?? "")", file: file, line: line)
+    expect(same(outcome.pages, expected), "pages: \(outcome.pages)\nexpected: \(expected)", file: file, line: line)
+}
+
+// ---- Building ------------------------------------------------------------------
+
+fn mock(_ log: Log, _ container: Container, _ id: String, _ child: Element = Empty.shared) {
+    let mock = container.attach(Mock(id, log))
+    mock.child = child
+}
+
+// An inlined in a new root, built by `build`.
+fn inlined(_ build: (InlinedDescriptor) -> Void) -> Container {
+    let root = Container.detached()
+    root.inlined(build)
+    return root
+}
+
+// Three 100-point squares, aligned by `align`.
+fn threeSquares(_ log: Log, _ align: (InlinedDescriptor) -> Void) -> Container {
+    return inlined { inlined in
+        align(inlined)
+        mock(log, inlined.item(), "a", Solid(100, 100))
+        mock(log, inlined.item(), "b", Solid(100, 100))
+        mock(log, inlined.item(), "c", Solid(100, 100))
+    }
+}
+
+// ---- QuestPDF.LayoutTests InlinedTests -----------------------------------------
+
+@test
+fn defaultAlignment() {
+    let log = Log()
+    let root = threeSquares(log) { _ in }
+    expectPages(run(root, log, 800, 500), [page(300, 100, [at("a", 0, 0, 100, 100), at("b", 100, 0, 100, 100), at("c", 200, 0, 100, 100)])])
+}
+
+@test
+fn centerAlignment() {
+    let log = Log()
+    let root = threeSquares(log) { inlined in
+        inlined.alignCenter()
+    }
+
+    expectPages(run(root, log, 800, 500), [page(300, 100, [at("a", 250, 0, 100, 100), at("b", 350, 0, 100, 100), at("c", 450, 0, 100, 100)])])
+}
+
+@test
+fn rightAlignment() {
+    let log = Log()
+    let root = threeSquares(log) { inlined in
+        inlined.alignRight()
+    }
+
+    expectPages(run(root, log, 800, 500), [page(300, 100, [at("a", 500, 0, 100, 100), at("b", 600, 0, 100, 100), at("c", 700, 0, 100, 100)])])
+}
+
+@test
+fn justifyAlignment() {
+    let log = Log()
+    let root = threeSquares(log) { inlined in
+        inlined.alignJustify()
+    }
+
+    expectPages(run(root, log, 800, 500), [page(300, 100, [at("a", 0, 0, 100, 100), at("b", 350, 0, 100, 100), at("c", 700, 0, 100, 100)])])
+}
+
+@test
+fn spaceAroundAlignment() {
+    let log = Log()
+    let root = threeSquares(log) { inlined in
+        inlined.alignSpaceAround()
+    }
+
+    expectPages(run(root, log, 800, 500), [page(300, 100, [at("a", 125, 0, 100, 100), at("b", 350, 0, 100, 100), at("c", 575, 0, 100, 100)])])
+}
+
+@test
+fn rightToLeftDefaultAlignment() {
+    let log = Log()
+    let root = threeSquares(log) { _ in }
+    expectPages(run(root, log, 800, 500, direction: .RightToLeft), [page(300, 100, [at("a", 700, 0, 100, 100), at("b", 600, 0, 100, 100), at("c", 500, 0, 100, 100)])])
+}
+
+@test
+fn multipleLinesWithSpacing() {
+    let log = Log()
+    let root = inlined { inlined in
+        inlined.horizontalSpacing(13)
+        inlined.verticalSpacing(7)
+        mock(log, inlined.item(), "a", Solid(100, 30))
+        mock(log, inlined.item(), "b", Solid(100, 40))
+        mock(log, inlined.item(), "c", Solid(100, 50))
+        mock(log, inlined.item(), "d", Solid(100, 60))
+        mock(log, inlined.item(), "e", Solid(100, 70))
+    }
+
+    expectPages(run(root, log, 350, 500), [
+        page(326, 127, [at("a", 0, 0, 100, 30), at("b", 113, 0, 100, 40), at("c", 226, 0, 100, 50), at("d", 0, 57, 100, 60), at("e", 113, 57, 100, 70)]),
+    ])
+}
+
+@test
+fn lineNotFittingVerticallyIsMovedToTheNextPage() {
+    let log = Log()
+    let root = inlined { inlined in
+        mock(log, inlined.item(), "a", Solid(100, 100))
+        mock(log, inlined.item(), "b", Solid(100, 100))
+        mock(log, inlined.item(), "c", Solid(100, 100))
+        mock(log, inlined.item(), "d", Solid(100, 100))
+    }
+
+    expectPages(run(root, log, 250, 120), [
+        page(200, 100, [at("a", 0, 0, 100, 100), at("b", 100, 0, 100, 100)]),
+        page(200, 100, [at("c", 0, 0, 100, 100), at("d", 100, 0, 100, 100)]),
+    ])
+}
+
+@test
+fn zeroHeightItemStretchesToLineHeight() {
+    let log = Log()
+    let root = inlined { inlined in
+        inlined.baselineBottom()
+        mock(log, inlined.item(), "a", Solid(100, 100))
+        mock(log, inlined.item(), "b", Solid(100, 0))
+    }
+
+    // QuestPDF's quirk, kept: the stretched item is also pushed down by the
+    // offset its own height gives, so it is drawn below the line.
+    expectPages(run(root, log, 400, 200), [page(200, 100, [at("a", 0, 0, 100, 100), at("b", 100, 100, 100, 100)])])
+}
+
+@test
+fn partiallyRenderedChildIsRejected() {
+    let log = Log()
+    let root = inlined { outer in
+        let item = outer.item().attach(Mock("outer", log))
+        let inner = Container.detached()
+        item.child = inner
+        inner.inlined { nested in
+            mock(log, nested.item(), "a", Solid(100, 100))
+            mock(log, nested.item(), "b", Solid(400, 100))
+        }
+    }
+
+    expect(run(root, log, 300, 500).error == "The available space is not sufficient to fully render even a single item.")
+}
+
+@test
+fn insideRowAutoItemWithCenterAlignment() {
+    let log = Log()
+    let root = Container.detached()
+    root.row { row in
+        let auto = row.autoItem().attach(Mock("inlined", log))
+        let inner = Container.detached()
+        auto.child = inner
+        inner.inlined { inlined in
+            inlined.alignCenter()
+            mock(log, inlined.item(), "a", Solid(100, 100))
+            mock(log, inlined.item(), "b", Solid(100, 100))
+        }
+
+        mock(log, row.flexItem(), "filler", Solid(10, 20))
+    }
+
+    // QuestPDF draws the items 500 tall, all the height the row is given;
+    // here they get the row's own height, 100 (#3, row 6).
+    expectPages(run(root, log, 800, 500), [
+        page(800, 100, [at("inlined", 0, 0, 200, 100), at("a", 0, 0, 100, 100), at("b", 100, 0, 100, 100), at("filler", 200, 0, 600, 100)]),
+    ])
+}
+
+// ---- Added -----------------------------------------------------------------------
+
+@test
+fn negativeSpacingsAreComposeErrors() {
+    let root = inlined { inlined in
+        inlined.verticalSpacing(-1)
+        inlined.horizontalSpacing(-1)
+        inlined.spacing(-2)
+    }
+
+    expect(root.composeErrors.messages == [
+        "The Inlined vertical spacing cannot be negative.",
+        "The Inlined horizontal spacing cannot be negative.",
+        "The Inlined vertical spacing cannot be negative.",
+        "The Inlined horizontal spacing cannot be negative.",
+    ])
+
+    let element = root.child as! Inlined
+    expect(element.verticalSpacing == 0 && element.horizontalSpacing == 0)
+}
+
+@test
+fn baselines() {
+    for (name, expectedY) in [("top", F32(0)), ("middle", F32(25)), ("bottom", F32(50))] {
+        let log = Log()
+        let root = inlined { inlined in
+            if name == "middle" {
+                inlined.baselineMiddle()
+            } else if name == "bottom" {
+                inlined.baselineBottom()
+            } else {
+                inlined.baselineTop()
+            }
+
+            mock(log, inlined.item(), "tall", Solid(50, 100))
+            mock(log, inlined.item(), "short", Solid(50, 50))
+        }
+
+        expectPages(run(root, log, 400, 400), [page(100, 100, [at("tall", 0, 0, 50, 100), at("short", 50, expectedY, 50, 50)])])
+    }
+}
+
+@test
+fn explicitLeftAndRightToLeft() {
+    let log = Log()
+    let root = threeSquares(log) { inlined in
+        inlined.alignLeft()
+    }
+
+    // Left is the left edge whatever the direction; the order is mirrored.
+    expectPages(run(root, log, 800, 500, direction: .RightToLeft), [page(300, 100, [at("a", 200, 0, 100, 100), at("b", 100, 0, 100, 100), at("c", 0, 0, 100, 100)])])
+}
+
+@test
+fn rightAlignedRightToLeftStartsAtTheRightEdge() {
+    let log = Log()
+    let root = threeSquares(log) { inlined in
+        inlined.alignRight()
+    }
+
+    expectPages(run(root, log, 800, 500, direction: .RightToLeft), [page(300, 100, [at("a", 700, 0, 100, 100), at("b", 600, 0, 100, 100), at("c", 500, 0, 100, 100)])])
+}
+
+@test
+fn emptyItemsTakeNoSpacing() {
+    let log = Log()
+    let root = inlined { inlined in
+        inlined.spacing(10)
+        mock(log, inlined.item(), "a", Solid(100, 30))
+        _ = inlined.item().attach(Gone())
+        mock(log, inlined.item(), "b", Solid(100, 30))
+        _ = inlined.item().attach(Gone())
+    }
+
+    // QuestPDF puts the spacing on both sides of the hidden item too.
+    expectPages(run(root, log, 210, 100), [page(210, 30, [at("a", 0, 0, 100, 30), at("b", 110, 0, 100, 30)])])
+}
+
+@test
+fn onlyEmptyItemsTakeNoRoom() {
+    let root = inlined { inlined in
+        inlined.spacing(10)
+        _ = inlined.item().attach(Gone())
+        _ = inlined.item().attach(Gone())
+    }
+
+    let element = root.child as! Inlined
+    expect(element.measure(Size(width: 100, height: 100)) == SpacePlan.fullRender(width: 0, height: 0))
+    expectPages(run(root, Log(), 100, 100), [page(0, 0)])
+}
+
+@test
+fn anItemTooTallForAnyPageWraps() {
+    let root = inlined { inlined in
+        _ = inlined.item().attach(Solid(10, 200))
+    }
+
+    expect(run(root, Log(), 100, 100).error == "The available space is not sufficient to fully render even a single item.")
+}
+
+@test
+fn noItemsIsEmpty() {
+    let root = inlined { _ in }
+    expect(root.child.measure(Size(width: 10, height: 10)) == SpacePlan.empty())
+    root.child.draw(Size(width: 10, height: 10))
+}
+
+@test
+fn inlinedSupportsStatefulOperations() {
+    let root = inlined { inlined in
+        for _ in 0..<4 {
+            _ = inlined.item().attach(Solid(100, 100))
+        }
+    }
+
+    let element = root.child as! Inlined
+    element.draw(Size(width: 250, height: 100))
+    expect(element.saveState() as! Int == 2)
+    element.restoreState(3)
+    expect(element.currentIndex == 3)
+    element.resetState(hard: false)
+    expect(element.currentIndex == 0)
+    element.restoreState(1)
+    element.resetState(hard: true)
+    expect(element.saveState() as! Int == 0)
+}
+
+// Hidden content: what showIf(false) measures (#47).
+final class Gone: Element {
+    override fn measure(_ available: Size) -> SpacePlan => SpacePlan.empty()
+
+    override fn draw(_ available: Size) { }
+}

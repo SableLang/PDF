@@ -1,0 +1,188 @@
+module Pdf.Layout
+
+import Sable.Drawing.{ PointF }
+import Pdf.Canvas
+
+/// Items stacked from the top down, each as wide as the column, paging item
+/// by item: QuestPDF's `Column`, made by `Container.column(_:)`.
+///
+/// On each page the column places, from its first unfinished item on, as
+/// many items as fit, with `spacing` between two items that have height:
+///
+/// - an item is offered the full width and the height left below the
+///   items above it and the spacing; an item that does not fit at all
+///   (`Wrap`) and every item after it go to the next page;
+/// - an item that fits in part (`PartialRender`) is the last on the page:
+///   the items after it go to the next page even when they would fit;
+/// - an item of no height (within `Size.epsilon`) — empty, hidden, a page
+///   break — takes no spacing before or after it, so it never pushes the
+///   next item down or onto a new page;
+/// - no spacing is put at the top of a page, so an item continued from the
+///   page before starts at the top.
+///
+/// Nothing fitting on a page wraps, as does an item that answers more room
+/// than it was offered. Each item is drawn as wide as the column is drawn
+/// and as tall as it measured.
+///
+/// ```sable
+/// let root = Container.detached()
+/// root.column { column in
+///     column.spacing(10)
+///     _ = column.item()
+///     _ = column.item()
+/// }
+///
+/// let column = root.child as! Column
+/// assert(column.items.count == 2 && column.spacing == 10)
+/// assert(column.measure(Size(width: 100, height: 100)) == SpacePlan.fullRender(width: 0, height: 0))
+/// ```
+package final class Column: Element, Stateful {
+    /// The items, from the top.
+    package var items: Element[>..] = []
+
+    /// The room between two items that have height, in points.
+    package var spacing: F32 = 0
+
+    /// The first item not yet drawn in full: the paging state.
+    package var currentIndex = 0
+
+    /// The items.
+    package override fn children() -> Element[>..] {
+        return items
+    }
+
+    /// Replaces every item with `wrap(item)`.
+    package override fn createProxy(_ wrap: (Element) -> Element) {
+        for index in 0..<items.count {
+            items[index] = wrap(items[index])
+        }
+    }
+
+    /// The items that fit on this page, as the type describes. `Empty` when
+    /// there are none or all were drawn on earlier pages.
+    package override fn measure(_ available: Size) -> SpacePlan {
+        if items.isEmpty || currentIndex >= items.count {
+            return SpacePlan.empty()
+        }
+
+        if available.isNegative {
+            return SpacePlan.wrap("The available space is negative.")
+        }
+
+        let placed = plan(available)
+        if placed.isEmpty {
+            return SpacePlan.wrap("The available space is not sufficient for even partially rendering a single item.")
+        }
+
+        var width: F32 = 0
+        var finished = 0
+        for placement in placed {
+            width = width.max(other: placement.plan.width)
+            if placement.plan.type == .Empty || placement.plan.type == .FullRender {
+                finished += 1
+            }
+        }
+
+        let last = placed[placed.count - 1]
+        let height = last.offset + last.plan.height
+        if width.isGreater(than: available.width) {
+            return SpacePlan.wrap("The content requires more horizontal space than available.")
+        }
+
+        if height.isGreater(than: available.height) {
+            return SpacePlan.wrap("The content requires more vertical space than available.")
+        }
+
+        if currentIndex + finished >= items.count {
+            return SpacePlan.fullRender(width: width, height: height)
+        }
+
+        return SpacePlan.partialRender(width: width, height: height)
+    }
+
+    /// Draws the items that fit, each at its offset, as wide as `available`
+    /// and as tall as it measured, and moves past those drawn in full.
+    package override fn draw(_ available: Size) {
+        if items.isEmpty || currentIndex >= items.count || available.isNegative {
+            return
+        }
+
+        var finished = 0
+        for placement in plan(available) {
+            drawItem(placement.item, at: placement.offset, size: Size(width: available.width, height: placement.plan.height))
+            if placement.plan.type == .Empty || placement.plan.type == .FullRender {
+                finished += 1
+            }
+        }
+
+        currentIndex += finished
+    }
+
+    /// Starts again from the first item, on either kind of reset.
+    package fn resetState(hard: Bool) {
+        currentIndex = 0
+    }
+
+    /// The index of the first item not drawn in full, an `Int`.
+    package fn saveState() -> any Any {
+        return currentIndex
+    }
+
+    /// Puts back an index `saveState()` gave.
+    package fn restoreState(_ state: any Any) {
+        currentIndex = state as! Int
+    }
+
+    // The items placed on this page from the current one on, each with its
+    // offset from the top and its plan. Offsets are summed in F64, as
+    // QuestPDF does, so that long columns do not drift.
+    fn plan(_ available: Size) -> ColumnPlacement[>..] {
+        var placed: ColumnPlacement[>..] = []
+        var top: F64 = 0
+        var anyItemHasHeight = false
+        var index = currentIndex
+        while index < items.count {
+            let item = items[index]
+            let gap: F64 = anyItemHasHeight ? spacing as F64 : 0
+            let height = ((available.height as F64) - top - gap).max(other: 0)
+            let plan = item.measure(Size(width: available.width, height: height as F32))
+            if plan.type == .Wrap {
+                break
+            }
+
+            let hasHeight = plan.height > Size.epsilon
+            let offset = hasHeight ? top + gap : top
+            placed.append(ColumnPlacement(item: item, offset: offset as F32, plan: plan))
+            if plan.type == .PartialRender {
+                break
+            }
+
+            if hasHeight {
+                top = offset + (plan.height as F64)
+                anyItemHasHeight = true
+            }
+
+            index += 1
+        }
+
+        return placed
+    }
+
+    // Draws `item` moved down by `offset`.
+    fn drawItem(_ item: Element, at offset: F32, size: Size) {
+        if var target = canvas {
+            target.translate(PointF(x: 0, y: offset))
+            item.draw(size)
+            target.translate(PointF(x: 0, y: -offset))
+        } else {
+            item.draw(size)
+        }
+    }
+}
+
+// An item placed on a page: where it starts and what it measured.
+struct ColumnPlacement {
+    let item: Element
+    let offset: F32
+    let plan: SpacePlan
+}

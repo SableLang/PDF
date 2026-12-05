@@ -1,0 +1,15 @@
+module LayerTests
+
+// Layer: a container that knows whether it is primary.
+
+import Sable.Testing
+import Pdf.Layout
+
+@test
+fn primaryOrNot() {
+    let primary = Layer(isPrimary: true)
+    let other = Layer(isPrimary: false)
+    expect(primary.isPrimary && !other.isPrimary)
+    let inner = other.container()
+    expect(other.child === inner && other.measure(Size(width: 5, height: 5)) == SpacePlan.fullRender(width: 0, height: 0))
+}

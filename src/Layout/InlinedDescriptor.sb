@@ -1,0 +1,122 @@
+module Pdf.Layout
+
+/// What the closure of `Container.inlined(_:)` builds an `Inlined` with:
+/// QuestPDF's `InlinedDescriptor`. Made only by `inlined(_:)`.
+///
+/// ```sable
+/// let root = Container.detached()
+/// root.inlined { inlined in
+///     inlined.verticalSpacing(4)
+///     inlined.horizontalSpacing(8)
+///     inlined.baselineMiddle()
+///     inlined.alignJustify()
+///     _ = inlined.item()
+/// }
+///
+/// let inlined = root.child as! Inlined
+/// assert(inlined.verticalSpacing == 4 && inlined.horizontalSpacing == 8)
+/// assert(inlined.baseline == .Middle && inlined.alignment == .Justify && inlined.items.count == 1)
+/// ```
+public final class InlinedDescriptor {
+    /// The element being built.
+    package let inlined = Inlined()
+
+    let errors: ComposeErrors
+
+    /// A descriptor that records its compose errors in `errors`.
+    package init(errors: ComposeErrors) {
+        self.errors = errors
+    }
+
+    /// Sets the room between lines and between the items of a line, in
+    /// points, as `verticalSpacing(_:)` and `horizontalSpacing(_:)` do.
+    public fn spacing(_ value: F32) {
+        verticalSpacing(value)
+        horizontalSpacing(value)
+    }
+
+    /// Sets the room between two lines, in points. A negative number
+    /// records "The Inlined vertical spacing cannot be negative." and
+    /// leaves it as it was.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// root.inlined { inlined in
+    ///     inlined.verticalSpacing(-1)
+    /// }
+    ///
+    /// assert(root.composeErrors.messages == ["The Inlined vertical spacing cannot be negative."])
+    /// ```
+    public fn verticalSpacing(_ value: F32) {
+        if value < 0 {
+            errors.record("The Inlined vertical spacing cannot be negative.")
+            return
+        }
+
+        inlined.verticalSpacing = value
+    }
+
+    /// Sets the room between two items of a line, in points. A negative
+    /// number records "The Inlined horizontal spacing cannot be negative."
+    /// and leaves it as it was.
+    public fn horizontalSpacing(_ value: F32) {
+        if value < 0 {
+            errors.record("The Inlined horizontal spacing cannot be negative.")
+            return
+        }
+
+        inlined.horizontalSpacing = value
+    }
+
+    /// Items of a line sit against its top: the default.
+    public fn baselineTop() {
+        inlined.baseline = .Top
+    }
+
+    /// Items of a line sit in its middle.
+    public fn baselineMiddle() {
+        inlined.baseline = .Middle
+    }
+
+    /// Items of a line sit against its bottom.
+    public fn baselineBottom() {
+        inlined.baseline = .Bottom
+    }
+
+    /// Lines start at the left edge.
+    public fn alignLeft() {
+        inlined.alignment = .Left
+    }
+
+    /// Lines are centred.
+    public fn alignCenter() {
+        inlined.alignment = .Center
+    }
+
+    /// Lines end at the right edge.
+    public fn alignRight() {
+        inlined.alignment = .Right
+    }
+
+    /// Lines span the width, the room left split between their items.
+    public fn alignJustify() {
+        inlined.alignment = .Justify
+    }
+
+    /// The room left in a line split evenly before, between and after its
+    /// items.
+    public fn alignSpaceAround() {
+        inlined.alignment = .SpaceAround
+    }
+
+    /// Adds an item after the others and returns its container.
+    public fn item(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        // QuestPDF puts each item in a Constrained element with no bounds
+        // (#46), which measures and draws as a plain container does.
+        let item = Container()
+        item.codeLocation = SourceLocation(file: file, line: line, function: function, name: none)
+        item.composeErrors.handOver(to: errors)
+        inlined.items.append(item)
+        return item
+    }
+}

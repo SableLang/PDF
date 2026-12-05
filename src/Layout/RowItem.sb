@@ -1,0 +1,52 @@
+module Pdf.Layout
+
+/// One item of a row: a container that knows how wide it is to be
+/// (QuestPDF's `RowItem`), made by `RowDescriptor`.
+///
+/// `size` is the width of a fixed item, the weight of a flex one, or the
+/// measured width of an auto one (0 until it is measured, and again after a
+/// reset, so an auto item holding a page number is measured again); `width`
+/// is the width the row worked out for it.
+///
+/// ```sable
+/// let item = RowItem(type: .Flex, size: 2.5)
+/// assert(item.companionHint() == "Flex 2.5")
+/// assert(RowItem(type: .Fixed, size: 144).companionHint() == "Fixed 144")
+/// assert(RowItem(type: .Auto, size: 0).companionHint() == "Auto")
+/// ```
+package final class RowItem: Container {
+    /// How the item's width is decided.
+    package let type: RowItemType
+
+    /// The fixed width, the weight, or the measured auto width (0: not
+    /// measured yet).
+    package var size: F32
+
+    /// The width the row gave the item, in points.
+    package var width: F32 = 0
+
+    /// Whether the item was drawn in full on an earlier page.
+    package var isRendered = false
+
+    /// An item of `type` and `size`.
+    package init(type: RowItemType, size: F32) {
+        self.type = type
+        self.size = size
+        super.init()
+    }
+
+    /// `Auto`, or the type and the size with at most one decimal:
+    /// `Flex 3`, `Fixed 144`, `Flex 2.5`.
+    package override fn companionHint() -> String? {
+        if type == .Auto {
+            return "Auto"
+        }
+
+        let rounded = (size * 10).rounded() / 10
+        if rounded == rounded.rounded() {
+            return "\(type) \(rounded as Int)"
+        }
+
+        return "\(type) \(rounded:.1f)"
+    }
+}

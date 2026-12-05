@@ -1,0 +1,65 @@
+module MultiColumnDescriptorTests
+
+// MultiColumnDescriptor: the defaults, each setting, and what it refuses:
+// fewer than two columns, a spacing that is negative or not finite (#3,
+// row 4), a second content or spacer.
+
+import Sable.Testing
+import Pdf.Layout
+
+@test
+fn defaults() {
+    let multiColumn = MultiColumnDescriptor(errors: ComposeErrors()).multiColumn
+    expect(multiColumn.columnCount == 2 && multiColumn.spacing == 0 && !multiColumn.balanceHeight)
+    expect(multiColumn.content === Empty.shared && multiColumn.spacer === Empty.shared)
+}
+
+@test
+fn settings() {
+    let errors = ComposeErrors()
+    let descriptor = MultiColumnDescriptor(errors: errors)
+    descriptor.columns(4)
+    descriptor.spacing(12)
+    descriptor.balanceHeight()
+    let content = descriptor.content()
+    let spacer = descriptor.spacer()
+    let multiColumn = descriptor.multiColumn
+    expect(multiColumn.columnCount == 4 && multiColumn.spacing == 12 && multiColumn.balanceHeight)
+    expect(multiColumn.content === content && multiColumn.spacer === spacer && content.codeLocation != none)
+    descriptor.columns()
+    descriptor.balanceHeight(false)
+    expect(multiColumn.columnCount == 2 && !multiColumn.balanceHeight && errors.messages.isEmpty)
+}
+
+@test(arguments: [1, 0, -3])
+fn tooFewColumns(_ count: Int) {
+    let errors = ComposeErrors()
+    let descriptor = MultiColumnDescriptor(errors: errors)
+    descriptor.columns(count)
+    expect(errors.messages == ["The 'MultiColumn.Columns' value should be higher than 1."])
+    expect(descriptor.multiColumn.columnCount == 2)
+}
+
+@test(arguments: [(F32(-1), "The MultiColumn spacing cannot be negative."), (-F32.leastNonzeroMagnitude, "The MultiColumn spacing cannot be negative."), (F32.nan, "The MultiColumn spacing must be a finite number."), (F32.infinity, "The MultiColumn spacing must be a finite number."), (-F32.infinity, "The MultiColumn spacing must be a finite number.")])
+fn spacingIsValidated(_ value: F32, _ message: String) {
+    let errors = ComposeErrors()
+    let descriptor = MultiColumnDescriptor(errors: errors)
+    descriptor.spacing(value)
+    expect(errors.messages == [message] && descriptor.multiColumn.spacing == 0)
+}
+
+@test
+fn contentAndSpacerOnlyOnce() {
+    let errors = ComposeErrors()
+    let descriptor = MultiColumnDescriptor(errors: errors)
+    let content = descriptor.content()
+    let spacer = descriptor.spacer()
+    let secondContent = descriptor.content()
+    let secondSpacer = descriptor.spacer()
+    expect(descriptor.multiColumn.content === content && descriptor.multiColumn.spacer === spacer)
+    expect(secondContent !== content && secondSpacer !== spacer)
+    expect(errors.messages == [
+        "The 'MultiColumn.Content' layer has already been defined. Please call this method only once.",
+        "The 'MultiColumn.Spacer' layer has already been defined. Please call this method only once.",
+    ])
+}

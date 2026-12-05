@@ -1,0 +1,553 @@
+module MultiColumnTests
+
+// MultiColumn: QuestPDF.LayoutTests' MultiColumnTests (its one test, a
+// dynamic component poured into columns; the component of #51 is stood in
+// for below) and ColumnTests.ItemsFlowAcrossColumnsOfMultiColumn (in
+// ColumnTests). QuestPDF has no others; added: two and three columns over
+// pages, balancing on the last page only, the spacer in every gap between
+// used columns and none after the last, right to left, measuring that
+// leaves every state as it was, the validation and the cache.
+//
+// Not covered: text inside keeping its paragraph cache (#41 has not landed).
+
+import Sable.Testing
+import Sable.Drawing.{ PointF }
+import Sable.Math.Geometry
+import Pdf.Canvas
+import Pdf.Layout
+
+// ---- The layout test engine ---------------------------------------------------
+//
+// QuestPDF.LayoutTests' LayoutTest, in brief, until #55's engines land: the
+// content is laid out page by page in a fixed space, and each page is
+// checked by the size the content measured and where and how big each
+// mocked element was drawn. A wrap is the error the page loop would raise.
+
+@derive(Equatable, Debug)
+struct Drawn {
+    let id: String
+    let x: F32
+    let y: F32
+    let width: F32
+    let height: F32
+}
+
+fn at(_ id: String, _ x: F32, _ y: F32, _ width: F32, _ height: F32) -> Drawn {
+    return Drawn(id: id, x: x, y: y, width: width, height: height)
+}
+
+@derive(Equatable, Debug)
+struct Page {
+    let width: F32
+    let height: F32
+    let drawn: Drawn[>..]
+}
+
+fn page(_ width: F32, _ height: F32, _ drawn: Drawn[>..] = []) -> Page {
+    return Page(width: width, height: height, drawn: drawn)
+}
+
+final class Log {
+    var drawn: Drawn[>..] = []
+}
+
+// Records where it is drawn and passes everything to its child: QuestPDF's
+// Mock and ElementObserver.
+final class Mock: Element {
+    let id: String
+    let log: Log
+    var child: Element = Empty.shared
+
+    init(_ id: String, _ log: Log) {
+        self.id = id
+        self.log = log
+        super.init()
+    }
+
+    override fn children() -> Element[>..] => [child]
+
+    override fn createProxy(_ wrap: (Element) -> Element) {
+        child = wrap(child)
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan => child.measure(available)
+
+    override fn draw(_ available: Size) {
+        // What is drawn to measure (MultiColumn) is not shown: not kept.
+        let matrix = canvas!.matrix
+        if canvas!.kind != .Discard {
+            log.drawn.append(Drawn(id: id, x: matrix.m31, y: matrix.m32, width: available.width, height: available.height))
+        }
+
+        child.draw(available)
+    }
+}
+
+// A block that fits whole or not at all: QuestPDF's SolidBlock.
+final class Solid: Element, Stateful {
+    let width: F32
+    let height: F32
+    var isRendered = false
+
+    init(_ width: F32, _ height: F32) {
+        self.width = width
+        self.height = height
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        if isRendered {
+            return SpacePlan.empty()
+        }
+
+        if width.isGreater(than: available.width) {
+            return SpacePlan.wrap("The content requires more horizontal space than available.")
+        }
+
+        if height.isGreater(than: available.height) {
+            return SpacePlan.wrap("The content requires more vertical space than available.")
+        }
+
+        return SpacePlan.fullRender(width: width, height: height)
+    }
+
+    override fn draw(_ available: Size) {
+        isRendered = true
+    }
+
+    fn resetState(hard: Bool) {
+        isRendered = false
+    }
+
+    fn saveState() -> any Any => isRendered
+
+    fn restoreState(_ state: any Any) {
+        isRendered = state as! Bool
+    }
+}
+
+// A block that splits over as many pages as it needs: QuestPDF's
+// ContinuousBlock.
+final class Continuous: Element, Stateful {
+    let width: F32
+    let height: F32
+    var offset: F32 = 0
+
+    init(_ width: F32, _ height: F32) {
+        self.width = width
+        self.height = height
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        if width.isGreater(than: available.width) {
+            return SpacePlan.wrap("The content requires more horizontal space than available.")
+        }
+
+        if available.height < Size.epsilon {
+            return SpacePlan.wrap("The content requires more vertical space than available.")
+        }
+
+        let remaining = height - offset
+        if remaining < Size.epsilon {
+            return SpacePlan.fullRender(width: 0, height: 0)
+        }
+
+        if remaining > available.height {
+            return SpacePlan.partialRender(width: width, height: available.height)
+        }
+
+        return SpacePlan.fullRender(width: width, height: remaining)
+    }
+
+    override fn draw(_ available: Size) {
+        offset += (height - offset).min(other: available.height)
+        if offset > height - Size.epsilon {
+            offset = 0
+        }
+    }
+
+    fn resetState(hard: Bool) {
+        offset = 0
+    }
+
+    fn saveState() -> any Any => offset
+
+    fn restoreState(_ state: any Any) {
+        offset = state as! F32
+    }
+}
+
+// Draws its child as big as the child measured, to the right when content
+// flows right to left: #46's shrink(), until it lands.
+final class Shrink: Element, ContentDirectionAware {
+    var child: Element = Empty.shared
+    var contentDirection: ContentDirection = .LeftToRight
+
+    override fn children() -> Element[>..] => [child]
+
+    override fn createProxy(_ wrap: (Element) -> Element) {
+        child = wrap(child)
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan => child.measure(available)
+
+    override fn draw(_ available: Size) {
+        let plan = child.measure(available)
+        if plan.type == .Empty || plan.type == .Wrap {
+            return
+        }
+
+        var target = canvas!
+        let x = contentDirection == .RightToLeft ? available.width - plan.width : 0
+        target.translate(PointF(x: x, y: 0))
+        child.draw(plan.size)
+        target.translate(PointF(x: -x, y: 0))
+    }
+}
+
+struct Outcome {
+    let pages: Page[>..]
+    let error: String?
+}
+
+// Lays `root` out in pages of `width` by `height`, at most 20.
+fn run(_ root: Element, _ log: Log, _ width: F32, _ height: F32, direction: ContentDirection = .LeftToRight) -> Outcome {
+    return run(root, log, width, height, direction: direction) { _ in }
+}
+
+// The same, calling `after` with the page number once each page is drawn.
+fn run(_ root: Element, _ log: Log, _ width: F32, _ height: F32, direction: ContentDirection = .LeftToRight, after: (Int) -> Void) -> Outcome {
+    DocumentGenerator.applyContentDirection(root, direction)
+    let canvas = TrackingCanvas(kind: .Semantic)
+    root.visitChildren { element in
+        element.canvas = canvas
+    }
+
+    root.resetStatefulElements(hard: true)
+    let space = Size(width: width, height: height)
+    var pages: Page[>..] = []
+    for number in 1..<21 {
+        log.drawn = []
+        let plan = root.measure(space)
+        if plan.type == .Wrap {
+            return Outcome(pages: pages, error: plan.wrapReason)
+        }
+
+        if plan.type == .Empty {
+            if number == 1 {
+                pages.append(page(0, 0))
+            }
+
+            break
+        }
+
+        root.draw(space)
+        expect(canvas.matrix == Matrix3x2.identity, "the canvas is put back after drawing")
+        pages.append(Page(width: plan.width, height: plan.height, drawn: log.drawn))
+        after(number)
+        if plan.type == .FullRender {
+            break
+        }
+    }
+
+    return Outcome(pages: pages, error: none)
+}
+
+// Whether two lengths are the same within Size.epsilon.
+fn near(_ a: F32, _ b: F32) -> Bool => (a - b).abs() <= Size.epsilon
+
+fn same(_ actual: Page[>..], _ expected: Page[>..]) -> Bool {
+    if actual.count != expected.count {
+        return false
+    }
+
+    for index in 0..<actual.count {
+        let a = actual[index]
+        let e = expected[index]
+        if !near(a.width, e.width) || !near(a.height, e.height) || a.drawn.count != e.drawn.count {
+            return false
+        }
+
+        for item in 0..<a.drawn.count {
+            let x = a.drawn[item]
+            let y = e.drawn[item]
+            if x.id != y.id || !near(x.x, y.x) || !near(x.y, y.y) || !near(x.width, y.width) || !near(x.height, y.height) {
+                return false
+            }
+        }
+    }
+
+    return true
+}
+
+// Lays the content out and checks the pages against `expected`.
+fn expectPages(_ outcome: Outcome, _ expected: Page[>..], file: String = #file, line: Int = #line) {
+    expect(outcome.error == none, "no layout error: \(outcome.error ?? "")", file: file, line: line)
+    expect(same(outcome.pages, expected), "pages: \(outcome.pages)\nexpected: \(expected)", file: file, line: line)
+}
+
+// ---- Building ------------------------------------------------------------------
+
+fn mock(_ log: Log, _ container: Container, _ id: String, _ child: Element = Empty.shared) {
+    let mock = container.attach(Mock(id, log))
+    mock.child = child
+}
+
+// A multi-column of `count` columns 10 apart, its content a column of
+// mocked blocks `item1`... of `height`, 40 wide.
+fn blocks(_ log: Log, columns count: Int, items: Int, height: F32, balance: Bool = false, spacer: Bool = false) -> Container {
+    let root = Container.detached()
+    root.multiColumn { columns in
+        columns.columns(count)
+        columns.spacing(10)
+        columns.balanceHeight(balance)
+        columns.content().column { column in
+            for index in 1..<(items + 1) {
+                mock(log, column.item(), "item\(index)", Solid(40, height))
+            }
+        }
+
+        if spacer {
+            mock(log, columns.spacer(), "spacer")
+        }
+    }
+
+    return root
+}
+
+// What a dynamic component does (#51): one item a page, five in all, each
+// counted when drawn.
+final class Counter: Element, Stateful {
+    var state = 1
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        if state > 5 {
+            return SpacePlan.empty()
+        }
+
+        return state == 5 ? SpacePlan.fullRender(width: 100, height: 50) : SpacePlan.partialRender(width: 100, height: 50)
+    }
+
+    override fn draw(_ available: Size) {
+        state += 1
+    }
+
+    fn resetState(hard: Bool) {
+        state = 1
+    }
+
+    fn saveState() -> any Any => state
+
+    fn restoreState(_ value: any Any) {
+        state = value as! Int
+    }
+}
+
+// ---- QuestPDF.LayoutTests MultiColumnTests -------------------------------------
+
+@test
+fn dynamicComponent() {
+    let log = Log()
+    let counter = Counter()
+    let root = Container.detached()
+    let shrink = root.attach(Shrink())
+    let inner = Container.detached()
+    shrink.child = inner
+    inner.multiColumn { columns in
+        mock(log, columns.content(), "dynamic", counter)
+    }
+
+    var states: Int[>..] = []
+    let outcome = run(root, log, 400, 200) { _ in
+        states.append(counter.state)
+    }
+
+    expectPages(outcome, [
+        page(400, 50, [at("dynamic", 0, 0, 200, 50), at("dynamic", 200, 0, 200, 50)]),
+        page(400, 50, [at("dynamic", 0, 0, 200, 50), at("dynamic", 200, 0, 200, 50)]),
+        page(400, 50, [at("dynamic", 0, 0, 200, 50)]),
+    ])
+    expect(states == [3, 5, 6])
+}
+
+// ---- Added -----------------------------------------------------------------------
+
+@test
+fn twoColumnsOverPages() {
+    let log = Log()
+    let root = blocks(log, columns: 2, items: 5, height: 40)
+    expectPages(run(root, log, 100, 100), [
+        page(100, 80, [at("item1", 0, 0, 45, 40), at("item2", 0, 40, 45, 40), at("item3", 55, 0, 45, 40), at("item4", 55, 40, 45, 40)]),
+        page(100, 40, [at("item5", 0, 0, 45, 40)]),
+    ])
+}
+
+@test
+fn threeColumns() {
+    let log = Log()
+    let root = blocks(log, columns: 3, items: 4, height: 50)
+    expectPages(run(root, log, 320, 100), [
+        page(320, 100, [at("item1", 0, 0, 100, 50), at("item2", 0, 50, 100, 50), at("item3", 110, 0, 100, 50), at("item4", 110, 50, 100, 50)]),
+    ])
+}
+
+@test
+fn balancedOnTheLastPage() {
+    let log = Log()
+    let root = blocks(log, columns: 2, items: 10, height: 10, balance: true)
+    var drawn: Drawn[>..] = []
+    for index in 1..<6 {
+        drawn.append(at("item\(index)", 0, ((index - 1) as F32) * 10, 45, 10))
+    }
+
+    for index in 6..<11 {
+        drawn.append(at("item\(index)", 55, ((index - 6) as F32) * 10, 45, 10))
+    }
+
+    expectPages(run(root, log, 100, 100), [page(100, 50, drawn)])
+}
+
+@test
+fn unbalancedFillsTheFirstColumn() {
+    let log = Log()
+    let root = blocks(log, columns: 2, items: 10, height: 10)
+    let outcome = run(root, log, 100, 100)
+    expect(outcome.pages.count == 1 && outcome.pages[0].height == 100)
+    expect(outcome.pages[0].drawn.count == 10 && outcome.pages[0].drawn[9].x == 0)
+}
+
+@test
+fn balancedOnlyOnTheLastPage() {
+    let log = Log()
+    let root = blocks(log, columns: 2, items: 30, height: 10, balance: true)
+    let outcome = run(root, log, 100, 100)
+    expect(outcome.error == none && outcome.pages.count == 2)
+    expect(outcome.pages[0].height == 100 && outcome.pages[0].drawn.count == 20)
+    expect(outcome.pages[1].height == 50 && outcome.pages[1].drawn.count == 10)
+    expect(outcome.pages[1].drawn[5] == at("item26", 55, 0, 45, 10))
+}
+
+@test
+fn spacerInEveryGapBetweenUsedColumns() {
+    let log = Log()
+    let root = blocks(log, columns: 3, items: 3, height: 50, spacer: true)
+    expectPages(run(root, log, 320, 100), [
+        page(320, 100, [at("item1", 0, 0, 100, 50), at("item2", 0, 50, 100, 50), at("spacer", 100, 0, 10, 100), at("item3", 110, 0, 100, 50)]),
+    ])
+}
+
+@test
+fn spacerStartsAgainInEachGap() {
+    let log = Log()
+    let root = Container.detached()
+    root.multiColumn { columns in
+        columns.columns(3)
+        columns.spacing(10)
+        columns.content().column { column in
+            for _ in 0..<6 {
+                _ = column.item().attach(Solid(40, 50))
+            }
+        }
+
+        columns.spacer().column { rule in
+            mock(log, rule.item(), "rule", Solid(10, 30))
+        }
+    }
+
+    expectPages(run(root, log, 320, 100), [page(320, 100, [at("rule", 100, 0, 10, 30), at("rule", 210, 0, 10, 30)])])
+}
+
+@test
+fn rightToLeftColumnsFlowFromTheRight() {
+    let log = Log()
+    let root = blocks(log, columns: 3, items: 3, height: 50, spacer: true)
+    expectPages(run(root, log, 320, 100, direction: .RightToLeft), [
+        page(320, 100, [at("item1", 220, 0, 100, 50), at("item2", 220, 50, 100, 50), at("spacer", 210, 0, 10, 100), at("item3", 110, 0, 100, 50)]),
+    ])
+}
+
+@test
+fn measuringLeavesEveryStateAsItWas() {
+    let root = Container.detached()
+    var items: Solid[>..] = []
+    root.multiColumn { columns in
+        columns.content().column { column in
+            for _ in 0..<6 {
+                items.append(column.item().attach(Solid(40, 40)))
+            }
+        }
+    }
+
+    let multiColumn = root.child as! MultiColumn
+    let canvas = TrackingCanvas(kind: .Semantic)
+    root.visitChildren { element in
+        element.canvas = canvas
+    }
+
+    expect(multiColumn.measure(Size(width: 100, height: 100)) == SpacePlan.partialRender(width: 100, height: 80))
+    expect(multiColumn.measure(Size(width: 100, height: 100)) == SpacePlan.partialRender(width: 100, height: 80))
+    let column = (multiColumn.content as! Container).child as! Column
+    expect(column.currentIndex == 0)
+    for item in items {
+        expect(!item.isRendered && item.canvas!.kind == .Semantic)
+    }
+
+    multiColumn.draw(Size(width: 100, height: 100))
+    expect(column.currentIndex == 4)
+    expect(multiColumn.measure(Size(width: 100, height: 100)) == SpacePlan.fullRender(width: 100, height: 80))
+    multiColumn.draw(Size(width: 100, height: 100))
+    expect(multiColumn.measure(Size(width: 100, height: 100)) == SpacePlan.empty())
+}
+
+@test
+fn contentThatDoesNotFitWraps() {
+    let root = Container.detached()
+    root.multiColumn { columns in
+        _ = columns.content().attach(Solid(80, 10))
+    }
+
+    let plan = root.child.measure(Size(width: 100, height: 100))
+    expect(plan.type == .Wrap && plan.wrapReason == "The content requires more horizontal space than available.")
+    expect(run(root, Log(), 100, 100).error == "The content requires more horizontal space than available.")
+}
+
+@test
+fn neverCached() {
+    let root = Container.detached()
+    root.multiColumn { columns in
+        _ = columns.content().container().container()
+    }
+
+    let multiColumn = root.child as! MultiColumn
+    let content = multiColumn.content
+    content.createProxy { child in SnapshotCacheRecorderProxy(child) }
+    expect(!multiColumn.applyCaching())
+    var caches = 0
+    multiColumn.visitChildren { element in
+        if element is SnapshotCacheRecorderProxy {
+            caches += 1
+        }
+    }
+
+    expect(caches == 0)
+}
+
+@test
+fn proxiesWrapTheContentAndTheSpacer() {
+    let multiColumn = MultiColumn()
+    multiColumn.createProxy { child in ElementProxy(child) }
+    expect(multiColumn.children()[0] is ElementProxy && multiColumn.children()[1] is ElementProxy)
+}
+
+@test
+fn theSameDocumentWithTheLayoutCacheAndWithout() throws {
+    for caching in [true, false] {
+        let log = Log()
+        let root = blocks(log, columns: 2, items: 6, height: 10)
+        var options = GenerationOptions()
+        options.enableCaching = caching
+        let context = try DocumentGenerator.renderDocument(root, to: DiscardDocumentCanvas(), options: options)
+        expect(context.documentLength == 1)
+    }
+}

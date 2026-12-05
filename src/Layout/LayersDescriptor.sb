@@ -1,0 +1,67 @@
+module Pdf.Layout
+
+/// What the closure of `Container.layers(_:)` builds layers with:
+/// QuestPDF's `LayersDescriptor`. Made only by `layers(_:)`.
+///
+/// ```sable
+/// let root = Container.detached()
+/// root.layers { layers in
+///     _ = layers.layer()
+/// }
+///
+/// assert(root.composeErrors.messages == ["The Layers component needs to have exactly one primary layer. It has none."])
+/// ```
+public final class LayersDescriptor {
+    /// The element being built.
+    package let layers = Layers()
+
+    let errors: ComposeErrors
+
+    /// A descriptor that records its compose errors in `errors`.
+    package init(errors: ComposeErrors) {
+        self.errors = errors
+    }
+
+    /// The message for a number of primary layers other than one.
+    ///
+    /// ```sable
+    /// assert(LayersDescriptor.primaryLayerMessage(count: 2) == "The Layers component needs to have exactly one primary layer. It has 2.")
+    /// ```
+    package static fn primaryLayerMessage(count: Int) -> String {
+        let has = count == 0 ? "none" : "\(count)"
+        return "The Layers component needs to have exactly one primary layer. It has \(has)."
+    }
+
+    /// Adds a layer over the others that does not decide the size: it is
+    /// drawn on every page the primary layer is, from the top on each once
+    /// drawn in full.
+    public fn layer(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return add(Layer(isPrimary: false), file: file, line: line, function: function)
+    }
+
+    /// Adds the layer that decides the size and the paging.
+    public fn primaryLayer(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return add(Layer(isPrimary: true), file: file, line: line, function: function)
+    }
+
+    // Records the error of a number of primary layers other than one.
+    fn validate() {
+        var count = 0
+        for layer in layers.layers {
+            if layer.isPrimary {
+                count += 1
+            }
+        }
+
+        if count != 1 {
+            errors.record(LayersDescriptor.primaryLayerMessage(count: count))
+        }
+    }
+
+    fn add(_ layer: Layer, file: String, line: Int, function: String) -> Container {
+        layer.codeLocation = SourceLocation(file: file, line: line, function: function, name: none)
+        layer.composeErrors.handOver(to: errors)
+        layers.layers.append(layer)
+        return layer
+    }
+}

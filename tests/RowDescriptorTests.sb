@@ -1,0 +1,35 @@
+module RowDescriptorTests
+
+// RowDescriptor: the spacing, the three kinds of item and what each
+// refuses; a refused item's container is not part of the row but its
+// errors still reach the document. The row's own tests are in RowTests.
+
+import Sable.Testing
+import Pdf.Layout
+
+@test
+fn itemsOfEachKind() {
+    let errors = ComposeErrors()
+    let descriptor = RowDescriptor(errors: errors)
+    descriptor.spacing(4)
+    let fixed = descriptor.fixedItem(30)
+    let flex = descriptor.flexItem(2)
+    let auto = descriptor.autoItem()
+    let items = descriptor.row.items
+    expect(descriptor.row.spacing == 4 && items.count == 3)
+    expect(items[0] === fixed && items[0].type == .Fixed && items[0].size == 30)
+    expect(items[1] === flex && items[1].type == .Flex && items[1].size == 2)
+    expect(items[2] === auto && items[2].type == .Auto && items[2].size == 0)
+    expect(items[0].codeLocation != none && errors.messages.isEmpty)
+}
+
+@test
+fn aRefusedItemIsNotInTheRow() {
+    let errors = ComposeErrors()
+    let descriptor = RowDescriptor(errors: errors)
+    let refused = descriptor.fixedItem(-3)
+    _ = refused.container()
+    _ = refused.container()
+    expect(descriptor.row.items.isEmpty)
+    expect(errors.messages == ["The fixed item width cannot be negative.", Container.multipleChildrenMessage])
+}

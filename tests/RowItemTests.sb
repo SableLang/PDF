@@ -1,0 +1,20 @@
+module RowItemTests
+
+// RowItem: its fields, its hint (QuestPDF.UnitTests' RowTests.CompanionHints
+// is in RowTests) with at most one decimal, and its measure and draw as a
+// container's.
+
+import Sable.Testing
+import Pdf.Layout
+
+@test(arguments: [(RowItemType.Flex, F32(3), "Flex 3"), (.Fixed, 144, "Fixed 144"), (.Flex, 2.5, "Flex 2.5"), (.Fixed, 10.04, "Fixed 10"), (.Fixed, 10.06, "Fixed 10.1"), (.Auto, 25, "Auto")])
+fn hint(_ type: RowItemType, _ size: F32, _ expected: String) {
+    expect(RowItem(type: type, size: size).companionHint() == expected)
+}
+
+@test
+fn aNewItem() {
+    let item = RowItem(type: .Fixed, size: 20)
+    expect(item.width == 0 && !item.isRendered && item.child === Empty.shared)
+    expect(item.measure(Size(width: 20, height: 10)) == SpacePlan.fullRender(width: 0, height: 0))
+}
