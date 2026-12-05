@@ -1,0 +1,280 @@
+module Pdf.Layout
+
+import Sable.Drawing.{ PointF }
+import Pdf.Canvas
+
+/// Items side by side, each paging on its own: QuestPDF's `Row`, made by
+/// `Container.row(_:)`.
+///
+/// **Widths.** A fixed item is as wide as it was given; an auto item as
+/// wide as its content measured with unlimited space (measured once, and
+/// again after a reset); flex items share what the others and the spacing
+/// between every two items leave, in proportion to their weights.
+///
+/// **Height.** Every item is measured in its width and the height
+/// available; the row is as tall as the tallest item not yet drawn in full,
+/// and every item is drawn that tall. QuestPDF draws each item with all the
+/// height the row was given instead (a to-do in its source); here the
+/// items get the row's own height (#3, row 6), which differs where a row is
+/// drawn taller than it measured — a row inside an item of a taller row,
+/// for one. QuestPDF's layout tests `RerenderingOfFullyDrawnRow` and
+/// `InlinedTests.InsideRowAutoItemWithCenterAlignment` pin the items at the
+/// full height; their ports here expect the row's.
+///
+/// **Paging.** An item drawn in full is done: on later pages it measures
+/// as empty and the row grows only with the items still going. The row is
+/// done when every item is.
+///
+/// **Right to left**, the first item is at the right edge.
+///
+/// It wraps when an item does not fit at all, when the fixed items and the
+/// spacing leave the flex items a negative width, or when the items need
+/// more room than there is.
+///
+/// ```sable
+/// let root = Container.detached()
+/// root.row { row in
+///     row.spacing(10)
+///     _ = row.fixedItem(30)
+///     _ = row.flexItem()
+/// }
+///
+/// let row = root.child as! Row
+/// assert(row.measure(Size(width: 100, height: 50)) == SpacePlan.fullRender(width: 100, height: 0))
+/// assert(row.items[1].width == 60)
+/// ```
+package final class Row: Element, Stateful, ContentDirectionAware {
+    /// The items, from the start of the line.
+    package var items: RowItem[>..] = []
+
+    /// The room between two items, in points.
+    package var spacing: F32 = 0
+
+    /// The direction content flows in; right to left puts the first item
+    /// at the right.
+    package var contentDirection: ContentDirection = .LeftToRight
+
+    /// The items.
+    package override fn children() -> Element[>..] {
+        var all: Element[>..] = []
+        for item in items {
+            all.append(item)
+        }
+
+        return all
+    }
+
+    /// Leaves the items in place: as in QuestPDF, a proxy goes below each
+    /// item, which the caching pass reaches through the item itself.
+    package override fn createProxy(_ _wrap: (Element) -> Element) { }
+
+    /// What the row may cache: as any element, unless an auto item's content
+    /// may not be cached (a page number, #41). An auto item is measured once
+    /// and keeps its width, so a cache below the row would replay a page
+    /// laid out with a width that has since changed: the caches below are
+    /// taken out and the row is not cached.
+    package override fn applyCaching() -> Bool {
+        var autoUncacheable = false
+        for item in items {
+            if item.type == .Auto && !item.applyCaching() {
+                autoUncacheable = true
+            }
+        }
+
+        if autoUncacheable {
+            removeProxies(of: SnapshotCacheRecorderProxy.self)
+            return false
+        }
+
+        return super.applyCaching()
+    }
+
+    /// The row's size on this page, as the type describes.
+    package override fn measure(_ available: Size) -> SpacePlan {
+        if isDone {
+            return SpacePlan.empty()
+        }
+
+        updateItemWidths(available.width)
+        for item in items {
+            if item.width < -Size.epsilon {
+                return SpacePlan.wrap("One of the items has a negative size, indicating insufficient horizontal space. Usually, fixed items require more space than is available, potentially causing other content to overflow.")
+            }
+        }
+
+        let placed = plan(available)
+        var height: F32 = 0
+        var wraps = false
+        var partial = false
+        for placement in placed {
+            height = height.max(other: placement.plan.height)
+            if !placement.item.isRendered {
+                wraps = wraps || placement.plan.type == .Wrap
+                partial = partial || placement.plan.type == .PartialRender
+            }
+        }
+
+        let last = placed[placed.count - 1]
+        let width = last.offset + last.item.width
+        if wraps {
+            return SpacePlan.wrap("One of the items does not fit (even partially) in the available space.")
+        }
+
+        if width.isGreater(than: available.width) {
+            return SpacePlan.wrap("The content requires more horizontal space than available.")
+        }
+
+        if height.isGreater(than: available.height) {
+            return SpacePlan.wrap("The content requires more vertical space than available.")
+        }
+
+        if partial {
+            return SpacePlan.partialRender(width: width, height: height)
+        }
+
+        return SpacePlan.fullRender(width: width, height: height)
+    }
+
+    /// Draws every item that fits at its offset, in its width and the row's
+    /// height, and marks those drawn in full.
+    package override fn draw(_ available: Size) {
+        if isDone {
+            return
+        }
+
+        updateItemWidths(available.width)
+        let placed = plan(available)
+        var height: F32 = 0
+        for placement in placed {
+            height = height.max(other: placement.plan.height)
+        }
+
+        for placement in placed {
+            let item = placement.item
+            if placement.plan.type == .Empty || placement.plan.type == .FullRender {
+                item.isRendered = true
+            }
+
+            if placement.plan.type == .Wrap || item.width < 0 {
+                continue
+            }
+
+            let x = contentDirection == .RightToLeft ? available.width - placement.offset - item.width : placement.offset
+            drawItem(item, at: x, size: Size(width: item.width, height: height))
+        }
+    }
+
+    /// Forgets which items were drawn, and the widths of the auto items, on
+    /// either kind of reset.
+    package fn resetState(hard: Bool) {
+        for item in items {
+            item.isRendered = false
+            if item.type == .Auto {
+                item.size = 0
+            }
+        }
+    }
+
+    /// Whether each item was drawn in full, a `Bool[>..]` in item order.
+    package fn saveState() -> any Any {
+        var flags: Bool[>..] = []
+        for item in items {
+            flags.append(item.isRendered)
+        }
+
+        return flags
+    }
+
+    /// Puts back flags `saveState()` gave.
+    package fn restoreState(_ state: any Any) {
+        let flags = state as! Bool[>..]
+        for index in 0..<items.count {
+            items[index].isRendered = flags[index]
+        }
+    }
+
+    // Whether there is nothing (more) to draw.
+    var isDone: Bool {
+        get {
+            for item in items {
+                if !item.isRendered {
+                    return false
+                }
+            }
+
+            return true
+        }
+    }
+
+    // Works out every item's width in `available` points: auto items are
+    // measured once, flex items share what is left.
+    fn updateItemWidths(_ available: F32) {
+        var weights: F32 = 0
+        var constant: F32 = 0
+        for item in items {
+            if item.type == .Auto && item.size == 0 {
+                item.size = item.measure(Size.max).width
+            }
+
+            if item.type == .Flex {
+                weights += item.size
+            } else {
+                constant += item.size
+            }
+        }
+
+        let gaps = ((items.count - 1) as F32) * spacing
+        let unit: F32 = weights <= 0 ? 0 : (available - constant - gaps) / weights
+        for item in items {
+            item.width = item.type == .Flex ? item.size * unit : item.size
+        }
+    }
+
+    // Every item measured in its width at its offset from the start: in the
+    // height available, and, unless an unfinished item wraps, again in the
+    // height of the tallest unfinished one.
+    fn plan(_ available: Size) -> RowPlacement[>..] {
+        var placed: RowPlacement[>..] = []
+        var offset: F32 = 0
+        var height: F32 = 0
+        var wraps = false
+        for item in items {
+            let plan = item.measure(Size(width: item.width, height: available.height))
+            placed.append(RowPlacement(item: item, offset: offset, plan: plan))
+            offset += item.width + spacing
+            if !item.isRendered {
+                wraps = wraps || plan.type == .Wrap
+                height = height.max(other: plan.height)
+            }
+        }
+
+        if wraps {
+            return placed
+        }
+
+        for index in 0..<placed.count {
+            let item = placed[index].item
+            placed[index] = RowPlacement(item: item, offset: placed[index].offset, plan: item.measure(Size(width: item.width, height: height)))
+        }
+
+        return placed
+    }
+
+    // Draws `item` moved right by `offset`.
+    fn drawItem(_ item: Element, at offset: F32, size: Size) {
+        if var target = canvas {
+            target.translate(PointF(x: offset, y: 0))
+            item.draw(size)
+            target.translate(PointF(x: -offset, y: 0))
+        } else {
+            item.draw(size)
+        }
+    }
+}
+
+// An item placed in the row: where it starts and what it measured.
+struct RowPlacement {
+    let item: RowItem
+    let offset: F32
+    let plan: SpacePlan
+}

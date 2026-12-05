@@ -1,0 +1,23 @@
+module Pdf.Layout
+
+// Container.row(_:): items side by side (Row).
+
+extension Container {
+    /// Places a row here, built by `build`: fixed, flex and auto items side
+    /// by side, each paging on its own (`Row`). QuestPDF's `Row`.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// root.row { row in
+    ///     _ = row.fixedItem(50)
+    ///     _ = row.flexItem()
+    /// }
+    ///
+    /// assert((root.child as! Row).items.count == 2)
+    /// ```
+    public fn row(file: String = #file, line: Int = #line, function: String = #function, _ build: (RowDescriptor) -> Void) {
+        let descriptor = RowDescriptor(errors: composeErrors)
+        build(descriptor)
+        _ = attach(descriptor.row, file: file, line: line, function: function)
+    }
+}

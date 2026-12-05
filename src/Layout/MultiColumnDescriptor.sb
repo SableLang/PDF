@@ -1,0 +1,134 @@
+module Pdf.Layout
+
+/// What the closure of `Container.multiColumn(_:)` builds a multi-column
+/// with: QuestPDF's `MultiColumnDescriptor`. Made only by `multiColumn(_:)`.
+///
+/// ```sable
+/// let root = Container.detached()
+/// root.multiColumn { columns in
+///     columns.columns(1)
+///     columns.spacing(-5)
+///     _ = columns.content()
+///     _ = columns.content()
+/// }
+///
+/// assert(root.composeErrors.messages == [
+///     "The 'MultiColumn.Columns' value should be higher than 1.",
+///     "The MultiColumn spacing cannot be negative.",
+///     "The 'MultiColumn.Content' layer has already been defined. Please call this method only once.",
+/// ])
+/// ```
+public final class MultiColumnDescriptor {
+    /// The element being built.
+    package let multiColumn = MultiColumn()
+
+    let errors: ComposeErrors
+    var hasContent = false
+    var hasSpacer = false
+
+    /// A descriptor that records its compose errors in `errors`.
+    package init(errors: ComposeErrors) {
+        self.errors = errors
+    }
+
+    /// Sets how many columns there are: 2 unless set. Fewer than 2 records
+    /// "The 'MultiColumn.Columns' value should be higher than 1.".
+    public fn columns(_ value: Int = 2) {
+        if value < 2 {
+            errors.record("The 'MultiColumn.Columns' value should be higher than 1.")
+            return
+        }
+
+        multiColumn.columnCount = value
+    }
+
+    /// Sets the room between two columns, in points. QuestPDF does not
+    /// check it; here, as for the column, the row and inlined (#3, row 4),
+    /// a number that is not finite records "The MultiColumn spacing must
+    /// be a finite number." and a negative one "The MultiColumn spacing
+    /// cannot be negative.", and the spacing stays as it was.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// root.multiColumn { columns in
+    ///     columns.spacing(F32.infinity)
+    /// }
+    ///
+    /// assert(root.composeErrors.messages == ["The MultiColumn spacing must be a finite number."])
+    /// ```
+    public fn spacing(_ value: F32) {
+        if !value.isFinite {
+            errors.record("The MultiColumn spacing must be a finite number.")
+            return
+        }
+
+        if value < 0 {
+            errors.record("The MultiColumn spacing cannot be negative.")
+            return
+        }
+
+        multiColumn.spacing = value
+    }
+
+    /// Makes the columns of the last page as short as they can be, so the
+    /// content ends level across them; off unless set.
+    public fn balanceHeight(_ enable: Bool = true) {
+        multiColumn.balanceHeight = enable
+    }
+
+    /// The container of the content poured into the columns. A second call
+    /// records "The 'MultiColumn.Content' layer has already been defined.
+    /// Please call this method only once." and returns a container that is
+    /// not part of the element.
+    public fn content(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        if hasContent {
+            return rejected("The 'MultiColumn.Content' layer has already been defined. Please call this method only once.")
+        }
+
+        hasContent = true
+        let content = made(file: file, line: line, function: function)
+        multiColumn.content = content
+        return content
+    }
+
+    /// The container of what is drawn in each gap between two columns the
+    /// content is drawn in (a vertical rule, say), from the top in every
+    /// gap. A second call records "The 'MultiColumn.Spacer' layer has
+    /// already been defined. Please call this method only once.".
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// root.multiColumn { columns in
+    ///     _ = columns.spacer()
+    ///     _ = columns.spacer()
+    /// }
+    ///
+    /// assert(root.composeErrors.messages == ["The 'MultiColumn.Spacer' layer has already been defined. Please call this method only once."])
+    /// ```
+    public fn spacer(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        if hasSpacer {
+            return rejected("The 'MultiColumn.Spacer' layer has already been defined. Please call this method only once.")
+        }
+
+        // QuestPDF also marks the spacer a layout artifact; that mark is
+        // #52's.
+        hasSpacer = true
+        let spacer = made(file: file, line: line, function: function)
+        multiColumn.spacer = spacer
+        return spacer
+    }
+
+    fn made(file: String, line: Int, function: String) -> Container {
+        let container = Container()
+        container.codeLocation = SourceLocation(file: file, line: line, function: function, name: none)
+        container.composeErrors.handOver(to: errors)
+        return container
+    }
+
+    fn rejected(_ message: String) -> Container {
+        errors.record(message)
+        let detached = Container()
+        detached.composeErrors.handOver(to: errors)
+        return detached
+    }
+}

@@ -1,0 +1,90 @@
+module Pdf.Layout
+
+/// Layers drawn one over another in the same space: QuestPDF's `Layers`,
+/// made by `Container.layers(_:)`.
+///
+/// One layer is the primary one: it alone decides how much room the
+/// element takes and how it pages, and its wrap is the element's. The
+/// others are drawn in the full space on every page the primary layer is
+/// drawn on, started again from the top on each page once drawn in full
+/// (QuestPDF puts them in `repeat()`, #47). Layers are drawn in the order
+/// they were declared, each over the ones before; a layer that does not fit
+/// on a page is left out there.
+///
+/// ```sable
+/// let root = Container.detached()
+/// root.layers { layers in
+///     _ = layers.layer()
+///     _ = layers.primaryLayer()
+/// }
+///
+/// let layers = root.child as! Layers
+/// assert(layers.layers.count == 2 && layers.primary === layers.layers[1])
+/// assert(layers.measure(Size(width: 10, height: 10)) == SpacePlan.fullRender(width: 0, height: 0))
+/// ```
+package final class Layers: Element {
+    /// The layers, from the bottom.
+    package var layers: Layer[>..] = []
+
+    /// The primary layer: the first one marked so.
+    package var primary: Layer? {
+        get {
+            for layer in layers {
+                if layer.isPrimary {
+                    return layer
+                }
+            }
+
+            return none
+        }
+    }
+
+    /// The layers.
+    package override fn children() -> Element[>..] {
+        var all: Element[>..] = []
+        for layer in layers {
+            all.append(layer)
+        }
+
+        return all
+    }
+
+    /// Replaces the content of every layer with `wrap(content)`: the
+    /// layers stay, so the primary one is still known.
+    package override fn createProxy(_ wrap: (Element) -> Element) {
+        for layer in layers {
+            layer.createProxy(wrap)
+        }
+    }
+
+    /// The primary layer's plan; its wrap becomes the element's own.
+    package override fn measure(_ available: Size) -> SpacePlan {
+        guard let main = primary else {
+            return SpacePlan.wrap(LayersDescriptor.primaryLayerMessage(count: 0))
+        }
+
+        let plan = main.measure(available)
+        if plan.type == .Wrap {
+            return SpacePlan.wrap("The content of the primary layer does not fit (even partially) the available space.")
+        }
+
+        return plan
+    }
+
+    /// Draws every layer that fits, in order, in the full space; a
+    /// secondary layer drawn in full starts again on the next page.
+    package override fn draw(_ available: Size) {
+        for layer in layers {
+            let plan = layer.measure(available)
+            if plan.type == .Wrap {
+                continue
+            }
+
+            layer.draw(available)
+            if !layer.isPrimary && plan.type == .FullRender {
+                // What repeat() (#47) does once its content is drawn in full.
+                layer.resetStatefulElements(hard: false)
+            }
+        }
+    }
+}

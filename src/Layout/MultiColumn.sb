@@ -1,0 +1,240 @@
+module Pdf.Layout
+
+import Sable.Drawing.{ PointF }
+import Pdf.Canvas
+
+/// One flow of content poured into several columns side by side, as a
+/// newspaper sets text: QuestPDF's `MultiColumn`, made by
+/// `Container.multiColumn(_:)`.
+///
+/// The columns are equally wide, `spacing` apart, and as tall as the space
+/// given. The content fills the first column, goes on in the second, and so
+/// on; what the last column cannot hold goes to the next page. Right to
+/// left, the first column is the rightmost. The element is always as wide
+/// as the space; it is as tall as its tallest column.
+///
+/// **Measuring by drawing.** How much of the content one column takes
+/// depends on how much the columns before it took, which only drawing
+/// tells: so to measure, the content is drawn column by column into a
+/// canvas that keeps nothing, and the paging state of every element of the
+/// content is put back afterwards. Measuring never moves it on.
+/// (QuestPDF puts an observer over each stateful element instead and puts
+/// back only those drawn; what they keep is the same.)
+///
+/// **Balancing** (`balanceHeight`): on the last page, when all that is left
+/// fits, the columns are made as short as they can be with the content
+/// still fitting — found in 8 rounds of bisection — so the text ends level
+/// rather than filling the first columns. Other pages are full.
+///
+/// **The spacer** is drawn in the gap after each column the content is
+/// drawn in but the last (a vertical rule, say), from the top on every gap.
+///
+/// A multi-column and what is in it are never cached (#43): its content is
+/// drawn more often than it is shown.
+///
+/// ```sable
+/// let root = Container.detached()
+/// root.multiColumn { columns in
+///     columns.columns(3)
+///     columns.spacing(10)
+///     _ = columns.content()
+/// }
+///
+/// let multiColumn = root.child as! MultiColumn
+/// assert(multiColumn.columnCount == 3 && multiColumn.spacing == 10)
+/// assert(multiColumn.measure(Size(width: 320, height: 100)) == SpacePlan.fullRender(width: 320, height: 0))
+/// ```
+package final class MultiColumn: Element, ContentDirectionAware {
+    /// The content poured into the columns.
+    package var content: Element = Empty.shared
+
+    /// What is drawn in each gap between two used columns.
+    package var spacer: Element = Empty.shared
+
+    /// How many columns: 2 unless set.
+    package var columnCount = 2
+
+    /// The room between two columns, in points.
+    package var spacing: F32 = 0
+
+    /// Whether the columns of the last page are made as short as they can
+    /// be.
+    package var balanceHeight = false
+
+    /// The direction content flows in; right to left, the first column is
+    /// the rightmost.
+    package var contentDirection: ContentDirection = .LeftToRight
+
+    let discard = TrackingCanvas(kind: .Discard)
+
+    /// The content and the spacer.
+    package override fn children() -> Element[>..] {
+        return [content, spacer]
+    }
+
+    /// Replaces the content and the spacer with `wrap` of each.
+    package override fn createProxy(_ wrap: (Element) -> Element) {
+        content = wrap(content)
+        spacer = wrap(spacer)
+    }
+
+    /// Never cached, nor anything in it: the caches below are taken out.
+    package override fn applyCaching() -> Bool {
+        removeProxies(of: SnapshotCacheRecorderProxy.self)
+        return false
+    }
+
+    /// How the content fills the columns on this page, as the type
+    /// describes.
+    package override fn measure(_ available: Size) -> SpacePlan {
+        let width = columnWidth(available.width)
+        let columns = measureColumns(Size(width: width, height: available.height))
+        if columns.first.type == .Wrap {
+            return columns.first.forwarded(through: content.elementName)
+        }
+
+        if columns.first.type == .Empty {
+            return columns.first
+        }
+
+        if columns.last.type == .PartialRender || columns.last.type == .Wrap {
+            return SpacePlan.partialRender(width: available.width, height: columns.tallest)
+        }
+
+        if !balanceHeight {
+            return SpacePlan.fullRender(width: available.width, height: columns.tallest)
+        }
+
+        var low: F32 = 0
+        var high = available.height
+        var best = available.height
+        for _ in 0..<8 {
+            let middle = (low + high) / 2
+            let trial = measureColumns(Size(width: width, height: middle))
+            if trial.last.type == .Empty || trial.last.type == .FullRender {
+                best = middle
+                high = middle
+            } else {
+                low = middle
+            }
+        }
+
+        let balanced = measureColumns(Size(width: width, height: best))
+        return SpacePlan.fullRender(width: available.width, height: balanced.tallest)
+    }
+
+    /// Draws the content column by column, and the spacer in the gaps
+    /// between the columns used. Balanced, the columns are as tall as the
+    /// element measured (QuestPDF wraps it in `shrinkVertical()`, #46, to
+    /// the same end).
+    package override fn draw(_ available: Size) {
+        var space = available
+        if balanceHeight {
+            let plan = measure(available)
+            if plan.type == .Empty || plan.type == .Wrap {
+                return
+            }
+
+            space = Size(width: available.width, height: plan.height)
+        }
+
+        point(content, at: canvas)
+        let width = columnWidth(space.width)
+        let rightToLeft = contentDirection == .RightToLeft
+        var offset: F32 = 0
+        for column in 0..<columnCount {
+            let plan = content.measure(Size(width: width, height: space.height))
+            if plan.type == .Empty || plan.type == .Wrap {
+                break
+            }
+
+            let x = rightToLeft ? space.width - offset - width : offset
+            drawElement(content, at: x, size: Size(width: width, height: plan.height))
+            offset += width
+            if plan.type == .FullRender || column == columnCount - 1 {
+                break
+            }
+
+            let gap = Size(width: spacing, height: space.height)
+            let spacerPlan = spacer.measure(gap)
+            if spacerPlan.type != .Wrap {
+                drawElement(spacer, at: rightToLeft ? space.width - offset - spacing : offset, size: gap)
+                if spacerPlan.type == .FullRender {
+                    // What repeat() (#47) does once its content is drawn in full.
+                    spacer.resetStatefulElements(hard: false)
+                }
+            }
+
+            offset += spacing
+        }
+    }
+
+    // How wide each column is in `width` points.
+    fn columnWidth(_ width: F32) -> F32 {
+        return (width - spacing * ((columnCount - 1) as F32)) / (columnCount as F32)
+    }
+
+    // Measures the columns by drawing the content into each, in `space`,
+    // to a discard canvas: the first column's plan, the last one's (the
+    // first that ends the content, or the last column's), and the tallest
+    // height. The content's paging state is put back afterwards.
+    fn measureColumns(_ space: Size) -> MultiColumnMeasure {
+        var states: (any Stateful, any Any)[>..] = []
+        content.visitChildren { element in
+            if let stateful = element as? any Stateful {
+                states.append((stateful, stateful.saveState()))
+            }
+        }
+
+        point(content, at: discard)
+        var first = SpacePlan.empty()
+        var last = SpacePlan.empty()
+        var tallest: F32 = 0
+        for column in 0..<columnCount {
+            let plan = content.measure(space)
+            if column == 0 {
+                first = plan
+            }
+
+            last = plan
+            tallest = tallest.max(other: plan.height)
+            if plan.type != .PartialRender {
+                break
+            }
+
+            content.draw(Size(width: space.width, height: plan.height))
+        }
+
+        for (element, state) in states {
+            element.restoreState(state)
+        }
+
+        point(content, at: canvas)
+        return MultiColumnMeasure(first: first, last: last, tallest: tallest)
+    }
+
+    // Points the canvas of every element of `element`'s tree at `target`.
+    fn point(_ element: Element, at target: (any DrawingCanvas)?) {
+        element.visitChildren { each in
+            each.canvas = target
+        }
+    }
+
+    // Draws `element` moved right by `offset`.
+    fn drawElement(_ element: Element, at offset: F32, size: Size) {
+        if var target = canvas {
+            target.translate(PointF(x: offset, y: 0))
+            element.draw(size)
+            target.translate(PointF(x: -offset, y: 0))
+        } else {
+            element.draw(size)
+        }
+    }
+}
+
+// What measuring the columns found.
+struct MultiColumnMeasure {
+    let first: SpacePlan
+    let last: SpacePlan
+    let tallest: F32
+}

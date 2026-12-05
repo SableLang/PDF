@@ -1,0 +1,291 @@
+module Pdf.Layout
+
+import Sable.Drawing.{ PointF }
+import Pdf.Canvas
+
+/// Items flowing in lines, as words do: QuestPDF's `Inlined`, made by
+/// `Container.inlined(_:)`.
+///
+/// **Lines.** Each item is measured in the full width and unlimited
+/// height; items join the line while they fit across it, with
+/// `horizontalSpacing` between them. Items are atomic: one that would fit
+/// only in part (`PartialRender`) or not at all ends the line, and if it
+/// starts one, nothing more is placed. Lines are stacked with
+/// `verticalSpacing` between them while they fit down the page; the rest
+/// goes to the next page.
+///
+/// **In a line**, items sit at its top, middle or bottom (`baseline`) and
+/// are spread across it by `alignment`: left, center, right, justified, or
+/// with even room around them. Without an alignment, items start at the
+/// left, or at the right when content flows right to left, where the order
+/// of the items is mirrored too. An item of no height is drawn as tall as
+/// the line, from where its own height would put it (QuestPDF's quirk,
+/// kept). The size the element answers is that of its lines, without the
+/// room alignment adds.
+///
+/// **Empty items** — content hidden, measuring `Empty` — take no width and
+/// no spacing (#3, row 7; QuestPDF has a to-do on this and spaces them).
+///
+/// ```sable
+/// let root = Container.detached()
+/// root.inlined { inlined in
+///     inlined.spacing(5)
+///     _ = inlined.item()
+/// }
+///
+/// let inlined = root.child as! Inlined
+/// assert(inlined.horizontalSpacing == 5 && inlined.verticalSpacing == 5)
+/// assert(inlined.measure(Size(width: 100, height: 100)) == SpacePlan.fullRender(width: 0, height: 0))
+/// ```
+package final class Inlined: Element, Stateful, ContentDirectionAware {
+    /// The items, in reading order.
+    package var items: Element[>..] = []
+
+    /// The room between two lines, in points.
+    package var verticalSpacing: F32 = 0
+
+    /// The room between two items of a line, in points.
+    package var horizontalSpacing: F32 = 0
+
+    /// Where items of different heights sit in their line: `Top` unless set.
+    package var baseline: VerticalAlignment = .Top
+
+    /// How items are spread across their line; `none`: left, or right when
+    /// content flows right to left.
+    package var alignment: InlinedAlignment? = none
+
+    /// The direction content flows in.
+    package var contentDirection: ContentDirection = .LeftToRight
+
+    /// The first item not drawn yet: the paging state.
+    package var currentIndex = 0
+
+    /// The items.
+    package override fn children() -> Element[>..] {
+        return items
+    }
+
+    /// Replaces every item with `wrap(item)`.
+    package override fn createProxy(_ wrap: (Element) -> Element) {
+        for index in 0..<items.count {
+            items[index] = wrap(items[index])
+        }
+    }
+
+    /// The lines that fit on this page, as the type describes. `Empty` when
+    /// every item was drawn.
+    package override fn measure(_ available: Size) -> SpacePlan {
+        if currentIndex >= items.count {
+            return SpacePlan.empty()
+        }
+
+        let lines = compose(available)
+        if lines.isEmpty {
+            return SpacePlan.wrap("The available space is not sufficient to fully render even a single item.")
+        }
+
+        var width: F32 = 0
+        var height: F64 = 0
+        var shown = 0
+        var placed = 0
+        for line in lines {
+            placed += line.count
+            if line.isBlank {
+                continue
+            }
+
+            width = width.max(other: line.extent(horizontalSpacing))
+            height += line.height as F64
+            shown += 1
+        }
+
+        if shown > 1 {
+            height += ((shown - 1) as F64) * (verticalSpacing as F64)
+        }
+
+        let size = Size(width: width, height: height as F32)
+        if currentIndex + placed >= items.count {
+            return SpacePlan.fullRender(size)
+        }
+
+        return SpacePlan.partialRender(size)
+    }
+
+    /// Draws the lines that fit, each item at its place in its line and in
+    /// its own size, and moves past them.
+    package override fn draw(_ available: Size) {
+        if currentIndex >= items.count {
+            return
+        }
+
+        let lines = compose(available)
+        var top: F64 = 0
+        var placed = 0
+        for line in lines {
+            placed += line.count
+            if line.isBlank {
+                continue
+            }
+
+            drawLine(line, top: top as F32, width: available.width)
+            top += (line.height as F64) + (verticalSpacing as F64)
+        }
+
+        currentIndex += placed
+    }
+
+    /// Starts again from the first item, on either kind of reset.
+    package fn resetState(hard: Bool) {
+        currentIndex = 0
+    }
+
+    /// The index of the first item not drawn, an `Int`.
+    package fn saveState() -> any Any {
+        return currentIndex
+    }
+
+    /// Puts back an index `saveState()` gave.
+    package fn restoreState(_ state: any Any) {
+        currentIndex = state as! Int
+    }
+
+    // The alignment the lines use.
+    var effectiveAlignment: InlinedAlignment {
+        get {
+            if let set = alignment {
+                return set
+            }
+
+            return contentDirection == .RightToLeft ? .Right : .Left
+        }
+    }
+
+    // The lines that fit in `available` from the current item on.
+    fn compose(_ available: Size) -> InlinedLine[>..] {
+        var lines: InlinedLine[>..] = []
+        var top: F64 = 0
+        var index = currentIndex
+        while index < items.count {
+            let line = composeLine(from: index, width: available.width)
+            if line.count == 0 {
+                break
+            }
+
+            if !line.isBlank {
+                if ((top + (line.height as F64)) as F32).isGreater(than: available.height) {
+                    break
+                }
+
+                top += (line.height as F64) + (verticalSpacing as F64)
+            }
+
+            lines.append(line)
+            index += line.count
+        }
+
+        return lines
+    }
+
+    // The items, from `start` on, that fit across one line of `width`.
+    fn composeLine(from start: Int, width: F32) -> InlinedLine {
+        var line = InlinedLine()
+        var offset: F32 = effectiveAlignment == .SpaceAround ? 2 * horizontalSpacing : 0
+        var index = start
+        while index < items.count {
+            let plan = items[index].measure(Size(width: width, height: Size.infinity))
+            if plan.type == .PartialRender || plan.type == .Wrap {
+                break
+            }
+
+            if plan.type == .Empty {
+                line.count += 1
+                index += 1
+                continue
+            }
+
+            if (offset + plan.width).isGreater(than: width) {
+                break
+            }
+
+            offset += plan.width + horizontalSpacing
+            line.items.append(items[index])
+            line.sizes.append(plan.size)
+            line.width += plan.width as F64
+            line.height = line.height.max(other: plan.height)
+            line.count += 1
+            index += 1
+        }
+
+        return line
+    }
+
+    // Draws a line's items at their places, `top` points down.
+    fn drawLine(_ line: InlinedLine, top: F32, width: F32) {
+        let count = line.items.count
+        let lineWidth = line.width as F32
+        let room = width - lineWidth - ((count - 1) as F32) * horizontalSpacing
+        let alignment = effectiveAlignment
+        let rightToLeft = contentDirection == .RightToLeft
+        var gap = horizontalSpacing
+        if count == 1 {
+            gap = 0
+        } else if alignment == .Justify {
+            gap = (width - lineWidth) / ((count - 1) as F32)
+        } else if alignment == .SpaceAround {
+            gap = (width - lineWidth) / ((count + 1) as F32)
+        }
+
+        var offset: F32 = match alignment {
+            case .Left        => rightToLeft ? room : 0
+            case .Center      => room / 2
+            case .Right       => rightToLeft ? 0 : room
+            case .Justify     => 0
+            case .SpaceAround => gap
+        }
+
+        for index in 0..<count {
+            let size = line.sizes[index]
+            let difference = line.height - size.height
+            let down: F32 = match baseline {
+                case .Top    => 0
+                case .Middle => difference / 2
+                case .Bottom => difference
+            }
+
+            let height = size.height == 0 ? line.height : size.height
+            let x = rightToLeft ? width - size.width - offset : offset
+            drawItem(line.items[index], at: PointF(x: x, y: top + down), size: Size(width: size.width, height: height))
+            offset += size.width + gap
+        }
+    }
+
+    // Draws `item` moved by `offset`.
+    fn drawItem(_ item: Element, at offset: PointF, size: Size) {
+        if var target = canvas {
+            target.translate(offset)
+            item.draw(size)
+            target.translate(PointF(x: -offset.x, y: -offset.y))
+        } else {
+            item.draw(size)
+        }
+    }
+}
+
+// A line: the items shown in it with their sizes, the width they add up
+// to (in F64) and the tallest height; `count` also counts the empty items
+// it took, which show nothing.
+struct InlinedLine {
+    var items: Element[>..] = []
+    var sizes: Size[>..] = []
+    var width: F64 = 0
+    var height: F32 = 0
+    var count = 0
+
+    // Whether it shows nothing: only empty items.
+    var isBlank: Bool => items.isEmpty
+
+    // How wide it is with `spacing` between its items.
+    fn extent(_ spacing: F32) -> F32 {
+        return (width as F32) + ((items.count - 1) as F32) * spacing
+    }
+}

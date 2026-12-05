@@ -1,0 +1,74 @@
+module Pdf.Layout
+
+/// What the closure of `Container.column(_:)` builds a column with:
+/// QuestPDF's `ColumnDescriptor`. Made only by `column(_:)`.
+///
+/// ```sable
+/// let root = Container.detached()
+/// var first: Container? = none
+/// root.column { column in
+///     column.spacing(5)
+///     first = column.item()
+///     column.spacing(-1)
+/// }
+///
+/// let column = root.child as! Column
+/// assert(column.spacing == 5 && column.items[0] === first!)
+/// assert(root.composeErrors.messages == ["The column spacing cannot be negative."])
+/// ```
+public final class ColumnDescriptor {
+    /// The column being built.
+    package let column = Column()
+
+    let errors: ComposeErrors
+
+    /// A descriptor that records its compose errors in `errors`.
+    package init(errors: ComposeErrors) {
+        self.errors = errors
+    }
+
+    /// Sets the room between two items that have height, in points. A
+    /// number that is not finite records "The column spacing must be a
+    /// finite number."; a negative one, "The column spacing cannot be
+    /// negative."; either leaves the spacing as it was.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// root.column { column in
+    ///     column.spacing(F32.nan)
+    /// }
+    ///
+    /// assert(root.composeErrors.messages == ["The column spacing must be a finite number."])
+    /// ```
+    public fn spacing(_ value: F32) {
+        if !value.isFinite {
+            errors.record("The column spacing must be a finite number.")
+            return
+        }
+
+        if value < 0 {
+            errors.record("The column spacing cannot be negative.")
+            return
+        }
+
+        column.spacing = value
+    }
+
+    /// Adds an item below the others and returns its container.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// root.column { column in
+    ///     _ = column.item().container()
+    /// }
+    ///
+    /// assert((root.child as! Column).items.count == 1)
+    /// ```
+    public fn item(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        let item = Container()
+        item.codeLocation = SourceLocation(file: file, line: line, function: function, name: none)
+        item.composeErrors.handOver(to: errors)
+        column.items.append(item)
+        return item
+    }
+}

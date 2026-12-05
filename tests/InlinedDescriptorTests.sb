@@ -1,0 +1,49 @@
+module InlinedDescriptorTests
+
+// InlinedDescriptor: each setting, the last call winning, the spacings it
+// refuses, and the items it adds. The element's own tests are in
+// InlinedTests.
+
+import Sable.Testing
+import Pdf.Layout
+
+@test
+fn settings() {
+    let errors = ComposeErrors()
+    let descriptor = InlinedDescriptor(errors: errors)
+    let inlined = descriptor.inlined
+    expect(inlined.baseline == .Top && inlined.alignment == none)
+    descriptor.spacing(6)
+    expect(inlined.verticalSpacing == 6 && inlined.horizontalSpacing == 6)
+    descriptor.horizontalSpacing(2)
+    expect(inlined.horizontalSpacing == 2 && inlined.verticalSpacing == 6)
+    descriptor.baselineMiddle()
+    expect(inlined.baseline == .Middle)
+    descriptor.baselineBottom()
+    expect(inlined.baseline == .Bottom)
+    descriptor.baselineTop()
+    expect(inlined.baseline == .Top)
+    descriptor.alignLeft()
+    expect(inlined.alignment == .Left)
+    descriptor.alignCenter()
+    expect(inlined.alignment == .Center)
+    descriptor.alignRight()
+    expect(inlined.alignment == .Right)
+    descriptor.alignJustify()
+    expect(inlined.alignment == .Justify)
+    descriptor.alignSpaceAround()
+    expect(inlined.alignment == .SpaceAround)
+    expect(errors.messages.isEmpty)
+}
+
+@test
+fn items() {
+    let errors = ComposeErrors()
+    let descriptor = InlinedDescriptor(errors: errors)
+    let first = descriptor.item()
+    let second = descriptor.item()
+    expect(descriptor.inlined.items.count == 2 && descriptor.inlined.items[0] === first && descriptor.inlined.items[1] === second)
+    _ = second.container()
+    _ = second.container()
+    expect(errors.messages == [Container.multipleChildrenMessage])
+}

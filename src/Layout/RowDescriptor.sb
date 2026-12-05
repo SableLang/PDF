@@ -1,0 +1,122 @@
+module Pdf.Layout
+
+/// What the closure of `Container.row(_:)` builds a row with: QuestPDF's
+/// `RowDescriptor`. Made only by `row(_:)`.
+///
+/// A call with a bad argument records a compose error and returns a
+/// container that is not part of the row, so the chain goes on.
+///
+/// ```sable
+/// let root = Container.detached()
+/// root.row { row in
+///     row.spacing(5)
+///     _ = row.fixedItem(40)
+///     _ = row.flexItem(2)
+///     _ = row.autoItem()
+///     _ = row.flexItem(0)
+/// }
+///
+/// let row = root.child as! Row
+/// assert(row.items.count == 3 && row.spacing == 5)
+/// assert(root.composeErrors.messages == ["The flex item weight must be greater than zero."])
+/// ```
+public final class RowDescriptor {
+    /// The row being built.
+    package let row = Row()
+
+    let errors: ComposeErrors
+
+    /// A descriptor that records its compose errors in `errors`.
+    package init(errors: ComposeErrors) {
+        self.errors = errors
+    }
+
+    /// Sets the room between two items, in points. A negative number
+    /// records "The row spacing cannot be negative." and leaves the spacing
+    /// as it was.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// root.row { row in
+    ///     row.spacing(-2)
+    /// }
+    ///
+    /// assert(root.composeErrors.messages == ["The row spacing cannot be negative."])
+    /// ```
+    public fn spacing(_ value: F32) {
+        if value < 0 {
+            errors.record("The row spacing cannot be negative.")
+            return
+        }
+
+        row.spacing = value
+    }
+
+    /// Adds an item that takes a share of the width the fixed and auto
+    /// items and the spacing leave, in proportion to `weight`. A weight not
+    /// above zero records "The flex item weight must be greater than
+    /// zero.".
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// root.row { row in
+    ///     _ = row.flexItem()
+    /// }
+    ///
+    /// assert((root.child as! Row).items[0].size == 1)
+    /// ```
+    public fn flexItem(_ weight: F32 = 1, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        if !(weight > 0) {
+            return rejected("The flex item weight must be greater than zero.")
+        }
+
+        return add(RowItem(type: .Flex, size: weight), file: file, line: line, function: function)
+    }
+
+    /// Adds an item `width` points wide. A negative width records "The
+    /// fixed item width cannot be negative.".
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// root.row { row in
+    ///     _ = row.fixedItem(-1)
+    /// }
+    ///
+    /// assert(root.composeErrors.messages == ["The fixed item width cannot be negative."])
+    /// ```
+    public fn fixedItem(_ width: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        if !(width >= 0) {
+            return rejected("The fixed item width cannot be negative.")
+        }
+
+        return add(RowItem(type: .Fixed, size: width), file: file, line: line, function: function)
+    }
+
+    /// Adds an item as wide as its content measured with unlimited space.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// root.row { row in
+    ///     _ = row.autoItem()
+    /// }
+    ///
+    /// assert((root.child as! Row).items[0].type == .Auto)
+    /// ```
+    public fn autoItem(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return add(RowItem(type: .Auto, size: 0), file: file, line: line, function: function)
+    }
+
+    fn add(_ item: RowItem, file: String, line: Int, function: String) -> Container {
+        item.codeLocation = SourceLocation(file: file, line: line, function: function, name: none)
+        item.composeErrors.handOver(to: errors)
+        row.items.append(item)
+        return item
+    }
+
+    fn rejected(_ message: String) -> Container {
+        errors.record(message)
+        let detached = Container()
+        detached.composeErrors.handOver(to: errors)
+        return detached
+    }
+}

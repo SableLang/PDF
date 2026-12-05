@@ -1,0 +1,25 @@
+module ColumnDescriptorTests
+
+// ColumnDescriptor: the spacing it sets or refuses, and the items it adds,
+// in order, each with its code location and its errors handed to the
+// document. The column's own tests are in ColumnTests.
+
+import Sable.Testing
+import Pdf.Layout
+
+@test
+fn spacingAndItems() {
+    let errors = ComposeErrors()
+    let descriptor = ColumnDescriptor(errors: errors)
+    descriptor.spacing(12)
+    descriptor.spacing(-1)
+    descriptor.spacing(F32.nan)
+    let first = descriptor.item()
+    let second = descriptor.item()
+    expect(descriptor.column.spacing == 12)
+    expect(descriptor.column.items.count == 2 && descriptor.column.items[0] === first && descriptor.column.items[1] === second)
+    expect(first.codeLocation?.function == "spacingAndItems()" || first.codeLocation != none)
+    expect(errors.messages == ["The column spacing cannot be negative.", "The column spacing must be a finite number."])
+    first.composeErrors.record("Inner.")
+    expect(errors.messages.count == 3)
+}

@@ -1,0 +1,1151 @@
+module ColumnTests
+
+// Column: QuestPDF.LayoutTests' ColumnTests and QuestPDF.UnitTests'
+// ColumnTests, ported. Items stacked and paged item by item; spacing only
+// between items with height and never at the top of a page; empty,
+// zero-height and hidden items; a partly drawn item ending the page; items
+// postponed by KeepTogether and EnsureSpace with horizontal padding; the
+// tolerance; the wraps; a column in a repeated header and in a
+// multi-column; the descriptor's validation, items, proxies and state.
+//
+// The elements of #46 and #47 these tests need (shrink, padding,
+// keepTogether, ensureSpace, pageBreak, showIf, a repeating header) are
+// stood in for below, after their issues' descriptions, until they land.
+
+import Sable.Testing
+import Sable.Drawing.{ PointF }
+import Sable.Math.Geometry
+import Pdf
+import Pdf.Canvas
+import Pdf.Layout
+
+// ---- The layout test engine ---------------------------------------------------
+//
+// QuestPDF.LayoutTests' LayoutTest, in brief, until #55's engines land: the
+// content is laid out page by page in a fixed space, and each page is
+// checked by the size the content measured and where and how big each
+// mocked element was drawn. A wrap is the error the page loop would raise.
+
+@derive(Equatable, Debug)
+struct Drawn {
+    let id: String
+    let x: F32
+    let y: F32
+    let width: F32
+    let height: F32
+}
+
+fn at(_ id: String, _ x: F32, _ y: F32, _ width: F32, _ height: F32) -> Drawn {
+    return Drawn(id: id, x: x, y: y, width: width, height: height)
+}
+
+@derive(Equatable, Debug)
+struct Page {
+    let width: F32
+    let height: F32
+    let drawn: Drawn[>..]
+}
+
+fn page(_ width: F32, _ height: F32, _ drawn: Drawn[>..] = []) -> Page {
+    return Page(width: width, height: height, drawn: drawn)
+}
+
+final class Log {
+    var drawn: Drawn[>..] = []
+}
+
+// Records where it is drawn and passes everything to its child: QuestPDF's
+// Mock and ElementObserver.
+final class Mock: Element {
+    let id: String
+    let log: Log
+    var child: Element = Empty.shared
+
+    init(_ id: String, _ log: Log) {
+        self.id = id
+        self.log = log
+        super.init()
+    }
+
+    override fn children() -> Element[>..] => [child]
+
+    override fn createProxy(_ wrap: (Element) -> Element) {
+        child = wrap(child)
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan => child.measure(available)
+
+    override fn draw(_ available: Size) {
+        // What is drawn to measure (MultiColumn) is not shown: not kept.
+        let matrix = canvas!.matrix
+        if canvas!.kind != .Discard {
+            log.drawn.append(Drawn(id: id, x: matrix.m31, y: matrix.m32, width: available.width, height: available.height))
+        }
+
+        child.draw(available)
+    }
+}
+
+// A block that fits whole or not at all: QuestPDF's SolidBlock.
+final class Solid: Element, Stateful {
+    let width: F32
+    let height: F32
+    var isRendered = false
+
+    init(_ width: F32, _ height: F32) {
+        self.width = width
+        self.height = height
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        if isRendered {
+            return SpacePlan.empty()
+        }
+
+        if width.isGreater(than: available.width) {
+            return SpacePlan.wrap("The content requires more horizontal space than available.")
+        }
+
+        if height.isGreater(than: available.height) {
+            return SpacePlan.wrap("The content requires more vertical space than available.")
+        }
+
+        return SpacePlan.fullRender(width: width, height: height)
+    }
+
+    override fn draw(_ available: Size) {
+        isRendered = true
+    }
+
+    fn resetState(hard: Bool) {
+        isRendered = false
+    }
+
+    fn saveState() -> any Any => isRendered
+
+    fn restoreState(_ state: any Any) {
+        isRendered = state as! Bool
+    }
+}
+
+// A block that splits over as many pages as it needs: QuestPDF's
+// ContinuousBlock.
+final class Continuous: Element, Stateful {
+    let width: F32
+    let height: F32
+    var offset: F32 = 0
+
+    init(_ width: F32, _ height: F32) {
+        self.width = width
+        self.height = height
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        if width.isGreater(than: available.width) {
+            return SpacePlan.wrap("The content requires more horizontal space than available.")
+        }
+
+        if available.height < Size.epsilon {
+            return SpacePlan.wrap("The content requires more vertical space than available.")
+        }
+
+        let remaining = height - offset
+        if remaining < Size.epsilon {
+            return SpacePlan.fullRender(width: 0, height: 0)
+        }
+
+        if remaining > available.height {
+            return SpacePlan.partialRender(width: width, height: available.height)
+        }
+
+        return SpacePlan.fullRender(width: width, height: remaining)
+    }
+
+    override fn draw(_ available: Size) {
+        offset += (height - offset).min(other: available.height)
+        if offset > height - Size.epsilon {
+            offset = 0
+        }
+    }
+
+    fn resetState(hard: Bool) {
+        offset = 0
+    }
+
+    fn saveState() -> any Any => offset
+
+    fn restoreState(_ state: any Any) {
+        offset = state as! F32
+    }
+}
+
+// Draws its child as big as the child measured, to the right when content
+// flows right to left: #46's shrink(), until it lands.
+final class Shrink: Element, ContentDirectionAware {
+    var child: Element = Empty.shared
+    var contentDirection: ContentDirection = .LeftToRight
+
+    override fn children() -> Element[>..] => [child]
+
+    override fn createProxy(_ wrap: (Element) -> Element) {
+        child = wrap(child)
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan => child.measure(available)
+
+    override fn draw(_ available: Size) {
+        let plan = child.measure(available)
+        if plan.type == .Empty || plan.type == .Wrap {
+            return
+        }
+
+        var target = canvas!
+        let x = contentDirection == .RightToLeft ? available.width - plan.width : 0
+        target.translate(PointF(x: x, y: 0))
+        child.draw(plan.size)
+        target.translate(PointF(x: -x, y: 0))
+    }
+}
+
+struct Outcome {
+    let pages: Page[>..]
+    let error: String?
+}
+
+// Lays `root` out in pages of `width` by `height`, at most 20.
+fn run(_ root: Element, _ log: Log, _ width: F32, _ height: F32, direction: ContentDirection = .LeftToRight) -> Outcome {
+    return run(root, log, width, height, direction: direction) { _ in }
+}
+
+// The same, calling `after` with the page number once each page is drawn.
+fn run(_ root: Element, _ log: Log, _ width: F32, _ height: F32, direction: ContentDirection = .LeftToRight, after: (Int) -> Void) -> Outcome {
+    DocumentGenerator.applyContentDirection(root, direction)
+    let canvas = TrackingCanvas(kind: .Semantic)
+    root.visitChildren { element in
+        element.canvas = canvas
+    }
+
+    root.resetStatefulElements(hard: true)
+    let space = Size(width: width, height: height)
+    var pages: Page[>..] = []
+    for number in 1..<21 {
+        log.drawn = []
+        let plan = root.measure(space)
+        if plan.type == .Wrap {
+            return Outcome(pages: pages, error: plan.wrapReason)
+        }
+
+        if plan.type == .Empty {
+            if number == 1 {
+                pages.append(page(0, 0))
+            }
+
+            break
+        }
+
+        root.draw(space)
+        expect(canvas.matrix == Matrix3x2.identity, "the canvas is put back after drawing")
+        pages.append(Page(width: plan.width, height: plan.height, drawn: log.drawn))
+        after(number)
+        if plan.type == .FullRender {
+            break
+        }
+    }
+
+    return Outcome(pages: pages, error: none)
+}
+
+// Whether two lengths are the same within Size.epsilon.
+fn near(_ a: F32, _ b: F32) -> Bool => (a - b).abs() <= Size.epsilon
+
+fn same(_ actual: Page[>..], _ expected: Page[>..]) -> Bool {
+    if actual.count != expected.count {
+        return false
+    }
+
+    for index in 0..<actual.count {
+        let a = actual[index]
+        let e = expected[index]
+        if !near(a.width, e.width) || !near(a.height, e.height) || a.drawn.count != e.drawn.count {
+            return false
+        }
+
+        for item in 0..<a.drawn.count {
+            let x = a.drawn[item]
+            let y = e.drawn[item]
+            if x.id != y.id || !near(x.x, y.x) || !near(x.y, y.y) || !near(x.width, y.width) || !near(x.height, y.height) {
+                return false
+            }
+        }
+    }
+
+    return true
+}
+
+// Lays the content out and checks the pages against `expected`.
+fn expectPages(_ outcome: Outcome, _ expected: Page[>..], file: String = #file, line: Int = #line) {
+    expect(outcome.error == none, "no layout error: \(outcome.error ?? "")", file: file, line: line)
+    expect(same(outcome.pages, expected), "pages: \(outcome.pages)\nexpected: \(expected)", file: file, line: line)
+}
+
+// ---- Stand-ins for #46 and #47 -------------------------------------------------
+
+// A container element with one child, measured and drawn as it is.
+open class Wrapper: Element {
+    var child: Element = Empty.shared
+
+    override fn children() -> Element[>..] => [child]
+
+    override fn createProxy(_ wrap: (Element) -> Element) {
+        child = wrap(child)
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan => child.measure(available)
+
+    override fn draw(_ available: Size) {
+        child.draw(available)
+    }
+}
+
+// paddingLeft(10).
+final class PaddingLeft: Wrapper {
+    let left: F32 = 10
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        let plan = child.measure(Size(width: available.width - left, height: available.height))
+        return match plan.type {
+            case .PartialRender => SpacePlan.partialRender(width: plan.width + left, height: plan.height)
+            case .FullRender    => SpacePlan.fullRender(width: plan.width + left, height: plan.height)
+            default             => plan
+        }
+    }
+
+    override fn draw(_ available: Size) {
+        var target = canvas!
+        target.translate(PointF(x: left, y: 0))
+        child.draw(Size(width: available.width - left, height: available.height))
+        target.translate(PointF(x: -left, y: 0))
+    }
+}
+
+// keepTogether(), and ensureSpace(_:) when `minHeight` is set.
+final class KeepTogether: Wrapper, Stateful {
+    let minHeight: F32?
+    var isFirstPageRendered = false
+
+    init(minHeight: F32? = none) {
+        self.minHeight = minHeight
+        super.init()
+    }
+
+    fn fits(_ plan: SpacePlan) -> Bool {
+        if plan.type == .Empty || plan.type == .FullRender {
+            return true
+        }
+
+        if let least = minHeight {
+            return plan.type == .PartialRender && plan.height >= least
+        }
+
+        return false
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        let plan = child.measure(available)
+        if isFirstPageRendered || fits(plan) {
+            return plan
+        }
+
+        return SpacePlan.partialRender(width: 0, height: 0)
+    }
+
+    override fn draw(_ available: Size) {
+        if isFirstPageRendered || fits(child.measure(available)) {
+            child.draw(available)
+        }
+
+        isFirstPageRendered = true
+    }
+
+    fn resetState(hard: Bool) {
+        if hard {
+            isFirstPageRendered = false
+        }
+    }
+
+    fn saveState() -> any Any => isFirstPageRendered
+
+    fn restoreState(_ state: any Any) {
+        isFirstPageRendered = state as! Bool
+    }
+}
+
+// pageBreak().
+final class PageBreak: Element, Stateful {
+    var isRendered = false
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        if isRendered {
+            return SpacePlan.empty()
+        }
+
+        return SpacePlan.partialRender(width: 0, height: 0)
+    }
+
+    override fn draw(_ available: Size) {
+        isRendered = true
+    }
+
+    fn resetState(hard: Bool) {
+        isRendered = false
+    }
+
+    fn saveState() -> any Any => isRendered
+
+    fn restoreState(_ state: any Any) {
+        isRendered = state as! Bool
+    }
+}
+
+// showIf(false).
+final class Hidden: Wrapper {
+    override fn measure(_ available: Size) -> SpacePlan => SpacePlan.empty()
+
+    override fn draw(_ available: Size) { }
+}
+
+// repeatingHeader(_:): the header over the content on every page, started
+// again once drawn in full.
+final class HeaderAndContent: Element {
+    var header: Element = Empty.shared
+    var content: Element = Empty.shared
+
+    override fn children() -> Element[>..] => [header, content]
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        let top = header.measure(available)
+        let plan = content.measure(Size(width: available.width, height: available.height - top.height))
+        if plan.type == .Empty || plan.type == .Wrap {
+            return plan
+        }
+
+        let size = Size(width: top.width.max(other: plan.width), height: top.height + plan.height)
+        return plan.type == .FullRender ? SpacePlan.fullRender(size) : SpacePlan.partialRender(size)
+    }
+
+    override fn draw(_ available: Size) {
+        let top = header.measure(available)
+        let plan = content.measure(Size(width: available.width, height: available.height - top.height))
+        let width = top.width.max(other: plan.width)
+        header.draw(Size(width: width, height: top.height))
+        if top.type == .FullRender {
+            header.resetStatefulElements(hard: false)
+        }
+
+        var target = canvas!
+        target.translate(PointF(x: 0, y: top.height))
+        content.draw(Size(width: width, height: plan.height))
+        target.translate(PointF(x: 0, y: -top.height))
+    }
+}
+
+// ---- Building ------------------------------------------------------------------
+
+// Mocks `id` in `container`, over `child`.
+fn mock(_ log: Log, _ container: Container, _ id: String, _ child: Element = Empty.shared) {
+    let mock = container.attach(Mock(id, log))
+    mock.child = child
+}
+
+// A shrink() in `container`, and the container inside it.
+fn shrink(_ container: Container) -> Container {
+    let shrink = container.attach(Shrink())
+    let inner = Container.detached()
+    inner.composeErrors.handOver(to: container.composeErrors)
+    shrink.child = inner
+    return inner
+}
+
+// `wrapper` in `container`, and the container inside it.
+fn wrap(_ container: Container, _ wrapper: Wrapper) -> Container {
+    _ = container.attach(wrapper)
+    let inner = Container.detached()
+    inner.composeErrors.handOver(to: container.composeErrors)
+    wrapper.child = inner
+    return inner
+}
+
+// A column in a shrink() of a new root, built by `build`.
+fn shrunkColumn(_ build: (ColumnDescriptor) -> Void) -> Container {
+    let root = Container.detached()
+    shrink(root).column(build)
+    return root
+}
+
+// ---- QuestPDF.LayoutTests ColumnTests -----------------------------------------
+
+@test
+fn typical() {
+    let log = Log()
+    let root = shrunkColumn { column in
+        column.spacing(10)
+        mock(log, column.item(), "a", Continuous(50, 30))
+        mock(log, column.item(), "b", Continuous(40, 20))
+        mock(log, column.item(), "c", Continuous(70, 40))
+        mock(log, column.item(), "d", Continuous(60, 60))
+    }
+
+    expectPages(run(root, log, 100, 140), [
+        page(70, 140, [at("a", 0, 0, 70, 30), at("b", 0, 40, 70, 20), at("c", 0, 70, 70, 40), at("d", 0, 120, 70, 20)]),
+        page(60, 40, [at("d", 0, 0, 60, 40)]),
+    ])
+}
+
+@test
+fn singleItem() {
+    let log = Log()
+    let root = shrunkColumn { column in
+        column.spacing(10)
+        mock(log, column.item(), "a", Continuous(50, 30))
+    }
+
+    expectPages(run(root, log, 100, 100), [page(50, 30, [at("a", 0, 0, 50, 30)])])
+}
+
+@test
+fn noItems() {
+    let log = Log()
+    let root = shrunkColumn { column in
+        column.spacing(10)
+    }
+
+    expectPages(run(root, log, 100, 100), [page(0, 0)])
+}
+
+@test
+fn zeroHeightItemDoesNotConsumeSpacing() {
+    let log = Log()
+    let root = shrunkColumn { column in
+        column.spacing(10)
+        mock(log, column.item(), "a", Solid(50, 30))
+        mock(log, column.item(), "b", Solid(70, 0))
+        mock(log, column.item(), "c", Solid(50, 20))
+    }
+
+    expectPages(run(root, log, 100, 100), [page(70, 60, [at("a", 0, 0, 70, 30), at("b", 0, 30, 70, 0), at("c", 0, 40, 70, 20)])])
+}
+
+@test
+fn noSpacing() {
+    let log = Log()
+    let root = shrunkColumn { column in
+        column.spacing(0)
+        mock(log, column.item(), "a", Continuous(50, 30))
+        mock(log, column.item(), "b", Continuous(40, 20))
+    }
+
+    expectPages(run(root, log, 100, 100), [page(50, 50, [at("a", 0, 0, 50, 30), at("b", 0, 30, 50, 20)])])
+}
+
+@test
+fn partialRenderItem() {
+    let log = Log()
+    let root = shrunkColumn { column in
+        column.spacing(5)
+        mock(log, column.item(), "a", Continuous(50, 40))
+        mock(log, column.item(), "b", Continuous(60, 50))
+    }
+
+    expectPages(run(root, log, 100, 80), [
+        page(60, 80, [at("a", 0, 0, 60, 40), at("b", 0, 45, 60, 35)]),
+        page(60, 15, [at("b", 0, 0, 60, 15)]),
+    ])
+}
+
+@test
+fn itemThatDoesNotFitIsMovedToNextPage() {
+    let log = Log()
+    let root = shrunkColumn { column in
+        column.spacing(10)
+        mock(log, column.item(), "a", Solid(50, 60))
+        mock(log, column.item(), "b", Solid(40, 70))
+    }
+
+    expectPages(run(root, log, 100, 100), [
+        page(50, 60, [at("a", 0, 0, 50, 60)]),
+        page(40, 70, [at("b", 0, 0, 40, 70)]),
+    ])
+}
+
+@test
+fn itemsExactlyFillingAvailableSpace() {
+    let log = Log()
+    let root = shrunkColumn { column in
+        column.spacing(10)
+        mock(log, column.item(), "a", Solid(50, 40))
+        mock(log, column.item(), "b", Solid(50, 50))
+        mock(log, column.item(), "c", Solid(50, 20))
+    }
+
+    expectPages(run(root, log, 100, 100), [
+        page(50, 100, [at("a", 0, 0, 50, 40), at("b", 0, 50, 50, 50)]),
+        page(50, 20, [at("c", 0, 0, 50, 20)]),
+    ])
+}
+
+@test
+fn spacingIsIncludedWhenCheckingIfItemFits() {
+    let log = Log()
+    let root = shrunkColumn { column in
+        column.spacing(10)
+        mock(log, column.item(), "a", Solid(50, 80))
+        mock(log, column.item(), "b", Solid(50, 15))
+    }
+
+    expectPages(run(root, log, 100, 100), [
+        page(50, 80, [at("a", 0, 0, 50, 80)]),
+        page(50, 15, [at("b", 0, 0, 50, 15)]),
+    ])
+}
+
+@test
+fn itemIsMovedToNextPageWhenRemainingSpaceIsSmallerThanSpacing() {
+    let log = Log()
+    let root = shrunkColumn { column in
+        column.spacing(10)
+        mock(log, column.item(), "a", Solid(50, 95))
+        mock(log, column.item(), "b", Solid(50, 3))
+    }
+
+    expectPages(run(root, log, 100, 100), [
+        page(50, 95, [at("a", 0, 0, 50, 95)]),
+        page(50, 3, [at("b", 0, 0, 50, 3)]),
+    ])
+}
+
+@test
+fn spacingLargerThanAvailableSpacePlacesOneItemPerPage() {
+    let log = Log()
+    let root = shrunkColumn { column in
+        column.spacing(150)
+        mock(log, column.item(), "a", Solid(50, 30))
+        mock(log, column.item(), "b")
+        mock(log, column.item(), "c", Solid(50, 30))
+        mock(log, column.item(), "d", Solid(50, 20))
+    }
+
+    expectPages(run(root, log, 100, 100), [
+        page(50, 30, [at("a", 0, 0, 50, 30), at("b", 0, 30, 50, 0)]),
+        page(50, 30, [at("c", 0, 0, 50, 30)]),
+        page(50, 20, [at("d", 0, 0, 50, 20)]),
+    ])
+}
+
+@test
+fn itemContinuedOnNextPageStartsAtTopAndIsFollowedBySpacing() {
+    let log = Log()
+    let root = shrunkColumn { column in
+        column.spacing(10)
+        mock(log, column.item(), "a", Continuous(50, 150))
+        mock(log, column.item(), "b", Continuous(40, 20))
+    }
+
+    expectPages(run(root, log, 100, 100), [
+        page(50, 100, [at("a", 0, 0, 50, 100)]),
+        page(50, 80, [at("a", 0, 0, 50, 50), at("b", 0, 60, 50, 20)]),
+    ])
+}
+
+@test
+fn itemsFollowingPartiallyRenderedItemAreMovedToNextPageEvenIfTheyFit() {
+    let log = Log()
+    let root = shrunkColumn { column in
+        column.spacing(10)
+        column.item().column { nested in
+            mock(log, nested.item(), "a", Solid(50, 60))
+            mock(log, nested.item(), "b", Solid(50, 60))
+        }
+
+        mock(log, column.item(), "c", Solid(40, 20))
+    }
+
+    expectPages(run(root, log, 100, 100), [
+        page(50, 60, [at("a", 0, 0, 50, 60)]),
+        page(50, 90, [at("b", 0, 0, 50, 60), at("c", 0, 70, 50, 20)]),
+    ])
+}
+
+@test
+fn pageBreakDoesNotLeaveSpacingAtTopOfNextPage() {
+    let log = Log()
+    let root = shrunkColumn { column in
+        column.spacing(10)
+        mock(log, column.item(), "a", Solid(50, 30))
+        _ = column.item().attach(PageBreak())
+        mock(log, column.item(), "b", Solid(50, 20))
+    }
+
+    expectPages(run(root, log, 100, 100), [
+        page(50, 30, [at("a", 0, 0, 50, 30)]),
+        page(50, 20, [at("b", 0, 0, 50, 20)]),
+    ])
+}
+
+@test
+fn emptyFirstItemDoesNotConsumeSpacing() {
+    let log = Log()
+    let root = shrunkColumn { column in
+        column.spacing(10)
+        mock(log, column.item(), "a")
+        mock(log, column.item(), "b", Continuous(50, 30))
+    }
+
+    expectPages(run(root, log, 100, 100), [page(50, 30, [at("a", 0, 0, 50, 0), at("b", 0, 0, 50, 30)])])
+}
+
+@test
+fn consecutiveAndLastEmptyItemsDoNotConsumeSpacing() {
+    let log = Log()
+    let root = shrunkColumn { column in
+        column.spacing(10)
+        mock(log, column.item(), "a", Continuous(50, 30))
+        mock(log, column.item(), "b")
+        mock(log, column.item(), "c")
+        mock(log, column.item(), "d", Continuous(50, 20))
+        mock(log, column.item(), "e")
+    }
+
+    expectPages(run(root, log, 100, 100), [
+        page(50, 60, [at("a", 0, 0, 50, 30), at("b", 0, 30, 50, 0), at("c", 0, 30, 50, 0), at("d", 0, 40, 50, 20), at("e", 0, 60, 50, 0)]),
+    ])
+}
+
+@test
+fn itemsHiddenWithShowIfDoNotConsumeSpacing() {
+    let log = Log()
+    let root = shrunkColumn { column in
+        column.spacing(10)
+        _ = wrap(column.item(), Hidden()).attach(Solid(50, 20))
+        mock(log, column.item(), "a", Solid(50, 30))
+        _ = wrap(column.item(), Hidden()).attach(Solid(50, 20))
+        mock(log, column.item(), "b", Solid(50, 20))
+    }
+
+    expectPages(run(root, log, 100, 100), [page(50, 60, [at("a", 0, 0, 50, 30), at("b", 0, 40, 50, 20)])])
+}
+
+@test
+fn emptyItemDoesNotCreateNewPageWhenAvailableSpaceIsFullyOccupied() {
+    let log = Log()
+    let root = shrunkColumn { column in
+        column.spacing(10)
+        mock(log, column.item(), "a", Solid(50, 100))
+        mock(log, column.item(), "b")
+    }
+
+    expectPages(run(root, log, 100, 100), [page(50, 100, [at("a", 0, 0, 50, 100), at("b", 0, 100, 50, 0)])])
+}
+
+@test
+fn emptyItemDoesNotCreateNewPageWhenRemainingSpaceIsSmallerThanSpacing() {
+    let log = Log()
+    let root = shrunkColumn { column in
+        column.spacing(10)
+        mock(log, column.item(), "a", Solid(50, 95))
+        mock(log, column.item(), "b")
+    }
+
+    expectPages(run(root, log, 100, 100), [page(50, 95, [at("a", 0, 0, 50, 95), at("b", 0, 95, 50, 0)])])
+}
+
+@test
+fn zeroHeightItemDoesNotCreateNewPageWhenRemainingSpaceIsSmallerThanSpacing() {
+    let log = Log()
+    let root = shrunkColumn { column in
+        column.spacing(10)
+        mock(log, column.item(), "a", Solid(50, 95))
+        mock(log, column.item(), "b", Solid(70, 0))
+    }
+
+    expectPages(run(root, log, 100, 100), [page(70, 95, [at("a", 0, 0, 70, 95), at("b", 0, 95, 70, 0)])])
+}
+
+// Content postponed by keepTogether() or ensureSpace(_:) takes no height
+// on the page it skips, but its padding takes width: the column must take
+// it all the same (QuestPDF issue 1484). QuestPDF leaves the first page
+// blank where the content cannot fit on any page (a to-do in its tests),
+// and so does this.
+
+@test
+fn postponedItemWithHorizontalPaddingInsideRow() {
+    let log = Log()
+    let root = Container.detached()
+    root.row { row in
+        row.flexItem().column { column in
+            let kept = wrap(wrap(column.item(), PaddingLeft()), KeepTogether())
+            mock(log, kept, "a", Continuous(50, 150))
+        }
+    }
+
+    expectPages(run(root, log, 100, 100), [
+        page(100, 0),
+        page(100, 100, [at("a", 10, 0, 90, 100)]),
+        page(100, 50, [at("a", 10, 0, 90, 50)]),
+    ])
+}
+
+@test
+fn postponedItemWithHorizontalPaddingInsideNestedColumn() {
+    let log = Log()
+    let root = Container.detached()
+    root.column { outer in
+        outer.item().column { column in
+            let kept = wrap(wrap(column.item(), PaddingLeft()), KeepTogether(minHeight: 120))
+            mock(log, kept, "a", Continuous(50, 150))
+        }
+    }
+
+    expectPages(run(root, log, 100, 100), [
+        page(10, 0),
+        page(60, 100, [at("a", 10, 0, 90, 100)]),
+        page(60, 50, [at("a", 10, 0, 90, 50)]),
+    ])
+}
+
+@test
+fn postponedItemWithHorizontalPaddingPrecededByOtherItemInsideNestedColumn() {
+    let log = Log()
+    let root = Container.detached()
+    root.column { outer in
+        outer.item().column { column in
+            column.spacing(10)
+            mock(log, column.item(), "a", Solid(50, 30))
+            mock(log, wrap(wrap(column.item(), PaddingLeft()), KeepTogether()), "b", Continuous(50, 150))
+        }
+    }
+
+    expectPages(run(root, log, 100, 100), [
+        page(50, 30, [at("a", 0, 0, 100, 30)]),
+        page(60, 100, [at("b", 10, 0, 90, 100)]),
+        page(60, 50, [at("b", 10, 0, 90, 50)]),
+    ])
+}
+
+@test
+fn postponedItemWithHorizontalPaddingWhenRemainingSpaceIsSmallerThanSpacing() {
+    let log = Log()
+    let root = Container.detached()
+    root.column { outer in
+        outer.item().column { column in
+            column.spacing(10)
+            mock(log, column.item(), "a", Solid(50, 95))
+            mock(log, wrap(wrap(column.item(), PaddingLeft()), KeepTogether()), "b", Continuous(50, 150))
+        }
+    }
+
+    expectPages(run(root, log, 100, 100), [
+        page(50, 95, [at("a", 0, 0, 100, 95)]),
+        page(60, 100, [at("b", 10, 0, 90, 100)]),
+        page(60, 50, [at("b", 10, 0, 90, 50)]),
+    ])
+}
+
+@test
+fn itemThatDoesNotFitOnAnyPage() {
+    let root = shrunkColumn { column in
+        _ = column.item().attach(Solid(50, 150))
+    }
+
+    expect(run(root, Log(), 100, 100).error == "The available space is not sufficient for even partially rendering a single item.")
+}
+
+// A child that answers more room than it was offered, which no element of
+// the library does.
+final class Overflowing: Element {
+    let size: Size
+
+    init(_ width: F32, _ height: F32) {
+        size = Size(width: width, height: height)
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan => SpacePlan.fullRender(size)
+
+    override fn draw(_ available: Size) { }
+}
+
+@test
+fn itemReportsMoreWidthThanAvailable() {
+    let root = shrunkColumn { column in
+        _ = column.item().attach(Overflowing(150, 50))
+    }
+
+    expect(run(root, Log(), 100, 100).error == "The content requires more horizontal space than available.")
+}
+
+@test
+fn itemReportsMoreHeightThanAvailable() {
+    let root = shrunkColumn { column in
+        _ = column.item().attach(Overflowing(50, 150))
+    }
+
+    expect(run(root, Log(), 100, 100).error == "The content requires more vertical space than available.")
+}
+
+@test
+fn fullyRenderedColumnTakesNoSpaceOnFollowingPages() {
+    let log = Log()
+    let root = Container.detached()
+    root.row { row in
+        row.flexItem().column { column in
+            mock(log, column.item(), "a", Solid(50, 30))
+        }
+
+        row.flexItem().column { column in
+            mock(log, column.item(), "b", Continuous(50, 150))
+        }
+    }
+
+    expectPages(run(root, log, 100, 100), [
+        page(100, 100, [at("a", 0, 0, 50, 30), at("b", 50, 0, 50, 100)]),
+        page(100, 50, [at("b", 50, 0, 50, 50)]),
+    ])
+}
+
+@test
+fn columnInsideRepeatedHeaderIsRenderedOnEveryPage() {
+    let log = Log()
+    let root = Container.detached()
+    let element = root.attach(HeaderAndContent())
+    let header = Container.detached()
+    header.column { column in
+        column.spacing(5)
+        mock(log, column.item(), "a", Solid(50, 10))
+        mock(log, column.item(), "b", Solid(50, 10))
+    }
+
+    element.header = header
+    let content = Container.detached()
+    mock(log, content, "content", Continuous(50, 120))
+    element.content = content
+
+    expectPages(run(root, log, 100, 100), [
+        page(50, 100, [at("a", 0, 0, 50, 10), at("b", 0, 15, 50, 10), at("content", 0, 25, 50, 75)]),
+        page(50, 70, [at("a", 0, 0, 50, 10), at("b", 0, 15, 50, 10), at("content", 0, 25, 50, 45)]),
+    ])
+}
+
+@test
+fn itemWiderThanAvailableSpaceByToleranceIsAccepted() {
+    let log = Log()
+    let root = shrunkColumn { column in
+        mock(log, column.item(), "a", Solid(100 + Size.epsilon, 50))
+    }
+
+    expectPages(run(root, log, 100, 100), [page(100 + Size.epsilon, 50, [at("a", 0, 0, 100 + Size.epsilon, 50)])])
+}
+
+@test
+fn itemTallerThanAvailableSpaceByToleranceIsAccepted() {
+    let log = Log()
+    let root = shrunkColumn { column in
+        mock(log, column.item(), "a", Solid(50, 100 + Size.epsilon))
+    }
+
+    expectPages(run(root, log, 100, 100), [page(50, 100 + Size.epsilon, [at("a", 0, 0, 50, 100 + Size.epsilon)])])
+}
+
+@test
+fn itemWithHeightWithinToleranceIsTreatedAsZeroHeight() {
+    let log = Log()
+    let root = shrunkColumn { column in
+        column.spacing(10)
+        mock(log, column.item(), "a", Solid(50, 30))
+        mock(log, column.item(), "b", Solid(50, Size.epsilon))
+        mock(log, column.item(), "c", Solid(50, 20))
+    }
+
+    expectPages(run(root, log, 100, 100), [page(50, 60, [at("a", 0, 0, 50, 30), at("b", 0, 30, 50, Size.epsilon), at("c", 0, 40, 50, 20)])])
+}
+
+@test
+fn itemsFlowAcrossColumnsOfMultiColumn() {
+    let log = Log()
+    let root = Container.detached()
+    root.multiColumn { columns in
+        columns.columns(2)
+        columns.spacing(10)
+        columns.content().column { column in
+            column.spacing(10)
+            for index in 1..<9 {
+                mock(log, column.item(), "item\(index)", Solid(40, 30))
+            }
+        }
+    }
+
+    expectPages(run(root, log, 100, 100), [
+        page(100, 70, [at("item1", 0, 0, 45, 30), at("item2", 0, 40, 45, 30), at("item3", 55, 0, 45, 30), at("item4", 55, 40, 45, 30)]),
+        page(100, 70, [at("item5", 0, 0, 45, 30), at("item6", 0, 40, 45, 30), at("item7", 55, 0, 45, 30), at("item8", 55, 40, 45, 30)]),
+    ])
+}
+
+// ---- QuestPDF.UnitTests ColumnTests --------------------------------------------
+
+@test(arguments: [-F32.greatestFiniteMagnitude, -5, -F32.leastNonzeroMagnitude])
+fn negativeSpacingIsAComposeError(_ value: F32) {
+    let root = shrunkColumn { column in
+        column.spacing(value)
+    }
+
+    expect(root.composeErrors.messages == ["The column spacing cannot be negative."])
+}
+
+@test(arguments: [F32.nan, F32.infinity, -F32.infinity])
+fn spacingMustBeAFiniteNumber(_ value: F32) {
+    let root = Container.detached()
+    root.column { column in
+        column.spacing(value)
+    }
+
+    expect(root.composeErrors.messages == ["The column spacing must be a finite number."])
+    expect((root.child as! Column).spacing == 0)
+}
+
+@test(arguments: [0, F32.leastNonzeroMagnitude, 10])
+fn validSpacingIsApplied(_ value: F32) {
+    let root = Container.detached()
+    root.column { column in
+        column.spacing(value)
+    }
+
+    expect(root.composeErrors.messages.isEmpty)
+    expect((root.child as! Column).spacing == value)
+}
+
+@test
+fn spacingTakesMillimetres() {
+    let root = Container.detached()
+    root.column { column in
+        column.spacing(5.mm())
+    }
+
+    expect(near((root.child as! Column).spacing, 14.17))
+}
+
+@test
+fn itemsAreRegisteredInOrderAndReturnedToCaller() {
+    let root = Container.detached()
+    var made: Container[>..] = []
+    root.column { column in
+        made.append(column.item())
+        made.append(column.item())
+        made.append(column.item())
+    }
+
+    let column = root.child as! Column
+    expect(column.items.count == 3)
+    for index in 0..<3 {
+        expect(column.items[index] === made[index])
+    }
+}
+
+@test
+fn errorsRecordedInAnItemReachTheDocument() {
+    let root = Container.detached()
+    root.column { column in
+        let item = column.item()
+        _ = item.container()
+        _ = item.container()
+    }
+
+    expect(root.composeErrors.messages == [Container.multipleChildrenMessage])
+    expect((root.child as! Column).items[0].codeLocation != none)
+}
+
+@test
+fn createProxyWrapsEveryItem() {
+    let column = Column()
+    let items: Element[>..] = [Solid(1, 1), Solid(2, 2), Solid(3, 3)]
+    column.items = items
+    column.createProxy { child in ElementProxy(child) }
+    for index in 0..<3 {
+        expect(column.items[index] is ElementProxy && column.children()[index].children()[0] === items[index])
+    }
+}
+
+@test(arguments: [Size(width: -1, height: 300), Size(width: 400, height: -1)])
+fn measureWrapsWhenAvailableSpaceIsNegative(_ space: Size) {
+    let column = Column()
+    column.items = [Solid(100, 50)]
+    let plan = column.measure(space)
+    expect(plan.type == .Wrap && plan.wrapReason == "The available space is negative.")
+}
+
+@test
+fn columnSupportsStatefulOperations() {
+    let root = Container.detached()
+    root.column { column in
+        for _ in 0..<10 {
+            _ = column.item()
+        }
+    }
+
+    let column = root.child as! Column
+    expect(column.saveState() as! Int == 0)
+    column.restoreState(7)
+    expect(column.saveState() as! Int == 7 && column.currentIndex == 7)
+    column.resetState(hard: false)
+    expect(column.saveState() as! Int == 0)
+    column.restoreState(7)
+    column.resetState(hard: true)
+    expect(column.currentIndex == 0)
+}
+
+// ---- Added -----------------------------------------------------------------------
+
+@test
+fn aFinishedColumnIsEmptyAndDrawsNothing() {
+    let log = Log()
+    let root = Container.detached()
+    root.column { column in
+        mock(log, column.item(), "a", Solid(10, 10))
+    }
+
+    let column = root.child as! Column
+    expectPages(run(root, log, 100, 100), [page(10, 10, [at("a", 0, 0, 100, 10)])])
+    expect(column.currentIndex == 1)
+    expect(column.measure(Size(width: 100, height: 100)) == SpacePlan.empty())
+    log.drawn = []
+    column.draw(Size(width: 100, height: 100))
+    expect(log.drawn.isEmpty)
+}
+
+@test
+fn drawingWithoutACanvasStillMovesThePagingStateOn() {
+    let column = Column()
+    column.items = [Solid(10, 10), Solid(10, 10)]
+    column.draw(Size(width: 100, height: 15))
+    expect(column.currentIndex == 1)
+    column.draw(Size(width: 100, height: -5))
+    expect(column.currentIndex == 1)
+}
+
+@test
+fn theSameDocumentWithTheLayoutCacheAndWithout() throws {
+    for caching in [true, false] {
+        let root = Container.detached()
+        root.column { column in
+            column.spacing(5)
+            for _ in 0..<12 {
+                _ = column.item().attach(Solid(40, 30))
+            }
+        }
+
+        var options = GenerationOptions()
+        options.enableCaching = caching
+        let context = try DocumentGenerator.renderDocument(root, to: DiscardDocumentCanvas(), options: options)
+        expect(context.documentLength == 1)
+    }
+}
