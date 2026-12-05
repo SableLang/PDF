@@ -1,0 +1,159 @@
+module Pdf.Layout
+
+import Sable.Math.Geometry
+import Pdf.Canvas
+
+/// The layout cache over a subtree (QuestPDF `SnapshotCacheRecorderProxy`):
+/// put there by the generator's caching pass (`Element.applyCaching()`) when
+/// `GenerationOptions.enableCaching` is on, so that the second pass replays
+/// what the first recorded instead of laying the subtree out and drawing it
+/// again.
+///
+/// - **Measure**: a plan is kept per page and available size. On a miss the
+///   subtree is measured with its canvas pointed at a discard canvas.
+/// - **Draw**, first pass: the page's worth of the subtree is recorded into
+///   a `RecordingCanvas` started at the canvas's Z index and matrix, the
+///   recording kept for that page and played on the canvas; so is the
+///   paging state of every stateful element of the subtree after it.
+/// - **Draw**, second pass: the page's recording is played and dropped, and
+///   the subtree's paging state put where drawing it would have left it.
+///
+/// QuestPDF records under the absolute matrix and replays under the
+/// identity, so a subtree that moves between the passes (pushed down by
+/// page-number text above it, whose width changes once the total is
+/// known) is drawn where it was in the first pass. Here a recording is only
+/// played under the matrix and Z index it was made with; elsewhere the
+/// subtree is drawn again, from the state the recording left, which gives
+/// what drawing it with no cache gives. A page the first pass did not draw
+/// the subtree on is drawn the same way.
+///
+/// It holds what it recorded until the tree's resources are released.
+///
+/// ```sable
+/// let proxy = SnapshotCacheRecorderProxy(Container.detached())
+/// let context = PageContext()
+/// proxy.pageContext = context
+/// proxy.canvas = TrackingCanvas(kind: .Semantic)
+/// context.incrementPageNumber()
+/// assert(proxy.measure(Size(width: 100, height: 100)) == SpacePlan.fullRender(width: 0, height: 0))
+/// proxy.draw(Size(width: 100, height: 100))
+/// assert(proxy.recordedPages == [1])
+/// proxy.releaseOwnResources()
+/// assert(proxy.recordedPages.isEmpty)
+/// ```
+package final class SnapshotCacheRecorderProxy: ElementProxy, PageContextAware {
+    /// The page context of the document being generated.
+    package var pageContext = PageContext()
+
+    var plans: [CacheKey: SpacePlan] = [:]
+    var pages: [Int: CachedPage] = [:]
+    let discard = TrackingCanvas(kind: .Discard)
+
+    /// A cache over `child`.
+    package init(_ child: Element) {
+        super.init(child)
+    }
+
+    /// The pages a recording is kept for, in ascending order.
+    package var recordedPages: Int[>..] {
+        get {
+            var numbers: Int[>..] = []
+            for (page, _) in pages {
+                numbers.append(page)
+            }
+
+            numbers.sort()
+            return numbers
+        }
+    }
+
+    /// The child's plan for the page and the size, measured once.
+    package override fn measure(_ available: Size) -> SpacePlan {
+        let key = CacheKey(page: pageContext.currentPage, width: available.width, height: available.height)
+        if let plan = plans[key] {
+            return plan
+        }
+
+        point(at: discard)
+        let plan = child.measure(available)
+        point(at: canvas)
+        plans[key] = plan
+        return plan
+    }
+
+    /// Records the page's worth of the child in the first pass and replays
+    /// it in the second (see the type).
+    package override fn draw(_ available: Size) {
+        guard var target = canvas else {
+            child.draw(available)
+            return
+        }
+
+        let page = pageContext.currentPage
+        if !pageContext.isInitialRenderingPhase {
+            if let cached = pages.remove(page) {
+                if cached.matrix == target.matrix && cached.zIndex == target.zIndex {
+                    target.draw(snapshot: cached.snapshot)
+                    for (element, state) in cached.states {
+                        element.restoreState(state)
+                    }
+
+                    return
+                }
+            }
+
+            child.draw(available)
+            return
+        }
+
+        let matrix = target.matrix
+        let zIndex = target.zIndex
+        let recorder = RecordingCanvas(width: Size.infinity, height: Size.infinity)
+        recorder.zIndex = zIndex
+        recorder.matrix = matrix
+        point(at: recorder)
+        child.draw(available)
+        point(at: canvas)
+
+        let snapshot = recorder.snapshot()
+        var states: (any Stateful, any Any)[>..] = []
+        child.visitChildren { element in
+            if let stateful = element as? any Stateful {
+                states.append((stateful, stateful.saveState()))
+            }
+        }
+
+        pages[page] = CachedPage(snapshot: snapshot, matrix: matrix, zIndex: zIndex, states: states)
+        target.draw(snapshot: snapshot)
+    }
+
+    /// Forgets every plan and recording.
+    package override fn releaseOwnResources() {
+        plans = [:]
+        pages = [:]
+    }
+
+    // The canvas of every element of the subtree.
+    fn point(at target: (any DrawingCanvas)?) {
+        child.visitChildren { element in
+            element.canvas = target
+        }
+    }
+}
+
+// What a measure is kept under: the page and the space offered.
+@derive(Equatable, Hashable)
+struct CacheKey {
+    let page: Int
+    let width: F32
+    let height: F32
+}
+
+// A page's recording of the subtree, what it was recorded under, and the
+// paging state drawing it left.
+struct CachedPage {
+    let snapshot: PageSnapshot
+    let matrix: Matrix3x2
+    let zIndex: Int
+    let states: (any Stateful, any Any)[>..]
+}

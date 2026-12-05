@@ -1,0 +1,35 @@
+module Pdf.Layout
+
+/// A wrapper the engine puts between an element and its child, never the
+/// user: QuestPDF's `ElementProxy`. The layout cache
+/// (`SnapshotCacheRecorderProxy`) and the debugging proxies (#53, #56)
+/// derive from it, so a walk can tell what the user composed from what was
+/// inserted, and take the insertions out again (`Element.removeProxies()`).
+///
+/// It is not seen: it measures and draws as its child does, a wrap
+/// included, and goes by its child's name (`elementName`), so a wrap's path
+/// is the same with proxies and without.
+///
+/// ```sable
+/// let root = Container.detached()
+/// let inner = root.container()
+/// root.createProxy { child in ElementProxy(child) }
+/// assert(root.child is ElementProxy && root.child.children()[0] === inner)
+/// root.removeProxies()
+/// assert(root.child === inner)
+/// ```
+package open class ElementProxy: Container {
+    /// A proxy over `child`.
+    package init(_ child: Element) {
+        super.init()
+        self.child = child
+    }
+
+    /// The child's name.
+    package override var elementName: String => child.elementName
+
+    /// The child's plan, as it is.
+    package override fn measure(_ available: Size) -> SpacePlan {
+        return child.measure(available)
+    }
+}

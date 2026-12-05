@@ -1,0 +1,24 @@
+module GenerationOptionsTests
+
+// GenerationOptions: its defaults, QuestPDF's and #3's row 13.
+
+import Sable.Testing
+import Pdf.Layout
+
+@test
+fn theDefaultsAreQuestPdfsAndTheRowsLimit() {
+    let options = GenerationOptions()
+    expect(options.enableCaching)
+    expect(!options.enableDetailedLayoutErrors)
+    expect(options.pageLimit == 100_000 && GenerationOptions.defaultPageLimit == 100_000)
+    expect(options.contentDirection == ContentDirection.LeftToRight)
+}
+
+@test
+fn optionsCompareByValue() {
+    var options = GenerationOptions()
+    options.contentDirection = none
+    expect(options != GenerationOptions())
+    options.contentDirection = .LeftToRight
+    expect(options == GenerationOptions())
+}

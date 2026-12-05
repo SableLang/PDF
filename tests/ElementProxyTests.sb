@@ -1,0 +1,57 @@
+module ElementProxyTests
+
+// ElementProxy: not seen in layout — its child's plan, a wrap's path
+// included, and its child's name — and taken out again.
+
+import Sable.Testing
+import Pdf.Layout
+
+final class Leaf: Element {
+    var plan: SpacePlan
+    var drawn: Size[>..] = []
+
+    init(_ plan: SpacePlan) {
+        self.plan = plan
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan => plan
+
+    override fn draw(_ available: Size) {
+        drawn.append(available)
+    }
+}
+
+@test
+fn aProxyMeasuresAndDrawsAsItsChild() {
+    let leaf = Leaf(SpacePlan.partialRender(width: 3, height: 4))
+    let proxy = ElementProxy(leaf)
+    expect(proxy.measure(Size(width: 10, height: 10)) == leaf.plan)
+    proxy.draw(Size(width: 5, height: 6))
+    expect(leaf.drawn == [Size(width: 5, height: 6)])
+    expect(proxy.elementName == "Leaf")
+}
+
+@test
+fn aWrapsPathIsTheSameWithAProxy() {
+    let plain = Container.detached()
+    _ = plain.container().attach(Leaf(SpacePlan.wrap("too tall")))
+    let proxied = Container.detached()
+    _ = proxied.container().attach(Leaf(SpacePlan.wrap("too tall")))
+    proxied.createProxy { child in ElementProxy(child) }
+    (proxied.child as! Container).createProxy { child in ElementProxy(child) }
+    let size = Size(width: 10, height: 10)
+    expect(proxied.measure(size) == plain.measure(size))
+    expect(proxied.measure(size).wrapPath == ["Container", "Leaf"])
+}
+
+@test
+fn removingProxiesPutsTheChildrenBack() {
+    let root = Container.detached()
+    let inner = root.container()
+    let leaf = inner.attach(Leaf(SpacePlan.empty()))
+    root.createProxy { child in ElementProxy(child) }
+    inner.createProxy { child in SnapshotCacheRecorderProxy(ElementProxy(child)) }
+    root.removeProxies()
+    expect(root.child === inner && inner.child === leaf)
+}

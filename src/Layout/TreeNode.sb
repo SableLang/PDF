@@ -1,0 +1,75 @@
+module Pdf.Layout
+
+/// A node of a tree of values: QuestPDF's `TreeNode<T>`. What
+/// `Element.extractElements(of:)` makes of the proxies of one kind found in
+/// an element tree — each under the nearest one above it — for the
+/// multi-column element (#45) and the layout error (#53) to walk.
+///
+/// A node holds its children; its parent is held weakly, so a tree is
+/// freed with its roots.
+///
+/// ```sable
+/// let root = TreeNode("root")
+/// let child = root.add(TreeNode("child"))
+/// let leaf = child.add(TreeNode("leaf"))
+/// assert(leaf.ancestors().count == 2 && leaf.ancestors()[0] === child)
+/// var values: String[>..] = []
+/// root.visit { node in
+///     values.append(node.value)
+/// }
+///
+/// assert(values == ["root", "child", "leaf"] && root.flatten().count == 3)
+/// ```
+package final class TreeNode<T> {
+    /// What the node holds.
+    package let value: T
+
+    /// The node it is a child of; `none` for a root.
+    package weak var parent: TreeNode<T>? = none
+
+    /// Its children, in the order they were added.
+    package private(set) var children: TreeNode<T>[>..] = []
+
+    /// A node of `value` with no parent and no children.
+    package init(_ value: T) {
+        self.value = value
+    }
+
+    /// Adds `child` as the last child and returns it.
+    package fn add(_ child: TreeNode<T>) -> TreeNode<T> {
+        child.parent = self
+        children.append(child)
+        return child
+    }
+
+    /// Calls `visit` on this node and every node below it, each before its
+    /// children, in order.
+    package fn visit(_ visit: (TreeNode<T>) -> Void) {
+        visit(self)
+        for child in children {
+            child.visit(visit)
+        }
+    }
+
+    /// This node and every node below it, in the order `visit` gives.
+    package fn flatten() -> TreeNode<T>[>..] {
+        var all: TreeNode<T>[>..] = []
+        visit { node in
+            all.append(node)
+        }
+
+        return all
+    }
+
+    /// The node's parent, its parent's parent and so on to the root.
+    package fn ancestors() -> TreeNode<T>[>..] {
+        var all: TreeNode<T>[>..] = []
+        var next = parent
+        while let node = next {
+            all.append(node)
+            next = node.parent
+        }
+
+        return all
+    }
+}

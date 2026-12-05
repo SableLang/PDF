@@ -1,7 +1,8 @@
 module ElementTests
 
 // Element: its defaults, its name, isEmpty, and the tree walks: visiting,
-// releasing resources and resetting paging state.
+// releasing resources, resetting paging state, the caching pass, taking
+// proxies out and extracting the elements of a kind.
 
 import Sable.Testing
 import Pdf.Layout
@@ -30,6 +31,43 @@ final class Leaf: Element, Stateful {
     }
 
     fn restoreState(_ state: any Any) { }
+}
+
+// What may not be cached, as a dynamic component (#51).
+final class Dynamic: Element {
+    var asked = 0
+
+    override fn measure(_ available: Size) -> SpacePlan => SpacePlan.empty()
+
+    override fn draw(_ available: Size) { }
+
+    override fn applyCaching() -> Bool {
+        asked += 1
+        return false
+    }
+}
+
+// Two children side by side.
+final class Pair: Element {
+    var first: Element
+    var second: Element
+
+    init(_ first: Element, _ second: Element) {
+        self.first = first
+        self.second = second
+        super.init()
+    }
+
+    override fn children() -> Element[>..] => [first, second]
+
+    override fn createProxy(_ wrap: (Element) -> Element) {
+        first = wrap(first)
+        second = wrap(second)
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan => SpacePlan.empty()
+
+    override fn draw(_ available: Size) { }
 }
 
 @test
@@ -99,4 +137,67 @@ fn resetReachesTheStatefulElements() {
     root.resetStatefulElements(hard: true)
     root.resetStatefulElements(hard: false)
     expect(leaf.resets == [true, false])
+}
+
+// ---- Caching ------------------------------------------------------------------
+
+@test
+fn aTreeWithNothingUncacheableMayBeCachedWhole() {
+    let root = Container.detached()
+    let leaf = root.container().attach(Leaf())
+    expect(root.applyCaching())
+    expect(root.extractElements(of: SnapshotCacheRecorderProxy.self).isEmpty)
+    expect(Leaf().applyCaching() && leaf.applyCaching())
+}
+
+@test
+fn onlyTheCacheableChildrenAreWrapped() {
+    let dynamic = Dynamic()
+    let leaf = Leaf()
+    let pair = Pair(dynamic, leaf)
+    expect(!pair.applyCaching())
+    expect(pair.first === dynamic)
+    expect(pair.second is SnapshotCacheRecorderProxy && pair.second.children()[0] === leaf)
+}
+
+@test
+fn everyChildIsAskedAfterOneSaysNo() {
+    let first = Dynamic()
+    let inner = Pair(Dynamic(), Leaf())
+    let pair = Pair(first, inner)
+    expect(!pair.applyCaching())
+    expect(first.asked == 1)
+    // Asked, the second child cached further down.
+    expect(inner.second is SnapshotCacheRecorderProxy)
+    expect(pair.second === inner)
+}
+
+@test
+fn anEmptyChildIsNotWrapped() {
+    let pair = Pair(Dynamic(), Empty.shared)
+    expect(!pair.applyCaching())
+    expect(pair.second === Empty.shared)
+}
+
+@test
+fn proxiesOfOneKindAreTakenOut() {
+    let leaf = Leaf()
+    let pair = Pair(Dynamic(), ElementProxy(SnapshotCacheRecorderProxy(leaf)))
+    pair.removeProxies(of: SnapshotCacheRecorderProxy.self)
+    expect(pair.second is ElementProxy && pair.second.children()[0] === leaf)
+    pair.removeProxies()
+    expect(pair.second === leaf)
+}
+
+@test
+fn elementsOfAKindAreExtractedAsAForest() {
+    let deep = SnapshotCacheRecorderProxy(Leaf())
+    let outer = SnapshotCacheRecorderProxy(Pair(deep, Leaf()))
+    let other = SnapshotCacheRecorderProxy(Leaf())
+    let root = Pair(outer, other)
+    let forest = root.extractElements(of: SnapshotCacheRecorderProxy.self)
+    expect(forest.count == 2)
+    expect(forest[0].value === outer && forest[1].value === other)
+    expect(forest[0].children.count == 1 && forest[0].children[0].value === deep)
+    expect(forest[0].children[0].parent === forest[0])
 }
