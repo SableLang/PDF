@@ -1,0 +1,76 @@
+module Pdf.Layout
+
+import Sable.Drawing.{ PointF }
+import Pdf.Canvas
+
+/// Places its child at a side, a corner or the centre of the space it is
+/// given, at the child's own size: QuestPDF's `Alignment`, made by
+/// `alignLeft()` ... `alignBottom()`.
+///
+/// Each axis is aligned or not. On an aligned axis the child gets the size
+/// it measures and is moved by none, half or all of what is left over; on
+/// an axis that is not aligned it stretches to the full space. Left is
+/// always left: alignment does not mirror in right-to-left content.
+///
+/// It measures as its child does, and its child's wrap is passed on.
+///
+/// ```sable
+/// let root = Container.detached()
+/// let aligned = root.alignCenter().alignMiddle()
+/// assert(root.child === aligned && aligned is Alignment)
+/// assert((aligned as! Alignment).companionHint() == "Middle Center")
+/// ```
+package final class Alignment: Container {
+    /// Where the child sits across, or `none` to stretch it.
+    package var horizontal: HorizontalAlignment? = none
+
+    /// Where the child sits down, or `none` to stretch it.
+    package var vertical: VerticalAlignment? = none
+
+    /// An alignment on neither axis yet.
+    package override init() {
+        super.init()
+    }
+
+    /// Draws the child at its measured size on each aligned axis, moved to
+    /// its side; nothing when it is empty or does not fit.
+    package override fn draw(_ available: Size) {
+        let plan = child.measure(available)
+        if plan.type == .Empty || plan.type == .Wrap {
+            return
+        }
+
+        let width = horizontal == none ? available.width : plan.width
+        let height = vertical == none ? available.height : plan.height
+        let offset = PointF(x: Alignment.offset(horizontal, available.width - width), y: Alignment.offset(vertical, available.height - height))
+        let target = canvas!
+        target.translate(offset)
+        child.draw(Size(width: width, height: height))
+        target.translate(PointF(x: -offset.x, y: -offset.y))
+    }
+
+    // How far along the leftover space the child goes.
+    static fn offset(_ alignment: HorizontalAlignment?, _ leftover: F32) -> F32 {
+        return match alignment {
+            case .Some(.Center) => leftover / 2
+            case .Some(.Right)  => leftover
+            default             => 0
+        }
+    }
+
+    static fn offset(_ alignment: VerticalAlignment?, _ leftover: F32) -> F32 {
+        return match alignment {
+            case .Some(.Middle) => leftover / 2
+            case .Some(.Bottom) => leftover
+            default             => 0
+        }
+    }
+
+    /// `"<vertical> <horizontal>"`; an axis that is not aligned is left
+    /// empty.
+    package override fn companionHint() -> String? {
+        let down = vertical == none ? "" : "\(vertical!)"
+        let across = horizontal == none ? "" : "\(horizontal!)"
+        return "\(down) \(across)"
+    }
+}

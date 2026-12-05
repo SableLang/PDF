@@ -1,0 +1,57 @@
+module Pdf.Layout
+
+// The extend methods of a container (QuestPDF `ExtendExtensions`). Each
+// configures the extend it is called on, or attaches a new one; the axes
+// add up.
+
+extension Container {
+    /// Makes the content take all the space on both axes.
+    ///
+    /// ```sable
+    /// let extended = Container.detached().extend() as! Extend
+    /// assert(extended.horizontal && extended.vertical)
+    /// ```
+    public fn extend(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return extend(horizontal: true, vertical: true, file: file, line: line, function: function)
+    }
+
+    /// Makes the content take all the vertical space.
+    ///
+    /// ```sable
+    /// let extended = Container.detached().extendVertical().extendHorizontal() as! Extend
+    /// assert(extended.companionHint() == "Both axes")
+    /// ```
+    public fn extendVertical(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return extend(horizontal: false, vertical: true, file: file, line: line, function: function)
+    }
+
+    /// Makes the content take all the horizontal space.
+    ///
+    /// ```sable
+    /// let extended = Container.detached().extendHorizontal() as! Extend
+    /// assert(extended.horizontal && !extended.vertical)
+    /// ```
+    public fn extendHorizontal(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return extend(horizontal: true, vertical: false, file: file, line: line, function: function)
+    }
+
+    /// Makes the extend take its space even when its content is empty: a
+    /// page's content (QuestPDF `EnforceExtendWhenEmpty`, #44).
+    ///
+    /// ```sable
+    /// let extended = Container.detached().extend().enforceExtendWhenEmpty() as! Extend
+    /// assert(extended.enforceExtendWhenEmpty)
+    /// ```
+    package fn enforceExtendWhenEmpty(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        let extended = self as? Extend ?? Extend()
+        extended.enforceExtendWhenEmpty = true
+        return attach(extended, file: file, line: line, function: function)
+    }
+
+    fn extend(horizontal: Bool, vertical: Bool, file: String, line: Int, function: String) -> Container {
+        let extended = self as? Extend ?? Extend()
+        extended.horizontal = extended.horizontal || horizontal
+        extended.vertical = extended.vertical || vertical
+        return attach(extended, file: file, line: line, function: function)
+    }
+}

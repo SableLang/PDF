@@ -1,0 +1,18 @@
+module Pdf.Layout
+
+// The Z-index method of a container (QuestPDF `ElementExtensions.ZIndex`).
+
+extension Container {
+    /// Draws the content on layer `value`: above what is on lower layers
+    /// and below what is on higher ones, wherever it comes in the document.
+    /// The default layer is 0.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// let layer = root.zIndex(-1)
+    /// assert(layer is ZIndex && root.child === layer)
+    /// ```
+    public fn zIndex(_ value: Int, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return attach(ZIndex(depth: value), file: file, line: line, function: function)
+    }
+}

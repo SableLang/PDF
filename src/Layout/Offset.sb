@@ -1,0 +1,40 @@
+module Pdf.Layout
+
+import Sable.Drawing.{ PointF }
+import Pdf.Canvas
+
+/// Draws its child moved by a distance, without changing the layout:
+/// QuestPDF's `Offset`, made by `offsetX(_:)` and `offsetY(_:)`. A positive
+/// `x` moves it right and a positive `y` down, in any content direction.
+///
+/// ```sable
+/// let root = Container.detached()
+/// let moved = root.offsetX(10).offsetY(-4) as! Offset
+/// assert(moved.x == 10 && moved.y == -4)
+/// assert(moved.companionHint() == "X=10   Y=-4")
+/// ```
+package final class Offset: Container {
+    /// How far right the child is drawn, in points.
+    package var x: F32 = 0
+
+    /// How far down the child is drawn, in points.
+    package var y: F32 = 0
+
+    /// No offset yet.
+    package override init() {
+        super.init()
+    }
+
+    /// Draws the child, moved, in the same space.
+    package override fn draw(_ available: Size) {
+        let target = canvas!
+        target.translate(PointF(x: x, y: y))
+        child.draw(available)
+        target.translate(PointF(x: -x, y: -y))
+    }
+
+    /// `X=<v>   Y=<v>`, a 0 left out; `none` with no offset.
+    package override fn companionHint() -> String? {
+        return Padding.hint([("X", x), ("Y", y)])
+    }
+}

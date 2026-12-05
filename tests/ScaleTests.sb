@@ -1,0 +1,276 @@
+module ScaleTests
+
+// Scale: the child laid out in the space divided by the factors and drawn
+// multiplied by them, mirrored about the middle of the space for a negative
+// factor, paging and wraps passed on (QuestPDF.LayoutTests ScaleTests); the
+// factors multiplied, the flips, the compose error naming its axis (#3,
+// row 3) and the hint (QuestPDF.UnitTests ScaleTests).
+
+import Sable.Testing
+import Sable.Math.Geometry
+import Pdf.Canvas
+import Pdf.Layout
+
+// A child with a fixed plan that records the spaces it is measured in, and
+// the space and the canvas matrix it is drawn with.
+final class Probe: Element {
+    var plan: SpacePlan
+    var measured: Size[>..] = []
+    var drawn: Size[>..] = []
+    var matrices: Matrix3x2[>..] = []
+
+    init(_ plan: SpacePlan) {
+        self.plan = plan
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        measured.append(available)
+        return plan
+    }
+
+    override fn draw(_ available: Size) {
+        drawn.append(available)
+        matrices.append(canvas!.matrix)
+    }
+
+    // Where the child's top-left corner was drawn, on the page.
+    var drawnAt: Position {
+        get {
+            let matrix = matrices[matrices.count - 1]
+            return Position(x: matrix.m31, y: matrix.m32)
+        }
+    }
+}
+
+// Gives every element of the tree a canvas that keeps the matrix.
+fn mount(_ root: Element) -> TrackingCanvas {
+    let canvas = TrackingCanvas(kind: .Discard)
+    DocumentGenerator.injectDependencies(root, canvas: canvas, context: PageContext())
+    return canvas
+}
+
+fn full(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.fullRender(width: width, height: height)
+
+fn partial(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.partialRender(width: width, height: height)
+
+fn size(_ width: F32, _ height: F32) -> Size => Size(width: width, height: height)
+
+// Lines 50 wide and 10 tall, as many on a page as fit, each recorded where
+// it is drawn on the page: content that pages.
+final class Lines: Element {
+    let count: Int
+    var next = 0
+    var placed: Position[>..] = []
+
+    init(_ count: Int) {
+        self.count = count
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        let left = count - next
+        if left == 0 {
+            return SpacePlan.empty()
+        }
+
+        let fits = (available.height / 10 + Size.epsilon).floor() as Int
+        if fits <= 0 {
+            return SpacePlan.wrap("No line fits.")
+        }
+
+        if fits < left {
+            return partial(50, (fits as F32) * 10)
+        }
+
+        return full(50, (left as F32) * 10)
+    }
+
+    override fn draw(_ available: Size) {
+        let matrix = canvas!.matrix
+        var y: F32 = 0
+        while next < count && y + 10 <= available.height + Size.epsilon {
+            let corner = matrix.transformPosition(Vector2(0, y))
+            placed.append(Position(x: corner.x, y: corner.y))
+            y += 10
+            next += 1
+        }
+    }
+}
+
+fn scaled(_ child: Element, x: F32, y: F32) -> Scale {
+    let element = Scale()
+    element.scaleX = x
+    element.scaleY = y
+    _ = element.attach(child)
+    _ = mount(element)
+    return element
+}
+
+fn drawnMatrix(_ probe: Probe) -> Matrix3x2 => probe.matrices[probe.matrices.count - 1]
+
+@test
+fn defaultScale() {
+    let probe = Probe(full(100, 50))
+    let element = scaled(probe, x: 1, y: 1)
+    expect(element.measure(size(400, 300)) == full(100, 50))
+    element.draw(size(400, 300))
+    expect(probe.drawn == [size(400, 300)])
+    expect(drawnMatrix(probe) == Matrix3x2.identity)
+}
+
+@test(arguments: [F32(0.5), F32(1.5), F32(2.5)])
+fn positiveScale(_ factor: F32) {
+    // QuestPDF's PositiveScale05, PositiveScale15 and PositiveScale25.
+    let probe = Probe(full(100, 50))
+    let element = scaled(probe, x: factor, y: factor)
+    let plan = element.measure(size(400, 300))
+    expect(plan.type == .FullRender && Size.equal(plan.size, size(100 * factor, 50 * factor)))
+    expect(Size.equal(probe.measured[0], size(400 / factor, 300 / factor)))
+    element.draw(size(400, 300))
+    expect(Size.equal(probe.drawn[0], size(400 / factor, 300 / factor)))
+    let matrix = drawnMatrix(probe)
+    expect(matrix.m11 == factor && matrix.m22 == factor && matrix.m31 == 0 && matrix.m32 == 0)
+    expect(element.canvas!.matrix.nearEqual(Matrix3x2.identity))
+}
+
+@test
+fn positiveScaleTwoPages() {
+    let lines = Lines(8)
+    let element = scaled(lines, x: 2, y: 2)
+    let page = size(100, 100)
+    expect(element.measure(page) == partial(100, 100))
+    element.draw(page)
+    expect(lines.placed.count == 5)
+    expect(lines.placed[1] == Position(x: 0, y: 20) && lines.placed[4] == Position(x: 0, y: 80))
+    expect(element.measure(page) == full(100, 60))
+    element.draw(page)
+    expect(lines.placed.count == 8 && lines.placed[5] == Position.zero)
+}
+
+@test
+fn scaleVertical() {
+    let probe = Probe(full(100, 50))
+    let element = scaled(probe, x: 1, y: 2)
+    expect(element.measure(size(400, 300)) == full(100, 100))
+    expect(probe.measured[0] == size(400, 150))
+    element.draw(size(400, 300))
+    let matrix = drawnMatrix(probe)
+    expect(matrix.m11 == 1 && matrix.m22 == 2 && matrix.m32 == 0)
+}
+
+@test
+fn scaleVerticalNegative() {
+    let probe = Probe(full(100, 50))
+    let element = scaled(probe, x: 1, y: -1)
+    expect(element.measure(size(400, 300)) == full(100, 50))
+    element.draw(size(400, 300))
+    expect(probe.drawn == [size(400, 300)])
+    // Mirrored about the middle of the space: the child's top is the
+    // space's bottom.
+    let matrix = drawnMatrix(probe)
+    expect(matrix.m22 == -1 && matrix.m32 == 300 && matrix.m31 == 0)
+    expect(element.canvas!.matrix.nearEqual(Matrix3x2.identity))
+}
+
+@test
+fn scaleHorizontal() {
+    let probe = Probe(full(100, 50))
+    let element = scaled(probe, x: 2, y: 1)
+    expect(element.measure(size(400, 300)) == full(200, 50))
+    expect(probe.measured[0] == size(200, 300))
+}
+
+@test
+fn scaleHorizontalNegative() {
+    let probe = Probe(full(100, 50))
+    let element = scaled(probe, x: -2, y: 1)
+    expect(element.measure(size(400, 300)) == full(200, 50))
+    expect(probe.measured[0] == size(200, 300))
+    element.draw(size(400, 300))
+    let matrix = drawnMatrix(probe)
+    expect(matrix.m11 == -2 && matrix.m31 == 400 && matrix.m32 == 0)
+}
+
+@test
+fn wrapHorizontal() {
+    let plan = scaled(Probe(SpacePlan.wrap("Too wide.")), x: 3, y: 1).measure(size(400, 300))
+    expect(plan.wrapReason == "Too wide." && plan.wrapPath == ["Probe"])
+}
+
+@test
+fn wrapVertical() {
+    let plan = scaled(Probe(SpacePlan.wrap("Too tall.")), x: 1, y: 3).measure(size(400, 300))
+    expect(plan.type == .Wrap && plan.wrapReason == "Too tall.")
+}
+
+@test
+fn anEmptyChildIsEmpty() {
+    expect(scaled(Probe(SpacePlan.empty()), x: 2, y: 2).measure(size(400, 300)) == SpacePlan.empty())
+}
+
+@test
+fn horizontalScaleIsCumulative() {
+    let element = Container.detached().scaleHorizontal(2).scaleHorizontal(3) as! Scale
+    expect(element.scaleX == 6 && element.scaleY == 1)
+}
+
+@test
+fn verticalScaleIsCumulative() {
+    let element = Container.detached().scaleVertical(2).scaleVertical(3) as! Scale
+    expect(element.scaleY == 6 && element.scaleX == 1)
+}
+
+@test
+fn scaleIsCumulative() {
+    let element = Container.detached().scale(2).scale(3) as! Scale
+    expect(element.scaleX == 6 && element.scaleY == 6)
+}
+
+@test
+fn flipHorizontalAppliesCorrectScale() {
+    let element = Container.detached().scale(2).flipHorizontal() as! Scale
+    expect(element.scaleX == -2 && element.scaleY == 2)
+}
+
+@test
+fn flipVerticalAppliesCorrectScale() {
+    let element = Container.detached().scale(2).flipVertical() as! Scale
+    expect(element.scaleX == 2 && element.scaleY == -2)
+}
+
+@test
+fn flipOverAppliesCorrectScale() {
+    let element = Container.detached().scale(2).flipOver() as! Scale
+    expect(element.scaleX == -2 && element.scaleY == -2)
+}
+
+@test
+fn scaleCannotBeZero() {
+    let root = Container.detached()
+    expect(root.scale(0) === root && root.child === Empty.shared)
+    expect(root.composeErrors.messages == ["Scale factor cannot be zero."])
+}
+
+@test
+fn verticalScaleCannotBeZero() {
+    let root = Container.detached()
+    expect(root.scaleVertical(0) === root && root.child === Empty.shared)
+    expect(root.composeErrors.messages == ["Vertical scale factor cannot be zero."])
+}
+
+@test
+fn horizontalScaleCannotBeZero() {
+    let root = Container.detached()
+    expect(root.scaleHorizontal(0) === root && root.child === Empty.shared)
+    expect(root.composeErrors.messages == ["Horizontal scale factor cannot be zero."])
+}
+
+@test
+fn companionHint() {
+    expect(Scale().companionHint() == none)
+    expect((Container.detached().scale(1.5) as! Scale).companionHint() == "A=1.5")
+    expect((Container.detached().scaleHorizontal(2).scaleVertical(3) as! Scale).companionHint() == "H=2   V=3")
+    expect((Container.detached().scaleVertical(0.5) as! Scale).companionHint() == "V=0.5")
+    expect((Container.detached().flipHorizontal() as! Scale).companionHint() == "H=-1")
+}

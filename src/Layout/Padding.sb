@@ -1,0 +1,106 @@
+module Pdf.Layout
+
+import Sable.Drawing.{ PointF }
+import Pdf.Canvas
+
+/// Space around its child: QuestPDF's `Padding`, made by `padding(_:)`,
+/// `paddingHorizontal(_:)`, `paddingVertical(_:)` and the four sides.
+///
+/// The child is measured and drawn in the space less the padding, and the
+/// element is the child's size plus the padding. Padding may be negative,
+/// which gives the child more space than there is. Padding that leaves a
+/// negative space wraps, unless the child is empty. The sides are the
+/// physical ones: left is left in right-to-left content too.
+///
+/// ```sable
+/// let root = Container.detached()
+/// let padded = root.padding(10).paddingLeft(5) as! Padding
+/// assert(padded.left == 15 && padded.top == 10)
+/// assert(padded.measure(Size(width: 100, height: 100)) == SpacePlan.fullRender(width: 25, height: 20))
+/// assert(padded.companionHint() == "L=15   T=10   R=10   B=10")
+/// ```
+package final class Padding: Container {
+    /// Space above the child, in points.
+    package var top: F32 = 0
+
+    /// Space to the right of the child, in points.
+    package var right: F32 = 0
+
+    /// Space below the child, in points.
+    package var bottom: F32 = 0
+
+    /// Space to the left of the child, in points.
+    package var left: F32 = 0
+
+    /// No padding yet.
+    package override init() {
+        super.init()
+    }
+
+    // The space the child is measured and drawn in.
+    fn innerSpace(_ available: Size) -> Size {
+        return Size(width: available.width - left - right, height: available.height - top - bottom)
+    }
+
+    /// The child's plan in the space less the padding, grown by it.
+    package override fn measure(_ available: Size) -> SpacePlan {
+        let inner = innerSpace(available)
+        if inner.isNegative {
+            return child.isEmpty ? SpacePlan.empty() : SpacePlan.wrap("The available space is negative.")
+        }
+
+        let plan = child.measure(inner)
+        if plan.type == .Wrap {
+            return plan.forwarded(through: child.elementName)
+        }
+
+        if plan.type == .Empty {
+            return plan
+        }
+
+        let size = Size(width: (plan.width + left + right).max(other: 0), height: (plan.height + top + bottom).max(other: 0))
+        return plan.type == .PartialRender ? SpacePlan.partialRender(size) : SpacePlan.fullRender(size)
+    }
+
+    /// Draws the child in the space less the padding, moved by the top and
+    /// left padding.
+    package override fn draw(_ available: Size) {
+        let target = canvas!
+        target.translate(PointF(x: left, y: top))
+        child.draw(innerSpace(available))
+        target.translate(PointF(x: -left, y: -top))
+    }
+
+    /// `A=<v>` when the four sides are equal, `V=<v>   H=<v>` when the
+    /// top equals the bottom and the left the right, else `L= T= R= B=`;
+    /// sides of 0 left out, `none` with no padding.
+    package override fn companionHint() -> String? {
+        var parts: (String, F32)[>..] = []
+        if left == top && right == top && bottom == top {
+            parts = [("A", top)]
+        } else if top == bottom && left == right {
+            parts = [("V", top), ("H", left)]
+        } else {
+            parts = [("L", left), ("T", top), ("R", right), ("B", bottom)]
+        }
+
+        return Padding.hint(parts)
+    }
+
+    // The labelled values that are not 0, three spaces apart; `none` if
+    // all are. Offset's and Scale's hints are written so too.
+    static fn hint(_ parts: (String, F32)[>..], leaving omitted: F32 = 0) -> String? {
+        var written: String[>..] = []
+        for (label, value) in parts {
+            if value != omitted {
+                written.append("\(label)=\(value.hintText)")
+            }
+        }
+
+        if written.isEmpty {
+            return none
+        }
+
+        return written.joined(separator: "   ")
+    }
+}

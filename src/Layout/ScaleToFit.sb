@@ -1,0 +1,82 @@
+module Pdf.Layout
+
+import Pdf.Canvas
+
+/// Draws its child as large as fits, no larger than it is: QuestPDF's
+/// `ScaleToFit`, made by `scaleToFit()`.
+///
+/// The child fits at a scale when, laid out in the space divided by it, it
+/// measures as a full render or as empty. At 1 if it can; otherwise the
+/// largest scale below 1 found in eight rounds of bisection, a precision of
+/// about 1/256. It never enlarges. When no scale fits, the element wraps.
+///
+/// ```sable
+/// let root = Container.detached()
+/// let fit = root.scaleToFit() as! ScaleToFit
+/// _ = fit.width(200)
+/// let scale = fit.findScale(Size(width: 100, height: 100))!
+/// assert(scale > 0.49 && scale < 0.5001)
+/// assert(fit.measure(Size(width: 100, height: 100)).type == .FullRender)
+/// ```
+package final class ScaleToFit: Container {
+    /// What a space no scale fits the child in measures as.
+    package static let noScaleMessage = "Cannot find the perfect scale to fit the child element in the available space."
+
+    /// An element with no child yet.
+    package override init() {
+        super.init()
+    }
+
+    /// The scale the child is drawn at in `available`, or `none` if none
+    /// fits.
+    package fn findScale(_ available: Size) -> F32? {
+        if fits(available, scale: 1) {
+            return 1
+        }
+
+        var low = Size.epsilon
+        var high: F32 = 1
+        var found: F32? = none
+        for _ in 0..<8 {
+            let middle = (low + high) / 2
+            if fits(available, scale: middle) {
+                found = middle
+                low = middle
+            } else {
+                high = middle
+            }
+        }
+
+        return found
+    }
+
+    fn fits(_ available: Size, scale: F32) -> Bool {
+        let type = child.measure(ScaleToFit.divide(available, scale)).type
+        return type == .FullRender || type == .Empty
+    }
+
+    static fn divide(_ size: Size, _ scale: F32) -> Size => Size(width: size.width / scale, height: size.height / scale)
+
+    /// The child's size at the scale found, as a full render; a wrap when
+    /// none fits.
+    package override fn measure(_ available: Size) -> SpacePlan {
+        guard let scale = findScale(available) else {
+            return SpacePlan.wrap(ScaleToFit.noScaleMessage)
+        }
+
+        let plan = child.measure(ScaleToFit.divide(available, scale))
+        return SpacePlan.fullRender(width: plan.width * scale, height: plan.height * scale)
+    }
+
+    /// Draws the child at the scale found; nothing when none fits.
+    package override fn draw(_ available: Size) {
+        guard let scale = findScale(available) else {
+            return
+        }
+
+        let target = canvas!
+        target.scale(x: scale, y: scale)
+        child.draw(ScaleToFit.divide(available, scale))
+        target.scale(x: 1 / scale, y: 1 / scale)
+    }
+}

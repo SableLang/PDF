@@ -1,0 +1,54 @@
+module Pdf.Layout
+
+import Sable.Drawing.{ PointF }
+import Pdf.Canvas
+
+/// Draws its child at the size it measures rather than in all the space it
+/// is given, on an axis: QuestPDF's `Shrink`, made by `shrink()`,
+/// `shrinkHorizontal()` and `shrinkVertical()`.
+///
+/// It measures as its child does. In right-to-left content the shrunk child
+/// is against the right edge.
+///
+/// ```sable
+/// let root = Container.detached()
+/// let shrunk = root.shrinkVertical() as! Shrink
+/// assert(shrunk.vertical && !shrunk.horizontal)
+/// assert(shrunk.companionHint() == "Vertical axis")
+/// ```
+package final class Shrink: Container, ContentDirectionAware {
+    /// Whether the child is drawn at its measured width.
+    package var horizontal = false
+
+    /// Whether the child is drawn at its measured height.
+    package var vertical = false
+
+    /// The direction content flows in, where the element is.
+    package var contentDirection: ContentDirection = .LeftToRight
+
+    /// An element that shrinks on neither axis yet.
+    package override init() {
+        super.init()
+    }
+
+    /// Draws the child at its measured size on each shrunk axis; nothing
+    /// when it is empty or does not fit.
+    package override fn draw(_ available: Size) {
+        let plan = child.measure(available)
+        if plan.type == .Empty || plan.type == .Wrap {
+            return
+        }
+
+        let size = Size(width: horizontal ? plan.width : available.width, height: vertical ? plan.height : available.height)
+        let offset = contentDirection == .RightToLeft ? available.width - size.width : 0
+        let target = canvas!
+        target.translate(PointF(x: offset, y: 0))
+        child.draw(size)
+        target.translate(PointF(x: -offset, y: 0))
+    }
+
+    /// `"Both axes"`, `"Vertical axis"`, `"Horizontal axis"`, or `none`.
+    package override fn companionHint() -> String? {
+        return Extend.axes(horizontal: horizontal, vertical: vertical)
+    }
+}

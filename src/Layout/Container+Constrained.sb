@@ -1,0 +1,139 @@
+module Pdf.Layout
+
+// The width and height methods of a container (QuestPDF
+// `ConstrainedExtensions`). Each configures the constraint it is called on,
+// or attaches a new one, and sets only the bounds it names; a negative
+// bound is a compose error.
+
+extension Container {
+    /// Makes the content exactly `value` points wide.
+    ///
+    /// ```sable
+    /// let box = Container.detached().width(120) as! Constrained
+    /// assert(box.minWidth == 120 && box.maxWidth == 120)
+    /// ```
+    public fn width(_ value: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return constrainWidth(min: value, max: value, file: file, line: line, function: function)
+    }
+
+    /// Makes the content at least `value` points wide.
+    ///
+    /// ```sable
+    /// let box = Container.detached().minWidth(50).maxWidth(80) as! Constrained
+    /// assert(box.minWidth == 50 && box.maxWidth == 80)
+    /// ```
+    public fn minWidth(_ value: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return constrainWidth(min: value, max: none, file: file, line: line, function: function)
+    }
+
+    /// Makes the content at most `value` points wide.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// assert(root.maxWidth(-1) === root)
+    /// assert(root.composeErrors.messages == ["The maximum width cannot be negative."])
+    /// ```
+    public fn maxWidth(_ value: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return constrainWidth(min: none, max: value, file: file, line: line, function: function)
+    }
+
+    /// Makes the content exactly `value` points tall.
+    ///
+    /// ```sable
+    /// let box = Container.detached().height(30) as! Constrained
+    /// assert(box.minHeight == 30 && box.maxHeight == 30)
+    /// ```
+    public fn height(_ value: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return constrainHeight(min: value, max: value, file: file, line: line, function: function)
+    }
+
+    /// Makes the content at least `value` points tall.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// _ = root.minHeight(-2)
+    /// assert(root.composeErrors.messages == ["The minimum height cannot be negative."])
+    /// ```
+    public fn minHeight(_ value: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return constrainHeight(min: value, max: none, file: file, line: line, function: function)
+    }
+
+    /// Makes the content at most `value` points tall.
+    ///
+    /// ```sable
+    /// let box = Container.detached().maxHeight(40) as! Constrained
+    /// assert(box.maxHeight == 40 && box.minHeight == 0)
+    /// ```
+    public fn maxHeight(_ value: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return constrainHeight(min: none, max: value, file: file, line: line, function: function)
+    }
+
+    /// Makes the constraint take its minimum size even when its content is
+    /// empty: a page's content box (QuestPDF `EnforceSizeWhenEmpty`, #44).
+    ///
+    /// ```sable
+    /// let box = Container.detached().width(10).enforceSizeWhenEmpty() as! Constrained
+    /// assert(box.enforceSizeWhenEmpty && box.minWidth == 10)
+    /// ```
+    package fn enforceSizeWhenEmpty(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        let constrained = self as? Constrained ?? Constrained()
+        constrained.enforceSizeWhenEmpty = true
+        return attach(constrained, file: file, line: line, function: function)
+    }
+
+    fn constrainWidth(min: F32?, max: F32?, file: String, line: Int, function: String) -> Container {
+        if let least = min, least < 0 {
+            composeErrors.record("The minimum width cannot be negative.")
+            return self
+        }
+
+        if let most = max, most < 0 {
+            composeErrors.record("The maximum width cannot be negative.")
+            return self
+        }
+
+        if let least = min, let most = max, least > most {
+            composeErrors.record("The minimum width cannot be greater than the maximum width.")
+            return self
+        }
+
+        let constrained = self as? Constrained ?? Constrained()
+        if let least = min {
+            constrained.minWidth = least
+        }
+
+        if let most = max {
+            constrained.maxWidth = most
+        }
+
+        return attach(constrained, file: file, line: line, function: function)
+    }
+
+    fn constrainHeight(min: F32?, max: F32?, file: String, line: Int, function: String) -> Container {
+        if let least = min, least < 0 {
+            composeErrors.record("The minimum height cannot be negative.")
+            return self
+        }
+
+        if let most = max, most < 0 {
+            composeErrors.record("The maximum height cannot be negative.")
+            return self
+        }
+
+        if let least = min, let most = max, least > most {
+            composeErrors.record("The minimum height cannot be greater than the maximum height.")
+            return self
+        }
+
+        let constrained = self as? Constrained ?? Constrained()
+        if let least = min {
+            constrained.minHeight = least
+        }
+
+        if let most = max {
+            constrained.maxHeight = most
+        }
+
+        return attach(constrained, file: file, line: line, function: function)
+    }
+}

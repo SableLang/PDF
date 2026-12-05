@@ -1,0 +1,96 @@
+module Pdf.Layout
+
+// The scale and flip methods of a container (QuestPDF `ScaleExtensions`).
+// Each configures the scale it is called on, or attaches a new one, and
+// multiplies its factors. A zero factor is a compose error naming the axis
+// it was for (#3, row 3: QuestPDF says "Vertical" for all three).
+
+extension Container {
+    /// Draws the content `factor` times as large on both axes; a negative
+    /// factor also mirrors it.
+    ///
+    /// ```sable
+    /// let scaled = Container.detached().scale(0.5).scale(3) as! Scale
+    /// assert(scaled.scaleX == 1.5 && scaled.companionHint() == "A=1.5")
+    ///
+    /// let root = Container.detached()
+    /// assert(root.scale(0) === root)
+    /// assert(root.composeErrors.messages == ["Scale factor cannot be zero."])
+    /// ```
+    public fn scale(_ factor: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        if factor == 0 {
+            composeErrors.record("Scale factor cannot be zero.")
+            return self
+        }
+
+        return scale(x: factor, y: factor, file: file, line: line, function: function)
+    }
+
+    /// Draws the content `factor` times as wide.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// _ = root.scaleHorizontal(0)
+    /// assert(root.composeErrors.messages == ["Horizontal scale factor cannot be zero."])
+    /// ```
+    public fn scaleHorizontal(_ factor: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        if factor == 0 {
+            composeErrors.record("Horizontal scale factor cannot be zero.")
+            return self
+        }
+
+        return scale(x: factor, y: 1, file: file, line: line, function: function)
+    }
+
+    /// Draws the content `factor` times as tall.
+    ///
+    /// ```sable
+    /// let scaled = Container.detached().scaleVertical(2) as! Scale
+    /// assert(scaled.scaleY == 2 && scaled.scaleX == 1)
+    /// ```
+    public fn scaleVertical(_ factor: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        if factor == 0 {
+            composeErrors.record("Vertical scale factor cannot be zero.")
+            return self
+        }
+
+        return scale(x: 1, y: factor, file: file, line: line, function: function)
+    }
+
+    /// Mirrors the content left to right.
+    ///
+    /// ```sable
+    /// let flipped = Container.detached().flipHorizontal() as! Scale
+    /// assert(flipped.scaleX == -1 && flipped.scaleY == 1)
+    /// ```
+    public fn flipHorizontal(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return scale(x: -1, y: 1, file: file, line: line, function: function)
+    }
+
+    /// Mirrors the content top to bottom.
+    ///
+    /// ```sable
+    /// let flipped = Container.detached().flipVertical() as! Scale
+    /// assert(flipped.scaleX == 1 && flipped.scaleY == -1)
+    /// ```
+    public fn flipVertical(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return scale(x: 1, y: -1, file: file, line: line, function: function)
+    }
+
+    /// Mirrors the content on both axes: turns it half a turn.
+    ///
+    /// ```sable
+    /// let flipped = Container.detached().flipOver() as! Scale
+    /// assert(flipped.companionHint() == "A=-1")
+    /// ```
+    public fn flipOver(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return scale(x: -1, y: -1, file: file, line: line, function: function)
+    }
+
+    fn scale(x: F32, y: F32, file: String, line: Int, function: String) -> Container {
+        let scaled = self as? Scale ?? Scale()
+        scaled.scaleX *= x
+        scaled.scaleY *= y
+        return attach(scaled, file: file, line: line, function: function)
+    }
+}

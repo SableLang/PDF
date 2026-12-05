@@ -1,0 +1,20 @@
+module Pdf.Layout
+
+// The free rotation method of a container (QuestPDF `RotateExtensions
+// .Rotate`). It configures the rotation it is called on, or attaches a new
+// one, and adds to its angle.
+
+extension Container {
+    /// Draws the content turned `angle` degrees clockwise (counter-clockwise
+    /// if negative) about its centre, without changing the layout.
+    ///
+    /// ```sable
+    /// let turned = Container.detached().rotate(90) as! Rotate
+    /// assert(turned.companionHint() == "90 deg clockwise")
+    /// ```
+    public fn rotate(_ angle: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        let rotation = self as? Rotate ?? Rotate()
+        rotation.angle += angle
+        return attach(rotation, file: file, line: line, function: function)
+    }
+}

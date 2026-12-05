@@ -1,0 +1,237 @@
+module ConstrainedTests
+
+// Constrained: the minima and maxima in measure (QuestPDF.UnitTests
+// ConstrainedTests), the wraps and their reasons, the size enforced for an
+// empty child, the box drawn cut down to the maxima and against the right
+// edge in right-to-left content, the compose errors, the merging of calls
+// and the hint.
+
+import Sable.Testing
+import Sable.Math.Geometry
+import Pdf.Canvas
+import Pdf.Layout
+
+// A child with a fixed plan that records the spaces it is measured in, and
+// the space and the canvas matrix it is drawn with.
+final class Probe: Element {
+    var plan: SpacePlan
+    var measured: Size[>..] = []
+    var drawn: Size[>..] = []
+    var matrices: Matrix3x2[>..] = []
+
+    init(_ plan: SpacePlan) {
+        self.plan = plan
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        measured.append(available)
+        return plan
+    }
+
+    override fn draw(_ available: Size) {
+        drawn.append(available)
+        matrices.append(canvas!.matrix)
+    }
+
+    // Where the child's top-left corner was drawn, on the page.
+    var drawnAt: Position {
+        get {
+            let matrix = matrices[matrices.count - 1]
+            return Position(x: matrix.m31, y: matrix.m32)
+        }
+    }
+}
+
+// Gives every element of the tree a canvas that keeps the matrix.
+fn mount(_ root: Element) -> TrackingCanvas {
+    let canvas = TrackingCanvas(kind: .Discard)
+    DocumentGenerator.injectDependencies(root, canvas: canvas, context: PageContext())
+    return canvas
+}
+
+fn full(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.fullRender(width: width, height: height)
+
+fn partial(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.partialRender(width: width, height: height)
+
+fn size(_ width: F32, _ height: F32) -> Size => Size(width: width, height: height)
+
+fn constrained(_ probe: Probe, minWidth: F32 = 0, maxWidth: F32 = F32.infinity, minHeight: F32 = 0, maxHeight: F32 = F32.infinity) -> Constrained {
+    let element = Constrained()
+    element.minWidth = minWidth
+    element.maxWidth = maxWidth
+    element.minHeight = minHeight
+    element.maxHeight = maxHeight
+    _ = element.attach(probe)
+    _ = mount(element)
+    return element
+}
+
+@test
+fn measureMinHeightExpectWrap() {
+    let plan = constrained(Probe(full(400, 50)), minHeight: 100).measure(size(400, 50))
+    expect(plan.wrapReason == "The available vertical space is less than the minimum height.")
+}
+
+@test
+fn measureMinHeightExtendHeight() {
+    expect(constrained(Probe(full(400, 50)), minHeight: 100).measure(size(400, 200)) == full(400, 100))
+}
+
+@test
+fn measureMinHeightPassHeight() {
+    expect(constrained(Probe(full(400, 150)), minHeight: 100).measure(size(400, 200)) == full(400, 150))
+}
+
+@test
+fn measureMaxHeightEmpty() {
+    expect(constrained(Probe(SpacePlan.empty()), maxHeight: 100).measure(size(400, 200)) == SpacePlan.empty())
+}
+
+@test
+fn measureMaxHeightPartialRender() {
+    let probe = Probe(partial(400, 75))
+    expect(constrained(probe, maxHeight: 100).measure(size(400, 200)) == partial(400, 75))
+    expect(probe.measured[probe.measured.count - 1] == size(400, 100))
+}
+
+@test
+fn measureMaxHeightExpectWrap() {
+    let plan = constrained(Probe(SpacePlan.wrap("Child.")), maxHeight: 100).measure(size(400, 200))
+    expect(plan.wrapReason == "Child." && plan.wrapPath == ["Probe"])
+}
+
+@test
+fn measureMinWidthExpectWrap() {
+    let plan = constrained(Probe(full(50, 400)), minWidth: 100).measure(size(50, 400))
+    expect(plan.wrapReason == "The available horizontal space is less than the minimum width.")
+}
+
+@test
+fn measureMinWidthExtendHeight() {
+    expect(constrained(Probe(full(50, 400)), minWidth: 100).measure(size(200, 400)) == full(100, 400))
+}
+
+@test
+fn measureMinWidthPassHeight() {
+    expect(constrained(Probe(full(150, 400)), minWidth: 100).measure(size(200, 400)) == full(150, 400))
+}
+
+@test
+fn measureMaxWidthEmpty() {
+    expect(constrained(Probe(SpacePlan.empty()), maxWidth: 100).measure(size(200, 400)) == SpacePlan.empty())
+}
+
+@test
+fn measureMaxWidthPartialRender() {
+    let probe = Probe(partial(75, 400))
+    expect(constrained(probe, maxWidth: 100).measure(size(200, 400)) == partial(75, 400))
+    expect(probe.measured[probe.measured.count - 1] == size(100, 400))
+}
+
+@test
+fn measureMaxWidthExpectWrap() {
+    let plan = constrained(Probe(SpacePlan.wrap("Child.")), maxWidth: 100).measure(size(200, 400))
+    expect(plan.type == .Wrap && plan.wrapReason == "Child.")
+}
+
+@test
+fn aMinimumAboveTheMaximumWrapsSayingBoth() {
+    let root = Container.detached()
+    let element = root.maxWidth(50).minWidth(80.5) as! Constrained
+    expect(root.composeErrors.messages.isEmpty)
+    expect(element.measure(size(200, 200)).wrapReason == "The minimum width 80.5 is greater than the maximum width 50.")
+    let tall = Container.detached().maxHeight(10).minHeight(20) as! Constrained
+    expect(tall.measure(size(200, 200)).wrapReason == "The minimum height 20 is greater than the maximum height 10.")
+}
+
+@test
+fn anEnforcedSizeIsTakenByAnEmptyChild() {
+    let element = constrained(Probe(SpacePlan.empty()), minWidth: 30, minHeight: 40)
+    element.enforceSizeWhenEmpty = true
+    expect(element.measure(size(200, 200)) == full(30, 40))
+    element.enforceSizeWhenEmpty = false
+    expect(element.measure(size(200, 200)) == SpacePlan.empty())
+}
+
+@test
+fn anEnforcedSizeStillWrapsWhenItDoesNotFit() {
+    let root = Container.detached()
+    let element = root.height(300).enforceSizeWhenEmpty() as! Constrained
+    expect(element.enforceSizeWhenEmpty)
+    expect(element.measure(size(200, 200)).wrapReason == "The available vertical space is less than the minimum height.")
+}
+
+@test
+fn drawGivesTheChildTheSpaceCutDownToTheMaxima() {
+    let probe = Probe(full(10, 10))
+    let element = constrained(probe, minWidth: 20, maxWidth: 100, maxHeight: 50)
+    element.draw(size(300, 40))
+    expect(probe.drawn == [size(100, 40)])
+    expect(probe.drawnAt == Position.zero)
+}
+
+@test
+fn drawRightToLeftPutsTheBoxAgainstTheRightEdge() {
+    let probe = Probe(full(10, 10))
+    let element = constrained(probe, maxWidth: 100)
+    element.contentDirection = .RightToLeft
+    element.draw(size(300, 40))
+    expect(probe.drawn == [size(100, 40)])
+    expect(probe.drawnAt == Position(x: 200, y: 0))
+    expect(element.canvas!.matrix == Matrix3x2.identity)
+}
+
+@test
+fn eachCallSetsOnlyItsBoundsAndCallsMerge() {
+    let root = Container.detached()
+    let element = root.width(100).minHeight(10).maxHeight(20).maxWidth(150) as! Constrained
+    expect(root.child === element)
+    expect(element.minWidth == 100 && element.maxWidth == 150)
+    expect(element.minHeight == 10 && element.maxHeight == 20)
+    _ = element.height(15).minWidth(5)
+    expect(element.minHeight == 15 && element.maxHeight == 15 && element.minWidth == 5)
+    expect(root.composeErrors.messages.isEmpty)
+}
+
+@test
+fn hasConstraint() {
+    let bare = Constrained()
+    expect(!bare.hasWidthConstraint && !bare.hasHeightConstraint)
+    expect((Container.detached().minWidth(1) as! Constrained).hasWidthConstraint)
+    expect((Container.detached().maxWidth(0) as! Constrained).hasWidthConstraint)
+    expect((Container.detached().minHeight(1) as! Constrained).hasHeightConstraint)
+    expect((Container.detached().maxHeight(5) as! Constrained).hasHeightConstraint)
+}
+
+@test(arguments: [
+    ("width", "The minimum width cannot be negative."),
+    ("minWidth", "The minimum width cannot be negative."),
+    ("maxWidth", "The maximum width cannot be negative."),
+    ("height", "The minimum height cannot be negative."),
+    ("minHeight", "The minimum height cannot be negative."),
+    ("maxHeight", "The maximum height cannot be negative."),
+])
+fn aNegativeBoundIsAComposeError(_ method: String, _ message: String) {
+    let root = Container.detached()
+    let returned = match method {
+        case "width"     => root.width(-1)
+        case "minWidth"  => root.minWidth(-1)
+        case "maxWidth"  => root.maxWidth(-1)
+        case "height"    => root.height(-1)
+        case "minHeight" => root.minHeight(-1)
+        default          => root.maxHeight(-1)
+    }
+
+    expect(returned === root && root.child === Empty.shared)
+    expect(root.composeErrors.messages == [message])
+}
+
+@test
+fn companionHint() {
+    expect(Constrained().companionHint() == none)
+    expect((Container.detached().width(100) as! Constrained).companionHint() == "W=100")
+    expect((Container.detached().minWidth(10).maxWidth(20.5) as! Constrained).companionHint() == "W≥10   W≤20.5")
+    expect((Container.detached().maxWidth(30).height(40) as! Constrained).companionHint() == "W≤30   H=40")
+    expect((Container.detached().minHeight(5) as! Constrained).companionHint() == "H≥5")
+}

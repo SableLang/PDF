@@ -1,0 +1,23 @@
+module F32CompanionHintTests
+
+// F32.hintText: QuestPDF's `0.#`, one optional decimal, no `-0`, no
+// exponent.
+
+import Sable.Testing
+import Pdf.Layout
+
+@test(arguments: [
+    (F32(0), "0"),
+    (F32(10), "10"),
+    (F32(-10), "-10"),
+    (F32(2.5), "2.5"),
+    (F32(0.04), "0"),
+    (F32(-0.04), "0"),
+    (F32(1.96), "2"),
+    (F32(14400), "14400"),
+    (F32(1e20), "100000002004087734272"),
+    (F32(0.0001), "0"),
+])
+fn hintText(_ value: F32, _ expected: String) {
+    expect(value.hintText == expected)
+}

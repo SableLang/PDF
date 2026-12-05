@@ -1,0 +1,43 @@
+module Pdf.Layout
+
+// The shrink methods of a container (QuestPDF `ShrinkExtensions`). Each
+// configures the shrink it is called on, or attaches a new one.
+
+extension Container {
+    /// Draws the content at the size it needs on both axes.
+    ///
+    /// ```sable
+    /// let shrunk = Container.detached().shrink() as! Shrink
+    /// assert(shrunk.horizontal && shrunk.vertical)
+    /// ```
+    public fn shrink(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return shrink(horizontal: true, vertical: true, file: file, line: line, function: function)
+    }
+
+    /// Draws the content at the height it needs.
+    ///
+    /// ```sable
+    /// let shrunk = Container.detached().shrinkVertical().shrinkHorizontal() as! Shrink
+    /// assert(shrunk.companionHint() == "Both axes")
+    /// ```
+    public fn shrinkVertical(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return shrink(horizontal: false, vertical: true, file: file, line: line, function: function)
+    }
+
+    /// Draws the content at the width it needs.
+    ///
+    /// ```sable
+    /// let shrunk = Container.detached().shrinkHorizontal() as! Shrink
+    /// assert(shrunk.horizontal && !shrunk.vertical)
+    /// ```
+    public fn shrinkHorizontal(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return shrink(horizontal: true, vertical: false, file: file, line: line, function: function)
+    }
+
+    fn shrink(horizontal: Bool, vertical: Bool, file: String, line: Int, function: String) -> Container {
+        let shrunk = self as? Shrink ?? Shrink()
+        shrunk.horizontal = shrunk.horizontal || horizontal
+        shrunk.vertical = shrunk.vertical || vertical
+        return attach(shrunk, file: file, line: line, function: function)
+    }
+}

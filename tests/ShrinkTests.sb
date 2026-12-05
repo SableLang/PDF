@@ -1,0 +1,135 @@
+module ShrinkTests
+
+// Shrink: measured as its child, drawn at the child's size on each shrunk
+// axis and against the right edge in right-to-left content (QuestPDF
+// .LayoutTests ShrinkTests), nothing drawn for a child that is empty or
+// wraps, the fluent methods merged, and the hint.
+
+import Sable.Testing
+import Sable.Math.Geometry
+import Pdf.Canvas
+import Pdf.Layout
+
+// A child with a fixed plan that records the spaces it is measured in, and
+// the space and the canvas matrix it is drawn with.
+final class Probe: Element {
+    var plan: SpacePlan
+    var measured: Size[>..] = []
+    var drawn: Size[>..] = []
+    var matrices: Matrix3x2[>..] = []
+
+    init(_ plan: SpacePlan) {
+        self.plan = plan
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        measured.append(available)
+        return plan
+    }
+
+    override fn draw(_ available: Size) {
+        drawn.append(available)
+        matrices.append(canvas!.matrix)
+    }
+
+    // Where the child's top-left corner was drawn, on the page.
+    var drawnAt: Position {
+        get {
+            let matrix = matrices[matrices.count - 1]
+            return Position(x: matrix.m31, y: matrix.m32)
+        }
+    }
+}
+
+// Gives every element of the tree a canvas that keeps the matrix.
+fn mount(_ root: Element) -> TrackingCanvas {
+    let canvas = TrackingCanvas(kind: .Discard)
+    DocumentGenerator.injectDependencies(root, canvas: canvas, context: PageContext())
+    return canvas
+}
+
+fn full(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.fullRender(width: width, height: height)
+
+fn partial(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.partialRender(width: width, height: height)
+
+fn size(_ width: F32, _ height: F32) -> Size => Size(width: width, height: height)
+
+fn shrunk(_ probe: Probe, horizontal: Bool, vertical: Bool, direction: ContentDirection = .LeftToRight) -> Shrink {
+    let element = Shrink()
+    element.horizontal = horizontal
+    element.vertical = vertical
+    element.contentDirection = direction
+    _ = element.attach(probe)
+    _ = mount(element)
+    return element
+}
+
+@test
+fn both() {
+    let probe = Probe(full(100, 50))
+    let element = shrunk(probe, horizontal: true, vertical: true)
+    expect(element.measure(size(400, 300)) == full(100, 50))
+    element.draw(size(400, 300))
+    expect(probe.drawn == [size(100, 50)])
+    expect(probe.drawnAt == Position.zero)
+}
+
+@test
+fn vertical() {
+    let probe = Probe(full(100, 50))
+    shrunk(probe, horizontal: false, vertical: true).draw(size(400, 300))
+    expect(probe.drawn == [size(400, 50)])
+}
+
+@test
+fn horizontal() {
+    let probe = Probe(partial(100, 50))
+    shrunk(probe, horizontal: true, vertical: false).draw(size(400, 300))
+    expect(probe.drawn == [size(100, 300)])
+}
+
+@test
+fn contentFromRightToLeft() {
+    let probe = Probe(full(100, 50))
+    let element = shrunk(probe, horizontal: true, vertical: true, direction: .RightToLeft)
+    element.draw(size(400, 300))
+    expect(probe.drawn == [size(100, 50)])
+    expect(probe.drawnAt == Position(x: 300, y: 0))
+    expect(element.canvas!.matrix == Matrix3x2.identity)
+}
+
+@test
+fn theDirectionComesFromTheSetterAbove() {
+    let root = Container.detached()
+    let element = root.contentFromRightToLeft().shrink() as! Shrink
+    let probe = element.attach(Probe(full(100, 50)))
+    DocumentGenerator.applyContentDirection(root, .LeftToRight)
+    _ = mount(root)
+    root.draw(size(400, 300))
+    expect(probe.drawnAt == Position(x: 300, y: 0))
+}
+
+@test(arguments: [SpacePlan.empty(), SpacePlan.wrap("No.")])
+fn drawsNothingForAChildThatIsEmptyOrWraps(_ plan: SpacePlan) {
+    let probe = Probe(plan)
+    shrunk(probe, horizontal: true, vertical: true).draw(size(100, 100))
+    expect(probe.drawn.isEmpty)
+}
+
+@test
+fn theAxesAddUp() {
+    let root = Container.detached()
+    let element = root.shrinkVertical().shrinkHorizontal() as! Shrink
+    expect(root.child === element && element.horizontal && element.vertical)
+    let both = Container.detached().shrink() as! Shrink
+    expect(both.horizontal && both.vertical)
+}
+
+@test
+fn companionHint() {
+    expect((Container.detached().shrink() as! Shrink).companionHint() == "Both axes")
+    expect((Container.detached().shrinkVertical() as! Shrink).companionHint() == "Vertical axis")
+    expect((Container.detached().shrinkHorizontal() as! Shrink).companionHint() == "Horizontal axis")
+    expect(Shrink().companionHint() == none)
+}

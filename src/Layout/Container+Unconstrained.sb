@@ -1,0 +1,19 @@
+module Pdf.Layout
+
+// The unconstrained method of a container (QuestPDF `ElementExtensions
+// .Unconstrained`).
+
+extension Container {
+    /// Lets the content take as much space as it needs, from where the
+    /// container is, while taking none in the layout around it.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// let free = root.unconstrained().width(1000)
+    /// assert(root.measure(Size(width: 10, height: 10)) == SpacePlan.fullRender(width: 0, height: 0))
+    /// assert(free is Constrained)
+    /// ```
+    public fn unconstrained(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return attach(Unconstrained(), file: file, line: line, function: function)
+    }
+}

@@ -1,0 +1,22 @@
+module Pdf.Layout
+
+// How the companion hints of the sizing and transform elements (#46) write
+// a length, a factor or an angle: QuestPDF's `0.#`, at most one decimal,
+// none when it is zero, invariant.
+
+extension F32 {
+    /// The value as a companion hint writes it: rounded to one decimal,
+    /// without a trailing `.0`, never with an exponent, and never `-0`.
+    ///
+    /// ```sable
+    /// assert(F32(12).hintText == "12" && F32(2.54).hintText == "2.5")
+    /// assert(F32(-0.5).hintText == "-0.5" && F32(-0.01).hintText == "0")
+    /// ```
+    package var hintText: String {
+        get {
+            let text = "\(self:.1f)"
+            let trimmed = text.hasSuffix(".0") ? String(text.dropLast(2)) : text
+            return trimmed == "-0" ? "0" : trimmed
+        }
+    }
+}

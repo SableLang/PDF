@@ -1,0 +1,136 @@
+module Pdf.Layout
+
+import Sable.Drawing.{ PointF }
+import Pdf.Canvas
+
+/// Keeps its child's width and height between a minimum and a maximum:
+/// QuestPDF's `Constrained`, made by `width(_:)`, `minWidth(_:)`,
+/// `maxWidth(_:)` and their height counterparts.
+///
+/// The child is measured in the space cut down to the maxima, and the
+/// element is at least as large as the minima. A space smaller than a
+/// minimum wraps. An empty child makes the element empty, except where the
+/// size is enforced (`enforceSizeWhenEmpty`, a page's, #44), where it takes
+/// the minima. The child is drawn in the space cut down to the maxima, not
+/// at its measured size; in right-to-left content that box is against the
+/// right edge.
+///
+/// ```sable
+/// let root = Container.detached()
+/// let box = root.minWidth(50).maxHeight(30) as! Constrained
+/// assert(root.child === box && box.hasWidthConstraint && box.hasHeightConstraint)
+/// assert(box.measure(Size(width: 100, height: 100)) == SpacePlan.fullRender(width: 50, height: 0))
+/// assert(box.companionHint() == "W≥50   H≤30")
+/// ```
+package final class Constrained: Container, ContentDirectionAware {
+    /// The least width; 0 for none.
+    package var minWidth: F32 = 0
+
+    /// The greatest width; infinite for none.
+    package var maxWidth: F32 = F32.infinity
+
+    /// The least height; 0 for none.
+    package var minHeight: F32 = 0
+
+    /// The greatest height; infinite for none.
+    package var maxHeight: F32 = F32.infinity
+
+    /// Whether an empty child still takes the minimum size: a page's
+    /// content box (#44).
+    package var enforceSizeWhenEmpty = false
+
+    /// The direction content flows in, where the element is.
+    package var contentDirection: ContentDirection = .LeftToRight
+
+    /// An element with no constraint yet.
+    package override init() {
+        super.init()
+    }
+
+    /// Whether the width is constrained at all: images read it (#49).
+    package var hasWidthConstraint: Bool => minWidth > 0 || maxWidth.isFinite
+
+    /// Whether the height is constrained at all.
+    package var hasHeightConstraint: Bool => minHeight > 0 || maxHeight.isFinite
+
+    // The space the child is measured and drawn in.
+    fn innerSpace(_ available: Size) -> Size {
+        return Size(width: maxWidth.min(other: available.width), height: maxHeight.min(other: available.height))
+    }
+
+    /// The child's plan in the space cut down to the maxima, grown to the
+    /// minima.
+    package override fn measure(_ available: Size) -> SpacePlan {
+        if minWidth > maxWidth {
+            return SpacePlan.wrap("The minimum width \(minWidth.hintText) is greater than the maximum width \(maxWidth.hintText).")
+        }
+
+        if minHeight > maxHeight {
+            return SpacePlan.wrap("The minimum height \(minHeight.hintText) is greater than the maximum height \(maxHeight.hintText).")
+        }
+
+        if !enforceSizeWhenEmpty && child.isEmpty {
+            return SpacePlan.empty()
+        }
+
+        if minWidth.isGreater(than: available.width) {
+            return SpacePlan.wrap("The available horizontal space is less than the minimum width.")
+        }
+
+        if minHeight.isGreater(than: available.height) {
+            return SpacePlan.wrap("The available vertical space is less than the minimum height.")
+        }
+
+        let plan = child.measure(innerSpace(available))
+        if plan.type == .Wrap {
+            return plan.forwarded(through: child.elementName)
+        }
+
+        let size = Size(width: minWidth.max(other: plan.width), height: minHeight.max(other: plan.height))
+        return match plan.type {
+            case .Empty         => enforceSizeWhenEmpty ? SpacePlan.fullRender(size) : SpacePlan.empty()
+            case .PartialRender => SpacePlan.partialRender(size)
+            default             => SpacePlan.fullRender(size)
+        }
+    }
+
+    /// Draws the child in the space cut down to the maxima, against the
+    /// right edge in right-to-left content.
+    package override fn draw(_ available: Size) {
+        let inner = innerSpace(available)
+        let offset = contentDirection == .RightToLeft ? available.width - inner.width : 0
+        let target = canvas!
+        target.translate(PointF(x: offset, y: 0))
+        child.draw(inner)
+        target.translate(PointF(x: -offset, y: 0))
+    }
+
+    /// `W=<v>` for an exact width, else `W≥<min>` and `W≤<max>` where set;
+    /// the same for the height, the parts three spaces apart. `none` with
+    /// no constraint.
+    package override fn companionHint() -> String? {
+        var parts: String[>..] = []
+        Constrained.describe(axis: "W", minWidth, maxWidth, into: &parts)
+        Constrained.describe(axis: "H", minHeight, maxHeight, into: &parts)
+        if parts.isEmpty {
+            return none
+        }
+
+        return parts.joined(separator: "   ")
+    }
+
+    static fn describe(axis: String, _ least: F32, _ most: F32, into parts: inout String[>..]) {
+        if least == most {
+            parts.append("\(axis)=\(least.hintText)")
+            return
+        }
+
+        if least > 0 {
+            parts.append("\(axis)≥\(least.hintText)")
+        }
+
+        if most.isFinite {
+            parts.append("\(axis)≤\(most.hintText)")
+        }
+    }
+}

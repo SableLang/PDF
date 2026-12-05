@@ -1,0 +1,50 @@
+module Pdf.Layout
+
+import Sable.Drawing.{ PointF }
+import Pdf.Canvas
+
+/// Draws its child turned by any angle about its centre, without changing
+/// the layout: QuestPDF's `Rotate`, made by `rotate(_:)`. Positive angles
+/// turn clockwise. The centre is the middle of the size the child
+/// measures, as in QuestPDF since 2026.7.3.
+///
+/// ```sable
+/// let root = Container.detached()
+/// let turned = root.rotate(30).rotate(-45) as! Rotate
+/// assert(turned.angle == -15)
+/// assert(turned.companionHint() == "15 deg counter-clockwise")
+/// ```
+package final class Rotate: Container {
+    /// The angle, in degrees, clockwise.
+    package var angle: F32 = 0
+
+    /// No rotation yet.
+    package override init() {
+        super.init()
+    }
+
+    /// Draws the child in the same space, turned about the middle of its
+    /// measured size.
+    package override fn draw(_ available: Size) {
+        let plan = child.measure(available)
+        let pivot = PointF(x: plan.width / 2, y: plan.height / 2)
+        let target = canvas!
+        target.save()
+        target.translate(pivot)
+        target.rotate(degrees: angle)
+        target.translate(PointF(x: -pivot.x, y: -pivot.y))
+        child.draw(available)
+        target.restore()
+    }
+
+    /// `"No rotation"`, or `"<angle> deg clockwise"` or
+    /// `"... counter-clockwise"`.
+    package override fn companionHint() -> String? {
+        if angle == 0 {
+            return "No rotation"
+        }
+
+        let way = angle > 0 ? "clockwise" : "counter-clockwise"
+        return "\(angle.abs().hintText) deg \(way)"
+    }
+}

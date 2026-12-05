@@ -1,0 +1,128 @@
+module ExtendTests
+
+// Extend: the child's plan passed on, as large as the space on each
+// extended axis (QuestPDF.UnitTests ExtendTests), the extend enforced for
+// an empty child, the axes added up by the fluent methods, and the hint.
+
+import Sable.Testing
+import Sable.Math.Geometry
+import Pdf.Canvas
+import Pdf.Layout
+
+// A child with a fixed plan that records the spaces it is measured in, and
+// the space and the canvas matrix it is drawn with.
+final class Probe: Element {
+    var plan: SpacePlan
+    var measured: Size[>..] = []
+    var drawn: Size[>..] = []
+    var matrices: Matrix3x2[>..] = []
+
+    init(_ plan: SpacePlan) {
+        self.plan = plan
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        measured.append(available)
+        return plan
+    }
+
+    override fn draw(_ available: Size) {
+        drawn.append(available)
+        matrices.append(canvas!.matrix)
+    }
+
+    // Where the child's top-left corner was drawn, on the page.
+    var drawnAt: Position {
+        get {
+            let matrix = matrices[matrices.count - 1]
+            return Position(x: matrix.m31, y: matrix.m32)
+        }
+    }
+}
+
+// Gives every element of the tree a canvas that keeps the matrix.
+fn mount(_ root: Element) -> TrackingCanvas {
+    let canvas = TrackingCanvas(kind: .Discard)
+    DocumentGenerator.injectDependencies(root, canvas: canvas, context: PageContext())
+    return canvas
+}
+
+fn full(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.fullRender(width: width, height: height)
+
+fn partial(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.partialRender(width: width, height: height)
+
+fn size(_ width: F32, _ height: F32) -> Size => Size(width: width, height: height)
+
+fn extended(_ probe: Probe, horizontal: Bool, vertical: Bool) -> Extend {
+    let element = Extend()
+    element.horizontal = horizontal
+    element.vertical = vertical
+    _ = element.attach(probe)
+    _ = mount(element)
+    return element
+}
+
+@test
+fn measureReturnsWrapWhenChildReturnsWrap() {
+    let plan = extended(Probe(SpacePlan.wrap("Child.")), horizontal: true, vertical: true).measure(size(400, 200))
+    expect(plan.type == .Wrap && plan.wrapReason == "Child." && plan.wrapPath == ["Probe"])
+}
+
+@test
+fn measureReturnsPartialRenderWhenChildReturnsPartialRender() {
+    expect(extended(Probe(partial(100, 50)), horizontal: true, vertical: true).measure(size(400, 200)) == partial(400, 200))
+}
+
+@test
+fn measureReturnsFullRenderWhenChildReturnsFullRender() {
+    expect(extended(Probe(full(100, 50)), horizontal: true, vertical: true).measure(size(400, 200)) == full(400, 200))
+}
+
+@test
+fn measureExtendHorizontal() {
+    expect(extended(Probe(full(100, 50)), horizontal: true, vertical: false).measure(size(400, 200)) == full(400, 50))
+}
+
+@test
+fn measureExtendVertical() {
+    expect(extended(Probe(full(100, 50)), horizontal: false, vertical: true).measure(size(400, 200)) == full(100, 200))
+}
+
+@test
+fn draw() {
+    let probe = Probe(full(100, 50))
+    extended(probe, horizontal: true, vertical: true).draw(size(400, 200))
+    expect(probe.drawn == [size(400, 200)])
+    expect(probe.drawnAt == Position.zero)
+}
+
+@test
+fn anEmptyChildIsEmptyUnlessExtendingIsEnforced() {
+    let element = extended(Probe(SpacePlan.empty()), horizontal: true, vertical: false)
+    expect(element.measure(size(400, 200)) == SpacePlan.empty())
+    element.enforceExtendWhenEmpty = true
+    expect(element.measure(size(400, 200)) == full(400, 0))
+    element.vertical = true
+    element.horizontal = false
+    expect(element.measure(size(400, 200)) == full(0, 200))
+}
+
+@test
+fn theAxesAddUp() {
+    let root = Container.detached()
+    let element = root.extendHorizontal().extendVertical() as! Extend
+    expect(root.child === element && element.horizontal && element.vertical)
+    let both = Container.detached().extend().extendHorizontal() as! Extend
+    expect(both.horizontal && both.vertical)
+    let enforced = Container.detached().enforceExtendWhenEmpty() as! Extend
+    expect(enforced.enforceExtendWhenEmpty && !enforced.horizontal && !enforced.vertical)
+}
+
+@test
+fn companionHint() {
+    expect((Container.detached().extend() as! Extend).companionHint() == "Both axes")
+    expect((Container.detached().extendVertical() as! Extend).companionHint() == "Vertical axis")
+    expect((Container.detached().extendHorizontal() as! Extend).companionHint() == "Horizontal axis")
+    expect(Extend().companionHint() == none)
+}

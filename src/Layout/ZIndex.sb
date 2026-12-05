@@ -1,0 +1,41 @@
+module Pdf.Layout
+
+import Pdf.Canvas
+
+/// Draws its child on another layer of the page: QuestPDF's `ZIndex`, made
+/// by `zIndex(_:)`. The canvas keeps a page's drawing per layer and puts
+/// the layers together in ascending order when the page ends (#32), so
+/// what is drawn on a higher layer covers what is drawn on a lower one,
+/// whatever the order it was drawn in. The default layer is 0; the page
+/// background is on the lowest (#44).
+///
+/// ```sable
+/// let root = Container.detached()
+/// let layer = root.zIndex(3) as! ZIndex
+/// assert(layer.depth == 3 && layer.companionHint() == "3 layer")
+/// ```
+package final class ZIndex: Container {
+    /// The layer the child is drawn on.
+    package var depth: Int
+
+    /// The layer `depth`.
+    package init(depth: Int) {
+        self.depth = depth
+        super.init()
+    }
+
+    /// Draws the child on the element's layer, then switches back to the
+    /// layer drawing was on.
+    package override fn draw(_ available: Size) {
+        var target = canvas!
+        let previous = target.zIndex
+        target.zIndex = depth
+        child.draw(available)
+        target.zIndex = previous
+    }
+
+    /// `"<depth> layer"`.
+    package override fn companionHint() -> String? {
+        return "\(depth) layer"
+    }
+}

@@ -1,0 +1,28 @@
+module Pdf.Layout
+
+// The aspect ratio method of a container (QuestPDF `ElementExtensions
+// .AspectRatio`).
+
+extension Container {
+    /// Gives the content a box whose width is `ratio` times its height,
+    /// sized by `option`. A ratio that is not greater than zero is a compose
+    /// error.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// let box = root.aspectRatio(16.0 / 9.0, .FitArea) as! AspectRatio
+    /// assert(box.option == .FitArea)
+    ///
+    /// let bad = Container.detached()
+    /// assert(bad.aspectRatio(-1) === bad)
+    /// assert(bad.composeErrors.messages == ["The aspect ratio must be greater than zero."])
+    /// ```
+    public fn aspectRatio(_ ratio: F32, _ option: AspectRatioOption = .FitWidth, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        if !(ratio > 0) {
+            composeErrors.record("The aspect ratio must be greater than zero.")
+            return self
+        }
+
+        return attach(AspectRatio(ratio: ratio, option: option), file: file, line: line, function: function)
+    }
+}

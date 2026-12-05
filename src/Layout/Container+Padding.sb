@@ -1,0 +1,87 @@
+module Pdf.Layout
+
+// The padding methods of a container (QuestPDF `PaddingExtensions`). Each
+// configures the padding it is called on, or attaches a new one, and adds
+// to the sides it names: `paddingLeft(5).paddingLeft(5)` is 10. Negative
+// padding is allowed.
+
+extension Container {
+    /// Adds `value` points of padding on every side.
+    ///
+    /// ```sable
+    /// let padded = Container.detached().padding(4) as! Padding
+    /// assert(padded.companionHint() == "A=4")
+    /// ```
+    public fn padding(_ value: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return pad(top: value, right: value, bottom: value, left: value, file: file, line: line, function: function)
+    }
+
+    /// Adds `value` points of padding on the left and the right.
+    ///
+    /// ```sable
+    /// let padded = Container.detached().paddingHorizontal(6).paddingVertical(2) as! Padding
+    /// assert(padded.companionHint() == "V=2   H=6")
+    /// ```
+    public fn paddingHorizontal(_ value: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return pad(top: 0, right: value, bottom: 0, left: value, file: file, line: line, function: function)
+    }
+
+    /// Adds `value` points of padding above and below.
+    ///
+    /// ```sable
+    /// let padded = Container.detached().paddingVertical(3) as! Padding
+    /// assert(padded.top == 3 && padded.bottom == 3 && padded.left == 0)
+    /// ```
+    public fn paddingVertical(_ value: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return pad(top: value, right: 0, bottom: value, left: 0, file: file, line: line, function: function)
+    }
+
+    /// Adds `value` points of padding above.
+    ///
+    /// ```sable
+    /// let padded = Container.detached().paddingTop(3).paddingTop(4) as! Padding
+    /// assert(padded.top == 7)
+    /// ```
+    public fn paddingTop(_ value: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return pad(top: value, right: 0, bottom: 0, left: 0, file: file, line: line, function: function)
+    }
+
+    /// Adds `value` points of padding below.
+    ///
+    /// ```sable
+    /// let padded = Container.detached().paddingBottom(2) as! Padding
+    /// assert(padded.companionHint() == "B=2")
+    /// ```
+    public fn paddingBottom(_ value: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return pad(top: 0, right: 0, bottom: value, left: 0, file: file, line: line, function: function)
+    }
+
+    /// Adds `value` points of padding on the left.
+    ///
+    /// ```sable
+    /// let padded = Container.detached().paddingLeft(-5) as! Padding
+    /// assert(padded.left == -5)
+    /// ```
+    public fn paddingLeft(_ value: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return pad(top: 0, right: 0, bottom: 0, left: value, file: file, line: line, function: function)
+    }
+
+    /// Adds `value` points of padding on the right.
+    ///
+    /// ```sable
+    /// let padded = Container.detached().paddingRight(1.5) as! Padding
+    /// assert(padded.companionHint() == "R=1.5")
+    /// ```
+    public fn paddingRight(_ value: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return pad(top: 0, right: value, bottom: 0, left: 0, file: file, line: line, function: function)
+    }
+
+    fn pad(top: F32, right: F32, bottom: F32, left: F32, file: String, line: Int, function: String) -> Container {
+        let padding = self as? Padding ?? Padding()
+        padding.top += top
+        padding.right += right
+        padding.bottom += bottom
+        padding.left += left
+        return attach(padding, file: file, line: line, function: function)
+    }
+}
