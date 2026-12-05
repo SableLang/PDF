@@ -1,0 +1,54 @@
+module Pdf.Layout
+
+import Sable.Drawing.{ PointF }
+import Pdf.Canvas
+
+/// Lets its child take as much space as it likes, drawn from where the
+/// element is, while the element itself takes none in its parent:
+/// QuestPDF's `Unconstrained`, made by `unconstrained()`.
+///
+/// The child is measured in `Size.max`; a part or all of it that fits
+/// measures as a render of no size. In right-to-left content the child
+/// extends to the left of where the element is.
+///
+/// ```sable
+/// let root = Container.detached()
+/// let free = root.unconstrained()
+/// assert(free is Unconstrained)
+/// assert(free.measure(Size.zero) == SpacePlan.fullRender(width: 0, height: 0))
+/// ```
+package final class Unconstrained: Container, ContentDirectionAware {
+    /// The direction content flows in, where the element is.
+    package var contentDirection: ContentDirection = .LeftToRight
+
+    /// An element with no child yet.
+    package override init() {
+        super.init()
+    }
+
+    /// A render of no size, of the type the child measures in `Size.max`.
+    package override fn measure(_ available: Size) -> SpacePlan {
+        let plan = child.measure(Size.max)
+        return match plan.type {
+            case .Wrap          => plan.forwarded(through: child.elementName)
+            case .Empty         => plan
+            case .PartialRender => SpacePlan.partialRender(width: 0, height: 0)
+            case .FullRender    => SpacePlan.fullRender(width: 0, height: 0)
+        }
+    }
+
+    /// Draws the child at the size it measures in `Size.max`, to the left
+    /// of the element in right-to-left content.
+    package override fn draw(_ available: Size) {
+        let plan = child.measure(Size.max)
+        if plan.type == .Empty || plan.type == .Wrap {
+            return
+        }
+
+        let offset = contentDirection == .RightToLeft ? -plan.width : 0
+        let target = canvas!
+        target.translate(PointF(x: offset, y: 0))
+        child.draw(plan.size)
+        target.translate(PointF(x: -offset, y: 0))
+    }
+}

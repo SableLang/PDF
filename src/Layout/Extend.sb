@@ -1,0 +1,73 @@
+module Pdf.Layout
+
+/// Makes its child take all the space it is given on an axis: QuestPDF's
+/// `Extend`, made by `extend()`, `extendHorizontal()` and
+/// `extendVertical()`.
+///
+/// The element measures as its child does, as wide as the space when it
+/// extends horizontally and as tall when vertically. The child is drawn in
+/// the whole space. An empty child makes the element empty, except where
+/// extending is enforced (`enforceExtendWhenEmpty`, a page's, #44).
+///
+/// ```sable
+/// let root = Container.detached()
+/// let extended = root.extendHorizontal() as! Extend
+/// assert(extended.measure(Size(width: 100, height: 50)) == SpacePlan.fullRender(width: 100, height: 0))
+/// assert(extended.companionHint() == "Horizontal axis")
+/// ```
+package final class Extend: Container {
+    /// Whether the element is as wide as the space.
+    package var horizontal = false
+
+    /// Whether the element is as tall as the space.
+    package var vertical = false
+
+    /// Whether an empty child still extends: a page's content (#44).
+    package var enforceExtendWhenEmpty = false
+
+    /// An element that extends on neither axis yet.
+    package override init() {
+        super.init()
+    }
+
+    /// The child's plan, as large as the space on each extended axis.
+    package override fn measure(_ available: Size) -> SpacePlan {
+        let plan = child.measure(available)
+        if plan.type == .Wrap {
+            return plan.forwarded(through: child.elementName)
+        }
+
+        if plan.type == .Empty {
+            if !enforceExtendWhenEmpty {
+                return plan
+            }
+
+            return SpacePlan.fullRender(width: horizontal ? available.width : 0, height: vertical ? available.height : 0)
+        }
+
+        let size = Size(width: horizontal ? available.width : plan.width, height: vertical ? available.height : plan.height)
+        return plan.type == .PartialRender ? SpacePlan.partialRender(size) : SpacePlan.fullRender(size)
+    }
+
+    /// `"Both axes"`, `"Vertical axis"`, `"Horizontal axis"`, or `none`.
+    package override fn companionHint() -> String? {
+        return Extend.axes(horizontal: horizontal, vertical: vertical)
+    }
+
+    // The hint of an element that acts on some axes: Extend's and Shrink's.
+    static fn axes(horizontal: Bool, vertical: Bool) -> String? {
+        if horizontal && vertical {
+            return "Both axes"
+        }
+
+        if vertical {
+            return "Vertical axis"
+        }
+
+        if horizontal {
+            return "Horizontal axis"
+        }
+
+        return none
+    }
+}

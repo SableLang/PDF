@@ -1,0 +1,131 @@
+module AlignmentTests
+
+// Alignment: measured as its child, drawn at the child's size on an aligned
+// axis and stretched on the other, moved by none, half or all of what is
+// left (QuestPDF.UnitTests AlignmentTests); nothing drawn for a child that
+// is empty or wraps; the fluent methods merge, the last call on an axis
+// winning; the hint.
+
+import Sable.Testing
+import Sable.Math.Geometry
+import Pdf.Canvas
+import Pdf.Layout
+
+// A child with a fixed plan that records the spaces it is measured in, and
+// the space and the canvas matrix it is drawn with.
+final class Probe: Element {
+    var plan: SpacePlan
+    var measured: Size[>..] = []
+    var drawn: Size[>..] = []
+    var matrices: Matrix3x2[>..] = []
+
+    init(_ plan: SpacePlan) {
+        self.plan = plan
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        measured.append(available)
+        return plan
+    }
+
+    override fn draw(_ available: Size) {
+        drawn.append(available)
+        matrices.append(canvas!.matrix)
+    }
+
+    // Where the child's top-left corner was drawn, on the page.
+    var drawnAt: Position {
+        get {
+            let matrix = matrices[matrices.count - 1]
+            return Position(x: matrix.m31, y: matrix.m32)
+        }
+    }
+}
+
+// Gives every element of the tree a canvas that keeps the matrix.
+fn mount(_ root: Element) -> TrackingCanvas {
+    let canvas = TrackingCanvas(kind: .Discard)
+    DocumentGenerator.injectDependencies(root, canvas: canvas, context: PageContext())
+    return canvas
+}
+
+fn full(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.fullRender(width: width, height: height)
+
+fn partial(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.partialRender(width: width, height: height)
+
+fn size(_ width: F32, _ height: F32) -> Size => Size(width: width, height: height)
+
+fn aligned(_ horizontal: HorizontalAlignment?, _ vertical: VerticalAlignment?, _ probe: Probe) -> Alignment {
+    let alignment = Alignment()
+    alignment.horizontal = horizontal
+    alignment.vertical = vertical
+    _ = alignment.attach(probe)
+    _ = mount(alignment)
+    return alignment
+}
+
+@test
+fn measure() {
+    let probe = Probe(partial(400, 200))
+    let alignment = aligned(.Center, .Middle, probe)
+    expect(alignment.measure(size(1000, 500)) == partial(400, 200))
+    probe.plan = SpacePlan.wrap("Too wide.")
+    let plan = alignment.measure(size(1000, 500))
+    expect(plan.wrapReason == "Too wide." && plan.wrapPath == ["Probe"])
+}
+
+@test(arguments: [
+    // horizontal, vertical, the child's position, the child's size: QuestPDF's
+    // Draw_HorizontalCenter_VerticalCenter and the five after it.
+    (HorizontalAlignment.Center as HorizontalAlignment?, VerticalAlignment.Middle as VerticalAlignment?, Position(x: 300, y: 150), Size(width: 400, height: 200)),
+    (HorizontalAlignment.Left as HorizontalAlignment?, VerticalAlignment.Middle as VerticalAlignment?, Position(x: 0, y: 150), Size(width: 400, height: 200)),
+    (HorizontalAlignment.Center as HorizontalAlignment?, VerticalAlignment.Bottom as VerticalAlignment?, Position(x: 300, y: 300), Size(width: 400, height: 200)),
+    (HorizontalAlignment.Right as HorizontalAlignment?, VerticalAlignment.Top as VerticalAlignment?, Position(x: 600, y: 0), Size(width: 400, height: 200)),
+    (HorizontalAlignment.Center as HorizontalAlignment?, none as VerticalAlignment?, Position(x: 300, y: 0), Size(width: 400, height: 500)),
+    (none as HorizontalAlignment?, VerticalAlignment.Middle as VerticalAlignment?, Position(x: 0, y: 150), Size(width: 1000, height: 200)),
+])
+fn draw(_ horizontal: HorizontalAlignment?, _ vertical: VerticalAlignment?, _ at: Position, _ drawn: Size) {
+    let probe = Probe(full(400, 200))
+    let alignment = aligned(horizontal, vertical, probe)
+    alignment.draw(size(1000, 500))
+    expect(probe.drawn == [drawn])
+    expect(probe.drawnAt == at)
+    // The canvas is moved back.
+    expect(alignment.canvas!.matrix == Matrix3x2.identity)
+}
+
+@test(arguments: [SpacePlan.empty(), SpacePlan.wrap("No.")])
+fn drawsNothingForAChildThatIsEmptyOrWraps(_ plan: SpacePlan) {
+    let probe = Probe(plan)
+    let alignment = aligned(.Center, .Middle, probe)
+    alignment.draw(size(100, 100))
+    expect(probe.drawn.isEmpty)
+}
+
+@test
+fn callsOnOneChainAreOneElementAndTheLastOnAnAxisWins() {
+    let root = Container.detached()
+    let alignment = root.alignCenter().alignMiddle().alignRight().alignTop()
+    expect(root.child === alignment && alignment.child === Empty.shared)
+    let element = alignment as! Alignment
+    expect(element.horizontal == .Right && element.vertical == .Top)
+    expect(root.composeErrors.messages.isEmpty)
+}
+
+@test
+fn eachMethodSetsItsSide() {
+    expect((Container.detached().alignLeft() as! Alignment).horizontal == .Left)
+    expect((Container.detached().alignCenter() as! Alignment).horizontal == .Center)
+    expect((Container.detached().alignRight() as! Alignment).horizontal == .Right)
+    expect((Container.detached().alignTop() as! Alignment).vertical == .Top)
+    expect((Container.detached().alignMiddle() as! Alignment).vertical == .Middle)
+    expect((Container.detached().alignBottom() as! Alignment).vertical == .Bottom)
+}
+
+@test
+fn companionHint() {
+    expect((Container.detached().alignBottom().alignRight() as! Alignment).companionHint() == "Bottom Right")
+    expect((Container.detached().alignCenter() as! Alignment).companionHint() == " Center")
+    expect((Container.detached().alignTop() as! Alignment).companionHint() == "Top ")
+}

@@ -1,0 +1,113 @@
+module OffsetTests
+
+// Offset: the child drawn moved, in the same space, without changing the
+// layout (QuestPDF.LayoutTests OffsetTests); the offsets added up and the
+// hint (QuestPDF.UnitTests OffsetTests).
+
+import Sable.Testing
+import Sable.Math.Geometry
+import Pdf.Canvas
+import Pdf.Layout
+
+// A child with a fixed plan that records the spaces it is measured in, and
+// the space and the canvas matrix it is drawn with.
+final class Probe: Element {
+    var plan: SpacePlan
+    var measured: Size[>..] = []
+    var drawn: Size[>..] = []
+    var matrices: Matrix3x2[>..] = []
+
+    init(_ plan: SpacePlan) {
+        self.plan = plan
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        measured.append(available)
+        return plan
+    }
+
+    override fn draw(_ available: Size) {
+        drawn.append(available)
+        matrices.append(canvas!.matrix)
+    }
+
+    // Where the child's top-left corner was drawn, on the page.
+    var drawnAt: Position {
+        get {
+            let matrix = matrices[matrices.count - 1]
+            return Position(x: matrix.m31, y: matrix.m32)
+        }
+    }
+}
+
+// Gives every element of the tree a canvas that keeps the matrix.
+fn mount(_ root: Element) -> TrackingCanvas {
+    let canvas = TrackingCanvas(kind: .Discard)
+    DocumentGenerator.injectDependencies(root, canvas: canvas, context: PageContext())
+    return canvas
+}
+
+fn full(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.fullRender(width: width, height: height)
+
+fn partial(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.partialRender(width: width, height: height)
+
+fn size(_ width: F32, _ height: F32) -> Size => Size(width: width, height: height)
+
+fn moved(_ probe: Probe, x: F32, y: F32) -> Offset {
+    let element = Offset()
+    element.x = x
+    element.y = y
+    _ = element.attach(probe)
+    _ = mount(element)
+    return element
+}
+
+@test
+fn horizontalOffset() {
+    let probe = Probe(full(50, 40))
+    let element = moved(probe, x: 25, y: 0)
+    expect(element.measure(size(100, 100)) == full(50, 40))
+    element.draw(size(100, 100))
+    expect(probe.drawn == [size(100, 100)])
+    expect(probe.drawnAt == Position(x: 25, y: 0))
+    expect(element.canvas!.matrix == Matrix3x2.identity)
+}
+
+@test
+fn verticalOffset() {
+    let probe = Probe(full(50, 40))
+    moved(probe, x: 0, y: -15).draw(size(100, 100))
+    expect(probe.drawnAt == Position(x: 0, y: -15))
+}
+
+@test
+fn multipleItemsWithOffset() {
+    // Offsets nest: an offset inside an offset moves by both.
+    let root = Container.detached()
+    let inner = root.offsetX(10).padding(1).offsetY(20)
+    let probe = inner.attach(Probe(full(5, 5)))
+    _ = mount(root)
+    root.draw(size(100, 100))
+    expect(probe.drawnAt == Position(x: 11, y: 21))
+}
+
+@test
+fn companionHint() {
+    expect(Offset().companionHint() == none)
+    expect((Container.detached().offsetX(5).offsetY(-2.5) as! Offset).companionHint() == "X=5   Y=-2.5")
+    expect((Container.detached().offsetX(5) as! Offset).companionHint() == "X=5")
+    expect((Container.detached().offsetY(7) as! Offset).companionHint() == "Y=7")
+}
+
+@test
+fn horizontalOffsetIsCumulative() {
+    let element = Container.detached().offsetX(5).offsetX(10) as! Offset
+    expect(element.x == 15 && element.y == 0)
+}
+
+@test
+fn verticalOffsetIsCumulative() {
+    let element = Container.detached().offsetY(5).offsetY(-10) as! Offset
+    expect(element.y == -5 && element.x == 0)
+}

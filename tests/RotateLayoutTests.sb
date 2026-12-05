@@ -1,0 +1,206 @@
+module RotateLayoutTests
+
+// RotateLayout: the child laid out in the turned space and turned back,
+// drawn turned from the right corner, paging through each turn
+// (QuestPDF.LayoutTests RotateLayoutTests); the turns added up and the
+// hint (QuestPDF.UnitTests RotateLayoutTests, named after the methods'
+// old names there).
+
+import Sable.Testing
+import Sable.Math.Geometry
+import Pdf.Canvas
+import Pdf.Layout
+
+// A child with a fixed plan that records the spaces it is measured in, and
+// the space and the canvas matrix it is drawn with.
+final class Probe: Element {
+    var plan: SpacePlan
+    var measured: Size[>..] = []
+    var drawn: Size[>..] = []
+    var matrices: Matrix3x2[>..] = []
+
+    init(_ plan: SpacePlan) {
+        self.plan = plan
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        measured.append(available)
+        return plan
+    }
+
+    override fn draw(_ available: Size) {
+        drawn.append(available)
+        matrices.append(canvas!.matrix)
+    }
+
+    // Where the child's top-left corner was drawn, on the page.
+    var drawnAt: Position {
+        get {
+            let matrix = matrices[matrices.count - 1]
+            return Position(x: matrix.m31, y: matrix.m32)
+        }
+    }
+}
+
+// Gives every element of the tree a canvas that keeps the matrix.
+fn mount(_ root: Element) -> TrackingCanvas {
+    let canvas = TrackingCanvas(kind: .Discard)
+    DocumentGenerator.injectDependencies(root, canvas: canvas, context: PageContext())
+    return canvas
+}
+
+fn full(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.fullRender(width: width, height: height)
+
+fn partial(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.partialRender(width: width, height: height)
+
+fn size(_ width: F32, _ height: F32) -> Size => Size(width: width, height: height)
+
+// Lines 50 wide and 10 tall, as many on a page as fit, each recorded where
+// it is drawn on the page: content that pages.
+final class Lines: Element {
+    let count: Int
+    var next = 0
+    var placed: Position[>..] = []
+
+    init(_ count: Int) {
+        self.count = count
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        let left = count - next
+        if left == 0 {
+            return SpacePlan.empty()
+        }
+
+        let fits = (available.height / 10 + Size.epsilon).floor() as Int
+        if fits <= 0 {
+            return SpacePlan.wrap("No line fits.")
+        }
+
+        if fits < left {
+            return partial(50, (fits as F32) * 10)
+        }
+
+        return full(50, (left as F32) * 10)
+    }
+
+    override fn draw(_ available: Size) {
+        let matrix = canvas!.matrix
+        var y: F32 = 0
+        while next < count && y + 10 <= available.height + Size.epsilon {
+            let corner = matrix.transformPosition(Vector2(0, y))
+            placed.append(Position(x: corner.x, y: corner.y))
+            y += 10
+            next += 1
+        }
+    }
+}
+
+fn turned(_ child: Element, _ turns: Int) -> RotateLayout {
+    let element = RotateLayout()
+    element.turns = turns
+    _ = element.attach(child)
+    _ = mount(element)
+    return element
+}
+
+fn maps(_ matrix: Matrix3x2, _ x: F32, _ y: F32) -> Position {
+    let point = matrix.transformPosition(Vector2(x, y))
+    return Position(x: point.x, y: point.y)
+}
+
+@test(arguments: [
+    // turns, what the child is measured and drawn in, the element's plan,
+    // where the child's corners (0, 0) and (its width, its height) are drawn.
+    (0, Size(width: 400, height: 300), SpacePlan.fullRender(width: 100, height: 50), Position(x: 0, y: 0), Position(x: 400, y: 300)),
+    (1, Size(width: 300, height: 400), SpacePlan.fullRender(width: 50, height: 100), Position(x: 400, y: 0), Position(x: 0, y: 300)),
+    (2, Size(width: 400, height: 300), SpacePlan.fullRender(width: 100, height: 50), Position(x: 400, y: 300), Position(x: 0, y: 0)),
+    (3, Size(width: 300, height: 400), SpacePlan.fullRender(width: 50, height: 100), Position(x: 0, y: 300), Position(x: 400, y: 0)),
+])
+fn rotation(_ turns: Int, _ inner: Size, _ plan: SpacePlan, _ origin: Position, _ corner: Position) {
+    // QuestPDF's NoRotation, OneRotation, TwoRotations and ThreeRotation.
+    let probe = Probe(full(100, 50))
+    let element = turned(probe, turns)
+    expect(element.measure(size(400, 300)) == plan)
+    expect(probe.measured[probe.measured.count - 1] == inner)
+    element.draw(size(400, 300))
+    expect(probe.drawn == [inner])
+    expect(maps(probe.matrices[0], 0, 0) == origin)
+    expect(maps(probe.matrices[0], inner.width, inner.height) == corner)
+    expect(element.canvas!.matrix == Matrix3x2.identity)
+}
+
+@test(arguments: [0, 1, 2, 3])
+fn rotationWithPaging(_ turns: Int) {
+    // QuestPDF's NoRotationWithPaging ... ThreeRotationWithPaging: lines
+    // 10 tall page along what is down for the child.
+    let lines = Lines(12)
+    let element = turned(lines, turns)
+    let page = size(100, 100)
+    let first = element.measure(page)
+    expect(first.type == .PartialRender)
+    expect(first.size == (turns % 2 == 0 ? size(50, 100) : size(100, 50)))
+    element.draw(page)
+    expect(lines.placed.count == 10)
+    let last = element.measure(page)
+    expect(last == (turns % 2 == 0 ? full(50, 20) : full(20, 50)))
+    element.draw(page)
+    expect(lines.placed.count == 12)
+    expect(element.measure(page) == SpacePlan.empty())
+    // The second line is a line further along the child's down.
+    let step = Position(x: lines.placed[1].x - lines.placed[0].x, y: lines.placed[1].y - lines.placed[0].y)
+    let expected: Position = match turns {
+        case 0  => Position(x: 0, y: 10)
+        case 1  => Position(x: -10, y: 0)
+        case 2  => Position(x: 0, y: -10)
+        default => Position(x: 10, y: 0)
+    }
+
+    expect(step == expected)
+}
+
+@test
+fn wrapsAndEmptyArePassedOn() {
+    let plan = turned(Probe(SpacePlan.wrap("Child.")), 1).measure(size(100, 100))
+    expect(plan.wrapReason == "Child." && plan.wrapPath == ["Probe"])
+    expect(turned(Probe(SpacePlan.empty()), 3).measure(size(100, 100)) == SpacePlan.empty())
+    expect(turned(Probe(partial(10, 20)), 1).measure(size(100, 100)) == partial(20, 10))
+}
+
+@test
+fn rotateRightIsCumulative() {
+    let element = Container.detached().rotateLayoutClockwise().rotateLayoutClockwise().rotateLayoutClockwise() as! RotateLayout
+    expect(element.turns == 3 && element.normalizedTurns == 3)
+}
+
+@test
+fn rotateLeftIsCumulative() {
+    let element = Container.detached().rotateLayoutCounterclockwise().rotateLayoutCounterclockwise() as! RotateLayout
+    expect(element.turns == -2 && element.normalizedTurns == 2)
+}
+
+@test
+fn rotateRightAndLeftCanBeCombined() {
+    let element = Container.detached().rotateLayoutClockwise().rotateLayoutCounterclockwise().rotateLayoutCounterclockwise() as! RotateLayout
+    expect(element.turns == -1 && element.normalizedTurns == 3)
+    let five = turned(Probe(full(1, 1)), 5)
+    expect(five.normalizedTurns == 1)
+}
+
+@test
+fn noRotationCompanionHint() {
+    expect(RotateLayout().companionHint() == "No rotation")
+    expect((Container.detached().rotateLayoutClockwise().rotateLayoutCounterclockwise() as! RotateLayout).companionHint() == "No rotation")
+}
+
+@test
+fn rotateRightCompanionHint() {
+    expect((Container.detached().rotateLayoutClockwise() as! RotateLayout).companionHint() == "90 deg clockwise")
+}
+
+@test
+fn doubleRotateLeftCompanionHint() {
+    expect((Container.detached().rotateLayoutCounterclockwise().rotateLayoutCounterclockwise() as! RotateLayout).companionHint() == "180 deg counter-clockwise")
+}

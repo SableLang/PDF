@@ -1,0 +1,267 @@
+module PaddingTests
+
+// Padding: the child moved by the top and left padding and measured in the
+// space less the padding, negative padding, paging, the wraps for a
+// negative space (QuestPDF.LayoutTests PaddingTests); the sides added up by
+// the fluent methods and the hint (QuestPDF.UnitTests PaddingTests).
+
+import Sable.Testing
+import Sable.Math.Geometry
+import Sable.Drawing.{ PointF }
+import Pdf.Canvas
+import Pdf.Layout
+
+// A child with a fixed plan that records the spaces it is measured in, and
+// the space and the canvas matrix it is drawn with.
+final class Probe: Element {
+    var plan: SpacePlan
+    var measured: Size[>..] = []
+    var drawn: Size[>..] = []
+    var matrices: Matrix3x2[>..] = []
+
+    init(_ plan: SpacePlan) {
+        self.plan = plan
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        measured.append(available)
+        return plan
+    }
+
+    override fn draw(_ available: Size) {
+        drawn.append(available)
+        matrices.append(canvas!.matrix)
+    }
+
+    // Where the child's top-left corner was drawn, on the page.
+    var drawnAt: Position {
+        get {
+            let matrix = matrices[matrices.count - 1]
+            return Position(x: matrix.m31, y: matrix.m32)
+        }
+    }
+}
+
+// Gives every element of the tree a canvas that keeps the matrix.
+fn mount(_ root: Element) -> TrackingCanvas {
+    let canvas = TrackingCanvas(kind: .Discard)
+    DocumentGenerator.injectDependencies(root, canvas: canvas, context: PageContext())
+    return canvas
+}
+
+fn full(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.fullRender(width: width, height: height)
+
+fn partial(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.partialRender(width: width, height: height)
+
+fn size(_ width: F32, _ height: F32) -> Size => Size(width: width, height: height)
+
+// Lines 50 wide and 10 tall, as many on a page as fit, each recorded where
+// it is drawn on the page: content that pages.
+final class Lines: Element {
+    let count: Int
+    var next = 0
+    var placed: Position[>..] = []
+
+    init(_ count: Int) {
+        self.count = count
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        let left = count - next
+        if left == 0 {
+            return SpacePlan.empty()
+        }
+
+        let fits = (available.height / 10 + Size.epsilon).floor() as Int
+        if fits <= 0 {
+            return SpacePlan.wrap("No line fits.")
+        }
+
+        if fits < left {
+            return partial(50, (fits as F32) * 10)
+        }
+
+        return full(50, (left as F32) * 10)
+    }
+
+    override fn draw(_ available: Size) {
+        let matrix = canvas!.matrix
+        var y: F32 = 0
+        while next < count && y + 10 <= available.height + Size.epsilon {
+            let corner = matrix.transformPosition(Vector2(0, y))
+            placed.append(Position(x: corner.x, y: corner.y))
+            y += 10
+            next += 1
+        }
+    }
+}
+
+fn padded(_ child: Element, top: F32 = 0, right: F32 = 0, bottom: F32 = 0, left: F32 = 0) -> Padding {
+    let element = Padding()
+    element.top = top
+    element.right = right
+    element.bottom = bottom
+    element.left = left
+    _ = element.attach(child)
+    _ = mount(element)
+    return element
+}
+
+@test
+fn paddingModifiesPositioningAndMinimumSize() {
+    let probe = Probe(full(50, 40))
+    let element = padded(probe, top: 10, right: 20, bottom: 30, left: 40)
+    expect(element.measure(size(200, 150)) == full(110, 80))
+    expect(probe.measured[probe.measured.count - 1] == size(140, 110))
+    element.draw(size(200, 150))
+    expect(probe.drawn == [size(140, 110)])
+    expect(probe.drawnAt == Position(x: 40, y: 10))
+    expect(element.canvas!.matrix == Matrix3x2.identity)
+}
+
+@test
+fn negativePaddingIsAllowed() {
+    let probe = Probe(full(150, 120))
+    let element = padded(probe, top: -10, right: -10, bottom: -10, left: -10)
+    expect(element.measure(size(100, 100)) == full(130, 100))
+    element.draw(size(100, 100))
+    expect(probe.drawn == [size(120, 120)])
+    expect(probe.drawnAt == Position(x: -10, y: -10))
+}
+
+@test
+fn paddingSupportsPaging() {
+    let lines = Lines(12)
+    let element = padded(lines, top: 10, right: 10, bottom: 10, left: 10)
+    let page = size(100, 100)
+    expect(element.measure(page) == partial(70, 100))
+    element.draw(page)
+    expect(lines.placed.count == 8)
+    expect(lines.placed[0] == Position(x: 10, y: 10) && lines.placed[7] == Position(x: 10, y: 80))
+    expect(element.measure(page) == full(70, 60))
+    element.draw(page)
+    expect(lines.placed.count == 12 && lines.placed[8] == Position(x: 10, y: 10))
+    expect(element.measure(page) == SpacePlan.empty())
+}
+
+@test
+fn multipleItemsWithAppliedPadding() {
+    // Two padded items one above the other, as a column places them: each
+    // takes its padding, and the second starts below the first's.
+    let first = Probe(full(50, 20))
+    let second = Probe(full(30, 10))
+    let top = padded(first, top: 5, right: 5, bottom: 5, left: 5)
+    let bottom = padded(second, top: 2, right: 0, bottom: 2, left: 8)
+    let canvas = top.canvas!
+    DocumentGenerator.injectDependencies(bottom, canvas: canvas, context: PageContext())
+    let height = top.measure(size(100, 100)).height
+    expect(height == 30)
+    top.draw(size(100, height))
+    canvas.translate(PointF(x: 0, y: height))
+    expect(bottom.measure(size(100, 70)) == full(38, 14))
+    bottom.draw(size(100, 14))
+    expect(first.drawnAt == Position(x: 5, y: 5))
+    expect(second.drawnAt == Position(x: 8, y: 32))
+}
+
+@test
+fn paddingProducesAvailableSpaceOfNegativeSize() {
+    let probe = Probe(full(10, 10))
+    let plan = padded(probe, top: 60, bottom: 60).measure(size(100, 100))
+    expect(plan.type == .Wrap && plan.wrapReason == "The available space is negative." && plan.wrapPath.isEmpty)
+}
+
+@test
+fn paddingWithEmptyChild() {
+    let element = padded(Empty.shared, top: 10, right: 10, bottom: 10, left: 10)
+    expect(element.measure(size(100, 100)) == full(20, 20))
+}
+
+@test
+fn paddingOnEmptyElementProducesAvailableSpaceOfNegativeSize() {
+    // A child with nothing left to draw is empty, even in a negative space.
+    let element = padded(Probe(SpacePlan.empty()), right: 60, left: 60)
+    expect(element.measure(size(100, 100)) == SpacePlan.empty())
+}
+
+@test
+fn paddingOnEmptyElementProducesAvailableSpaceOfNegativeSize2() {
+    // A container with nothing in it is not empty: it wraps.
+    let element = padded(Empty.shared, right: 60, left: 60)
+    expect(element.measure(size(100, 100)).wrapReason == "The available space is negative.")
+}
+
+@test
+fn negativePaddingProducesMeasurementOfNegativeSize() {
+    let element = padded(Probe(full(20, 20)), top: -30, right: -30, bottom: -30, left: -30)
+    expect(element.measure(size(100, 100)) == full(0, 0))
+}
+
+@test
+fn aChildsWrapAndEmptyArePassedOn() {
+    let plan = padded(Probe(SpacePlan.wrap("Child.")), top: 5).measure(size(100, 100))
+    expect(plan.wrapReason == "Child." && plan.wrapPath == ["Probe"])
+    expect(padded(Probe(SpacePlan.empty()), top: 5).measure(size(100, 100)) == SpacePlan.empty())
+}
+
+@test
+fn companionHint() {
+    expect(Padding().companionHint() == none)
+    expect((Container.detached().padding(5) as! Padding).companionHint() == "A=5")
+    expect((Container.detached().paddingVertical(5).paddingHorizontal(10) as! Padding).companionHint() == "V=5   H=10")
+    expect((Container.detached().paddingVertical(5) as! Padding).companionHint() == "V=5")
+    expect((Container.detached().paddingTop(1).paddingRight(2).paddingBottom(3).paddingLeft(4.5) as! Padding).companionHint() == "L=4.5   T=1   R=2   B=3")
+    expect((Container.detached().paddingTop(1) as! Padding).companionHint() == "T=1")
+}
+
+@test
+fn paddingLeftIsCumulative() {
+    let element = Container.detached().paddingLeft(5).paddingLeft(10) as! Padding
+    expect(element.left == 15 && element.top == 0 && element.right == 0 && element.bottom == 0)
+}
+
+@test
+fn paddingTopIsCumulative() {
+    let element = Container.detached().paddingTop(5).paddingTop(10) as! Padding
+    expect(element.top == 15 && element.left == 0)
+}
+
+@test
+fn paddingRightIsCumulative() {
+    let element = Container.detached().paddingRight(5).paddingRight(10) as! Padding
+    expect(element.right == 15 && element.left == 0)
+}
+
+@test
+fn paddingBottomIsCumulative() {
+    let element = Container.detached().paddingBottom(5).paddingBottom(10) as! Padding
+    expect(element.bottom == 15 && element.top == 0)
+}
+
+@test
+fn paddingVerticalShorthandWorksCorrectly() {
+    let element = Container.detached().paddingTop(5).paddingVertical(10) as! Padding
+    expect(element.top == 15 && element.bottom == 10 && element.left == 0 && element.right == 0)
+}
+
+@test
+fn paddingHorizontalShorthandWorksCorrectly() {
+    let element = Container.detached().paddingLeft(5).paddingHorizontal(10) as! Padding
+    expect(element.left == 15 && element.right == 10 && element.top == 0 && element.bottom == 0)
+}
+
+@test
+fn paddingAllShorthandWorksCorrectly() {
+    let element = Container.detached().paddingLeft(5).padding(10) as! Padding
+    expect(element.left == 15 && element.right == 10 && element.top == 10 && element.bottom == 10)
+}
+
+@test
+fn paddingAppliesCorrectValues() {
+    let root = Container.detached()
+    let element = root.paddingTop(1).paddingRight(2).paddingBottom(3).paddingLeft(4) as! Padding
+    expect(root.child === element && root.composeErrors.messages.isEmpty)
+    expect(element.top == 1 && element.right == 2 && element.bottom == 3 && element.left == 4)
+}

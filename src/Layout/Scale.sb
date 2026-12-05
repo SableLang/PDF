@@ -1,0 +1,74 @@
+module Pdf.Layout
+
+import Sable.Drawing.{ PointF }
+import Pdf.Canvas
+
+/// Draws its child larger or smaller, or mirrored: QuestPDF's `Scale`, made
+/// by `scale(_:)`, `scaleHorizontal(_:)`, `scaleVertical(_:)` and the
+/// flips.
+///
+/// The child is laid out in the space divided by the factors and drawn
+/// multiplied by them, so it takes the space its scaled size needs. A
+/// negative factor mirrors it about the middle of the space it is given.
+///
+/// ```sable
+/// let root = Container.detached()
+/// let scaled = root.scale(2).flipHorizontal() as! Scale
+/// assert(scaled.scaleX == -2 && scaled.scaleY == 2)
+/// assert(scaled.companionHint() == "H=-2   V=2")
+/// ```
+package final class Scale: Container {
+    /// The horizontal factor; negative mirrors.
+    package var scaleX: F32 = 1
+
+    /// The vertical factor; negative mirrors.
+    package var scaleY: F32 = 1
+
+    /// No scale yet.
+    package override init() {
+        super.init()
+    }
+
+    // The space the child is laid out in.
+    fn innerSpace(_ available: Size) -> Size {
+        return Size(width: (available.width / scaleX).abs(), height: (available.height / scaleY).abs())
+    }
+
+    /// The child's plan in the space divided by the factors, multiplied by
+    /// them.
+    package override fn measure(_ available: Size) -> SpacePlan {
+        let plan = child.measure(innerSpace(available))
+        if plan.type == .Wrap {
+            return plan.forwarded(through: child.elementName)
+        }
+
+        if plan.type == .Empty {
+            return plan
+        }
+
+        let size = Size(width: (plan.width * scaleX).abs(), height: (plan.height * scaleY).abs())
+        return plan.type == .PartialRender ? SpacePlan.partialRender(size) : SpacePlan.fullRender(size)
+    }
+
+    /// Draws the child scaled, mirrored about the middle of the space on an
+    /// axis with a negative factor.
+    package override fn draw(_ available: Size) {
+        let origin = PointF(x: scaleX < 0 ? available.width : 0, y: scaleY < 0 ? available.height : 0)
+        let target = canvas!
+        target.translate(origin)
+        target.scale(x: scaleX, y: scaleY)
+        child.draw(innerSpace(available))
+        target.scale(x: 1 / scaleX, y: 1 / scaleY)
+        target.translate(PointF(x: -origin.x, y: -origin.y))
+    }
+
+    /// `A=<v>` when both factors are equal, else `H=<v>   V=<v>`; factors
+    /// of 1 left out, `none` with no scale.
+    package override fn companionHint() -> String? {
+        if scaleX == scaleY {
+            return Padding.hint([("A", scaleX)], leaving: 1)
+        }
+
+        return Padding.hint([("H", scaleX), ("V", scaleY)], leaving: 1)
+    }
+}

@@ -1,0 +1,149 @@
+module ScaleToFitTests
+
+// ScaleToFit: the child at 1 when it fits, the largest scale below 1 that
+// fits otherwise, a wrap when none does, and an empty child (no QuestPDF
+// tests: these are #46's).
+
+import Sable.Testing
+import Sable.Math.Geometry
+import Pdf.Canvas
+import Pdf.Layout
+
+// A child with a fixed plan that records the spaces it is measured in, and
+// the space and the canvas matrix it is drawn with.
+final class Probe: Element {
+    var plan: SpacePlan
+    var measured: Size[>..] = []
+    var drawn: Size[>..] = []
+    var matrices: Matrix3x2[>..] = []
+
+    init(_ plan: SpacePlan) {
+        self.plan = plan
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        measured.append(available)
+        return plan
+    }
+
+    override fn draw(_ available: Size) {
+        drawn.append(available)
+        matrices.append(canvas!.matrix)
+    }
+
+    // Where the child's top-left corner was drawn, on the page.
+    var drawnAt: Position {
+        get {
+            let matrix = matrices[matrices.count - 1]
+            return Position(x: matrix.m31, y: matrix.m32)
+        }
+    }
+}
+
+// Gives every element of the tree a canvas that keeps the matrix.
+fn mount(_ root: Element) -> TrackingCanvas {
+    let canvas = TrackingCanvas(kind: .Discard)
+    DocumentGenerator.injectDependencies(root, canvas: canvas, context: PageContext())
+    return canvas
+}
+
+fn full(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.fullRender(width: width, height: height)
+
+fn partial(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.partialRender(width: width, height: height)
+
+fn size(_ width: F32, _ height: F32) -> Size => Size(width: width, height: height)
+
+// Fits in full where the space is at least `needed`, and wraps elsewhere.
+final class Block: Element {
+    let needed: Size
+    var drawn: Size[>..] = []
+    var matrices: Matrix3x2[>..] = []
+
+    init(_ needed: Size) {
+        self.needed = needed
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        if needed.width.isGreater(than: available.width) || needed.height.isGreater(than: available.height) {
+            return SpacePlan.wrap("Too small.")
+        }
+
+        return SpacePlan.fullRender(needed)
+    }
+
+    override fn draw(_ available: Size) {
+        drawn.append(available)
+        matrices.append(canvas!.matrix)
+    }
+}
+
+fn fitted(_ child: Element) -> ScaleToFit {
+    let root = Container.detached()
+    let element = root.scaleToFit() as! ScaleToFit
+    _ = element.attach(child)
+    _ = mount(element)
+    return element
+}
+
+@test
+fn fitsAtOne() {
+    let block = Block(size(80, 40))
+    let element = fitted(block)
+    expect(element.findScale(size(100, 100)) == 1)
+    expect(element.measure(size(100, 100)) == full(80, 40))
+    element.draw(size(100, 100))
+    expect(block.drawn == [size(100, 100)])
+    expect(block.matrices[0] == Matrix3x2.identity)
+}
+
+@test
+fn needsAHalf() {
+    let block = Block(size(200, 50))
+    let element = fitted(block)
+    let scale = element.findScale(size(100, 100))!
+    // Eight rounds of bisection: within 1/256 of a half, never above it.
+    expect(scale <= 0.5001 && scale > 0.5 - 1.0 / 256)
+    let plan = element.measure(size(100, 100))
+    expect(plan.type == .FullRender && plan.width <= 100.02 && plan.width > 98)
+    element.draw(size(100, 100))
+    expect(block.matrices[0].m11 == scale && block.matrices[0].m22 == scale)
+    expect(Size.equal(block.drawn[0], size(100 / scale, 100 / scale)))
+    expect(element.canvas!.matrix.nearEqual(Matrix3x2.identity, tolerance: 0.0001))
+}
+
+@test
+fn neverEnlarges() {
+    let element = fitted(Block(size(10, 10)))
+    expect(element.findScale(size(1000, 1000)) == 1)
+}
+
+@test
+fn cannotFit() {
+    let probe = Probe(SpacePlan.wrap("Never."))
+    let element = fitted(probe)
+    expect(element.findScale(size(100, 100)) == none)
+    expect(element.measure(size(100, 100)) == SpacePlan.wrap("Cannot find the perfect scale to fit the child element in the available space."))
+    element.draw(size(100, 100))
+    expect(probe.drawn.isEmpty)
+}
+
+@test
+fn aPartOnlyIsNoFit() {
+    let element = fitted(Probe(partial(10, 10)))
+    expect(element.measure(size(100, 100)).type == .Wrap)
+}
+
+@test
+fn anEmptyChildFitsAtOneAndRendersInFull() {
+    let probe = Probe(SpacePlan.empty())
+    let element = fitted(probe)
+    expect(element.findScale(size(100, 100)) == 1)
+    expect(element.measure(size(100, 100)) == full(0, 0))
+}
+
+@test
+fn hasNoHint() {
+    expect(ScaleToFit().companionHint() == none)
+}

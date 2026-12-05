@@ -1,0 +1,30 @@
+module Pdf.Layout
+
+// The content direction methods of a container (QuestPDF
+// `ContentDirectionExtensions`).
+
+extension Container {
+    /// Makes content below flow from left to right, until another setter.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// let aligned = root.contentFromRightToLeft().contentFromLeftToRight().minWidth(10) as! Constrained
+    /// DocumentGenerator.applyContentDirection(root, .RightToLeft)
+    /// assert(aligned.contentDirection == .LeftToRight)
+    /// ```
+    public fn contentFromLeftToRight(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return attach(ContentDirectionSetter(.LeftToRight), file: file, line: line, function: function)
+    }
+
+    /// Makes content below flow from right to left, until another setter.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// let box = root.contentFromRightToLeft().minWidth(10) as! Constrained
+    /// DocumentGenerator.applyContentDirection(root, .LeftToRight)
+    /// assert(box.contentDirection == .RightToLeft)
+    /// ```
+    public fn contentFromRightToLeft(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return attach(ContentDirectionSetter(.RightToLeft), file: file, line: line, function: function)
+    }
+}

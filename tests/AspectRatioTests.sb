@@ -1,0 +1,190 @@
+module AspectRatioTests
+
+// AspectRatio: the box by each option, a ratio of 0, the wraps and their
+// reasons, the child's plan kept by type at the box's size (QuestPDF
+// .UnitTests AspectRatioTests), the box against the right edge in
+// right-to-left content, the compose error and the hint.
+
+import Sable.Testing
+import Sable.Math.Geometry
+import Pdf.Canvas
+import Pdf.Layout
+
+// A child with a fixed plan that records the spaces it is measured in, and
+// the space and the canvas matrix it is drawn with.
+final class Probe: Element {
+    var plan: SpacePlan
+    var measured: Size[>..] = []
+    var drawn: Size[>..] = []
+    var matrices: Matrix3x2[>..] = []
+
+    init(_ plan: SpacePlan) {
+        self.plan = plan
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        measured.append(available)
+        return plan
+    }
+
+    override fn draw(_ available: Size) {
+        drawn.append(available)
+        matrices.append(canvas!.matrix)
+    }
+
+    // Where the child's top-left corner was drawn, on the page.
+    var drawnAt: Position {
+        get {
+            let matrix = matrices[matrices.count - 1]
+            return Position(x: matrix.m31, y: matrix.m32)
+        }
+    }
+}
+
+// Gives every element of the tree a canvas that keeps the matrix.
+fn mount(_ root: Element) -> TrackingCanvas {
+    let canvas = TrackingCanvas(kind: .Discard)
+    DocumentGenerator.injectDependencies(root, canvas: canvas, context: PageContext())
+    return canvas
+}
+
+fn full(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.fullRender(width: width, height: height)
+
+fn partial(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.partialRender(width: width, height: height)
+
+fn size(_ width: F32, _ height: F32) -> Size => Size(width: width, height: height)
+
+fn box(_ ratio: F32, _ option: AspectRatioOption, _ probe: Probe, direction: ContentDirection = .LeftToRight) -> AspectRatio {
+    let element = AspectRatio(ratio: ratio, option: option)
+    element.contentDirection = direction
+    _ = element.attach(probe)
+    _ = mount(element)
+    return element
+}
+
+@test
+fn measureFitWidthEnoughSpaceFullRender() {
+    let probe = Probe(full(100, 50))
+    expect(box(2, .FitWidth, probe).measure(size(400, 300)) == full(400, 200))
+    expect(probe.measured[probe.measured.count - 1] == size(400, 200))
+}
+
+@test
+fn measureFitWidthEnoughSpacePartialRender() {
+    expect(box(2, .FitWidth, Probe(partial(100, 50))).measure(size(400, 300)) == partial(400, 200))
+}
+
+@test
+fn measureFitWidthEnoughSpaceWrap() {
+    let plan = box(2, .FitWidth, Probe(SpacePlan.wrap("Child."))).measure(size(400, 300))
+    expect(plan.type == .Wrap && plan.wrapReason == "Child." && plan.wrapPath == ["Probe"])
+}
+
+@test
+fn measureFitWidthEnoughSpace() {
+    expect(box(2, .FitWidth, Probe(full(0, 0))).measure(size(400, 201)) == full(400, 200))
+}
+
+@test
+fn measureFitWidthNotEnoughSpace() {
+    let plan = box(2, .FitWidth, Probe(full(0, 0))).measure(size(400, 199))
+    expect(plan.wrapReason == "To preserve the target aspect ratio, the content requires more vertical space than available.")
+}
+
+@test
+fn measureFitHeightEnoughSpace() {
+    expect(box(2, .FitHeight, Probe(full(0, 0))).measure(size(401, 200)) == full(400, 200))
+}
+
+@test
+fn measureFitHeightNotEnoughSpace() {
+    let plan = box(2, .FitHeight, Probe(full(0, 0))).measure(size(399, 200))
+    expect(plan.wrapReason == "To preserve the target aspect ratio, the content requires more horizontal space than available.")
+}
+
+@test
+fn measureFitAreaToWidth() {
+    expect(box(2, .FitArea, Probe(full(0, 0))).measure(size(400, 300)) == full(400, 200))
+}
+
+@test
+fn measureFitAreaToHeight() {
+    expect(box(2, .FitArea, Probe(full(0, 0))).measure(size(500, 200)) == full(400, 200))
+}
+
+@test
+fn measureAnEmptyChildIsEmpty() {
+    expect(box(2, .FitWidth, Probe(SpacePlan.empty())).measure(size(400, 300)) == SpacePlan.empty())
+}
+
+@test
+fn measureNoSpaceWraps() {
+    expect(box(2, .FitWidth, Probe(full(0, 0))).measure(size(0.005, 0)).wrapReason == "The available space is zero.")
+}
+
+@test
+fn aRatioOfZeroIsTheSpaceItself() {
+    let probe = Probe(full(10, 10))
+    let element = box(0, .FitWidth, probe)
+    expect(element.measure(size(400, 300)) == full(0, 0))
+    expect(element.targetSize(size(400, 300)) == size(400, 300))
+    element.draw(size(400, 300))
+    expect(probe.drawn == [size(400, 300)])
+}
+
+@test
+fn drawChildPerWidth() {
+    let probe = Probe(full(0, 0))
+    box(2, .FitWidth, probe).draw(size(500, 400))
+    expect(probe.drawn == [size(500, 250)])
+    expect(probe.drawnAt == Position.zero)
+}
+
+@test
+fn drawChildPerHeight() {
+    let probe = Probe(full(0, 0))
+    box(2, .FitHeight, probe).draw(size(500, 200))
+    expect(probe.drawn == [size(400, 200)])
+    expect(probe.drawnAt == Position.zero)
+}
+
+@test
+fn drawChildPerWidthRightToLeft() {
+    let probe = Probe(full(0, 0))
+    box(2, .FitWidth, probe, direction: .RightToLeft).draw(size(500, 400))
+    expect(probe.drawn == [size(500, 250)])
+    expect(probe.drawnAt == Position.zero)
+}
+
+@test
+fn drawChildPerHeightRightToLeft() {
+    let probe = Probe(full(0, 0))
+    let element = box(2, .FitHeight, probe, direction: .RightToLeft)
+    element.draw(size(500, 200))
+    expect(probe.drawn == [size(400, 200)])
+    expect(probe.drawnAt == Position(x: 100, y: 0))
+    expect(element.canvas!.matrix == Matrix3x2.identity)
+}
+
+@test(arguments: [F32(0), F32(-1)])
+fn aRatioNotAboveZeroIsAComposeError(_ ratio: F32) {
+    let root = Container.detached()
+    expect(root.aspectRatio(ratio) === root)
+    expect(root.child === Empty.shared)
+    expect(root.composeErrors.messages == ["The aspect ratio must be greater than zero."])
+}
+
+@test
+fn theFluentMethodAttachesTheBox() {
+    let root = Container.detached()
+    let element = root.aspectRatio(1.5) as! AspectRatio
+    expect(root.child === element && element.ratio == 1.5 && element.option == .FitWidth)
+    expect((Container.detached().aspectRatio(2, .FitHeight) as! AspectRatio).option == .FitHeight)
+}
+
+@test
+fn companionHint() {
+    expect(AspectRatio(ratio: 1.5, option: .FitArea).companionHint() == "FitArea with ratio 1.5")
+    expect(AspectRatio(ratio: 2).companionHint() == "FitWidth with ratio 2")
+}

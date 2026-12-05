@@ -1,0 +1,102 @@
+module ContentDirectionSetterTests
+
+// ContentDirectionSetter: the direction given to the elements below it by
+// the generator's direction pass, until another setter; the document's
+// direction elsewhere; measure and draw passed through; the hint.
+
+import Sable.Testing
+import Sable.Math.Geometry
+import Pdf.Canvas
+import Pdf.Layout
+
+// A child with a fixed plan that records the spaces it is measured in, and
+// the space and the canvas matrix it is drawn with.
+final class Probe: Element {
+    var plan: SpacePlan
+    var measured: Size[>..] = []
+    var drawn: Size[>..] = []
+    var matrices: Matrix3x2[>..] = []
+
+    init(_ plan: SpacePlan) {
+        self.plan = plan
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        measured.append(available)
+        return plan
+    }
+
+    override fn draw(_ available: Size) {
+        drawn.append(available)
+        matrices.append(canvas!.matrix)
+    }
+
+    // Where the child's top-left corner was drawn, on the page.
+    var drawnAt: Position {
+        get {
+            let matrix = matrices[matrices.count - 1]
+            return Position(x: matrix.m31, y: matrix.m32)
+        }
+    }
+}
+
+// Gives every element of the tree a canvas that keeps the matrix.
+fn mount(_ root: Element) -> TrackingCanvas {
+    let canvas = TrackingCanvas(kind: .Discard)
+    DocumentGenerator.injectDependencies(root, canvas: canvas, context: PageContext())
+    return canvas
+}
+
+fn full(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.fullRender(width: width, height: height)
+
+fn partial(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.partialRender(width: width, height: height)
+
+fn size(_ width: F32, _ height: F32) -> Size => Size(width: width, height: height)
+
+@test
+fn theSetterDecidesTheDirectionBelowIt() {
+    let root = Container.detached()
+    let outside = root.minWidth(1) as! Constrained
+    let inside = outside.contentFromRightToLeft().shrink() as! Shrink
+    let deeper = inside.contentFromLeftToRight().unconstrained() as! Unconstrained
+    DocumentGenerator.applyContentDirection(root, .LeftToRight)
+    expect(outside.contentDirection == .LeftToRight)
+    expect(inside.contentDirection == .RightToLeft)
+    expect(deeper.contentDirection == .LeftToRight)
+}
+
+@test
+fn theDocumentsDirectionStopsAtASetter() {
+    let root = Container.detached()
+    let outside = root.aspectRatio(2) as! AspectRatio
+    let inside = outside.contentFromLeftToRight().aspectRatio(1) as! AspectRatio
+    DocumentGenerator.applyContentDirection(root, .RightToLeft)
+    expect(outside.contentDirection == .RightToLeft)
+    expect(inside.contentDirection == .LeftToRight)
+}
+
+@test
+fn noDocumentDirectionStillHonoursSetters() {
+    let root = Container.detached()
+    let inside = root.contentFromRightToLeft().minWidth(1) as! Constrained
+    DocumentGenerator.applyContentDirection(root, none)
+    expect(inside.contentDirection == .RightToLeft)
+}
+
+@test
+fn measureAndDrawPassThrough() {
+    let root = Container.detached()
+    let setter = root.contentFromRightToLeft()
+    let probe = setter.attach(Probe(full(10, 20)))
+    _ = mount(root)
+    expect(setter.measure(size(100, 100)) == full(10, 20))
+    setter.draw(size(100, 100))
+    expect(probe.drawn == [size(100, 100)] && probe.drawnAt == Position.zero)
+}
+
+@test
+fn companionHint() {
+    expect((Container.detached().contentFromRightToLeft() as! ContentDirectionSetter).companionHint() == "RightToLeft")
+    expect((Container.detached().contentFromLeftToRight() as! ContentDirectionSetter).companionHint() == "LeftToRight")
+}

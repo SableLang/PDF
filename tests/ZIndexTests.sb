@@ -1,0 +1,97 @@
+module ZIndexTests
+
+// ZIndex: the child drawn on the element's layer and the layer before put
+// back, so a later sibling on a lower layer ends up below, and nesting
+// restores the outer layer (no QuestPDF tests: these are #46's); the hint.
+
+import Sable.Testing
+import Sable.Drawing.{ Color, PointF, SizeF }
+import Pdf.Canvas
+import Pdf.Layout
+
+// Draws a square and records the layer it was drawn on.
+final class Square: Element {
+    var layers: Int[>..] = []
+
+    override fn measure(_ available: Size) -> SpacePlan => SpacePlan.fullRender(width: 10, height: 10)
+
+    override fn draw(_ available: Size) {
+        let target = canvas!
+        layers.append(target.zIndex)
+        target.drawRectangle(at: PointF.zero, size: SizeF(width: 10, height: 10), paint: CanvasPaint(color: Color.red))
+    }
+}
+
+// Draws its children one after the other, in order.
+final class Sequence: Element {
+    var items: Element[>..]
+
+    init(_ items: Element[>..]) {
+        self.items = items
+        super.init()
+    }
+
+    override fn children() -> Element[>..] => items
+
+    override fn measure(_ available: Size) -> SpacePlan => SpacePlan.fullRender(width: 10, height: 10)
+
+    override fn draw(_ available: Size) {
+        for item in items {
+            item.draw(available)
+        }
+    }
+}
+
+fn layered(_ depth: Int, _ child: Element) -> Container {
+    let root = Container.detached()
+    let element = root.zIndex(depth)
+    _ = element.attach(child)
+    return root
+}
+
+@test
+fn aLaterSiblingOnALowerLayerIsDrawnBelow() {
+    let upper = Square()
+    let lower = Square()
+    let plain = Square()
+    let root = Sequence([layered(1, upper), layered(-1, lower), plain])
+    let canvas = RecordingCanvas(width: 100, height: 100)
+    canvas.zIndex = 0
+    DocumentGenerator.injectDependencies(root, canvas: canvas, context: PageContext())
+    root.draw(Size(width: 100, height: 100))
+    expect(upper.layers == [1] && lower.layers == [-1] && plain.layers == [0])
+    expect(canvas.zIndex == 0)
+    var order: Int[>..] = []
+    for layer in canvas.snapshot().layers {
+        order.append(layer.zIndex)
+    }
+
+    expect(order == [-1, 0, 1])
+}
+
+@test
+fn nestingRestoresTheOuterLayer() {
+    let inner = Square()
+    let after = Square()
+    let root = Container.detached()
+    let outer = root.zIndex(5)
+    let sequence = outer.attach(Sequence([layered(-3, inner), after]))
+    let canvas = TrackingCanvas(kind: .Discard)
+    DocumentGenerator.injectDependencies(root, canvas: canvas, context: PageContext())
+    root.draw(Size(width: 100, height: 100))
+    expect(sequence.items.count == 2)
+    expect(inner.layers == [-3] && after.layers == [5])
+    expect(canvas.zIndex == 0)
+}
+
+@test
+fn measureIsTheChilds() {
+    let root = layered(2, Square())
+    expect(root.measure(Size(width: 50, height: 50)) == SpacePlan.fullRender(width: 10, height: 10))
+}
+
+@test
+fn companionHint() {
+    expect(ZIndex(depth: 4).companionHint() == "4 layer")
+    expect((Container.detached().zIndex(-2) as! ZIndex).companionHint() == "-2 layer")
+}

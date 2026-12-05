@@ -1,0 +1,36 @@
+module Pdf.Layout
+
+// The offset methods of a container (QuestPDF `OffsetExtensions`). Each
+// configures the offset it is called on, or attaches a new one, and adds
+// to it.
+
+extension Container {
+    /// Draws the content `value` points further right (left if negative),
+    /// without changing the layout.
+    ///
+    /// ```sable
+    /// let moved = Container.detached().offsetX(5).offsetX(5) as! Offset
+    /// assert(moved.x == 10)
+    /// ```
+    public fn offsetX(_ value: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return offset(x: value, y: 0, file: file, line: line, function: function)
+    }
+
+    /// Draws the content `value` points further down (up if negative),
+    /// without changing the layout.
+    ///
+    /// ```sable
+    /// let moved = Container.detached().offsetY(3) as! Offset
+    /// assert(moved.companionHint() == "Y=3")
+    /// ```
+    public fn offsetY(_ value: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return offset(x: 0, y: value, file: file, line: line, function: function)
+    }
+
+    fn offset(x: F32, y: F32, file: String, line: Int, function: String) -> Container {
+        let moved = self as? Offset ?? Offset()
+        moved.x += x
+        moved.y += y
+        return attach(moved, file: file, line: line, function: function)
+    }
+}

@@ -1,0 +1,34 @@
+module Pdf.Layout
+
+// The quarter-turn methods of a container (QuestPDF `RotateExtensions`,
+// `RotateLayoutClockwise` and `RotateLayoutCounterclockwise`). Each
+// configures the rotation it is called on, or attaches a new one, and adds
+// a turn.
+
+extension Container {
+    /// Turns the content, and its layout, a quarter turn clockwise.
+    ///
+    /// ```sable
+    /// let turned = Container.detached().rotateLayoutClockwise().rotateLayoutClockwise() as! RotateLayout
+    /// assert(turned.turns == 2 && turned.companionHint() == "180 deg clockwise")
+    /// ```
+    public fn rotateLayoutClockwise(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return turn(1, file: file, line: line, function: function)
+    }
+
+    /// Turns the content, and its layout, a quarter turn counter-clockwise.
+    ///
+    /// ```sable
+    /// let turned = Container.detached().rotateLayoutCounterclockwise() as! RotateLayout
+    /// assert(turned.turns == -1 && turned.normalizedTurns == 3)
+    /// ```
+    public fn rotateLayoutCounterclockwise(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return turn(-1, file: file, line: line, function: function)
+    }
+
+    fn turn(_ turns: Int, file: String, line: Int, function: String) -> Container {
+        let rotation = self as? RotateLayout ?? RotateLayout()
+        rotation.turns += turns
+        return attach(rotation, file: file, line: line, function: function)
+    }
+}

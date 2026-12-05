@@ -1,0 +1,108 @@
+module RotateTests
+
+// Rotate: the layout unchanged, the child drawn turned about the middle of
+// its measured size, the canvas put back; the angles added up
+// (QuestPDF.UnitTests RotateTests) and the hint.
+
+import Sable.Testing
+import Sable.Math.Geometry
+import Pdf.Canvas
+import Pdf.Layout
+
+// A child with a fixed plan that records the spaces it is measured in, and
+// the space and the canvas matrix it is drawn with.
+final class Probe: Element {
+    var plan: SpacePlan
+    var measured: Size[>..] = []
+    var drawn: Size[>..] = []
+    var matrices: Matrix3x2[>..] = []
+
+    init(_ plan: SpacePlan) {
+        self.plan = plan
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        measured.append(available)
+        return plan
+    }
+
+    override fn draw(_ available: Size) {
+        drawn.append(available)
+        matrices.append(canvas!.matrix)
+    }
+
+    // Where the child's top-left corner was drawn, on the page.
+    var drawnAt: Position {
+        get {
+            let matrix = matrices[matrices.count - 1]
+            return Position(x: matrix.m31, y: matrix.m32)
+        }
+    }
+}
+
+// Gives every element of the tree a canvas that keeps the matrix.
+fn mount(_ root: Element) -> TrackingCanvas {
+    let canvas = TrackingCanvas(kind: .Discard)
+    DocumentGenerator.injectDependencies(root, canvas: canvas, context: PageContext())
+    return canvas
+}
+
+fn full(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.fullRender(width: width, height: height)
+
+fn partial(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.partialRender(width: width, height: height)
+
+fn size(_ width: F32, _ height: F32) -> Size => Size(width: width, height: height)
+
+fn turned(_ probe: Probe, _ angle: F32) -> Rotate {
+    let element = Rotate()
+    element.angle = angle
+    _ = element.attach(probe)
+    _ = mount(element)
+    return element
+}
+
+fn maps(_ matrix: Matrix3x2, _ x: F32, _ y: F32) -> Position {
+    let point = matrix.transformPosition(Vector2(x, y))
+    return Position(x: point.x, y: point.y)
+}
+
+@test
+fn measureIsTheChilds() {
+    expect(turned(Probe(full(40, 20)), 45).measure(size(100, 100)) == full(40, 20))
+}
+
+@test
+fn aQuarterTurnIsClockwiseAboutTheChildsCentre() {
+    // A child 40 by 20 in a space 100 by 100: its centre (20, 10) stays,
+    // and its top-left corner goes to the top-right of the turned box.
+    let probe = Probe(full(40, 20))
+    let element = turned(probe, 90)
+    element.draw(size(100, 100))
+    expect(probe.drawn == [size(100, 100)])
+    let matrix = probe.matrices[0]
+    expect(maps(matrix, 20, 10) == Position(x: 20, y: 10))
+    expect(maps(matrix, 0, 0) == Position(x: 30, y: -10))
+    expect(maps(matrix, 40, 0) == Position(x: 30, y: 30))
+    expect(element.canvas!.matrix == Matrix3x2.identity)
+}
+
+@test
+fn noAngleIsNoTurn() {
+    let probe = Probe(full(40, 20))
+    turned(probe, 0).draw(size(100, 100))
+    expect(probe.matrices[0].nearEqual(Matrix3x2.identity))
+}
+
+@test
+fn rotateIsCumulative() {
+    let element = Container.detached().rotate(30).rotate(60).rotate(-100) as! Rotate
+    expect(element.angle == -10)
+}
+
+@test
+fn companionHint() {
+    expect(Rotate().companionHint() == "No rotation")
+    expect((Container.detached().rotate(12.5) as! Rotate).companionHint() == "12.5 deg clockwise")
+    expect((Container.detached().rotate(-90) as! Rotate).companionHint() == "90 deg counter-clockwise")
+}

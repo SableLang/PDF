@@ -1,0 +1,34 @@
+module Pdf.Layout
+
+/// Sets the direction content flows in for everything below it, until
+/// another setter: QuestPDF's `ContentDirectionSetter`, made by
+/// `contentFromLeftToRight()` and `contentFromRightToLeft()`. It measures
+/// and draws as its child does; the generator's direction pass
+/// (`DocumentGenerator.applyContentDirection(_:_:)`, #43) reads it.
+///
+/// The elements that read the direction: `AspectRatio`, `Constrained`,
+/// `Shrink` and `Unconstrained` here; rows, inlined content and multiple
+/// columns (#45), repeated headers and footers (#47), links, dynamic and
+/// lazy content (#51), text (#41) and the overflow marking (#53).
+///
+/// ```sable
+/// let root = Container.detached()
+/// let setter = root.contentFromRightToLeft() as! ContentDirectionSetter
+/// assert(setter.contentDirection == .RightToLeft)
+/// assert(setter.companionHint() == "RightToLeft")
+/// ```
+package final class ContentDirectionSetter: Container {
+    /// The direction set for the subtree.
+    package var contentDirection: ContentDirection
+
+    /// A setter of `direction`.
+    package init(_ direction: ContentDirection) {
+        contentDirection = direction
+        super.init()
+    }
+
+    /// The direction's name.
+    package override fn companionHint() -> String? {
+        return "\(contentDirection)"
+    }
+}

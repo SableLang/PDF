@@ -1,0 +1,81 @@
+module Pdf.Layout
+
+// The alignment methods of a container (QuestPDF `AlignmentExtensions`).
+// Each configures the alignment it is called on, or attaches a new one:
+// `alignCenter().alignMiddle()` is one element, and the last call on an
+// axis wins.
+
+extension Container {
+    /// Aligns the content to the left edge.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// let aligned = root.alignRight().alignLeft() as! Alignment
+    /// assert(aligned.horizontal == .Left && aligned.vertical == none)
+    /// ```
+    public fn alignLeft(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return align(horizontal: .Left, file: file, line: line, function: function)
+    }
+
+    /// Centres the content across the space.
+    ///
+    /// ```sable
+    /// let aligned = Container.detached().alignCenter() as! Alignment
+    /// assert(aligned.horizontal == .Center)
+    /// ```
+    public fn alignCenter(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return align(horizontal: .Center, file: file, line: line, function: function)
+    }
+
+    /// Aligns the content to the right edge.
+    ///
+    /// ```sable
+    /// let aligned = Container.detached().alignRight() as! Alignment
+    /// assert(aligned.horizontal == .Right)
+    /// ```
+    public fn alignRight(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return align(horizontal: .Right, file: file, line: line, function: function)
+    }
+
+    /// Aligns the content to the top edge.
+    ///
+    /// ```sable
+    /// let aligned = Container.detached().alignTop() as! Alignment
+    /// assert(aligned.vertical == .Top && aligned.horizontal == none)
+    /// ```
+    public fn alignTop(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return align(vertical: .Top, file: file, line: line, function: function)
+    }
+
+    /// Centres the content down the space.
+    ///
+    /// ```sable
+    /// let aligned = Container.detached().alignMiddle() as! Alignment
+    /// assert(aligned.vertical == .Middle)
+    /// ```
+    public fn alignMiddle(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return align(vertical: .Middle, file: file, line: line, function: function)
+    }
+
+    /// Aligns the content to the bottom edge.
+    ///
+    /// ```sable
+    /// let aligned = Container.detached().alignBottom() as! Alignment
+    /// assert(aligned.vertical == .Bottom)
+    /// ```
+    public fn alignBottom(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return align(vertical: .Bottom, file: file, line: line, function: function)
+    }
+
+    fn align(horizontal: HorizontalAlignment, file: String, line: Int, function: String) -> Container {
+        let alignment = self as? Alignment ?? Alignment()
+        alignment.horizontal = horizontal
+        return attach(alignment, file: file, line: line, function: function)
+    }
+
+    fn align(vertical: VerticalAlignment, file: String, line: Int, function: String) -> Container {
+        let alignment = self as? Alignment ?? Alignment()
+        alignment.vertical = vertical
+        return attach(alignment, file: file, line: line, function: function)
+    }
+}

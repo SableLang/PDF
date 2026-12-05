@@ -1,0 +1,75 @@
+module Pdf.Layout
+
+import Sable.Drawing.{ PointF }
+import Pdf.Canvas
+
+/// Lays its child out turned by quarter turns: QuestPDF's `RotateLayout`,
+/// made by `rotateLayoutClockwise()` and `rotateLayoutCounterclockwise()`.
+///
+/// Unlike `rotate(_:)`, the layout turns too: after an odd number of turns
+/// the child is laid out in the space with its width and height swapped,
+/// and takes its height as its width. It still pages.
+///
+/// ```sable
+/// let root = Container.detached()
+/// let turned = root.rotateLayoutClockwise() as! RotateLayout
+/// _ = turned.width(30)
+/// assert(turned.measure(Size(width: 100, height: 50)) == SpacePlan.fullRender(width: 0, height: 30))
+/// assert(turned.companionHint() == "90 deg clockwise")
+/// ```
+package final class RotateLayout: Container {
+    /// The quarter turns, clockwise, as made: negative counter-clockwise.
+    package var turns = 0
+
+    /// No turn yet.
+    package override init() {
+        super.init()
+    }
+
+    /// The turns clockwise, 0 to 3.
+    package var normalizedTurns: Int => ((turns % 4) + 4) % 4
+
+    /// The child's plan in the space turned, turned back.
+    package override fn measure(_ available: Size) -> SpacePlan {
+        if normalizedTurns % 2 == 0 {
+            return super.measure(available)
+        }
+
+        let plan = child.measure(Size(width: available.height, height: available.width))
+        if plan.type == .Wrap {
+            return plan.forwarded(through: child.elementName)
+        }
+
+        if plan.type == .Empty {
+            return plan
+        }
+
+        let size = Size(width: plan.height, height: plan.width)
+        return plan.type == .PartialRender ? SpacePlan.partialRender(size) : SpacePlan.fullRender(size)
+    }
+
+    /// Draws the child turned, in the space turned.
+    package override fn draw(_ available: Size) {
+        let quarter = normalizedTurns
+        let origin = PointF(x: quarter == 1 || quarter == 2 ? available.width : 0, y: quarter == 2 || quarter == 3 ? available.height : 0)
+        let target = canvas!
+        target.save()
+        target.translate(origin)
+        target.rotate(degrees: (quarter * 90) as F32)
+        child.draw(quarter % 2 == 0 ? available : Size(width: available.height, height: available.width))
+        target.restore()
+    }
+
+    /// `"No rotation"`, or the turns as made, `"<n * 90> deg clockwise"` or
+    /// `"... counter-clockwise"`: two counter-clockwise turns are
+    /// `"180 deg counter-clockwise"`.
+    package override fn companionHint() -> String? {
+        if turns == 0 {
+            return "No rotation"
+        }
+
+        let way = turns > 0 ? "clockwise" : "counter-clockwise"
+        let degrees = (turns > 0 ? turns : -turns) * 90
+        return "\(degrees) deg \(way)"
+    }
+}
