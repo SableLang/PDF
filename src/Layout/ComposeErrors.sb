@@ -1,0 +1,108 @@
+module Pdf.Layout
+
+/// The compose errors of a document being composed: what a method of a
+/// container or a descriptor records when it is misused or given a bad
+/// argument, in QuestPDF's words, instead of throwing. The call then has no
+/// other effect and the chain goes on; generation throws the first error as
+/// `DocumentError.Compose` before layout starts (#44), so a document built
+/// from bad data fails with an error it can catch, not a crash.
+///
+/// Every container of a document shares one log. A detached container
+/// (`Container.detached()`, #51) starts a log of its own and hands it over
+/// when it is placed: what it recorded moves to the document's log, and
+/// what is recorded through it later goes there too.
+///
+/// ```sable
+/// let errors = ComposeErrors()
+/// errors.record("Space must be greater or equal to 0.")
+/// errors.record("Second.")
+/// assert(errors.messages == ["Space must be greater or equal to 0.", "Second."])
+/// assert(errors.first?.description() == "Space must be greater or equal to 0.")
+/// ```
+package final class ComposeErrors {
+    var recorded: String[>..] = []
+    var handedTo: ComposeErrors? = none
+
+    /// An empty log.
+    package init() { }
+
+    // The log everything recorded here ends up in: this one, or the one it
+    // was handed over to, followed to the end.
+    var root: ComposeErrors {
+        get {
+            var log = self
+            while let next = log.handedTo {
+                log = next
+            }
+
+            return log
+        }
+    }
+
+    /// Records a compose error.
+    package fn record(_ message: String) {
+        root.recorded.append(message)
+    }
+
+    /// The messages recorded, in order.
+    package var messages: String[>..] => root.recorded
+
+    /// The first error recorded, as generation throws it.
+    package var first: DocumentError? {
+        get {
+            let log = root
+            if log.recorded.isEmpty {
+                return none
+            }
+
+            return DocumentError.Compose(message: log.recorded[0])
+        }
+    }
+
+    /// Throws the first error recorded, if there is one: what generation
+    /// does before layout starts.
+    ///
+    /// ```sable
+    /// let errors = ComposeErrors()
+    /// try! errors.check()
+    /// errors.record("Wrong.")
+    /// do {
+    ///     try errors.check()
+    ///     assert(false)
+    /// } catch {
+    ///     assert(error.description() == "Wrong.")
+    /// }
+    /// ```
+    package fn check() throws(DocumentError) {
+        if let error = first {
+            throw error
+        }
+    }
+
+    /// Moves what this log recorded to the end of `other`, and sends what is
+    /// recorded here from now on there too. Nothing happens if the two are
+    /// already one log.
+    ///
+    /// ```sable
+    /// let document = ComposeErrors()
+    /// let detached = ComposeErrors()
+    /// detached.record("Early.")
+    /// detached.handOver(to: document)
+    /// detached.record("Late.")
+    /// assert(document.messages == ["Early.", "Late."])
+    /// ```
+    package fn handOver(to other: ComposeErrors) {
+        let from = root
+        let to = other.root
+        if from === to {
+            return
+        }
+
+        for message in from.recorded {
+            to.recorded.append(message)
+        }
+
+        from.recorded = []
+        from.handedTo = to
+    }
+}

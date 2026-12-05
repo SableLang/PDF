@@ -1,0 +1,28 @@
+module DocumentErrorTests
+
+// DocumentError: each case's description and source.
+
+import Sable.Testing
+import Sable.IO
+import Pdf.Layout
+
+@test
+fn descriptionIsTheMessage() {
+    expect(DocumentError.Compose(message: "compose").description() == "compose")
+    expect(DocumentError.Layout(message: "layout").description() == "layout")
+    expect(DocumentError.Drawing(message: "drawing", cause: none).description() == "drawing")
+    expect(DocumentError.Initialization(message: "init", cause: none).description() == "init")
+    let io = IoError.NotFound(path: "out.pdf")
+    expect(DocumentError.Io(io).description() == io.description())
+}
+
+@test
+fn sourceIsTheCause() {
+    let cause = IoError.Interrupted
+    expect(DocumentError.Compose(message: "x").source == none)
+    expect(DocumentError.Layout(message: "x").source == none)
+    expect(DocumentError.Drawing(message: "x", cause: none).source == none)
+    expect(DocumentError.Drawing(message: "x", cause: cause).source?.description() == cause.description())
+    expect(DocumentError.Initialization(message: "x", cause: cause).source?.description() == cause.description())
+    expect(DocumentError.Io(cause).source?.description() == cause.description())
+}

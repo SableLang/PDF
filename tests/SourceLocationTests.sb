@@ -1,0 +1,15 @@
+module SourceLocationTests
+
+// SourceLocation: where an element was made, with the name a caller gave
+// (#3, row 54, as proposed).
+
+import Sable.Testing
+import Pdf.Layout
+
+@test
+fn descriptionNamesTheContentWhenItHasAName() {
+    let named = SourceLocation(file: "a.sb", line: 3, function: "f()", name: "header")
+    expect(named.description == "header in f() at a.sb:3")
+    let unnamed = SourceLocation(file: "a.sb", line: 3, function: "f()")
+    expect(unnamed.name == none && unnamed.description == "f() at a.sb:3")
+}

@@ -1,0 +1,53 @@
+module SpacePlanTests
+
+// SpacePlan: the factories, the size, QuestPDF's description, and a wrap
+// forwarded through containers (#3, row 14, as proposed).
+
+import Sable.Testing
+import Pdf.Layout
+
+@test
+fn emptyTakesNoSpace() {
+    let plan = SpacePlan.empty()
+    expect(plan.type == .Empty && plan.size == Size.zero && plan.wrapReason == none)
+}
+
+@test
+fn wrapKeepsItsReason() {
+    let plan = SpacePlan.wrap("The content does not fit.")
+    expect(plan.type == .Wrap && plan.width == 0 && plan.height == 0)
+    expect(plan.wrapReason == "The content does not fit.")
+    expect(plan.wrapPath.isEmpty)
+}
+
+@test
+fn rendersTakeTheirSize() {
+    expect(SpacePlan.partialRender(width: 10, height: 20).size == Size(width: 10, height: 20))
+    expect(SpacePlan.partialRender(Size(width: 10, height: 20)) == SpacePlan.partialRender(width: 10, height: 20))
+    expect(SpacePlan.fullRender(Size(width: 3, height: 4)) == SpacePlan.fullRender(width: 3, height: 4))
+    expect(SpacePlan.fullRender(width: 3, height: 4).type == .FullRender)
+    expect(SpacePlan.partialRender(width: 3, height: 4).type == .PartialRender)
+}
+
+@test
+fn descriptionIsQuestPdfs() {
+    expect(SpacePlan.wrap("any reason").description == "Wrap")
+    expect(SpacePlan.empty().description == "Empty (Width: 0.000, Height: 0.000)")
+    expect(SpacePlan.partialRender(width: 1234.5678, height: 0.5).description == "PartialRender (Width: 1,234.568, Height: 0.500)")
+    expect(SpacePlan.fullRender(width: 10, height: 20).description == "FullRender (Width: 10.000, Height: 20.000)")
+}
+
+@test
+fn aForwardedWrapKeepsTheReasonAndGrowsThePath() {
+    let plan = SpacePlan.wrap("too tall").forwarded(through: "Leaf").forwarded(through: "Padding")
+    expect(plan.type == .Wrap && plan.wrapReason == "too tall")
+    expect(plan.wrapPath == ["Padding", "Leaf"])
+    expect(plan.description == "Wrap")
+}
+
+@test
+fn onlyAWrapIsForwarded() {
+    _ = expectPanic("only a wrap is forwarded") {
+        _ = SpacePlan.fullRender(width: 1, height: 1).forwarded(through: "Leaf")
+    }
+}

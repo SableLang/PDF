@@ -1,0 +1,53 @@
+module Pdf.Layout
+
+/// An element that keeps paging state between pages: QuestPDF's
+/// `IStateful`. Column's index of its first unfinished item, a leaf's
+/// "already drawn" flag. Measuring reads the state; only drawing moves it.
+///
+/// Who resets it:
+///
+/// - the generator, `resetState(hard: true)` on every stateful element at the
+///   start of each of its two rendering passes (#43);
+/// - dynamic components and lazy content, a hard reset on what they have
+///   just built (#51);
+/// - `RepeatContent`, `resetState(hard: false)` on its descendants once its
+///   content has been drawn in full, so it starts again on the next page
+///   (#47).
+///
+/// An element whose state is only paging progress resets on either kind
+/// (Column, Row, Inlined, Line, the images, PageBreak, DynamicHost, text).
+/// One whose state means "the first occurrence" resets only on a hard
+/// reset (EnsureSpace, KeepTogether, ShowOnlyFirstOccurrence,
+/// SkipFirstOccurrence, Section, Lazy, RepeatContent): inside a repeated
+/// header, `showOnlyFirstOccurrence` stays hidden after the first page while
+/// the rest of the header starts again. QuestPDF gives `hardReset` a
+/// default that differs between the interface and the implementations;
+/// here it is always written out.
+///
+/// `saveState()` and `restoreState(_:)` take a snapshot of the state and put
+/// it back, so a parent may draw to measure and then undo it (MultiColumn,
+/// #45). The snapshot is opaque: each element documents its own.
+///
+/// ```sable
+/// struct Finished: Stateful {
+///     fn resetState(hard: Bool) {}
+///     fn saveState() -> any Any => 3
+///     fn restoreState(_ state: any Any) {
+///         assert(state as! Int == 3)
+///     }
+/// }
+/// let element: any Stateful = Finished()
+/// element.restoreState(element.saveState())
+/// element.resetState(hard: false)
+/// ```
+package protocol Stateful {
+    /// Starts again from the first page: a hard reset (`hard: true`) also
+    /// forgets "first occurrence" state; a soft one keeps it.
+    fn resetState(hard: Bool)
+
+    /// A snapshot of the state, for `restoreState(_:)`.
+    fn saveState() -> any Any
+
+    /// Puts back a snapshot `saveState()` took of this element.
+    fn restoreState(_ state: any Any)
+}

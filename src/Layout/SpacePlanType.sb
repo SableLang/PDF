@@ -1,0 +1,23 @@
+module Pdf.Layout
+
+/// What an element answers when it is measured: QuestPDF's
+/// `SpacePlanType`. See `SpacePlan` for what each means to its parent.
+///
+/// ```sable
+/// assert(SpacePlan.wrap("too wide").type == SpacePlanType.Wrap)
+/// assert("\(SpacePlanType.PartialRender)" == "PartialRender")
+/// ```
+@derive(Equatable, Hashable, Debug)
+package enum SpacePlanType {
+    /// Nothing (more) to draw: drawn in full on an earlier page, or hidden.
+    Empty
+
+    /// Cannot draw even a part of itself here: it moves to the next page.
+    Wrap
+
+    /// A part fits here; the rest continues on the next page.
+    PartialRender
+
+    /// All that is left fits here.
+    FullRender
+}

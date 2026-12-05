@@ -1,0 +1,80 @@
+module Pdf.Layout
+
+/// A width and a height in points: the space an element is offered, and
+/// what it answers it needs. QuestPDF's `Size`.
+///
+/// Layout compares sizes within `Size.epsilon`, a hundredth of a point, so
+/// that sums of floats that differ in their last bits do not turn a fit
+/// into a page break: `Size.equal(_:_:)`, `isNegative`, `isCloseToZero` and
+/// `F32.isGreater(than:)` and `isLess(than:)`. `==` is exact.
+///
+/// ```sable
+/// let size = Size(width: 595.28, height: 841.89)
+/// assert(size.description == "(Width: 595.280, Height: 841.890)")
+/// assert(Size.max == Size(width: Size.infinity, height: Size.infinity))
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct Size: Sendable {
+    /// How far apart two lengths may be and still count as the same: 0.01
+    /// points.
+    public static let epsilon: F32 = 0.01
+
+    /// The largest length layout works with, and what an unconstrained side
+    /// is measured as: 14 400 points, 200 inches, the largest page side ISO
+    /// 32000-1 Annex C allows.
+    public static let infinity: F32 = 14_400
+
+    /// No space at all.
+    public static let zero = Size(width: 0, height: 0)
+
+    /// The largest space: `infinity` both ways.
+    public static let max = Size(width: Size.infinity, height: Size.infinity)
+
+    /// The width, in points.
+    public var width: F32
+
+    /// The height, in points.
+    public var height: F32
+
+    /// A size of `width` by `height` points.
+    public init(width: F32, height: F32) {
+        self.width = width
+        self.height = height
+    }
+
+    /// The size as QuestPDF writes it, each side with three decimals and
+    /// its thousands separated: `(Width: 1,000.000, Height: 0.500)`.
+    ///
+    /// ```sable
+    /// assert(Size(width: 1000, height: 0.5).description == "(Width: 1,000.000, Height: 0.500)")
+    /// ```
+    public var description: String => "(Width: \(width:,.3f), Height: \(height:,.3f))"
+
+    /// Whether either side is negative by more than `epsilon`: what an
+    /// element is offered once its parent's padding or spacing took more
+    /// than there was.
+    ///
+    /// ```sable
+    /// assert(!Size(width: -0.009, height: 0).isNegative)
+    /// assert(Size(width: -0.011, height: 0).isNegative)
+    /// ```
+    package var isNegative: Bool => width < -Size.epsilon || height < -Size.epsilon
+
+    /// Whether both sides are within `epsilon` of 0.
+    ///
+    /// ```sable
+    /// assert(Size(width: 0.009, height: -0.009).isCloseToZero)
+    /// assert(!Size(width: 0.011, height: 0).isCloseToZero)
+    /// ```
+    package var isCloseToZero: Bool => width.abs() <= Size.epsilon && height.abs() <= Size.epsilon
+
+    /// Whether two sizes are the same within `epsilon`, side by side.
+    ///
+    /// ```sable
+    /// assert(Size.equal(Size(width: 10, height: 20), Size(width: 10.009, height: 19.991)))
+    /// assert(!Size.equal(Size(width: 10, height: 20), Size(width: 10.011, height: 20)))
+    /// ```
+    package static fn equal(_ a: Size, _ b: Size) -> Bool {
+        return (a.width - b.width).abs() <= Size.epsilon && (a.height - b.height).abs() <= Size.epsilon
+    }
+}

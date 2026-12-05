@@ -1,0 +1,108 @@
+module PageContextTests
+
+// PageContext: page counting, the document length, the switch to the second
+// pass, section locations with a merged document's prefix, captured
+// positions by id, and the first failure kept.
+
+import Sable.Testing
+import Pdf.Layout
+
+@test
+fn aNewContextIsBeforeTheFirstPage() {
+    let context = PageContext()
+    expect(context.currentPage == 0 && context.documentLength == 0)
+    expect(context.isInitialRenderingPhase)
+    expect(context.currentPageSize == none)
+    expect(context.documentId == none)
+    expect(context.failure == none)
+}
+
+@test
+fn pagesAreCountedAndTheLengthIsTheFurthest() {
+    let context = PageContext()
+    for _ in 0..<3 {
+        context.incrementPageNumber()
+    }
+
+    expect(context.currentPage == 3 && context.documentLength == 3)
+    context.decrementPageNumber()
+    expect(context.currentPage == 2 && context.documentLength == 3)
+    context.incrementPageNumber()
+    context.incrementPageNumber()
+    expect(context.documentLength == 4)
+}
+
+@test
+fn theSecondPassStartsAgainKnowingTheLength() {
+    let context = PageContext()
+    context.incrementPageNumber()
+    context.incrementPageNumber()
+    context.proceedToNextRenderingPhase()
+    expect(!context.isInitialRenderingPhase)
+    expect(context.currentPage == 0 && context.documentLength == 2)
+    context.incrementPageNumber()
+    expect(context.currentPage == 1 && context.documentLength == 2)
+}
+
+@test
+fn theCurrentPageSizeIsKept() {
+    let context = PageContext()
+    context.currentPageSize = Size(width: 595, height: 842)
+    expect(context.currentPageSize == Size(width: 595, height: 842))
+}
+
+@test
+fn aSectionSpansFromItsFirstPageToItsLast() {
+    let context = PageContext()
+    context.incrementPageNumber()
+    context.incrementPageNumber()
+    context.setSectionPage("chapter")
+    expect(context.location("chapter") == DocumentLocation(documentId: 0, name: "chapter", pageStart: 2, pageEnd: 2))
+    context.incrementPageNumber()
+    context.incrementPageNumber()
+    context.setSectionPage("chapter")
+    let location = require(context.location("chapter"))
+    expect(location.pageStart == 2 && location.pageEnd == 4 && location.length == 3)
+    expect(context.location("appendix") == none)
+}
+
+@test
+fn mergedDocumentsKeepTheirSectionsApart() {
+    let context = PageContext()
+    expect(context.documentLocationName("intro") == "intro")
+    context.setDocumentId(1)
+    context.incrementPageNumber()
+    context.setSectionPage("intro")
+    context.setDocumentId(2)
+    expect(context.documentLocationName("intro") == "2:intro")
+    expect(context.location("intro") == none)
+    context.incrementPageNumber()
+    context.setSectionPage("intro")
+    expect(context.location("intro") == DocumentLocation(documentId: 2, name: "intro", pageStart: 2, pageEnd: 2))
+    context.setDocumentId(1)
+    expect(context.location("intro") == DocumentLocation(documentId: 1, name: "intro", pageStart: 1, pageEnd: 1))
+}
+
+@test
+fn capturedPositionsAreFilteredById() {
+    let context = PageContext()
+    let first = PageElementLocation(id: "logo", pageNumber: 1, x: 10, y: 10, width: 50, height: 20)
+    let other = PageElementLocation(id: "chart", pageNumber: 1, x: 10, y: 40, width: 50, height: 20)
+    let second = PageElementLocation(id: "logo", pageNumber: 2, x: 10, y: 10, width: 50, height: 20)
+    context.captureContentPosition(first)
+    context.captureContentPosition(other)
+    context.proceedToNextRenderingPhase()
+    context.captureContentPosition(second)
+    expect(context.capturedPositions(id: "logo") == [first, second])
+    expect(context.capturedPositions(id: "chart") == [other])
+    expect(context.capturedPositions(id: "none").isEmpty)
+}
+
+@test
+fn theFirstFailureIsKept() {
+    let context = PageContext()
+    context.fail(.Layout(message: "The content does not fit."))
+    context.fail(.Compose(message: "later"))
+    let failure = require(context.failure)
+    expect(failure.description() == "The content does not fit.")
+}

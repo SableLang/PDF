@@ -1,0 +1,109 @@
+module StatefulTests
+
+// Stateful: the convention every element follows, on two model elements:
+// paging progress resets on either kind of reset, "first occurrence" state
+// only on a hard one; a saved state restores.
+
+import Sable.Testing
+import Pdf.Layout
+
+// Like Column: an index of the first unfinished item.
+final class Progress: Element, Stateful {
+    var next = 0
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        return next < 3 ? SpacePlan.partialRender(width: 1, height: 1) : SpacePlan.empty()
+    }
+
+    override fn draw(_ available: Size) {
+        next += 1
+    }
+
+    fn resetState(hard: Bool) {
+        next = 0
+    }
+
+    fn saveState() -> any Any {
+        return next
+    }
+
+    fn restoreState(_ state: any Any) {
+        next = state as! Int
+    }
+}
+
+// Like ShowOnlyFirstOccurrence: whether it has been drawn once.
+final class FirstOccurrence: Element, Stateful {
+    var shown = false
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        return shown ? SpacePlan.empty() : SpacePlan.fullRender(width: 1, height: 1)
+    }
+
+    override fn draw(_ available: Size) {
+        shown = true
+    }
+
+    fn resetState(hard: Bool) {
+        if hard {
+            shown = false
+        }
+    }
+
+    fn saveState() -> any Any {
+        return shown
+    }
+
+    fn restoreState(_ state: any Any) {
+        shown = state as! Bool
+    }
+}
+
+@test
+fn measuringDoesNotMoveTheState() {
+    let progress = Progress()
+    _ = progress.measure(Size.max)
+    _ = progress.measure(Size.zero)
+    expect(progress.next == 0)
+    progress.draw(Size.max)
+    expect(progress.next == 1)
+}
+
+@test
+fn progressResetsOnEitherKind() {
+    let progress = Progress()
+    progress.draw(Size.max)
+    progress.resetState(hard: false)
+    expect(progress.next == 0)
+    progress.draw(Size.max)
+    progress.resetState(hard: true)
+    expect(progress.next == 0)
+}
+
+@test
+fn aFirstOccurrenceResetsOnlyOnAHardReset() {
+    let first = FirstOccurrence()
+    first.draw(Size.max)
+    first.resetState(hard: false)
+    expect(first.isEmpty)
+    first.resetState(hard: true)
+    expect(!first.isEmpty)
+}
+
+@test
+fn aSavedStateRestores() {
+    let progress = Progress()
+    progress.draw(Size.max)
+    let saved = progress.saveState()
+    progress.draw(Size.max)
+    progress.draw(Size.max)
+    expect(progress.isEmpty)
+    progress.restoreState(saved)
+    expect(progress.next == 1 && !progress.isEmpty)
+
+    let first = FirstOccurrence()
+    let before = first.saveState()
+    first.draw(Size.max)
+    first.restoreState(before)
+    expect(!first.shown)
+}

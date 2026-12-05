@@ -1,0 +1,37 @@
+module PositionTests
+
+// Position: an offset in points, compared within Size.epsilon.
+
+import Sable.Testing
+import Pdf.Layout
+
+@test
+fn zeroIsTheOrigin() {
+    expect(Position.zero.x == 0 && Position.zero.y == 0)
+}
+
+@test
+fn reversedNegatesBoth() {
+    let reversed = Position(x: 3, y: -4).reversed()
+    expect(reversed.x == -3 && reversed.y == 4)
+    expect(Position(x: 3, y: -4).reversed().reversed() == Position(x: 3, y: -4))
+}
+
+@test
+fn equalityIsWithinEpsilon() {
+    let position = Position(x: 10, y: 20)
+    expect(position == Position(x: 10.009, y: 19.991))
+    expect(position != Position(x: 10.011, y: 20))
+    expect(position != Position(x: 10, y: 20.011))
+}
+
+@test
+fn descriptionHasThreeDecimals() {
+    expect(Position(x: 1500, y: -0.25).description == "(Left: 1,500.000, Top: -0.250)")
+}
+
+@test
+fn debugDescriptionHasBothCoordinates() {
+    let text = Position(x: 1, y: 2).debugDescription()
+    expect(text.contains("1") && text.contains("2"))
+}
