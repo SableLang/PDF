@@ -1,0 +1,291 @@
+module Pdf.Layout
+
+import Sable.Drawing.{ Color, Paint, PointF, RectF, SizeF }
+import Pdf.Canvas
+import Pdf.Content.{ BoxShadow, CornerRadii, Shading }
+
+/// A background, a border, rounded corners and a shadow around its child:
+/// QuestPDF's `StyledBox`, made by `background(_:)`, `border(_:)`,
+/// `cornerRadius(_:)`, `shadow(_:)` and the others, which configure one box
+/// when called one after another.
+///
+/// The box is the size of its child: it measures as the child does, and a
+/// border takes no layout space (#3, row 17: what `borderAlignment…()` is
+/// for), so `padding` keeps content off a thick one. The border is painted
+/// over the box's edges: centred on them by default, inside them when a
+/// corner is rounded, or as aligned. With rounded corners the background
+/// and the child are clipped to the corners. A shadow is drawn underneath
+/// everything.
+///
+/// A gradient's angle is in degrees and turns clockwise from left to
+/// right, as QuestPDF's does: 0 runs left to right, 90 top to bottom, 180
+/// right to left and 270 bottom to top. Its line passes through the box's
+/// centre and is as long as the box projected on it, so the first and last
+/// colours fall on the corners, as in CSS (#3, row 2: QuestPDF picks its
+/// ends otherwise, and its 270 runs left to right along the bottom).
+///
+/// A box with only a colour, a background and four equal borders is drawn
+/// the simple way, as a filled and a stroked rectangle; anything else
+/// makes its `extendedConfiguration` and is drawn the full way.
+///
+/// When the document is tagged, the background, the shadow and the border
+/// are artifacts, not content: those marks are #52's, still to come.
+///
+/// ```sable
+/// let root = Container.detached()
+/// let box = root.background(Colors.Grey.lighten3).border(1) as! StyledBox
+/// assert(box.borderTop == 1 && box.borderColor == Colors.black)
+/// assert(box.extendedConfiguration == none)
+/// assert(box.companionHint() == "A=1 #000000   Background #EEEEEE")
+/// ```
+package final class StyledBox: Container {
+    /// The left border's width, in points.
+    package var borderLeft: F32 = 0
+
+    /// The top border's width, in points.
+    package var borderTop: F32 = 0
+
+    /// The right border's width, in points.
+    package var borderRight: F32 = 0
+
+    /// The bottom border's width, in points.
+    package var borderBottom: F32 = 0
+
+    /// The background's colour; transparent for none.
+    package var backgroundColor: Color = Colors.transparent
+
+    /// The border's colour; transparent for none.
+    package var borderColor: Color = Colors.transparent
+
+    /// The corners, the border alignment, the gradients and the shadow,
+    /// once one of them is set.
+    package var extendedConfiguration: StyledBoxExtendedConfiguration? = none
+
+    /// No style yet.
+    package override init() {
+        super.init()
+    }
+
+    /// The extended configuration, made if there is none yet.
+    package fn makeExtendedConfiguration() -> StyledBoxExtendedConfiguration {
+        if let configuration = extendedConfiguration {
+            return configuration
+        }
+
+        let configuration = StyledBoxExtendedConfiguration()
+        extendedConfiguration = configuration
+        return configuration
+    }
+
+    /// Draws the child, and, unless measuring (#43), the shadow, the
+    /// background and the border around it.
+    package override fn draw(_ available: Size) {
+        let target = canvas!
+        if target.kind == .Discard {
+            child.draw(available)
+            return
+        }
+
+        if let configuration = extendedConfiguration {
+            drawExtended(available, configuration, target)
+        } else if borderLeft == borderTop && borderRight == borderTop && borderBottom == borderTop {
+            drawSimple(available, target)
+        } else {
+            drawExtended(available, StyledBoxExtendedConfiguration(), target)
+        }
+    }
+
+    // A filled rectangle, the child, and a rectangle stroked along the
+    // edges, the stroke centred on them.
+    fn drawSimple(_ available: Size, _ target: any DrawingCanvas) {
+        let size = SizeF(width: available.width, height: available.height)
+        if !StyledBox.isTransparent(backgroundColor) {
+            target.drawRectangle(at: PointF.zero, size: size, paint: CanvasPaint(color: backgroundColor))
+        }
+
+        child.draw(available)
+        if borderTop > 0 && !StyledBox.isTransparent(borderColor) {
+            target.drawRectangle(at: PointF.zero, size: size, paint: CanvasPaint(color: borderColor, strokeWidth: borderTop))
+        }
+    }
+
+    // The shadow, the background and the child clipped to the corners,
+    // and the border as the ring between two rounded rectangles.
+    fn drawExtended(_ available: Size, _ configuration: StyledBoxExtendedConfiguration, _ target: any DrawingCanvas) {
+        let box = RectF(x: 0, y: 0, width: available.width, height: available.height)
+        let content = RoundedRect(box, radii: radii(configuration))
+        if let shadow = configuration.shadow {
+            target.drawShadow(BoxShadow(box: box, radii: content.radii, color: shadow.color, offsetX: shadow.offsetX, offsetY: shadow.offsetY, spread: shadow.spread, blur: shadow.blur))
+        }
+
+        let clipped = configuration.hasRoundedCorners
+        if clipped {
+            target.save()
+            target.clipRoundedRectangle(content)
+        }
+
+        if let paint = StyledBox.paint(backgroundColor, configuration.backgroundGradientColors, configuration.backgroundGradientAngle, box) {
+            target.drawRectangle(at: PointF.zero, size: box.size, paint: CanvasPaint(paint))
+        }
+
+        child.draw(available)
+        if clipped {
+            target.restore()
+        }
+
+        if borderLeft <= 0 && borderTop <= 0 && borderRight <= 0 && borderBottom <= 0 {
+            return
+        }
+
+        let alignment = configuration.effectiveBorderAlignment
+        let outer = expanded(content, by: alignment)
+        let inner = expanded(content, by: alignment - 1)
+        if let paint = StyledBox.paint(borderColor, configuration.borderGradientColors, configuration.borderGradientAngle, outer.rect) {
+            target.drawComplexBorder(inner: inner, outer: outer, paint: CanvasPaint(paint))
+        }
+    }
+
+    // The box's corners: each radius across and down.
+    fn radii(_ configuration: StyledBoxExtendedConfiguration) -> CornerRadii {
+        return CornerRadii(
+            topLeft: StyledBox.corner(configuration.borderRadiusTopLeft),
+            topRight: StyledBox.corner(configuration.borderRadiusTopRight),
+            bottomRight: StyledBox.corner(configuration.borderRadiusBottomRight),
+            bottomLeft: StyledBox.corner(configuration.borderRadiusBottomLeft),
+        )
+    }
+
+    static fn corner(_ radius: F32) -> SizeF {
+        return SizeF(width: radius, height: radius)
+    }
+
+    /// The box grown on each side by `factor` times that side's border
+    /// width (shrunk where it is negative): a border's outer edge for its
+    /// alignment, and, less one, its inner edge. A rounded corner's radii
+    /// grow with its two sides, never below 0; a square corner stays
+    /// square.
+    ///
+    /// ```sable
+    /// let box = StyledBox()
+    /// box.borderLeft = 2
+    /// box.borderTop = 4
+    /// let content = RoundedRect(RectF(x: 0, y: 0, width: 10, height: 10), radii: CornerRadii(topLeft: SizeF(width: 3, height: 3), topRight: SizeF.zero, bottomRight: SizeF.zero, bottomLeft: SizeF.zero))
+    /// let outer = box.expanded(content, by: 0.5)
+    /// assert(outer.rect == RectF(x: -1, y: -2, width: 11, height: 12))
+    /// assert(outer.radii.topLeft == SizeF(width: 4, height: 5) && outer.radii.topRight == SizeF.zero)
+    /// assert(box.expanded(content, by: -1).radii.topLeft == SizeF(width: 1, height: 0))
+    /// ```
+    package fn expanded(_ shape: RoundedRect, by factor: F32) -> RoundedRect {
+        let left = borderLeft * factor
+        let top = borderTop * factor
+        let right = borderRight * factor
+        let bottom = borderBottom * factor
+        let rect = shape.rect
+        let width = rect.width + left + right
+        let height = rect.height + top + bottom
+        let grown = RectF(x: rect.x - left, y: rect.y - top, width: width > 0 ? width : 0, height: height > 0 ? height : 0)
+        let radii = shape.radii
+        return RoundedRect(
+            grown,
+            radii: CornerRadii(
+                topLeft: StyledBox.grown(radii.topLeft, left, top),
+                topRight: StyledBox.grown(radii.topRight, right, top),
+                bottomRight: StyledBox.grown(radii.bottomRight, right, bottom),
+                bottomLeft: StyledBox.grown(radii.bottomLeft, left, bottom),
+            ),
+        )
+    }
+
+    static fn grown(_ radius: SizeF, _ across: F32, _ down: F32) -> SizeF {
+        if radius.width <= 0 || radius.height <= 0 {
+            return SizeF.zero
+        }
+
+        let width = radius.width + across
+        let height = radius.height + down
+        return SizeF(width: width > 0 ? width : 0, height: height > 0 ? height : 0)
+    }
+
+    // A gradient over the area when there are colours for one, else the
+    // colour, else nothing for a transparent one.
+    static fn paint(_ color: Color, _ gradient: Color[>..], _ angle: F32, _ area: RectF) -> Paint? {
+        if !gradient.isEmpty {
+            let (start, end) = StyledBox.gradientLine(angle: angle, in: area)
+            return CanvasPaint.linearGradient(from: start, to: end, colors: gradient)
+        }
+
+        if StyledBox.isTransparent(color) {
+            return none
+        }
+
+        return .Solid(color)
+    }
+
+    /// Where a gradient of the angle starts and ends over the area: 0
+    /// degrees left to right, turning clockwise, the line through the
+    /// centre and as long as the area projected on it (#3, row 2). It is
+    /// `Shading.gradientLine(angle:in:)` turned a quarter, for that one
+    /// counts from straight up, as CSS does.
+    ///
+    /// ```sable
+    /// let area = RectF(x: 0, y: 0, width: 100, height: 50)
+    /// assert(StyledBox.gradientLine(angle: 0, in: area) == (PointF(x: 0, y: 25), PointF(x: 100, y: 25)))
+    /// assert(StyledBox.gradientLine(angle: 270, in: area) == (PointF(x: 50, y: 50), PointF(x: 50, y: 0)))
+    /// ```
+    package static fn gradientLine(angle degrees: F32, in area: RectF) -> (PointF, PointF) {
+        return Shading.gradientLine(angle: degrees + 90, in: area)
+    }
+
+    static fn isTransparent(_ color: Color) -> Bool {
+        return color.rgba8.a == 0
+    }
+
+    /// What the box draws, as QuestPDF's previewer lists it, three spaces
+    /// apart: `Shadow`; the corners, `R=<r>` or `TL= TR= BL= BR=`; the
+    /// borders, `A=<w>` or `L= T= R= B=`, with their colour or `gradient`;
+    /// and `Background` with its colour or `gradient`. `none` for a box
+    /// that draws nothing.
+    ///
+    /// ```sable
+    /// let box = Container.detached().cornerRadius(4).borderLeft(2).borderColor(Colors.Red.medium) as! StyledBox
+    /// assert(box.companionHint() == "R=4   L=2 #F44336")
+    /// ```
+    package override fn companionHint() -> String? {
+        var parts: String[>..] = []
+        let configuration = extendedConfiguration
+        if configuration?.shadow != none {
+            parts.append("Shadow")
+        }
+
+        if let corners = configuration, corners.hasRoundedCorners {
+            if corners.hasUniformRoundedCorners {
+                parts.append("R=\(corners.borderRadiusTopLeft.hintText)")
+            } else {
+                parts.append("TL=\(corners.borderRadiusTopLeft.hintText) TR=\(corners.borderRadiusTopRight.hintText) BL=\(corners.borderRadiusBottomLeft.hintText) BR=\(corners.borderRadiusBottomRight.hintText)")
+            }
+        }
+
+        let borderGradient = !(configuration?.borderGradientColors.isEmpty ?? true)
+        if borderLeft > 0 || borderTop > 0 || borderRight > 0 || borderBottom > 0 {
+            var widths: (String, F32)[>..] = [("L", borderLeft), ("T", borderTop), ("R", borderRight), ("B", borderBottom)]
+            if borderLeft == borderTop && borderRight == borderTop && borderBottom == borderTop {
+                widths = [("A", borderTop)]
+            }
+
+            let painted = borderGradient ? "gradient" : borderColor.description
+            parts.append("\(Padding.hint(widths)!) \(painted)")
+        }
+
+        if !(configuration?.backgroundGradientColors.isEmpty ?? true) {
+            parts.append("Background gradient")
+        } else if !StyledBox.isTransparent(backgroundColor) {
+            parts.append("Background \(backgroundColor.description)")
+        }
+
+        if parts.isEmpty {
+            return none
+        }
+
+        return parts.joined(separator: "   ")
+    }
+}

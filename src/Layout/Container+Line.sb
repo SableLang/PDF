@@ -1,0 +1,44 @@
+module Pdf.Layout
+
+// The line methods of a container (QuestPDF `LineExtensions`): each
+// attaches a `Line` and returns its descriptor. A negative thickness is a
+// compose error; the descriptor returned then styles a line that is not
+// attached.
+
+extension Container {
+    /// Attaches a vertical line `thickness` points wide, as tall as its
+    /// parent draws it; 0 is a hairline.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// let descriptor = root.lineVertical(2)
+    /// assert(descriptor.line === root.child && descriptor.line.type == .Vertical && descriptor.line.thickness == 2)
+    /// ```
+    public fn lineVertical(_ thickness: F32, file: String = #file, line: Int = #line, function: String = #function) -> LineDescriptor {
+        return lined(.Vertical, thickness, file: file, line: line, function: function)
+    }
+
+    /// Attaches a horizontal line `thickness` points tall, as wide as its
+    /// parent draws it; 0 is a hairline.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// _ = root.lineHorizontal(-1)
+    /// assert(root.child is Empty && root.composeErrors.messages == ["The Line thickness cannot be negative."])
+    /// ```
+    public fn lineHorizontal(_ thickness: F32, file: String = #file, line: Int = #line, function: String = #function) -> LineDescriptor {
+        return lined(.Horizontal, thickness, file: file, line: line, function: function)
+    }
+
+    fn lined(_ type: LineType, _ thickness: F32, file: String, line: Int, function: String) -> LineDescriptor {
+        let element = Line()
+        element.type = type
+        element.thickness = thickness
+        if thickness < 0 {
+            composeErrors.record("The Line thickness cannot be negative.")
+            return LineDescriptor(element, errors: composeErrors)
+        }
+
+        return LineDescriptor(attach(element, file: file, line: line, function: function), errors: composeErrors)
+    }
+}
