@@ -1,0 +1,48 @@
+module Pdf.Canvas
+
+import Sable.Drawing
+
+/// What a document is generated into, page by page (QuestPDF
+/// `IDocumentCanvas`): a back end, and the canvas its elements draw with.
+///
+/// The generator (#43) calls `beginDocument`, then `beginPage`, draws the
+/// page's elements into `drawingCanvas` and calls `endPage`, for every page,
+/// and last `endDocument` — also when generation fails, before the error
+/// goes on. A canvas that writes (PDF #33, raster #34, SVG #35) points
+/// `drawingCanvas`, a `ProxyCanvas`, at a fresh `RecordingCanvas` of the
+/// page's size in `beginPage` and sets Z index 0; `endPage` takes the
+/// snapshot and plays it into the output, and passes on the output's errors.
+/// Pages may differ in size.
+///
+/// QuestPDF's `SetSemanticTree`, given between the two passes, joins this
+/// protocol with the semantic tree of #21.
+///
+/// ```sable
+/// fn generate(_ document: any DocumentCanvas) throws {
+///     document.beginDocument()
+///     document.beginPage(size: SizeF(width: 595, height: 842))
+///     var canvas = document.drawingCanvas
+///     canvas.zIndex = 0
+///     canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 10, height: 10), paint: CanvasPaint(color: Color.red))
+///     try document.endPage()
+///     try document.endDocument()
+/// }
+///
+/// try! generate(DiscardDocumentCanvas())
+/// ```
+public protocol DocumentCanvas {
+    /// The canvas the elements of the page draw into.
+    var drawingCanvas: any DrawingCanvas { get }
+
+    /// The document starts (QuestPDF `BeginDocument`).
+    fn beginDocument()
+
+    /// The document ends, or generating it failed (QuestPDF `EndDocument`).
+    fn endDocument() throws
+
+    /// A page of the size starts (QuestPDF `BeginPage`).
+    fn beginPage(size: SizeF)
+
+    /// The page ends, and is played into the output (QuestPDF `EndPage`).
+    fn endPage() throws
+}

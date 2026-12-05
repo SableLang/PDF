@@ -1,0 +1,35 @@
+module Pdf.Canvas
+
+import Sable.Drawing
+
+/// The document canvas of the first pass (QuestPDF
+/// `SemanticDocumentCanvas`): it writes nothing, and its elements draw into
+/// a `TrackingCanvas` of kind `.Semantic` while the structure tree is
+/// gathered (#21, #43). Every call is a no-op.
+///
+/// ```sable
+/// let document = SemanticDocumentCanvas()
+/// document.beginDocument()
+/// document.beginPage(size: SizeF(width: 100, height: 100))
+/// assert(document.drawingCanvas.kind == CanvasKind.Semantic)
+/// try! document.endPage()
+/// try! document.endDocument()
+/// ```
+public final class SemanticDocumentCanvas: DocumentCanvas {
+    let canvas: TrackingCanvas
+
+    /// A first pass's canvas.
+    public init() {
+        canvas = TrackingCanvas(kind: .Semantic)
+    }
+
+    public var drawingCanvas: any DrawingCanvas => canvas
+
+    public fn beginDocument() { }
+
+    public fn endDocument() throws { }
+
+    public fn beginPage(size: SizeF) { }
+
+    public fn endPage() throws { }
+}

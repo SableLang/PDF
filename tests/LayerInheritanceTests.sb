@@ -1,0 +1,29 @@
+module LayerInheritanceTests
+
+// LayerInheritance: #3's row 34 as proposed is the default.
+
+import Sable.Testing
+import Sable.Drawing
+import Pdf.Canvas
+
+@test
+fn theProposalIsTheDefault() {
+    expect(LayerInheritance.neither == LayerInheritance(semanticNode: false, clip: false))
+    expect(LayerInheritance.both == LayerInheritance(semanticNode: true, clip: true))
+    expect(RecordingCanvas(width: 1, height: 1).inheritance == LayerInheritance.neither)
+    let nodeOnly = LayerInheritance(semanticNode: true, clip: false)
+    expect(RecordingCanvas(width: 1, height: 1, inheritance: nodeOnly).inheritance == nodeOnly)
+    expect(nodeOnly.debugDescription().contains("LayerInheritance"))
+}
+
+@test
+fn aLayerCanTakeTheNodeAndNotTheClip() {
+    let canvas = RecordingCanvas(width: 10, height: 10, inheritance: LayerInheritance(semanticNode: true, clip: false))
+    canvas.zIndex = 0
+    canvas.semanticNodeId = 3
+    canvas.clipRectangle(RectF(x: 0, y: 0, width: 2, height: 2))
+    canvas.zIndex = 1
+    canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 1, height: 1), paint: CanvasPaint(color: Color.red))
+    let list = canvas.snapshot().layers[1].list
+    expect(list.count == 3 && list.isBalanced)
+}

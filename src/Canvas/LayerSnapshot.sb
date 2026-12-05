@@ -1,0 +1,43 @@
+module Pdf.Canvas
+
+import Sable.Drawing
+import Anbu.Draw.{ DrawList }
+
+/// One Z-index layer of a recorded page: its draw list and its marks.
+///
+/// The list is balanced — every push it holds is popped — and recorded with
+/// absolute transforms, so it can be played back on its own or appended to
+/// another (`Anbu.Draw.DrawRecorder.append`). The n-th marker of id
+/// `CanvasMark.markerId` in it is `marks[n]`.
+///
+/// ```sable
+/// let canvas = RecordingCanvas(width: 100, height: 100)
+/// canvas.zIndex = 2
+/// canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 10, height: 10), paint: CanvasPaint(color: Color.red))
+/// let layer = canvas.snapshot().layers[0]
+/// assert(layer.zIndex == 2 && layer.list.count == 1 && layer.list.isBalanced && layer.marks.isEmpty)
+/// ```
+@derive(Debug)
+public struct LayerSnapshot {
+    /// The layer's Z index.
+    public var zIndex: Int
+
+    /// What was drawn in it.
+    public var list: DrawList
+
+    /// Its links and destinations, in the order they were made.
+    public var marks: CanvasMark[>..]
+
+    /// The layer of the list and its marks.
+    public init(zIndex: Int, list: DrawList, marks: CanvasMark[>..] = []) {
+        precondition(list.isBalanced, "a layer's list must be balanced")
+        self.zIndex = zIndex
+        self.list = list
+        self.marks = marks
+    }
+
+    /// Whether the two hold the same commands and marks at the same index.
+    public operator == (lhs: LayerSnapshot, rhs: LayerSnapshot) -> Bool {
+        return lhs.zIndex == rhs.zIndex && lhs.list == rhs.list && lhs.marks == rhs.marks
+    }
+}

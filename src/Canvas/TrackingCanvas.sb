@@ -1,0 +1,114 @@
+module Pdf.Canvas
+
+import Sable.Drawing
+import Sable.Math.Geometry
+import Anbu.Draw.{ ImageHandle }
+import Pdf.Content.{ BoxShadow }
+
+/// A canvas that keeps the matrix, its `save` stack and the Z index, and
+/// draws nothing (QuestPDF `DiscardDrawingCanvas` and
+/// `SemanticDrawingCanvas`, which are the same class twice).
+///
+/// Here they are one type told apart by `kind`: `.Discard` is what the
+/// layout cache measures with and layout tests draw to, `.Semantic` is the
+/// first pass's canvas. Every drawing call is ignored, `draw(snapshot:)` too;
+/// `snapshot()` gives an empty page, where QuestPDF's gives one whose layer
+/// list is null; the semantic node id is always 0, whatever is set.
+///
+/// ```sable
+/// let canvas = TrackingCanvas(kind: .Discard)
+/// canvas.translate(PointF(x: 5, y: 0))
+/// canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 1, height: 1), paint: CanvasPaint(color: Color.red))
+/// canvas.semanticNodeId = 4
+/// assert(canvas.matrix == Matrix3x2(translation: Vector2(5, 0)))
+/// assert(canvas.semanticNodeId == 0 && canvas.snapshot().layers.isEmpty)
+/// ```
+public final class TrackingCanvas: DrawingCanvas {
+    /// `.Semantic` or `.Discard`.
+    public let kind: CanvasKind
+
+    var current: Matrix3x2
+    var saved: Matrix3x2[>..]
+    var z: Int
+
+    /// A canvas of the kind, which is not `.Recording`.
+    public init(kind: CanvasKind) {
+        precondition(kind != .Recording, "a canvas that records is a RecordingCanvas")
+        self.kind = kind
+        current = Matrix3x2.identity
+        saved = []
+        z = 0
+    }
+
+    public fn snapshot() -> PageSnapshot => PageSnapshot.empty
+
+    public fn draw(snapshot: PageSnapshot) { }
+
+    public fn save() {
+        saved.append(current)
+    }
+
+    public fn restore() {
+        precondition(!saved.isEmpty, "restore with no save")
+        current = saved.removeLast()
+    }
+
+    public var zIndex: Int {
+        get => z
+        set {
+            z = newValue
+        }
+    }
+
+    public var matrix: Matrix3x2 {
+        get => current
+        set {
+            current = newValue
+        }
+    }
+
+    public fn translate(_ offset: PointF) {
+        current = Matrix3x2(translation: Vector2(offset.x, offset.y)) * current
+    }
+
+    public fn scale(x: F32, y: F32) {
+        current = Matrix3x2(scale: Vector2(x, y)) * current
+    }
+
+    public fn rotate(degrees: F32) {
+        current = Matrix3x2(rotation: degrees * F32.pi / 180) * current
+    }
+
+    public fn drawLine(from: PointF, to: PointF, paint: CanvasPaint) { }
+
+    public fn drawRectangle(at position: PointF, size: SizeF, paint: CanvasPaint) { }
+
+    public fn drawComplexBorder(inner: RoundedRect, outer: RoundedRect, paint: CanvasPaint) { }
+
+    public fn drawShadow(_ shadow: BoxShadow) { }
+
+    public fn drawGlyphRun(_ run: CanvasGlyphRun) { }
+
+    public fn drawImage(_ image: ImageHandle, size: SizeF) { }
+
+    public fn drawSvgPath(_ data: String, color: Color) { }
+
+    public fn drawOverflowArea(_ rect: RectF) { }
+
+    public fn clipOverflowArea(availableSpace: RectF, requiredSpace: RectF) { }
+
+    public fn clipRectangle(_ rect: RectF) { }
+
+    public fn clipRoundedRectangle(_ rect: RoundedRect) { }
+
+    public fn drawHyperlink(size: SizeF, url: String, description: String?) { }
+
+    public fn drawSectionLink(size: SizeF, name: String, description: String?) { }
+
+    public fn drawSection(_ name: String) { }
+
+    public var semanticNodeId: Int {
+        get => 0
+        set { }
+    }
+}

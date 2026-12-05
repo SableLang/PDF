@@ -1,0 +1,49 @@
+module CanvasPaintTests
+
+// CanvasPaint: a fill or a stroke with butt caps, miter joins and its dash,
+// and the evenly spaced gradient QuestPDF builds.
+
+import Sable.Testing
+import Sable.Drawing
+import Pdf.Canvas
+
+@test
+fn aPaintWithAWidthStrokes() {
+    let fill = CanvasPaint(color: Color.red)
+    expect(!fill.isStroked && fill.stroke == none && fill.fill == Paint.Solid(Color.red) && fill.dash.isEmpty)
+    let line = CanvasPaint(.Solid(Color.blue), strokeWidth: 3)
+    expect(line.isStroked)
+    let stroke = line.stroke!
+    expect(stroke.width == 3 && stroke.cap == .Butt && stroke.join == .Miter && stroke.dash.isEmpty)
+    let dashed = CanvasPaint(color: Color.blue, strokeWidth: 1, dash: [4, 2])
+    expect(dashed.stroke!.dash == [4, 2])
+    expect(dashed == CanvasPaint(.Solid(Color.blue), strokeWidth: 1, dash: [4, 2]) && dashed != line)
+    expect(dashed.debugDescription().contains("CanvasPaint"))
+}
+
+@test
+fn aGradientsColoursAreEvenlySpaced() {
+    let paint = CanvasPaint.linearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 0, y: 30), colors: [Color.red, Color.green, Color.blue, Color.black])
+    if case .Linear(let gradient) = paint {
+        expect(gradient.start == PointF(x: 0, y: 0) && gradient.end == PointF(x: 0, y: 30))
+        require(gradient.stops.count == 4)
+        expect(gradient.stops[0].offset == 0 && gradient.stops[3].offset == 1)
+        expect((gradient.stops[1].offset - 1.0 / 3.0).abs() < 0.00001 && (gradient.stops[2].offset - 2.0 / 3.0).abs() < 0.00001)
+        expect(gradient.stops[2].color == Color.blue)
+    } else {
+        recordFailure("several colours are a linear gradient")
+    }
+
+    let two = CanvasPaint.linearGradient(from: PointF.zero, to: PointF(x: 1, y: 0), colors: [Color.red, Color.blue])
+    if case .Linear(let gradient) = two {
+        expect(gradient.stops.count == 2 && gradient.stops[1].offset == 1)
+    }
+}
+
+@test
+fn oneColourIsThatColour() {
+    expect(CanvasPaint.linearGradient(from: PointF.zero, to: PointF(x: 1, y: 0), colors: [Color.green]) == Paint.Solid(Color.green))
+    expectPanic("no colour") {
+        _ = CanvasPaint.linearGradient(from: PointF.zero, to: PointF(x: 1, y: 0), colors: [])
+    }
+}

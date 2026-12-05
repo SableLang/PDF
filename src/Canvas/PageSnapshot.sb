@@ -1,0 +1,103 @@
+module Pdf.Canvas
+
+import Sable.Drawing
+import Anbu.Draw.{ DrawList, DrawRecorder }
+
+/// A recorded page: its Z-index layers, in ascending order (QuestPDF
+/// `DocumentPageSnapshot`).
+///
+/// It is what `DrawingCanvas.snapshot()` gives, what a back end plays (PDF
+/// #33, raster #34, SVG #35), what the layout cache replays (#43) and what
+/// the previewer keeps of each page (#56). It can be played any number of
+/// times, and owns what it recorded and nothing more: fonts and images are
+/// handles.
+///
+/// The page's background is drawn at `Int.min` (#45), so it comes first.
+///
+/// ```sable
+/// let canvas = RecordingCanvas(width: 100, height: 100)
+/// canvas.zIndex = 1
+/// canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 10, height: 10), paint: CanvasPaint(color: Color.red))
+/// canvas.zIndex = Int.min
+/// canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 100, height: 100), paint: CanvasPaint(color: Color.white))
+/// let page = canvas.snapshot()
+/// assert(page.layers.count == 2 && page.layers[0].zIndex == Int.min && page.layers[1].zIndex == 1)
+/// assert(page.list.count == 2 && page.list.paint(at: 0) == Paint.Solid(Color.white))
+/// ```
+@derive(Debug)
+public struct PageSnapshot {
+    /// The layers, by ascending Z index, each once.
+    public var layers: LayerSnapshot[>..]
+
+    /// The page of the layers, which must be in ascending order of Z index,
+    /// each once.
+    public init(layers: LayerSnapshot[>..]) {
+        for index in 0..<layers.count {
+            precondition(index == 0 || layers[index - 1].zIndex < layers[index].zIndex, "the layers of a page go by ascending Z index, each once")
+        }
+
+        self.layers = layers
+    }
+
+    /// The page with nothing on it.
+    public static var empty: PageSnapshot => PageSnapshot(layers: [])
+
+    /// Whether no layer has anything recorded.
+    public var isEmpty: Bool {
+        get {
+            for layer in layers {
+                if !layer.list.isEmpty {
+                    return false
+                }
+            }
+
+            return true
+        }
+    }
+
+    /// Every layer appended to the recorder in ascending Z order, under its
+    /// transform and inside its clip (QuestPDF `DrawOnSkCanvas`). The marks
+    /// of what was appended are `marks`, in the same order.
+    ///
+    /// ```sable
+    /// let canvas = RecordingCanvas(width: 10, height: 10)
+    /// canvas.zIndex = 0
+    /// canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 2, height: 2), paint: CanvasPaint(color: Color.red))
+    /// let page = canvas.snapshot()
+    /// var recorder = DrawRecorder()
+    /// page.replay(into: &recorder)
+    /// page.replay(into: &recorder)
+    /// assert(recorder.count == 2)
+    /// ```
+    public fn replay(into recorder: inout DrawRecorder) {
+        for layer in layers {
+            recorder.append(layer.list)
+        }
+    }
+
+    /// The layers played into one list, as a back end that takes one list
+    /// draws them. It is recorded with no surface, so the rectangles its
+    /// commands cover are not cut to the page as each layer's are.
+    public var list: DrawList {
+        get {
+            var recorder = DrawRecorder()
+            replay(into: &recorder)
+            return recorder.list
+        }
+    }
+
+    /// Every layer's marks, in the order `list` holds their markers.
+    public var marks: CanvasMark[>..] {
+        get {
+            var all: CanvasMark[>..] = []
+            for layer in layers {
+                all.append(contentsOf: layer.marks)
+            }
+
+            return all
+        }
+    }
+
+    /// Whether the two hold the same layers.
+    public operator == (lhs: PageSnapshot, rhs: PageSnapshot) -> Bool => lhs.layers == rhs.layers
+}

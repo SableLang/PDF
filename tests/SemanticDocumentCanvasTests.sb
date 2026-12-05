@@ -1,0 +1,23 @@
+module SemanticDocumentCanvasTests
+
+// SemanticDocumentCanvas: a semantic tracking canvas, and no-ops.
+
+import Sable.Testing
+import Sable.Drawing
+import Pdf.Canvas
+
+@test
+fn itDrawsIntoASemanticCanvasAndKeepsNothing() throws {
+    let document = SemanticDocumentCanvas()
+    document.beginDocument()
+    document.beginPage(size: SizeF(width: 10, height: 10))
+    var canvas = document.drawingCanvas
+    expect(canvas.kind == .Semantic)
+    canvas.semanticNodeId = 4
+    expect(canvas.semanticNodeId == 0)
+    try document.endPage()
+    try document.endDocument()
+    // The same canvas for the whole document.
+    canvas.translate(PointF(x: 1, y: 0))
+    expect(document.drawingCanvas.matrix == canvas.matrix)
+}

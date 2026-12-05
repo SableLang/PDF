@@ -1,0 +1,89 @@
+module ProxyCanvasTests
+
+// ProxyCanvas: every call reaches the target, and the target can be
+// swapped between pages.
+
+import Sable.Testing
+import Sable.Drawing
+import Sable.Math.Geometry
+import Anbu.Draw.{ DrawCommandKind, FontHandle, ImageHandle, PositionedGlyph }
+import Pdf.Content.{ BoxShadow, CornerRadii }
+import Pdf.Canvas
+
+// One of every call, through the canvas given.
+fn everything(_ canvas: any DrawingCanvas) {
+    var held = canvas
+    let paint = CanvasPaint(color: Color.red)
+    let box = RectF(x: 0, y: 0, width: 4, height: 4)
+    let rounded = RoundedRect(box, radii: CornerRadii(all: 1))
+    held.zIndex = 0
+    held.semanticNodeId = 2
+    canvas.save()
+    canvas.translate(PointF(x: 1, y: 1))
+    canvas.scale(x: 2, y: 2)
+    canvas.rotate(degrees: 90)
+    held.matrix = Matrix3x2(translation: Vector2(3, 3))
+    canvas.clipRectangle(RectF(x: 0, y: 0, width: 50, height: 50))
+    canvas.clipRoundedRectangle(RoundedRect(RectF(x: 0, y: 0, width: 50, height: 50), radii: CornerRadii(all: 3)))
+    canvas.clipOverflowArea(availableSpace: box, requiredSpace: RectF(x: 0, y: 0, width: 60, height: 60))
+    canvas.drawLine(from: PointF.zero, to: PointF(x: 1, y: 1), paint: paint)
+    canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 1, height: 1), paint: paint)
+    canvas.drawComplexBorder(inner: RoundedRect(RectF(x: 1, y: 1, width: 2, height: 2)), outer: rounded, paint: paint)
+    canvas.drawShadow(BoxShadow(box: box, color: Color.black, blur: 2))
+    canvas.drawGlyphRun(CanvasGlyphRun(font: FontHandle(1), size: 10, glyphs: [PositionedGlyph(id: 3, at: PointF.zero)], paint: .Solid(Color.black)))
+    canvas.drawImage(ImageHandle(1, width: 1, height: 1), size: SizeF(width: 1, height: 1))
+    canvas.drawSvgPath("M 0 0 L 1 0 L 1 1 Z", color: Color.red)
+    canvas.drawOverflowArea(box)
+    canvas.drawHyperlink(size: SizeF(width: 1, height: 1), url: "https://example.com", description: "Example")
+    canvas.drawSectionLink(size: SizeF(width: 1, height: 1), name: "a", description: none)
+    canvas.drawSection("a")
+    canvas.restore()
+}
+
+@test
+fn everyCallReachesTheTarget() {
+    let direct = RecordingCanvas(width: 100, height: 100)
+    everything(direct)
+    let target = RecordingCanvas(width: 100, height: 100)
+    let proxy = ProxyCanvas(target: target)
+    everything(proxy)
+    expect(proxy.kind == .Recording)
+    expect(proxy.zIndex == 0 && proxy.semanticNodeId == 2 && proxy.matrix == Matrix3x2.identity)
+    let expected = direct.snapshot()
+    let page = proxy.snapshot()
+    expect(page == expected)
+    expect(page.list.count > 20 && page.marks.count == 3)
+}
+
+@test
+fn aSnapshotIsDrawnThroughIt() {
+    let source = RecordingCanvas(width: 10, height: 10)
+    source.zIndex = 3
+    source.drawRectangle(at: PointF.zero, size: SizeF(width: 1, height: 1), paint: CanvasPaint(color: Color.red))
+    let snapshot = source.snapshot()
+    let target = RecordingCanvas(width: 10, height: 10)
+    let proxy = ProxyCanvas(target: target)
+    proxy.zIndex = 0
+    proxy.draw(snapshot: snapshot)
+    let layers = target.snapshot().layers
+    expect(layers.count == 2 && layers[1].zIndex == 3 && layers[1].list.count == 1)
+}
+
+@test
+fn theTargetCanBeSwapped() {
+    let proxy = ProxyCanvas(target: TrackingCanvas(kind: .Discard))
+    expect(proxy.kind == .Discard)
+    proxy.zIndex = 0
+    proxy.semanticNodeId = 5
+    expect(proxy.semanticNodeId == 0)
+    let first = RecordingCanvas(width: 10, height: 10)
+    proxy.target = first
+    proxy.zIndex = 0
+    proxy.drawRectangle(at: PointF.zero, size: SizeF(width: 1, height: 1), paint: CanvasPaint(color: Color.red))
+    let second = RecordingCanvas(width: 20, height: 20)
+    proxy.target = second
+    proxy.zIndex = 0
+    proxy.drawSection("two")
+    expect(first.snapshot().list.count == 1)
+    expect(second.snapshot().marks == [CanvasMark.Section(name: "two", position: PointF.zero)])
+}

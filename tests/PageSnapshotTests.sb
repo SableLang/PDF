@@ -1,0 +1,60 @@
+module PageSnapshotTests
+
+// PageSnapshot: layers in ascending order, played into a recorder or one
+// list, any number of times, with their marks in the same order.
+
+import Sable.Testing
+import Sable.Drawing
+import Anbu.Draw.{ DrawList, DrawRecorder }
+import Pdf.Canvas
+
+fn layer(_ z: Int, _ color: Color) -> LayerSnapshot {
+    var recorder = DrawRecorder()
+    recorder.fill(rect: RectF(x: 0, y: 0, width: 1, height: 1), with: .Solid(color))
+    recorder.pushMarker(CanvasMark.markerId)
+    recorder.popMarker()
+    return LayerSnapshot(zIndex: z, list: recorder.list, marks: [CanvasMark.Section(name: "z\(z)", position: PointF.zero)])
+}
+
+@test
+fn theLayersGoByAscendingZIndex() {
+    let page = PageSnapshot(layers: [layer(Int.min, Color.white), layer(0, Color.red), layer(7, Color.blue)])
+    expect(page.layers.count == 3 && !page.isEmpty)
+    expectPanic("ascending Z index") {
+        _ = PageSnapshot(layers: [layer(1, Color.red), layer(0, Color.blue)])
+    }
+
+    expectPanic("ascending Z index") {
+        _ = PageSnapshot(layers: [layer(1, Color.red), layer(1, Color.blue)])
+    }
+}
+
+@test
+fn theListAndTheMarksAreInTheSameOrder() {
+    let page = PageSnapshot(layers: [layer(-1, Color.white), layer(2, Color.red)])
+    let list = page.list
+    expect(list.count == 6)
+    expect(list.paint(at: 0) == Paint.Solid(Color.white) && list.paint(at: 1) == Paint.Solid(Color.red))
+    expect(page.marks == [CanvasMark.Section(name: "z-1", position: PointF.zero), CanvasMark.Section(name: "z2", position: PointF.zero)])
+}
+
+@test
+fn itCanBePlayedAnyNumberOfTimes() {
+    let page = PageSnapshot(layers: [layer(0, Color.red)])
+    var recorder = DrawRecorder()
+    page.replay(into: &recorder)
+    page.replay(into: &recorder)
+    page.replay(into: &recorder)
+    expect(recorder.count == 9 && recorder.list.isBalanced)
+    expect(page.list == page.list)
+}
+
+@test
+fn anEmptyPage() {
+    expect(PageSnapshot.empty.isEmpty && PageSnapshot.empty.layers.isEmpty)
+    expect(PageSnapshot(layers: [LayerSnapshot(zIndex: 0, list: DrawList())]).isEmpty)
+    expect(PageSnapshot.empty.list.isEmpty && PageSnapshot.empty.marks.isEmpty)
+    expect(PageSnapshot.empty == PageSnapshot(layers: []))
+    expect(!(PageSnapshot.empty == PageSnapshot(layers: [layer(0, Color.red)])))
+    expect(PageSnapshot.empty.debugDescription().contains("PageSnapshot"))
+}

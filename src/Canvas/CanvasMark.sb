@@ -1,0 +1,39 @@
+module Pdf.Canvas
+
+import Sable.Drawing
+
+/// What a page has that is not drawn: a link's area or a named destination,
+/// in the page's coordinates (QuestPDF `DrawHyperlink`, `DrawSectionLink`,
+/// `DrawSection`, #22).
+///
+/// A layer keeps its marks in the order they were made (`LayerSnapshot`),
+/// and its draw list holds, at the place each was made, an empty marker of
+/// the id `CanvasMark.markerId`: the n-th such marker in a list is the n-th
+/// mark. That is what keeps them in drawing order, inside whatever semantic
+/// node they were made under, through `DrawRecorder.append`, which copies
+/// marker ids as they are.
+///
+/// ```sable
+/// let canvas = RecordingCanvas(width: 100, height: 100)
+/// canvas.zIndex = 0
+/// canvas.translate(PointF(x: 10, y: 20))
+/// canvas.drawHyperlink(size: SizeF(width: 30, height: 5), url: "https://example.com", description: none)
+/// let mark = canvas.snapshot().layers[0].marks[0]
+/// assert(mark == CanvasMark.Hyperlink(area: RectF(x: 10, y: 20, width: 30, height: 5), url: "https://example.com", description: none))
+/// ```
+@derive(Equatable, Debug)
+public union CanvasMark: Sendable {
+    /// A link to a URI over the area; the description is its alternative
+    /// text (#26).
+    Hyperlink(area: RectF, url: String, description: String?)
+
+    /// A link to a named destination over the area.
+    SectionLink(area: RectF, name: String, description: String?)
+
+    /// A named destination at the point.
+    Section(name: String, position: PointF)
+
+    /// The id of the empty marker a mark leaves in a draw list: one no
+    /// semantic node can have.
+    public static var markerId: Int => Int.min
+}

@@ -1,0 +1,68 @@
+module Pdf.Canvas
+
+import Sable.Drawing
+import Anbu.Draw.{ FontHandle, PositionedGlyph }
+
+/// A run of shaped glyphs in one font at one size: what the paragraph
+/// engine (#39) and the text element (#41) draw a line as, where QuestPDF
+/// hands Skia a whole paragraph.
+///
+/// The glyphs are ids in the font and the positions the shaper gave them,
+/// advances and offsets applied, in points in the run's coordinates. The
+/// font is a handle the back ends resolve (#37). The text the run was shaped
+/// from and each glyph's cluster — the UTF-8 offset, in the string the text
+/// is a slice of, of the first character the glyph draws — are what the PDF
+/// back end writes `ToUnicode` and `/ActualText` from (#18), so that text
+/// stays searchable; the raster and SVG back ends never read them. A run
+/// without text has no clusters; one with text and no clusters is one
+/// cluster.
+///
+/// A run is recorded as it is given: no font is opened, no outline read
+/// (`Anbu.Draw.DrawRecorder.drawGlyphs`).
+///
+/// ```sable
+/// let line = "a fine day"
+/// let word = line[String.Index(utf8Offset: 2)..<String.Index(utf8Offset: 6)]
+/// let run = CanvasGlyphRun(
+///     font: FontHandle(1),
+///     size: 12,
+///     glyphs: [PositionedGlyph(id: 192, at: PointF(x: 0, y: 12)), PositionedGlyph(id: 81, at: PointF(x: 9, y: 12)), PositionedGlyph(id: 72, at: PointF(x: 16, y: 12))],
+///     paint: .Solid(Color.black),
+///     text: word,
+///     clusters: [2, 4, 5]
+/// )
+/// assert(run.glyphs.count == 3 && run.text! == "fine")
+/// ```
+@derive(Equatable, Debug)
+public struct CanvasGlyphRun {
+    /// The font, as a handle the back ends resolve.
+    public var font: FontHandle
+
+    /// The size, in points.
+    public var size: F32
+
+    /// The glyphs and their origins.
+    public var glyphs: PositionedGlyph[>..]
+
+    /// What they are painted with: a colour, or a gradient where the text
+    /// style allows one.
+    public var paint: Paint
+
+    /// The text they were shaped from, or none.
+    public var text: Substring?
+
+    /// Each glyph's cluster in the text's string, or none for one cluster.
+    public var clusters: Int[>..]
+
+    /// The run, as the shaper gave it.
+    public init(font: FontHandle, size: F32, glyphs: PositionedGlyph[>..], paint: Paint, text: Substring? = none, clusters: Int[>..] = []) {
+        precondition(text != none || clusters.isEmpty, "clusters of no text")
+        precondition(clusters.isEmpty || clusters.count == glyphs.count, "\(clusters.count) clusters for \(glyphs.count) glyphs")
+        self.font = font
+        self.size = size
+        self.glyphs = glyphs
+        self.paint = paint
+        self.text = text
+        self.clusters = clusters
+    }
+}

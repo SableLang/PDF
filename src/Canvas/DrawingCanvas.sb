@@ -1,0 +1,143 @@
+module Pdf.Canvas
+
+import Sable.Drawing
+import Sable.Math.Geometry
+import Anbu.Draw.{ ImageHandle }
+import Pdf.Content.{ BoxShadow }
+
+/// What every element draws into, and the only way it draws (QuestPDF
+/// `IDrawingCanvas`): one call for each thing an element does.
+///
+/// Coordinates are points, the origin at the top left and y down; the
+/// current matrix (`matrix`) places them on the page. What is drawn goes to
+/// the current Z-index layer (`zIndex`), and belongs to the current
+/// semantic node (`semanticNodeId`).
+///
+/// Its conformers are classes: `RecordingCanvas`, which records a page;
+/// `TrackingCanvas`, which keeps the matrix and the Z index and draws
+/// nothing; `ProxyCanvas`, which forwards to a canvas that can be swapped.
+/// A canvas passed as `any DrawingCanvas` is set through a `var` holding it,
+/// which is the same canvas.
+///
+/// Errors are programming errors and stop the program: a `restore` with no
+/// `save`, a drawing call before the first Z index, SVG path data that does
+/// not parse. Nothing else fails: what the output does is the back end's.
+///
+/// ```sable
+/// fn badge(_ canvas: any DrawingCanvas) {
+///     canvas.save()
+///     canvas.translate(PointF(x: 10, y: 10))
+///     canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 20, height: 8), paint: CanvasPaint(color: Color.blue))
+///     canvas.restore()
+/// }
+///
+/// let page = RecordingCanvas(width: 100, height: 100)
+/// page.zIndex = 0
+/// badge(page)
+/// assert(page.matrix == Matrix3x2.identity)
+/// assert(page.snapshot().list.bounds(at: 1) == RectF(x: 9, y: 9, width: 22, height: 10))
+/// ```
+public protocol DrawingCanvas {
+    /// Which canvas it is, for the elements that must tell (`CanvasKind`).
+    var kind: CanvasKind { get }
+
+    /// Every layer's recording, ended, as one snapshot (QuestPDF
+    /// `GetSnapshot`). The canvas is spent afterwards.
+    fn snapshot() -> PageSnapshot
+
+    /// Each layer of the snapshot played, in ascending Z order, into the
+    /// layer of this canvas of the same Z index — made if there is none —
+    /// under the identity matrix, for a snapshot is recorded with absolute
+    /// transforms; the matrix and the current layer are as they were
+    /// afterwards (QuestPDF `DrawSnapshot`).
+    fn draw(snapshot: PageSnapshot)
+
+    /// Saves the current layer's matrix and clip (QuestPDF `Save`).
+    fn save()
+
+    /// Brings back the current layer's matrix and clip as the last `save`
+    /// left them (QuestPDF `Restore`). One with no `save` is a programming
+    /// error.
+    fn restore()
+
+    /// The layer drawing goes to; 0 at first. Setting it switches layer,
+    /// making it the first time, and carries the current matrix into it
+    /// (QuestPDF `GetZIndex`, `SetZIndex`).
+    var zIndex: Int { get set }
+
+    /// The current transform, from the canvas's coordinates to the page's
+    /// (QuestPDF `GetCurrentMatrix`, `SetMatrix`).
+    var matrix: Matrix3x2 { get set }
+
+    /// Moves the origin by the offset, before the current transform
+    /// (QuestPDF `Translate`).
+    fn translate(_ offset: PointF)
+
+    /// Scales by the factors, before the current transform; a negative one
+    /// flips (QuestPDF `Scale`).
+    fn scale(x: F32, y: F32)
+
+    /// Turns by the angle, clockwise in y-down coordinates, in degrees,
+    /// before the current transform (QuestPDF `Rotate`).
+    fn rotate(degrees: F32)
+
+    /// A straight line, stroked with the paint (QuestPDF `DrawLine`).
+    fn drawLine(from: PointF, to: PointF, paint: CanvasPaint)
+
+    /// The rectangle, filled, or stroked along its edges when the paint
+    /// strokes (QuestPDF `DrawRectangle`).
+    fn drawRectangle(at position: PointF, size: SizeF, paint: CanvasPaint)
+
+    /// The area between two rounded rectangles, filled: a border of its own
+    /// thickness on each side (QuestPDF `DrawComplexBorder`, Skia
+    /// `drawDRRect`).
+    fn drawComplexBorder(inner: RoundedRect, outer: RoundedRect, paint: CanvasPaint)
+
+    /// A box's blurred shadow (QuestPDF `DrawShadow`); its blur is drawn by
+    /// `BoxShadow.shadowSigma(blur:)`, #3's row 35.
+    fn drawShadow(_ shadow: BoxShadow)
+
+    /// A run of shaped glyphs (QuestPDF `DrawParagraph`, which draws text
+    /// otherwise: see `CanvasGlyphRun`).
+    fn drawGlyphRun(_ run: CanvasGlyphRun)
+
+    /// The image, stretched into `(0, 0, size)` (QuestPDF `DrawImage`). The
+    /// handle keeps the image's identity, so a back end writes it once.
+    fn drawImage(_ image: ImageHandle, size: SizeF)
+
+    /// SVG path data, filled non-zero in the colour, in its own coordinates
+    /// (QuestPDF `DrawSvgPath`, the placeholder's icon, #53). Data that does
+    /// not parse is a programming error.
+    fn drawSvgPath(_ data: String, color: Color)
+
+    /// Red stripes at 45 degrees over the rectangle: where content
+    /// overflowed (QuestPDF `DrawOverflowArea`, #53).
+    fn drawOverflowArea(_ rect: RectF)
+
+    /// Clips to what `requiredSpace` has outside `availableSpace`: an even-odd clip of
+    /// the two (QuestPDF `ClipOverflowArea`, #53).
+    fn clipOverflowArea(availableSpace: RectF, requiredSpace: RectF)
+
+    /// Clips to the rectangle as well (QuestPDF `ClipRectangle`).
+    fn clipRectangle(_ rect: RectF)
+
+    /// Clips to the rounded rectangle as well (QuestPDF
+    /// `ClipRoundedRectangle`).
+    fn clipRoundedRectangle(_ rect: RoundedRect)
+
+    /// A link to the URI over `(0, 0, size)`; the description is its
+    /// alternative text (QuestPDF `DrawHyperlink`, #22, #26).
+    fn drawHyperlink(size: SizeF, url: String, description: String?)
+
+    /// A link to the named destination over `(0, 0, size)` (QuestPDF
+    /// `DrawSectionLink`, #22).
+    fn drawSectionLink(size: SizeF, name: String, description: String?)
+
+    /// A named destination at the origin (QuestPDF `DrawSection`, #22).
+    fn drawSection(_ name: String)
+
+    /// The structure element (positive) or artifact kind (negative) what is
+    /// drawn next belongs to; 0 for none (QuestPDF `GetSemanticNodeId`,
+    /// `SetSemanticNodeId`; the ids are #21's).
+    var semanticNodeId: Int { get set }
+}

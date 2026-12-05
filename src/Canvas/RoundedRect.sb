@@ -1,0 +1,49 @@
+module Pdf.Canvas
+
+import Sable.Drawing
+import Pdf.Content.{ CornerRadii }
+
+/// A rectangle with a radius pair of its own at each corner: what QuestPDF
+/// gives the canvas as an `SkRoundedRect`, for rounded borders, clips and
+/// shadows (#48).
+///
+/// `Path2D.roundedRect` has one radius pair for every corner, so the path is
+/// built from `CornerRadii` (Pdf.Content): elliptical arcs, and radii that
+/// do not fit their sides scaled down together, as Skia and CSS do.
+///
+/// ```sable
+/// let card = RoundedRect(RectF(x: 0, y: 0, width: 40, height: 20), radii: CornerRadii(all: 4))
+/// assert(card.path().bounds == RectF(x: 0, y: 0, width: 40, height: 20))
+/// assert(!card.isRectangle && RoundedRect(RectF(x: 0, y: 0, width: 4, height: 4)).isRectangle)
+/// ```
+@derive(Equatable, Debug)
+public struct RoundedRect: Sendable {
+    /// The rectangle.
+    public var rect: RectF
+
+    /// Its corners' radii, across and down, each corner its own.
+    public var radii: CornerRadii
+
+    /// The rectangle with the corners.
+    public init(_ rect: RectF, radii: CornerRadii = CornerRadii(all: 0)) {
+        self.rect = rect
+        self.radii = radii
+    }
+
+    /// Whether every corner is square.
+    public var isRectangle: Bool => radii.isZero
+
+    /// The outline, clockwise in the canvas's y-down coordinates: a line
+    /// along each side and a quarter ellipse at each rounded corner, every
+    /// radius scaled by the one factor that lets the two corners of each side
+    /// fit along it.
+    ///
+    /// ```sable
+    /// let tall = RoundedRect(RectF(x: 0, y: 0, width: 10, height: 100), radii: CornerRadii(all: 20))
+    /// let path = tall.path()
+    /// // Two 20-point corners do not fit along a 10-point side: both are 5.
+    /// assert(path.bounds == RectF(x: 0, y: 0, width: 10, height: 100))
+    /// assert(path.elements[0] == PathElement.MoveTo(PointF(x: 5, y: 0)))
+    /// ```
+    public fn path() -> Path2D => radii.path(in: rect)
+}

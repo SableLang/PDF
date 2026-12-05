@@ -1,0 +1,109 @@
+module TrackingCanvasTests
+
+// TrackingCanvas: its matrix stack against the recorder's for the same
+// calls, its semantic node id always 0, every drawing call ignored, an empty
+// snapshot, and its kind.
+
+import Sable.Testing
+import Sable.Drawing
+import Sable.Math.Geometry
+import Anbu.Draw.{ FontHandle, ImageHandle }
+import Pdf.Content.{ BoxShadow }
+import Pdf.Canvas
+
+// The same transforms, saves and restores on any canvas.
+fn moves(_ canvas: any DrawingCanvas) -> Matrix3x2[>..] {
+    var seen: Matrix3x2[>..] = []
+    var held = canvas
+    held.zIndex = 0
+    canvas.translate(PointF(x: 12, y: -3))
+    seen.append(canvas.matrix)
+    canvas.save()
+    canvas.scale(x: -1, y: 2)
+    seen.append(canvas.matrix)
+    canvas.rotate(degrees: 33)
+    seen.append(canvas.matrix)
+    canvas.save()
+    held.matrix = Matrix3x2(translation: Vector2(1, 1))
+    seen.append(canvas.matrix)
+    canvas.restore()
+    seen.append(canvas.matrix)
+    held.zIndex = 4
+    canvas.translate(PointF(x: 1, y: 0))
+    seen.append(canvas.matrix)
+    // A recorder's saves are its layer's: the first is back on layer 0.
+    held.zIndex = 0
+    canvas.restore()
+    seen.append(canvas.matrix)
+    return seen
+}
+
+@test
+fn theMatrixStackIsTheRecordersForTheSameCalls() {
+    for kind in [CanvasKind.Discard, CanvasKind.Semantic] {
+        expect(moves(TrackingCanvas(kind: kind)) == moves(RecordingCanvas(width: 100, height: 100)))
+    }
+}
+
+@test
+fn theKindIsReported() {
+    expect(TrackingCanvas(kind: .Discard).kind == .Discard)
+    expect(TrackingCanvas(kind: .Semantic).kind == .Semantic)
+    expectPanic("RecordingCanvas") {
+        _ = TrackingCanvas(kind: .Recording)
+    }
+}
+
+@test
+fn theZIndexIsKept() {
+    let canvas = TrackingCanvas(kind: .Discard)
+    expect(canvas.zIndex == 0)
+    canvas.zIndex = Int.min
+    expect(canvas.zIndex == Int.min)
+}
+
+@test
+fn theSemanticNodeIsAlwaysNone() {
+    let canvas = TrackingCanvas(kind: .Semantic)
+    canvas.semanticNodeId = 12
+    expect(canvas.semanticNodeId == 0)
+}
+
+@test
+fn drawingIsIgnoredAndTheSnapshotIsEmpty() {
+    let canvas = TrackingCanvas(kind: .Discard)
+    let paint = CanvasPaint(color: Color.red)
+    let box = RectF(x: 0, y: 0, width: 4, height: 4)
+    let rounded = RoundedRect(box)
+    canvas.drawLine(from: PointF.zero, to: PointF(x: 1, y: 1), paint: paint)
+    canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 1, height: 1), paint: paint)
+    canvas.drawComplexBorder(inner: rounded, outer: rounded, paint: paint)
+    canvas.drawShadow(BoxShadow(box: box, color: Color.black, blur: 2))
+    canvas.drawGlyphRun(CanvasGlyphRun(font: FontHandle(1), size: 10, glyphs: [], paint: .Solid(Color.black)))
+    canvas.drawImage(ImageHandle(1, width: 1, height: 1), size: SizeF(width: 1, height: 1))
+    // Data that would not parse is not even read.
+    canvas.drawSvgPath("not a path", color: Color.red)
+    canvas.drawOverflowArea(box)
+    canvas.clipOverflowArea(availableSpace: box, requiredSpace: box)
+    canvas.clipRectangle(box)
+    canvas.clipRoundedRectangle(rounded)
+    canvas.drawHyperlink(size: SizeF(width: 1, height: 1), url: "https://example.com", description: none)
+    canvas.drawSectionLink(size: SizeF(width: 1, height: 1), name: "a", description: none)
+    canvas.drawSection("a")
+    let recorded = RecordingCanvas(width: 4, height: 4)
+    recorded.zIndex = 0
+    recorded.drawRectangle(at: PointF.zero, size: SizeF(width: 1, height: 1), paint: paint)
+    canvas.draw(snapshot: recorded.snapshot())
+    let snapshot = canvas.snapshot()
+    expect(snapshot.layers.isEmpty && snapshot.isEmpty)
+    // It can be asked again: nothing is spent.
+    expect(canvas.snapshot() == PageSnapshot.empty)
+    expect(canvas.matrix == Matrix3x2.identity)
+}
+
+@test
+fn anUnbalancedRestoreStopsTheProgram() {
+    expectPanic("restore with no save") {
+        TrackingCanvas(kind: .Discard).restore()
+    }
+}

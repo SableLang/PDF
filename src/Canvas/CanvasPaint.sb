@@ -1,0 +1,87 @@
+module Pdf.Canvas
+
+import Sable.Drawing
+
+/// How a line, a rectangle or a border is painted: what QuestPDF builds as
+/// an `SkPaint`.
+///
+/// A fill (`Paint` of Sable.Drawing: a colour or a gradient), and, for a
+/// stroked paint, the stroke's width and dash pattern. A paint with a stroke
+/// width strokes; one without fills (QuestPDF `SetStroke`). The cap is butt
+/// and the join miter, Skia's defaults, which QuestPDF never changes
+/// [inferred from its sources]. The dash intervals are on, off, on, off…,
+/// an even number of them, as the caller checks (#48).
+///
+/// A value: QuestPDF's process-wide `SkPaintCache` is not needed.
+///
+/// ```sable
+/// let fill = CanvasPaint(color: Color.red)
+/// assert(!fill.isStroked && fill.stroke == none)
+/// let dashed = CanvasPaint(color: Color.black, strokeWidth: 2, dash: [3, 1])
+/// assert(dashed.stroke! == Stroke(width: 2, cap: .Butt, join: .Miter, dash: [3, 1]))
+/// ```
+@derive(Equatable, Debug)
+public struct CanvasPaint {
+    /// What is painted: a colour or a gradient.
+    public var fill: Paint
+
+    /// The stroke's width, or none for a paint that fills.
+    public var strokeWidth: F32?
+
+    /// The stroke's dash intervals, on and off in turn; empty for a solid
+    /// line.
+    public var dash: F32[>..]
+
+    /// A paint of the fill, stroking where it has a width.
+    public init(_ fill: Paint, strokeWidth: F32? = none, dash: F32[>..] = []) {
+        self.fill = fill
+        self.strokeWidth = strokeWidth
+        self.dash = dash
+    }
+
+    /// A paint of the one colour.
+    public init(color: Color, strokeWidth: F32? = none, dash: F32[>..] = []) {
+        self.init(.Solid(color), strokeWidth: strokeWidth, dash: dash)
+    }
+
+    /// Whether it strokes rather than fills.
+    public var isStroked: Bool => strokeWidth != none
+
+    /// The stroke it strokes with, or none for a paint that fills.
+    public var stroke: Stroke? {
+        get {
+            if let width = strokeWidth {
+                return Stroke(width: width, cap: .Butt, join: .Miter, dash: dash)
+            }
+
+            return none
+        }
+    }
+
+    /// The gradient QuestPDF builds (`SetLinearGradient`): from `start` to
+    /// `end`, the colours spaced evenly along it, the first at 0 and the
+    /// last at 1, for QuestPDF passes no offsets. One colour is that colour.
+    ///
+    /// ```sable
+    /// let paint = CanvasPaint.linearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 10, y: 0), colors: [Color.red, Color.green, Color.blue])
+    /// if case .Linear(let gradient) = paint {
+    ///     assert(gradient.stops.count == 3 && gradient.stops[1].offset == 0.5)
+    /// }
+    /// assert(CanvasPaint.linearGradient(from: PointF.zero, to: PointF.zero, colors: [Color.red]) == Paint.Solid(Color.red))
+    /// ```
+    public static fn linearGradient(from start: PointF, to end: PointF, colors: Color[:]) -> Paint {
+        precondition(!colors.isEmpty, "a gradient of no colour")
+        if colors.count == 1 {
+            return .Solid(colors[0])
+        }
+
+        var stops: GradientStop[>..] = []
+        stops.reserveCapacity(colors.count)
+        let last = F32(colors.count - 1)
+        for index in 0..<colors.count {
+            stops.append(GradientStop(F32(index) / last, colors[index]))
+        }
+
+        return .Linear(LinearGradient(from: start, to: end, stops: stops))
+    }
+}
