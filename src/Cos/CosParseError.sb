@@ -30,9 +30,14 @@ public union CosParseError: Error {
     /// public-key handlers are not supported.
     UnsupportedSecurityHandler(name: String)
 
-    /// The file is encrypted with the standard security handler, which is
-    /// not read yet: decryption is #15.
+    /// The file is encrypted with the standard security handler (7.6.4),
+    /// and was given to `parse(_:options:)`, which takes no password:
+    /// `Pdf.Security`'s `CosDocument.parse(_:password:options:)` reads it.
     Encrypted
+
+    /// The file's encryption dictionary (7.6.2) could not be used: what
+    /// the security handler said.
+    Encryption(what: String)
 
     /// Repair was turned off (`ParseOptions.repair`) and the file's
     /// structure is damaged where the offset says.
@@ -51,7 +56,8 @@ public union CosParseError: Error {
             case .NoCatalog                            => "the file has no document catalog"
             case .InvalidPassword                      => "the password was not accepted as the user or the owner password"
             case .UnsupportedSecurityHandler(let name) => "the file is encrypted with the security handler /\(name), which is not supported"
-            case .Encrypted                            => "the file is encrypted, and decrypting it is not supported yet (#15)"
+            case .Encrypted                            => "the file is encrypted: it is read with a password, through Pdf.Security"
+            case .Encryption(let what)                 => what
             case .Damaged(let what, let offset)        => "the file is damaged at offset \(offset): \(what)"
             case .Io(let error)                        => error.description()
             case .TooLarge(let what)                   => "the file is too large: \(what)"

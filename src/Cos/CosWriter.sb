@@ -52,6 +52,10 @@ import Sable.IO.Compression
 /// assert(file.hasSuffix("%%EOF\n"))
 /// ```
 ///
+/// With a security handler in the options (7.6, `Pdf.Security`), every
+/// string and stream is encrypted as it is written, and `finish` writes the
+/// encryption dictionary: see `DocumentSecurity`.
+///
 /// Compressed, the same objects go in an object stream, and the file ends
 /// with a cross-reference stream:
 ///
@@ -136,16 +140,31 @@ public final class CosWriter<W: Writer> {
     /// options say: the encryption dictionary (7.6.2) must be, and in a
     /// linearised file the linearisation dictionary, the catalog and the
     /// pages (Annex F) must be.
+    ///
+    /// When the file is encrypted, the strings of an object written
+    /// directly are encrypted (but a signature's `/Contents`); those of an
+    /// object packed into an object stream are not, since the object
+    /// stream is encrypted whole (7.6.2).
     public fn write(_ object: CosObject, as reference: ObjectReference, inObjectStream: Bool = true) throws(CosError) {
+        try write(object, as: reference, inObjectStream: inObjectStream, encrypting: true)
+    }
+
+    fn write(_ object: CosObject, as reference: ObjectReference, inObjectStream: Bool, encrypting: Bool) throws(CosError) {
         if case .Stream(let stream) = object {
-            try writeStream(stream, as: reference)
+            try writeStream(stream, as: reference, encrypting: encrypting)
             return
         }
 
         // Encoded first, so that an object refused leaves nothing written.
         var encoder = CosEncoder(limits: options.limits)
-        try encoder.object(object)
-        if inObjectStream && options.objectStreams {
+        let packed = inObjectStream && options.objectStreams
+        if !packed && encrypting, let security = options.security {
+            try encoder.object(try CosWriter.encrypted(object, security.securityHandler(for: reference), security.stringFilter, depth: 0))
+        } else {
+            try encoder.object(object)
+        }
+
+        if packed {
             try pack(encoder.bytes, as: reference)
             return
         }
@@ -164,7 +183,18 @@ public final class CosWriter<W: Writer> {
     /// written as it is, its `/Filter` and `/DecodeParms` kept. `/F`,
     /// `/FFilter` and `/FDecodeParms` are never written (ISO 19005-2
     /// 6.1.7.1).
+    ///
+    /// When the file is encrypted, the data is encrypted after the filters
+    /// (7.6.2) with `/StmF`, or with the stream's own crypt filter when its
+    /// chain begins with one (7.4.10); and the strings of its dictionary
+    /// are encrypted. The metadata stream, when the handler leaves metadata
+    /// unencrypted, is given `/Filter /Crypt` with `/Name /Identity` first
+    /// in its chain instead (7.6.5).
     public fn writeStream(_ stream: CosStream, as reference: ObjectReference) throws(CosError) {
+        try writeStream(stream, as: reference, encrypting: true)
+    }
+
+    fn writeStream(_ stream: CosStream, as reference: ObjectReference, encrypting: Bool) throws(CosError) {
         var dictionary = stream.dictionary
         dictionary.remove(CosName.Length)
         dictionary.remove(CosName.F)
@@ -187,6 +217,27 @@ public final class CosWriter<W: Writer> {
                 // depends on the setting alone.
                 data = Zlib.compress(data, level: options.compressionLevel)
                 dictionary.set(CosName.Filter, .Name(CosName.FlateDecode))
+            }
+        }
+
+        if encrypting, let security = options.security {
+            let cipher = security.securityHandler(for: reference)
+            if case .Dictionary(let strings) = try CosWriter.encrypted(.Dictionary(dictionary), cipher, security.stringFilter, depth: 0) {
+                dictionary = strings
+            }
+
+            var cryptFilter = security.streamFilter
+            if dictionary.name(CosName.Type) == CosName.Metadata && !security.encryptsMetadata {
+                CosWriter.prependIdentity(to: &dictionary)
+                cryptFilter = CosName("Identity")
+            } else if let name = CosWriter.ownCryptFilter(dictionary) {
+                cryptFilter = name
+            }
+
+            do {
+                data = try cipher.encrypt(data, cryptFilter: cryptFilter)
+            } catch {
+                throw CosError.Invalid(what: "object \(reference.number)'s stream could not be encrypted: \(error.description())")
             }
         }
 
@@ -217,10 +268,23 @@ public final class CosWriter<W: Writer> {
     ///
     /// The encryption dictionary must have been written outside any object
     /// stream (7.6.2): one packed into one is `CosError.Invalid`, a bug in
-    /// what wrote it.
+    /// what wrote it. When the options have a security handler, `finish`
+    /// writes its dictionary itself, under the next number, and `encrypt`
+    /// must not be given.
     public fn finish(root: ObjectReference, info: ObjectReference?, encrypt: ObjectReference? = none) throws(CosError) {
         try usable()
         try start()
+        var encryption = encrypt
+        if let security = options.security {
+            if encryption != none {
+                throw CosError.Invalid(what: "the options' security handler writes the encryption dictionary; none may be given")
+            }
+
+            let reference = try reserve()
+            try write(.Dictionary(security.dictionary), as: reference, inObjectStream: false, encrypting: false)
+            encryption = reference
+        }
+
         if packer.count > 0 {
             try flushObjectStream()
         }
@@ -234,7 +298,7 @@ public final class CosWriter<W: Writer> {
             i += 1
         }
 
-        if let encrypt = encrypt {
+        if let encrypt = encryption {
             if encrypt.number < 1 || encrypt.number > entries.count || encrypt.generation != 0 {
                 throw CosError.Invalid(what: "the encryption dictionary, object \(encrypt.number) \(encrypt.generation), was not written")
             }
@@ -245,9 +309,9 @@ public final class CosWriter<W: Writer> {
         }
 
         if options.crossReference == .Table {
-            try finishTable(root: root, info: info, encrypt: encrypt)
+            try finishTable(root: root, info: info, encrypt: encryption)
         } else {
-            try finishStream(root: root, info: info, encrypt: encrypt)
+            try finishStream(root: root, info: info, encrypt: encryption)
         }
 
         try flush()
@@ -352,7 +416,7 @@ public final class CosWriter<W: Writer> {
     // file identifier computed from every byte hashed so far.
     fn addTrailer(into trailer: inout CosDictionary, size: Int, root: ObjectReference, info: ObjectReference?, encrypt: ObjectReference?) {
         let identifier = digest.finalize().bytes
-        let permanent = options.fileIdentifier ?? identifier
+        let permanent = options.security?.fileIdentifier ?? options.fileIdentifier ?? identifier
 
         trailer.set(CosName.Size, .Integer(size as I64))
         trailer.set(CosName.Root, .Reference(root))
@@ -365,6 +429,87 @@ public final class CosWriter<W: Writer> {
         }
 
         trailer.set(CosName.ID, .Array(CosArray([.String(CosString.binary(permanent)), .String(CosString.binary(identifier))])))
+    }
+
+    // The object with every string encrypted by the handler, to the depth
+    // the encoder allows.
+    static fn encrypted(_ object: CosObject, _ cipher: any SecurityHandler, _ filter: CosName, depth: Int) throws(CosError) -> CosObject {
+        if depth > 1000 {
+            throw CosError.Invalid(what: "an object nests deeper than 1000 arrays and dictionaries")
+        }
+
+        match object {
+            case .String(let string) => {
+                do {
+                    return .String(CosString(bytes: try cipher.encrypt(string.bytes, cryptFilter: filter)))
+                } catch {
+                    throw CosError.Invalid(what: "a string could not be encrypted: \(error.description())")
+                }
+            }
+            case .Array(var array) => {
+                for i in 0..<array.count {
+                    array.elements[i] = try CosWriter.encrypted(array.elements[i], cipher, filter, depth: depth + 1)
+                }
+
+                return .Array(array)
+            }
+            case .Dictionary(let dictionary) => {
+                // A signature's /Contents is never encrypted (7.6.2).
+                let signature = dictionary.contains(CosName("ByteRange"))
+                var result = CosDictionary()
+                for i in 0..<dictionary.count {
+                    let key = dictionary.key(at: i)
+                    let value = dictionary.value(at: i)
+                    result.set(key, signature && key == CosName.Contents ? value : try CosWriter.encrypted(value, cipher, filter, depth: depth + 1))
+                }
+
+                return .Dictionary(result)
+            }
+            case _ => return object
+        }
+    }
+
+    // The name of the stream's own crypt filter (7.4.10), when its chain
+    // begins with one: /Identity unless its parameters name another.
+    static fn ownCryptFilter(_ dictionary: CosDictionary) -> CosName? {
+        let crypt = CosName("Crypt")
+        var parameters: CosObject? = none
+        if dictionary.name(CosName.Filter) == crypt {
+            parameters = dictionary.get(CosName.DecodeParms)
+        } else if let filters = dictionary.array(CosName.Filter), filters.count >= 1, filters[0].nameValue == crypt {
+            parameters = dictionary.get(CosName.DecodeParms)
+            if let list = parameters?.arrayValue {
+                parameters = list.count >= 1 ? list[0] : none
+            }
+        } else {
+            return none
+        }
+
+        return parameters?.dictionaryValue?.name(CosName("Name")) ?? CosName("Identity")
+    }
+
+    // `/Crypt` with `/Name /Identity` put first in the stream's chain.
+    static fn prependIdentity(to dictionary: inout CosDictionary) {
+        var identity = CosDictionary()
+        identity.set(CosName("Name"), .name("Identity"))
+        var filters = CosArray([.name("Crypt")])
+        var parameters = CosArray([.Dictionary(identity)])
+        if let filter = dictionary.get(CosName.Filter) {
+            let given = dictionary.get(CosName.DecodeParms) ?? .Null
+            if let list = filter.arrayValue {
+                let givenList = given.arrayValue ?? CosArray()
+                for i in 0..<list.count {
+                    filters.append(list[i])
+                    parameters.append(i < givenList.count ? givenList[i] : .Null)
+                }
+            } else {
+                filters.append(filter)
+                parameters.append(given)
+            }
+        }
+
+        dictionary.set(CosName.Filter, .Array(filters))
+        dictionary.set(CosName.DecodeParms, .Array(parameters))
     }
 
     // The fewest bytes that hold the value, at least one.
@@ -439,9 +584,20 @@ public final class CosWriter<W: Writer> {
                 throw CosError.Invalid(what: "object streams need a cross-reference stream")
             }
 
+            var version = options.version
+            if let security = options.security {
+                if let identifier = options.fileIdentifier, identifier != security.fileIdentifier {
+                    throw CosError.Invalid(what: "the file identifier differs from the one the security handler's keys are made with")
+                }
+
+                if security.requiredVersion > version {
+                    version = security.requiredVersion
+                }
+            }
+
             started = true
             var header: U8[>..] = []
-            header.append(utf8: "%PDF-\(options.version.text)\n")
+            header.append(utf8: "%PDF-\(version.text)\n")
             header.append(contentsOf: [0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A])
             try emit(header)
         }

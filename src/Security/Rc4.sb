@@ -1,0 +1,61 @@
+module Pdf.Security
+
+// RC4, the cipher of the standard security handler's revisions 2 to 4
+// (ISO 32000-2 7.6.3.2, `/V2` crypt filters): a key of 1 to 256 bytes
+// makes a permutation of the 256 byte values, which then gives a stream of
+// bytes XORed with the data. Encrypting and decrypting are the same, and
+// the state is kept between calls, so a long stream may be processed in
+// pieces.
+//
+// Written here until Sable has a public RC4 (#10, Rikarin/Sable#562):
+// `Insecure.Rc4` is to take its place, and this file is to go. Its tests
+// are RFC 6229's vectors, which the Sable version needs too.
+package struct Rc4: Sendable {
+    var permutation: U8[>..]
+    var i: Int
+    var j: Int
+
+    // The cipher under the key, of 1 to 256 bytes.
+    package init(key: U8[:]) {
+        precondition(key.count >= 1 && key.count <= 256, "an RC4 key is 1 to 256 bytes")
+        var permutation = U8[>..](repeating: 0, count: 256)
+        for k in 0..<256 {
+            permutation[k] = k as U8
+        }
+
+        var j = 0
+        for k in 0..<256 {
+            j = (j + (permutation[k] as Int) + (key[k % key.count] as Int)) & 255
+            let held = permutation[k]
+            permutation[k] = permutation[j]
+            permutation[j] = held
+        }
+
+        self.permutation = permutation
+        self.i = 0
+        self.j = 0
+    }
+
+    // The bytes XORed with the next bytes of the key stream.
+    package mutating fn process(_ bytes: U8[:]) -> U8[>..] {
+        var output = bytes.toArray()
+        var n = 0
+        while n < output.count {
+            i = (i + 1) & 255
+            j = (j + (permutation[i] as Int)) & 255
+            let held = permutation[i]
+            permutation[i] = permutation[j]
+            permutation[j] = held
+            output[n] = output[n] ^ permutation[((permutation[i] as Int) + (permutation[j] as Int)) & 255]
+            n += 1
+        }
+
+        return output
+    }
+
+    // The bytes processed by a cipher new under the key.
+    package static fn apply(key: U8[:], _ bytes: U8[:]) -> U8[>..] {
+        var cipher = Rc4(key: key)
+        return cipher.process(bytes)
+    }
+}

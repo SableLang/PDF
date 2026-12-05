@@ -1,0 +1,374 @@
+module StandardSecurityHandlerTests
+
+// StandardSecurityHandler: published dictionaries of every revision opened
+// with their user, owner, empty and wrong passwords (pdf.js's, Mozilla,
+// Apache-2.0, test/unit/crypto_spec.js); the dictionaries written for
+// revisions 2, 4 and 6; the errors; a tampered /Perms; and the per-object
+// cipher of each method.
+
+import Sable.Testing
+import Sable.Text
+import Pdf.Cos
+import Pdf.Security
+
+fn hex(_ text: String) -> U8[>..] => try! Hex.decode(text)
+
+fn id1() -> U8[>..] => hex("f6c6af17f372528d524d9a80d1efdf18")
+
+fn id2() -> U8[>..] => hex("3c4c5f3a4496af409a9db33c781c76ac")
+
+fn standard(_ v: Int, _ r: Int, _ o: String, _ u: String, _ p: Int, length: Int? = none) -> CosDictionary {
+    var dictionary = CosDictionary()
+    dictionary.set(CosName.Filter, .name("Standard"))
+    dictionary.set(CosName("V"), .Integer(v as I64))
+    if let length = length {
+        dictionary.set(CosName.Length, .Integer(length as I64))
+    }
+
+    dictionary.set(CosName("R"), .Integer(r as I64))
+    dictionary.set(CosName("O"), .String(CosString.binary(hex(o))))
+    dictionary.set(CosName("U"), .String(CosString.binary(hex(u))))
+    dictionary.set(CosName("P"), .Integer(p as I64))
+    return dictionary
+}
+
+fn aes256(_ r: Int, _ o: String, _ u: String, _ oe: String, _ ue: String, _ perms: String, _ p: Int) -> CosDictionary {
+    var dictionary = standard(5, r, o, u, p, length: 256)
+    dictionary.set(CosName("OE"), .String(CosString.binary(hex(oe))))
+    dictionary.set(CosName("UE"), .String(CosString.binary(hex(ue))))
+    dictionary.set(CosName("Perms"), .String(CosString.binary(hex(perms))))
+    return dictionary
+}
+
+fn revision3() -> CosDictionary => standard(2, 3, "80c30496916f20736c3ae61b135491f20d5612e3ff5ebbe9564fd86b9aca7c5d", "6a0c8d3e591900bc6a647d91bdaa001800000000000000000000000000000000", -1028, length: 128)
+
+fn revision4Blank() -> CosDictionary => standard(4, 4, "734614762e793527db970a3522b3e1d4adbd9b3cb4a5897515b259f168d9e9f4", "930489a9bf8a45a688a2dbc2a0a8676e00000000000000000000000000000000", -1084, length: 128)
+
+fn revision5() -> CosDictionary => aes256(5, "3c6289233365c898d2b2e2e486cda318cc7eb1246a32247dd2acab78de6c8b73f37647998011653ec8f5f20cda7b1878", "83f28fa057028a864ffdbdade04990f1be51c50ff96991970fc24103017ebbdd75a904209f6516dca85ed7c06426bc28", "d5ca0ebd6e4c46bf06c30abe9d649055083e7bb29ce53228e5d836de22266adf", "2396c3a9f53333ff9e9e21f2e74b7dbe197eac72c3f489f5eaa52a4a3c261111", "d8fc8434e5650d425d7f66fd3c4f4d4d", -1084)
+
+fn revision5Blank() -> CosDictionary => aes256(5, "b87004c36726fc57cc4ed416a1e89530595ac99eb12d97f3fe03131966665a6e8ff5ebeccc3573561065ce6cb5e947c1", "83d47a69f14f30963112cc82cbcabf3579fd21ebe4d1b51dd6fa14f3be8f7173ef88dee2e8dcf535e4b816c8148d651e", "8f19e8d427d507cac6a111a6615b74f4df0f84290fe4ef46375b5b11a08f1765", "81f55db02881e47f5f7c8f8562a07e10d0886c787b7e4a5e9132b664122705f6", "861536320daea2fb5d3b223d7112b248", -1084)
+
+fn revision5Unicode() -> CosDictionary => aes256(5, "07e7c3306beef554bd6911ac8248760c9df05a5c9e63299a24a0c2a15b22903033333333333333334444444444444444", "b0b5e1da16134dfef00c4d09f2eef26a3867498581108da04f3e5d24b9b5f37811111111111111112222222222222222", "7a2c9753f56c7c7cca2f833e2d32339057db21b9edd24b6f7dd9719b4b9b6542", "8cee2c8ad21682dcbbdf6552729607c4ab6c9954a742beba439f6647f26866b8", "e94d1d8d96bed3a98dbda6be3e1a2aad", -1084)
+
+fn revision6() -> CosDictionary => aes256(6, "58e83e36f51af5d1897bdd48c73125d91f4a73a77f9eb04d2da3572f275ad98d8ee8a9d0cad605b91dd0b92e0b4c8795", "5ee6cd4ba663fa4cdb801155391121a4962e67b0a09cbbe9a6dfa3fd93eb5fb853f59265c6f722c6bf0b105eedd814af", "d149e04d679bc9b5be44df143e5a38d205f0b280ee7c44fefdf43e6cd0870afb", "79d002b5e6599c3cfd8fd41c54b4c4b1ad80dd6b2e145eba87335f1814dffe24", "6cad0fa0eb4d86574d3ecbb5e058c937", -1084)
+
+fn revision6Blank() -> CosDictionary => aes256(6, "f7db9955a64dac6bafcfd7414677e9c191cb4467492352cf0c1572d7340dcee99140e4985146bf887e6adead8ff440c1", "1aa9dc913883936b295b1137b136dbe88efe28e589d40ead123b7d4e5f3666657a8b471805594f687d5a48a35a87172a", "a4618820681b7fcdd5ca63d85283e5d61cd298079834baaf1bb47f51f81e557d", "a00a5a55271d272c0bfe0ea24cf9625ea1b9d6763762b236a94e99f1a4446571", "03f269070dc3f9f22880b7f5ddd163eb", -1084)
+
+fn revision6SaslPrep() -> CosDictionary => aes256(6, "2114dff5892a5f97b6b7ebf850027d59fd9582cabd1ca6545e8b7101fc9dd200847af489e83e58df71cfcef246a6b295", "981e8012145993440b792f07715ecc7bd1cd672c5b32ddb7c07dc7d51f355123bdca31fd6d7bb7d160297691d233e1b4", "41f1bf91aa8bf033d86dcf0b1419d6bf8b2a4ffa6c6eaa6285f253427ccffb58", "772076efadec02adc61b06de50debe38dda5dbc7378e03354c1dfddd1383ac9b", "0efe0222fb3566a638740c6111174a66", -4)
+
+fn revision6Raw() -> CosDictionary => aes256(6, "b14fa641bde91909ecff75473cbe575a2c4ef6c7437a9ae184150c3636aeb4e6c0c1c2c3c4c5c6c7d0d1d2d3d4d5d6d7", "690cb0b9b790aa584ec93136452ec2cfbe47de1d71668f3abf92fbfac86f2311a0a1a2a3a4a5a6a7b0b1b2b3b4b5b6b7", "0b4522a4aa58dac5d4da4ca091513e3a45eeb79757cf6db8ac8a6b80b45deb0f", "d0c0e4724df7e7d2faa0907bbcbe867035b527a1108a8686952b92b4e1f4a59a", "edd45f4ded9edef982c8a97fc1ccc4b4", -4)
+
+fn opens(_ dictionary: CosDictionary, _ identifier: U8[>..], _ password: String?, owner: Bool) -> Bool {
+    guard let encryption = try? StandardSecurityHandler.open(dictionary: dictionary, fileIdentifier: identifier, password: password) else {
+        return false
+    }
+
+    return encryption.isOwner == owner
+}
+
+fn refuses(_ dictionary: CosDictionary, _ identifier: U8[>..], _ password: String?) -> Bool {
+    do {
+        _ = try StandardSecurityHandler.open(dictionary: dictionary, fileIdentifier: identifier, password: password)
+        return false
+    } catch {
+        return error == .InvalidPassword
+    }
+}
+
+@test
+fn revision3OpensWithEitherPassword() {
+    expect(opens(revision3(), id1(), "123456", owner: false))
+    expect(opens(revision3(), id1(), "654321", owner: true))
+    expect(refuses(revision3(), id1(), none))
+    expect(refuses(revision3(), id1(), "wrong"))
+    let encryption = try! StandardSecurityHandler.open(dictionary: revision3(), fileIdentifier: id1(), password: "123456")
+    expect(encryption.revision == .R3 && encryption.keyLength == 16 && encryption.permissionBits == -1028)
+    expect(encryption.permissions.printing && !encryption.permissions.assembly)
+}
+
+@test
+fn revision4OpensWithTheEmptyPassword() {
+    expect(opens(revision4Blank(), id2(), none, owner: false))
+    expect(opens(revision4Blank(), id2(), "", owner: false))
+    expect(refuses(revision4Blank(), id2(), "x"))
+    // No /CF: strings and streams are /Identity.
+    let encryption = try! StandardSecurityHandler.open(dictionary: revision4Blank(), fileIdentifier: id2())
+    expect(encryption.stringFilter == CosName("Identity") && encryption.streamFilter == CosName("Identity"))
+    expect(encryption.requiredVersion == .V1_5)
+}
+
+@test
+fn revision5Opens() {
+    expect(opens(revision5(), id1(), "user", owner: false))
+    expect(opens(revision5(), id1(), "owner", owner: true))
+    expect(refuses(revision5(), id1(), none))
+    expect(refuses(revision5(), id1(), "wrong"))
+    expect(opens(revision5Blank(), id1(), none, owner: false))
+    expect(opens(revision5Unicode(), id1(), "pässwört", owner: false))
+    expect(opens(revision5Unicode(), id1(), "Öwner", owner: true))
+    // The UTF-8 bytes read as Latin-1 are another password.
+    expect(refuses(revision5Unicode(), id1(), "p\u{C3}\u{A4}ssw\u{C3}\u{B6}rt"))
+    // pdf.js's /Perms states /P -4, not the dictionary's -1084: a
+    // warning, and the file opens.
+    let encryption = try! StandardSecurityHandler.open(dictionary: revision5(), fileIdentifier: id1(), password: "user")
+    expect(encryption.warnings.count == 1 && encryption.extensionLevel == 3 && encryption.permissionBits == -1084)
+}
+
+@test
+fn revision6Opens() {
+    expect(opens(revision6(), id1(), "user", owner: false))
+    expect(opens(revision6(), id1(), "owner", owner: true))
+    expect(refuses(revision6(), id1(), none))
+    expect(refuses(revision6(), id1(), "wrong"))
+    expect(opens(revision6Blank(), id1(), none, owner: false))
+    let encryption = try! StandardSecurityHandler.open(dictionary: revision6(), fileIdentifier: id1(), password: "owner")
+    expect(encryption.warnings.count == 1 && encryption.revision == .R6 && encryption.keyLength == 32)
+}
+
+@test
+fn revision6PreparesPasswordsWithSaslPrepAndFallsBackToTheRawOne() {
+    expect(opens(revision6SaslPrep(), id1(), "S\u{AA}SL\u{AD}prep", owner: false))
+    expect(opens(revision6SaslPrep(), id1(), "SaSLprep", owner: false))
+    expect(refuses(revision6SaslPrep(), id1(), "wrong"))
+    // Its owner password was hashed unprepared.
+    expect(opens(revision6Raw(), id1(), "pass\u{AD}word", owner: true))
+}
+
+// pdf.js's revision 6 /Perms holds /P -4 where the dictionary says
+// -1084: the file opens with -1084 and a warning (Algorithm 13); with /P
+// -4 they agree.
+@test
+fn aTamperedPermsIsAWarning() {
+    let tampered = try! StandardSecurityHandler.open(dictionary: revision6(), fileIdentifier: id1(), password: "user")
+    expect(tampered.warnings == ["the encryption dictionary's /Perms does not agree with /P and /EncryptMetadata; /P is used"])
+    expect(tampered.permissionBits == -1084 && tampered.permissions.printing && !tampered.permissions.modification)
+    var dictionary = revision6()
+    dictionary.set(CosName("P"), .Integer(-4))
+    let agreeing = try! StandardSecurityHandler.open(dictionary: dictionary, fileIdentifier: id1(), password: "user")
+    expect(agreeing.warnings.isEmpty && agreeing.permissions == Permissions())
+    dictionary.set(CosName("EncryptMetadata"), .Boolean(false))
+    expect((try! StandardSecurityHandler.open(dictionary: dictionary, fileIdentifier: id1(), password: "owner")).warnings.count == 1)
+}
+
+@test
+fn revision2IsWrittenAsTheAlgorithmsSay() throws {
+    let identifier: U8[>..] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    let encryption = try StandardSecurityHandler.standard(revision: .R2, userPassword: "user", ownerPassword: "owner", fileIdentifier: identifier)
+    let dictionary = encryption.dictionary
+    var encoder = CosEncoder()
+    try encoder.dictionary(dictionary)
+    let text = String.fromUtf8Lossy(encoder.bytes)
+    expect(text == "<</Filter/Standard/V 1/Length 40/R 2/O<94E8094419662A774442FB072E3D9F19E9D130EC09A4D0061E78FE920F7AB62F>/U<56A39DE58F86FA456642DB1674C3060F327A4E038275843997DCCFD58EA7900E>/P -4>>", text)
+    expect(encryption.requiredVersion == .V1_1 && encryption.extensionLevel == none && encryption.isOwner)
+    expect(opens(dictionary, identifier, "user", owner: false) && opens(dictionary, identifier, "owner", owner: true))
+}
+
+@test
+fn revision4IsWrittenAsTheAlgorithmsSay() throws {
+    let identifier: U8[>..] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    let encryption = try StandardSecurityHandler.standard(revision: .R4, userPassword: "user", ownerPassword: "owner", fileIdentifier: identifier)
+    var encoder = CosEncoder()
+    try encoder.dictionary(encryption.dictionary)
+    let text = String.fromUtf8Lossy(encoder.bytes)
+    expect(text == "<</Filter/Standard/V 4/Length 128/R 4/O<0BA3835F88F90388E74E54584125CE142BE0DE24C6B0D37746E075B891756671>/U<B5EEEE15D9561A1FAD6C9D5A195DDE3328BF4E5E4E758A4164004E56FFFA0108>/P -4/CF<</StdCF<</AuthEvent/DocOpen/CFM/AESV2/Length 16>>>>/StmF/StdCF/StrF/StdCF>>", text)
+    expect(encryption.requiredVersion == .V1_6)
+
+    let clear = try StandardSecurityHandler.standard(revision: .R4, userPassword: "user", encryptMetadata: false, fileIdentifier: identifier)
+    expect(clear.dictionary.bool(CosName("EncryptMetadata")) == false && !clear.encryptsMetadata)
+    let reopened = try StandardSecurityHandler.open(dictionary: clear.dictionary, fileIdentifier: identifier, password: "user")
+    expect(!reopened.encryptsMetadata && reopened.isOwner)
+}
+
+@test
+fn revision6IsWrittenDeterministicallyUnlessRandomIsAsked() throws {
+    let identifier: U8[>..] = [7, 7, 7, 7]
+    let a = try StandardSecurityHandler.standard(revision: .R6, userPassword: "user", ownerPassword: "owner", permissions: Permissions(printing: false), fileIdentifier: identifier)
+    let b = try StandardSecurityHandler.standard(revision: .R6, userPassword: "user", ownerPassword: "owner", permissions: Permissions(printing: false), fileIdentifier: identifier)
+    expect(a.dictionary.string(CosName("U")) == b.dictionary.string(CosName("U")))
+    expect(a.dictionary.string(CosName("OE")) == b.dictionary.string(CosName("OE")))
+    expect(a.dictionary.string(CosName("Perms")) == b.dictionary.string(CosName("Perms")))
+    expect(a.dictionary.string(CosName("U"))?.bytes.count == 48 && a.dictionary.string(CosName("UE"))?.bytes.count == 32)
+    let random = try StandardSecurityHandler.standard(revision: .R6, userPassword: "user", ownerPassword: "owner", fileIdentifier: identifier, random: true)
+    expect(random.dictionary.string(CosName("U")) != a.dictionary.string(CosName("U")))
+
+    for encryption in [a, random] {
+        let user = try StandardSecurityHandler.open(dictionary: encryption.dictionary, fileIdentifier: identifier, password: "user")
+        expect(!user.isOwner && user.warnings.isEmpty)
+        expect(try StandardSecurityHandler.open(dictionary: encryption.dictionary, fileIdentifier: identifier, password: "owner").isOwner)
+        expect(refuses(encryption.dictionary, identifier, "wrong"))
+    }
+
+    expect(!a.permissions.printing && a.permissions.highQualityPrinting)
+}
+
+@test
+fn revision6TakesAGivenFileKeyAndAnyUnicodePassword() throws {
+    var key: U8[>..] = []
+    for i in 0..<32 {
+        key.append((i * 7) as U8)
+    }
+
+    let encryption = try StandardSecurityHandler.standard(revision: .R6, userPassword: "pässwört ☃", ownerPassword: "Öwner", fileIdentifier: [1], fileKey: key)
+    let opened = try StandardSecurityHandler.open(dictionary: encryption.dictionary, fileIdentifier: [1], password: "pässwört ☃")
+    let secret = try encryption.securityHandler(for: ObjectReference(number: 3)).encrypt([1, 2, 3], cryptFilter: CosName("StdCF"))
+    expect(try opened.securityHandler(for: ObjectReference(number: 3)).decrypt(secret, cryptFilter: CosName("StdCF")) == [1, 2, 3])
+    // AES-256 uses the file key itself, whatever the object.
+    expect(try opened.securityHandler(for: ObjectReference(number: 4)).decrypt(secret, cryptFilter: CosName("StdCF")) == [1, 2, 3])
+}
+
+@test
+fn writingErrors() {
+    expectThrows(SecurityError.Unsupported("revision 3 is read, not written; write revision 2, 4 or 6")) {
+        _ = try StandardSecurityHandler.standard(revision: .R3, fileIdentifier: [])
+    }
+
+    expectThrows(SecurityError.Unsupported("revision 2 always encrypts the metadata; leaving it unencrypted needs revision 4 or 6")) {
+        _ = try StandardSecurityHandler.standard(revision: .R2, encryptMetadata: false, fileIdentifier: [])
+    }
+
+    expectThrows(SecurityError.Unsupported("the file key of revisions 2 and 4 is made from the password, not given")) {
+        _ = try StandardSecurityHandler.standard(revision: .R4, fileIdentifier: [], fileKey: [1])
+    }
+
+    expectThrows(SecurityError.Unsupported("a file key of revision 6 is 32 bytes, not 3")) {
+        _ = try StandardSecurityHandler.standard(revision: .R6, fileIdentifier: [], fileKey: [1, 2, 3])
+    }
+
+    expectThrows(SecurityError.PasswordNotEncodable) {
+        _ = try StandardSecurityHandler.standard(revision: .R4, userPassword: "日本", fileIdentifier: [])
+    }
+
+    expectThrows(SecurityError.PasswordNotEncodable) {
+        _ = try StandardSecurityHandler.standard(revision: .R6, ownerPassword: "\u{7}", fileIdentifier: [])
+    }
+}
+
+fn openError(_ dictionary: CosDictionary) -> SecurityError? {
+    do {
+        _ = try StandardSecurityHandler.open(dictionary: dictionary, fileIdentifier: id1(), password: "user")
+        return none
+    } catch {
+        return error
+    }
+}
+
+@test
+fn readingErrors() {
+    var dictionary = revision3()
+    dictionary.set(CosName.Filter, .name("PubSec"))
+    expect(openError(dictionary) == .Unsupported("the security handler /PubSec"))
+
+    dictionary = revision3()
+    dictionary.set(CosName("V"), .Integer(3))
+    expect(openError(dictionary) == .Unsupported("/V 3, which is not published"))
+
+    dictionary = revision3()
+    dictionary.set(CosName("V"), .Integer(4))
+    expect(openError(dictionary) == .Corrupt("/V 4 does not go with /R 3"))
+
+    dictionary = revision3()
+    dictionary.set(CosName("R"), .Integer(7))
+    expect(openError(dictionary) == .Unsupported("revision 7"))
+
+    for key in ["V", "R", "P", "O"] {
+        dictionary = revision3()
+        dictionary.remove(CosName(key))
+        expect(openError(dictionary) == .Corrupt("/\(key) is missing"))
+    }
+
+    dictionary = revision3()
+    dictionary.set(CosName("U"), .String(CosString.binary([1, 2])))
+    expect(openError(dictionary) == .Corrupt("/U is 2 bytes, not 32"))
+
+    dictionary = revision3()
+    dictionary.set(CosName.Length, .Integer(44))
+    expect(openError(dictionary) == .Corrupt("/Length 44 is not 40 to 128 bits in steps of 8"))
+
+    dictionary = revision6()
+    dictionary.set(CosName("StmF"), .name("Other"))
+    expect(openError(dictionary) == .Corrupt("the crypt filter /Other is not in /CF"))
+
+    var filter = CosDictionary()
+    filter.set(CosName("CFM"), .name("Rot13"))
+    var table = CosDictionary()
+    table.set(CosName("StdCF"), .Dictionary(filter))
+    dictionary = revision6()
+    dictionary.set(CosName("CF"), .Dictionary(table))
+    expect(openError(dictionary) == .Unsupported("the crypt filter method /Rot13"))
+
+    table.set(CosName("StdCF"), .Integer(1))
+    dictionary.set(CosName("CF"), .Dictionary(table))
+    expect(openError(dictionary) == .Corrupt("the crypt filter /StdCF is not a dictionary"))
+}
+
+@test
+fn eachMethodEncryptsAndDecrypts() throws {
+    let identifier: U8[>..] = [3, 1, 4, 1, 5, 9, 2, 6]
+    let message = "Hello, encrypted world".utf8.toArray()
+    for revision in [SecurityRevision.R2, .R4, .R6] {
+        let encryption = try StandardSecurityHandler.standard(revision: revision, userPassword: "u", ownerPassword: "o", fileIdentifier: identifier)
+        let reader = try StandardSecurityHandler.open(dictionary: encryption.dictionary, fileIdentifier: identifier, password: "u")
+        let object = ObjectReference(number: 12, generation: 1)
+        let secret = try encryption.securityHandler(for: object).encrypt(message, cryptFilter: encryption.streamFilter)
+        expect(secret != message)
+        expect(try reader.securityHandler(for: object).decrypt(secret, cryptFilter: reader.streamFilter) == message)
+        // The same data under the same object gives the same bytes.
+        expect(try encryption.securityHandler(for: object).encrypt(message, cryptFilter: encryption.streamFilter) == secret)
+        // /Identity passes the data through.
+        expect(try encryption.securityHandler(for: object).encrypt(message, cryptFilter: CosName("Identity")) == message)
+        expectThrows(FilterError.Unsupported("the encryption dictionary has no crypt filter /Nope")) {
+            _ = try encryption.securityHandler(for: object).decrypt(message, cryptFilter: CosName("Nope"))
+        }
+    }
+}
+
+@test
+fn aesDataThatIsDamaged() throws {
+    let encryption = try StandardSecurityHandler.standard(revision: .R4, fileIdentifier: [1])
+    let cipher = encryption.securityHandler(for: ObjectReference(number: 1))
+    let filter = encryption.stringFilter
+    expect(try cipher.decrypt([], cryptFilter: filter) == [])
+    expect(try cipher.decrypt(U8[>..](repeating: 1, count: 16), cryptFilter: filter) == [])
+    expectThrows(FilterError.Corrupt(.Crypt, "AES data of 5 bytes is shorter than its 16-byte initialisation vector")) {
+        _ = try cipher.decrypt([1, 2, 3, 4, 5], cryptFilter: filter)
+    }
+
+    expectThrows(FilterError.Corrupt(.Crypt, "AES data of 40 bytes is not a whole number of 16-byte blocks")) {
+        _ = try cipher.decrypt(U8[>..](repeating: 1, count: 40), cryptFilter: filter)
+    }
+
+    // A block whose padding is wrong is kept whole.
+    expect((try cipher.decrypt(U8[>..](repeating: 1, count: 32), cryptFilter: filter)).count == 16)
+    // Random vectors differ each time, and still decrypt.
+    let random = try StandardSecurityHandler.standard(revision: .R4, fileIdentifier: [1], random: true)
+    let one = try random.securityHandler(for: ObjectReference(number: 1)).encrypt([9], cryptFilter: filter)
+    let two = try random.securityHandler(for: ObjectReference(number: 1)).encrypt([9], cryptFilter: filter)
+    expect(one != two)
+    expect(try cipher.decrypt(one, cryptFilter: filter) == [9])
+}
+
+@test
+fn theDescriptionHidesTheKey() throws {
+    let encryption = try StandardSecurityHandler.standard(revision: .R4, fileIdentifier: [1])
+    expect(encryption.debugDescription() == "StandardSecurityHandler(R4, /StdCF AESV2, 128-bit)")
+    let six = try StandardSecurityHandler.standard(revision: .R6, fileIdentifier: [1])
+    expect(six.requiredVersion == .V1_7 && six.extensionLevel == 8)
+    let three = try StandardSecurityHandler.open(dictionary: revision3(), fileIdentifier: id1(), password: "123456")
+    expect(three.requiredVersion == .V1_4 && three.extensionLevel == none)
+    expect(three.dictionary.int(CosName("V")) == 2 && three.dictionary.int(CosName.Length) == 128)
+}
+
+@test
+fn anEmbeddedFileFilterOfItsOwnIsKept() throws {
+    var dictionary = revision6()
+    var table = CosDictionary()
+    table.set(CosName("StdCF"), .Dictionary(CryptFilter(method: .AesV3).dictionary))
+    table.set(CosName("EmbeddedFiles"), .Dictionary(CryptFilter(method: .AesV3, authEvent: CosName("EFOpen")).dictionary))
+    dictionary.set(CosName("CF"), .Dictionary(table))
+    dictionary.set(CosName("StmF"), .name("StdCF"))
+    dictionary.set(CosName("StrF"), .name("StdCF"))
+    dictionary.set(CosName("EFF"), .name("EmbeddedFiles"))
+    let encryption = try StandardSecurityHandler.open(dictionary: dictionary, fileIdentifier: id1(), password: "user")
+    expect(encryption.embeddedFileFilter == CosName("EmbeddedFiles") && encryption.cryptFilters.count == 2)
+    expect(encryption.dictionary.name(CosName("EFF")) == CosName("EmbeddedFiles"))
+}

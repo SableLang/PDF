@@ -1,0 +1,58 @@
+module Pdf.Security
+
+/// A revision of the standard security handler (ISO 32000-2 7.6.4.2,
+/// `/R`): 2 (RC4, 40-bit), 3 (RC4, up to 128-bit), 4 (crypt filters: RC4
+/// or AES-128), 5 (AES-256, Adobe's extension level 3, deprecated by ISO
+/// 32000-2) and 6 (AES-256, ISO 32000-2). Every one is read; 2, 4 and 6,
+/// QuestPDF's 40-, 128- and 256-bit encryptions, are written.
+///
+/// ```sable
+/// assert(SecurityRevision.R6.number == 6)
+/// assert(SecurityRevision.of(4) == .R4)
+/// assert(SecurityRevision.of(7) == none)
+/// assert(SecurityRevision.R4.isWritten && !SecurityRevision.R5.isWritten)
+/// ```
+@derive(Equatable, Hashable, Comparable, Debug)
+public enum SecurityRevision: Sendable {
+    /// Revision 2: RC4 with a 40-bit key, `/V 1`.
+    R2
+
+    /// Revision 3: RC4 with a key of 40 to 128 bits, `/V 2`.
+    R3
+
+    /// Revision 4: crypt filters, RC4 or AES-128, `/V 4`.
+    R4
+
+    /// Revision 5: AES-256 with a single SHA-256 for the hash, `/V 5`.
+    R5
+
+    /// Revision 6: AES-256 with Algorithm 2.B for the hash, `/V 5`.
+    R6
+
+    /// The revision's number, as `/R` writes it.
+    public var number: Int {
+        get {
+            return match self {
+                case .R2 => 2
+                case .R3 => 3
+                case .R4 => 4
+                case .R5 => 5
+                case .R6 => 6
+            }
+        }
+    }
+
+    /// Whether files are written with it: revisions 2, 4 and 6.
+    public var isWritten: Bool => self == .R2 || self == .R4 || self == .R6
+
+    /// The revision `/R` names, or none.
+    public static fn of(_ number: Int) -> SecurityRevision? {
+        for revision in [SecurityRevision.R2, .R3, .R4, .R5, .R6] {
+            if revision.number == number {
+                return revision
+            }
+        }
+
+        return none
+    }
+}

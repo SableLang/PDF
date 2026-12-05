@@ -1,0 +1,15 @@
+module CryptMethodTests
+
+import Sable.Testing
+import Pdf.Cos
+import Pdf.Security
+
+@test
+fn namesBothWays() {
+    for method in [CryptMethod.None, .Rc4, .AesV2, .AesV3] {
+        expect(CryptMethod.named(method.name) == method)
+    }
+
+    expect(CryptMethod.None.name == CosName("None") && CryptMethod.AesV3.name == CosName("AESV3"))
+    expect(CryptMethod.named(CosName("AESV4")) == none)
+}

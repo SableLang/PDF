@@ -1,0 +1,449 @@
+module DocumentSecurityTests
+
+// DocumentSecurity, the hook through which CosWriter encrypts and the
+// parser decrypts, with Pdf.Security's standard handler: every revision
+// written and read back in every file form, with the user, owner and
+// wrong passwords; what is and is not encrypted (ISO 32000-2 7.6.2); the
+// metadata stream left readable (7.6.5); the version and extension level
+// raised; and the encrypted fixtures of tests/data/security, one per
+// revision (and both methods of revision 4), which are #14's.
+
+import Sable.Testing
+import Sable.Text
+import Sable.IO
+import Pdf.Cos
+import Pdf.Security
+
+fn hex(_ text: String) -> U8[>..] => try! Hex.decode(text)
+
+fn identifier() -> U8[>..] => hex("0f1e2d3c4b5a69788796a5b4c3d2e1f0")
+
+let pageText = "BT /F1 12 Tf 72 720 Td (Hello, encrypted world) Tj ET"
+let metadataText = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><dc:title>Plain metadata</dc:title></x:xmpmeta>"
+
+// A one-page document with strings in the catalog, the info dictionary,
+// an array and a stream's dictionary, a content stream and a metadata
+// stream.
+fn document() -> CosDocument {
+    var document = CosDocument()
+    var content = CosDictionary()
+    content.set(CosName("Note"), .text("A string in a stream's dictionary"))
+    let contents = document.add(.Stream(CosStream(dictionary: content, data: pageText.utf8.toArray())))
+
+    var page = CosDictionary()
+    page.set(CosName.Type, .name("Page"))
+    page.set(CosName.Contents, .Reference(contents))
+    page.set(CosName.MediaBox, .Array(CosArray.numbers([0.0, 0, 612, 792])))
+    let pageReference = document.add(.Dictionary(page))
+
+    var pages = CosDictionary()
+    pages.set(CosName.Type, .name("Pages"))
+    pages.set(CosName.Kids, .Array(CosArray([.Reference(pageReference)])))
+    pages.set(CosName.Count, .Integer(1))
+    let pagesReference = document.add(.Dictionary(pages))
+
+    var metadata = CosDictionary()
+    metadata.set(CosName.Type, .Name(CosName.Metadata))
+    metadata.set(CosName.Subtype, .Name(CosName.XML))
+    let metadataReference = document.add(.Stream(CosStream(dictionary: metadata, data: metadataText.utf8.toArray(), compression: .Never)))
+
+    var catalog = CosDictionary()
+    catalog.set(CosName.Type, .Name(CosName.Catalog))
+    catalog.set(CosName.Pages, .Reference(pagesReference))
+    catalog.set(CosName.Metadata, .Reference(metadataReference))
+    catalog.set(CosName("Names"), .Array(CosArray([.text("first secret"), .text("second secret ∑")])))
+    document.trailer.set(CosName.Root, .Reference(document.add(.Dictionary(catalog))))
+
+    var info = CosDictionary()
+    info.set(CosName.Title, .text("Secret title"))
+    document.trailer.set(CosName.Info, .Reference(document.add(.Dictionary(info))))
+    return document
+}
+
+fn write(_ document: CosDocument, _ options: CosWriteOptions) throws -> U8[>..] {
+    var sink = MemoryStream()
+    try document.write(to: &sink, options: options)
+    return sink.bytes
+}
+
+fn contains(_ file: U8[>..], _ text: String) -> Bool => String.fromUtf8Lossy(file).contains(text)
+
+// What the document read back must hold.
+fn check(_ read: CosDocument) throws {
+    let catalog = require(read.catalog)
+    let names = require(catalog.array(CosName("Names"), resolver: read))
+    expect(names[0].stringValue?.textValue == "first secret")
+    expect(names[1].stringValue?.textValue == "second secret ∑")
+    expect(read.info?.string(CosName.Title)?.textValue == "Secret title")
+    let pages = read.pages
+    require(pages.count == 1)
+    let stream = require(pages[0].dictionary.stream(CosName.Contents, resolver: read))
+    expect(stream.dictionary.string(CosName("Note"))?.textValue == "A string in a stream's dictionary")
+    expect(String.fromUtf8Lossy(try stream.decodedData()) == pageText)
+    let metadata = require(catalog.stream(CosName.Metadata, resolver: read))
+    expect(String.fromUtf8Lossy(try metadata.decodedData()) == metadataText)
+    expect(read.isEncrypted && !read.trailer.contains(CosName.Encrypt))
+}
+
+// The handlers written with, each with its user password.
+fn handlers() throws -> (StandardSecurityHandler, String)[>..] {
+    return [
+        (try StandardSecurityHandler.standard(revision: .R2, userPassword: "user", ownerPassword: "owner", fileIdentifier: identifier()), "user"),
+        (try StandardSecurityHandler.standard(revision: .R4, userPassword: "user", ownerPassword: "owner", permissions: Permissions(printing: false, highQualityPrinting: false), fileIdentifier: identifier()), "user"),
+        (try StandardSecurityHandler.standard(revision: .R4, userPassword: "user", ownerPassword: "owner", encryptMetadata: false, fileIdentifier: identifier()), "user"),
+        (try StandardSecurityHandler.standard(revision: .R6, userPassword: "user", ownerPassword: "owner", permissions: Permissions(modification: false), fileIdentifier: identifier()), "user"),
+        (try StandardSecurityHandler.standard(revision: .R6, userPassword: "", ownerPassword: "owner", encryptMetadata: false, fileIdentifier: identifier()), ""),
+    ]
+}
+
+fn forms() -> CosWriteOptions[>..] {
+    return [
+        CosWriteOptions(compress: false),
+        CosWriteOptions(compress: true, crossReference: .Table),
+        CosWriteOptions(compress: true),
+    ]
+}
+
+@test
+fn everyRevisionRoundTripsInEveryForm() throws {
+    for (encryption, user) in try handlers() {
+        for form in forms() {
+            var options = form
+            options.security = encryption
+            let file = try write(document(), options)
+            expect(!contains(file, "Hello, encrypted world") && !contains(file, "Secret title") && !contains(file, "first secret"))
+            let asUser = try CosDocument.parse(file, password: user)
+            try check(asUser)
+            expect(asUser.warnings.isEmpty, "\(asUser.warnings.count) warnings")
+            let security = require(asUser.security as? StandardSecurityHandler)
+            expect(security.revision == encryption.revision && security.permissions == encryption.permissions)
+            let asOwner = try CosDocument.parse(file, password: "owner")
+            try check(asOwner)
+            expect((asOwner.security as? StandardSecurityHandler)?.isOwner == true)
+            expectThrows(saying: "the password was not accepted as the user or the owner password") {
+                _ = try CosDocument.parse(file, password: "wrong")
+            }
+        }
+    }
+}
+
+@test
+fn anEmptyUserPasswordOpensWithTheEmptyString() throws {
+    let encryption = try StandardSecurityHandler.standard(revision: .R6, ownerPassword: "owner", fileIdentifier: identifier())
+    let file = try write(document(), CosWriteOptions(security: encryption))
+    try check(try CosDocument.parse(file, password: ""))
+}
+
+@test
+fn withoutPdfSecurityAnEncryptedFileIsRefused() throws {
+    let encryption = try StandardSecurityHandler.standard(revision: .R4, fileIdentifier: identifier())
+    let file = try write(document(), CosWriteOptions(security: encryption))
+    expectThrows(saying: "the file is encrypted: it is read with a password, through Pdf.Security") {
+        _ = try CosDocument.parse(file)
+    }
+}
+
+@test
+fn unencryptedMetadataStaysReadable() throws {
+    let encryption = try StandardSecurityHandler.standard(revision: .R4, userPassword: "user", encryptMetadata: false, fileIdentifier: identifier())
+    let file = try write(document(), CosWriteOptions(compress: false, security: encryption))
+    expect(contains(file, metadataText))
+    expect(contains(file, "/Filter[/Crypt]/DecodeParms[<</Name/Identity>>]"))
+    let read = try CosDocument.parse(file, password: "user")
+    let metadata = require(read.catalog?.stream(CosName.Metadata, resolver: read))
+    expect(metadata.data == metadataText.utf8.toArray())
+    expect(!metadata.dictionary.contains(CosName.Filter) && !metadata.dictionary.contains(CosName.DecodeParms))
+
+    // Compressed, Crypt comes first and Flate after it.
+    var document = document()
+    let reference = require(document.catalog?.get(CosName.Metadata)?.referenceValue)
+    var stream = require(document.objects[reference]?.streamValue)
+    stream.compression = .Always
+    document.set(.Stream(stream), at: reference)
+    let compressed = try write(document, CosWriteOptions(compress: false, security: encryption))
+    expect(contains(compressed, "/Filter[/Crypt/FlateDecode]/DecodeParms[<</Name/Identity>>null]"))
+    try check(try CosDocument.parse(compressed, password: "user"))
+}
+
+@test
+fn theVersionAndTheExtensionLevelAreRaised() throws {
+    let four = try StandardSecurityHandler.standard(revision: .R4, fileIdentifier: identifier())
+    let file = try write(document(), CosWriteOptions(version: .V1_4, compress: false, security: four))
+    expect(String.fromUtf8Lossy(file).hasPrefix("%PDF-1.6\n"))
+
+    let six = try StandardSecurityHandler.standard(revision: .R6, fileIdentifier: identifier())
+    let sixFile = try write(document(), CosWriteOptions(compress: false, security: six))
+    expect(String.fromUtf8Lossy(sixFile).hasPrefix("%PDF-1.7\n"))
+    expect(contains(sixFile, "/Extensions<</ADBE<</BaseVersion/1.7/ExtensionLevel 8>>>>"))
+    expect(try CosDocument.parse(sixFile, password: "").adobeExtensionLevel == 8)
+    // PDF 2.0 has revision 6 itself.
+    let twoFile = try write(document(), CosWriteOptions(version: .V2_0, compress: false, security: six))
+    expect(!contains(twoFile, "/Extensions"))
+}
+
+@test
+fn theOutputIsDeterministic() throws {
+    for (encryption, _) in try handlers() {
+        let options = CosWriteOptions(security: encryption)
+        expect(try write(document(), options) == try write(document(), options))
+    }
+}
+
+@test
+fn theEncryptionDictionaryAndIdentifierAreTheHandlers() throws {
+    let encryption = try StandardSecurityHandler.standard(revision: .R4, fileIdentifier: identifier())
+    let file = try write(document(), CosWriteOptions(compress: false, security: encryption))
+    // The dictionary is written as it is, its strings unencrypted.
+    var encoder = CosEncoder()
+    try encoder.dictionary(encryption.dictionary)
+    expect(contains(file, String.fromUtf8Lossy(encoder.bytes)))
+    expect(contains(file, "/ID[<0F1E2D3C4B5A69788796A5B4C3D2E1F0>"))
+
+    // A parsed document written again with its handler opens again.
+    let read = try CosDocument.parse(file, password: "")
+    let again = try write(read, CosWriteOptions(security: read.security))
+    try check(try CosDocument.parse(again, password: ""))
+    // Without one, it is written in the clear.
+    let clear = try write(read, CosWriteOptions(compress: false))
+    expect(contains(clear, "Secret title"))
+    expect(!(try CosDocument.parse(clear)).isEncrypted)
+}
+
+@test
+fn writerErrors() throws {
+    let encryption = try StandardSecurityHandler.standard(revision: .R4, fileIdentifier: identifier())
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false, security: encryption))
+    let catalog = try writer.reserve()
+    try writer.write(.Dictionary(CosDictionary()), as: catalog)
+    expectThrows(saying: "the options' security handler writes the encryption dictionary; none may be given") {
+        try writer.finish(root: catalog, info: none, encrypt: catalog)
+    }
+
+    let other = CosWriter(sink: MemoryStream(), options: CosWriteOptions(fileIdentifier: [1, 2, 3], security: encryption))
+    expectThrows(saying: "the file identifier differs from the one the security handler's keys are made with") {
+        _ = try other.reserve()
+        try other.write(.Dictionary(CosDictionary()), as: ObjectReference(number: 1))
+    }
+}
+
+@test
+fn aStreamsOwnCryptFilterIsUsed() throws {
+    let encryption = try StandardSecurityHandler.standard(revision: .R4, fileIdentifier: identifier())
+    var document = document()
+    var identity = CosDictionary()
+    identity.set(CosName("Name"), .name("Identity"))
+    var dictionary = CosDictionary()
+    dictionary.set(CosName.Filter, .name("Crypt"))
+    dictionary.set(CosName.DecodeParms, .Dictionary(identity))
+    let reference = document.add(.Stream(CosStream(dictionary: dictionary, data: "Visible stream".utf8.toArray(), state: .Encoded)))
+    var catalog = require(document.catalog)
+    catalog.set(CosName("Extra"), .Reference(reference))
+    document.set(.Dictionary(catalog), at: require(document.trailer.get(CosName.Root)?.referenceValue))
+    let file = try write(document, CosWriteOptions(compress: false, security: encryption))
+    expect(contains(file, "Visible stream"))
+    let read = try CosDocument.parse(file, password: "")
+    let stream = require(read.catalog?.stream(CosName("Extra"), resolver: read))
+    expect(stream.data == "Visible stream".utf8.toArray() && !stream.dictionary.contains(CosName.Filter))
+}
+
+@test
+fn aSignaturesContentsIsNotEncrypted() throws {
+    let encryption = try StandardSecurityHandler.standard(revision: .R6, fileIdentifier: identifier())
+    var document = document()
+    var signature = CosDictionary()
+    signature.set(CosName.Type, .name("Sig"))
+    signature.set(CosName("ByteRange"), .Array(CosArray([.Integer(0), .Integer(1), .Integer(2), .Integer(3)])))
+    signature.set(CosName.Contents, .String(CosString.binary([0xCA, 0xFE, 0xBA, 0xBE])))
+    signature.set(CosName("Reason"), .text("Approved"))
+    let reference = document.add(.Dictionary(signature))
+    var catalog = require(document.catalog)
+    catalog.set(CosName("Sig"), .Reference(reference))
+    document.set(.Dictionary(catalog), at: require(document.trailer.get(CosName.Root)?.referenceValue))
+    let file = try write(document, CosWriteOptions(compress: false, security: encryption))
+    expect(contains(file, "/Contents<CAFEBABE>") && !contains(file, "Approved"))
+    let read = try CosDocument.parse(file, password: "")
+    let sig = require(read.catalog?.dictionary(CosName("Sig"), resolver: read))
+    expect(sig.string(CosName.Contents)?.bytes == [0xCA, 0xFE, 0xBA, 0xBE])
+    expect(sig.string(CosName("Reason"))?.textValue == "Approved")
+}
+
+// The bytes with the first `from` replaced by `to`.
+fn replaced(_ bytes: U8[>..], _ from: String, _ to: String) -> U8[>..] {
+    let pattern = from.utf8.toArray()
+    var i = 0
+    while i + pattern.count <= bytes.count {
+        if bytes[i..<i + pattern.count].toArray() == pattern {
+            var result = bytes[0..<i].toArray()
+            result.append(contentsOf: to.utf8.toArray())
+            result.append(contentsOf: bytes[i + pattern.count..<bytes.count])
+            return result
+        }
+
+        i += 1
+    }
+
+    return bytes
+}
+
+@test
+fn damageAndTamperingAreWarnings() throws {
+    let encryption = try StandardSecurityHandler.standard(revision: .R6, fileIdentifier: identifier())
+    let file = try write(document(), CosWriteOptions(compress: false, security: encryption))
+    // /P changed under /Perms: the same length, so no offset moves.
+    let tampered = try CosDocument.parse(replaced(file, "/P -4", "/P -8"), password: "")
+    expect(tampered.warnings.count == 1)
+    expect(tampered.warnings[0].message == "the encryption dictionary's /Perms does not agree with /P and /EncryptMetadata; /P is used")
+    expect((tampered.security as? StandardSecurityHandler)?.permissionBits == -8)
+
+    // The title's AES data cut to five bytes, padded with spaces to keep
+    // the offsets: a warning, and an empty string.
+    let text = String.fromUtf8Lossy(file)
+    let marker = "/Title<"
+    require(text.contains(marker))
+    var start = 0
+    let bytes = file
+    let pattern = marker.utf8.toArray()
+    while bytes[start..<start + pattern.count].toArray() != pattern {
+        start += 1
+    }
+
+    var end = start + pattern.count
+    while bytes[end] != 0x3E {
+        end += 1
+    }
+
+    var damaged = bytes[0..<start + pattern.count].toArray()
+    damaged.append(contentsOf: "0102030405>".utf8.toArray())
+    for _ in 0..<(end - start - pattern.count - 10) {
+        damaged.append(0x20)
+    }
+
+    damaged.append(contentsOf: bytes[end + 1..<bytes.count])
+    expect(damaged.count == bytes.count)
+    let broken = try CosDocument.parse(damaged, password: "")
+    expect(broken.info?.string(CosName.Title)?.bytes == [])
+    expect(broken.warnings.count == 1 && broken.warnings[0].message.hasPrefix("a string could not be decrypted"))
+}
+
+// MARK: The fixtures
+
+// The encrypted fixtures, one per revision: R2, R4 (AES-128 and RC4) and
+// R6 as the library writes them (user "user", owner "owner"); R3 and R5,
+// which it reads but does not write, through handlers opened from pdf.js's
+// published dictionaries (users "123456" and "user", owners "654321" and
+// "owner"), whose file keys their passwords give. Written uncompressed,
+// so that they can be read as text.
+fn fixtures() throws -> (String, any DocumentSecurity, String, String)[>..] {
+    let pdfJs = hex("f6c6af17f372528d524d9a80d1efdf18")
+    let aes = try StandardSecurityHandler.standard(revision: .R4, userPassword: "user", ownerPassword: "owner", fileIdentifier: identifier())
+    var rc4 = aes.dictionary
+    var table = CosDictionary()
+    table.set(CosName("StdCF"), .Dictionary(CryptFilter(method: .Rc4, length: 16).dictionary))
+    rc4.set(CosName("CF"), .Dictionary(table))
+
+    var r3 = CosDictionary()
+    r3.set(CosName.Filter, .name("Standard"))
+    r3.set(CosName("V"), .Integer(2))
+    r3.set(CosName.Length, .Integer(128))
+    r3.set(CosName("R"), .Integer(3))
+    r3.set(CosName("O"), .String(CosString.binary(hex("80c30496916f20736c3ae61b135491f20d5612e3ff5ebbe9564fd86b9aca7c5d"))))
+    r3.set(CosName("U"), .String(CosString.binary(hex("6a0c8d3e591900bc6a647d91bdaa001800000000000000000000000000000000"))))
+    r3.set(CosName("P"), .Integer(-1028))
+
+    var r5 = CosDictionary()
+    r5.set(CosName.Filter, .name("Standard"))
+    r5.set(CosName("V"), .Integer(5))
+    r5.set(CosName.Length, .Integer(256))
+    r5.set(CosName("R"), .Integer(5))
+    r5.set(CosName("O"), .String(CosString.binary(hex("3c6289233365c898d2b2e2e486cda318cc7eb1246a32247dd2acab78de6c8b73f37647998011653ec8f5f20cda7b1878"))))
+    r5.set(CosName("U"), .String(CosString.binary(hex("83f28fa057028a864ffdbdade04990f1be51c50ff96991970fc24103017ebbdd75a904209f6516dca85ed7c06426bc28"))))
+    r5.set(CosName("OE"), .String(CosString.binary(hex("d5ca0ebd6e4c46bf06c30abe9d649055083e7bb29ce53228e5d836de22266adf"))))
+    r5.set(CosName("UE"), .String(CosString.binary(hex("2396c3a9f53333ff9e9e21f2e74b7dbe197eac72c3f489f5eaa52a4a3c261111"))))
+    r5.set(CosName("Perms"), .String(CosString.binary(hex("d8fc8434e5650d425d7f66fd3c4f4d4d"))))
+    // pdf.js's /Perms states -4, its /P -1084: -4 here, so that they agree.
+    r5.set(CosName("P"), .Integer(-4))
+    var stdcf = CosDictionary()
+    stdcf.set(CosName("CFM"), .name("AESV3"))
+    stdcf.set(CosName.Length, .Integer(32))
+    var cf = CosDictionary()
+    cf.set(CosName("StdCF"), .Dictionary(stdcf))
+    r5.set(CosName("CF"), .Dictionary(cf))
+    r5.set(CosName("StmF"), .name("StdCF"))
+    r5.set(CosName("StrF"), .name("StdCF"))
+
+    return [
+        ("r2", try StandardSecurityHandler.standard(revision: .R2, userPassword: "user", ownerPassword: "owner", fileIdentifier: identifier()), "user", "owner"),
+        ("r3", try StandardSecurityHandler.open(dictionary: r3, fileIdentifier: pdfJs, password: "654321"), "123456", "654321"),
+        ("r4-aes", aes, "user", "owner"),
+        ("r4-rc4", try StandardSecurityHandler.open(dictionary: rc4, fileIdentifier: identifier(), password: "owner"), "user", "owner"),
+        ("r5", try StandardSecurityHandler.open(dictionary: r5, fileIdentifier: pdfJs, password: "owner"), "user", "owner"),
+        ("r6", try StandardSecurityHandler.standard(revision: .R6, userPassword: "user", ownerPassword: "owner", permissions: Permissions(contentExtraction: false), fileIdentifier: identifier()), "user", "owner"),
+    ]
+}
+
+// Each fixture is what the library writes today, byte for byte; one that
+// is missing is written, and the test fails so that it is looked at and
+// committed.
+@test
+fn theFixturesAreWhatTheLibraryWrites() throws {
+    for (name, security, _, _) in try fixtures() {
+        let path = "tests/data/security/\(name).pdf"
+        let bytes = try write(document(), CosWriteOptions(compress: false, security: security))
+        if !File.exists(path) {
+            try File.writeBytes(path, bytes)
+            recordFailure("\(path) was missing and has been written; check it and commit it")
+            continue
+        }
+
+        expect(try File.readBytes(path) == bytes, "\(path) is not what the library writes")
+    }
+}
+
+@test
+fn theFixturesOpenWithTheUserAndOwnerPasswordsAndNoOther() throws {
+    for (name, security, user, owner) in try fixtures() {
+        let file = try File.readBytes("tests/data/security/\(name).pdf")
+        let asUser = try CosDocument.parse(file, password: user)
+        try check(asUser)
+        let opened = require(asUser.security as? StandardSecurityHandler)
+        expect(!opened.isOwner && opened.revision == (security as! StandardSecurityHandler).revision, name)
+        let asOwner = try CosDocument.parse(file, password: owner)
+        try check(asOwner)
+        expect((asOwner.security as? StandardSecurityHandler)?.isOwner == true, name)
+        expectThrows(saying: "the password was not accepted as the user or the owner password") {
+            _ = try CosDocument.parse(file, password: "wrong")
+        }
+
+        expectThrows(saying: "the file is encrypted: it is read with a password, through Pdf.Security") {
+            _ = try CosDocument.parse(file)
+        }
+    }
+}
+
+// A file whose encryption dictionary is broken, or whose handler is not
+// the standard one, read with a password.
+@test
+fn whatTheHandlerCannotOpenIsAParseError() throws {
+    let encryption = try StandardSecurityHandler.standard(revision: .R4, fileIdentifier: identifier())
+    let file = try write(document(), CosWriteOptions(compress: false, security: encryption))
+    expectThrows(saying: "the encryption dictionary is corrupt: /V 4 does not go with /R 2") {
+        _ = try CosDocument.parse(replaced(file, "/R 4", "/R 2"), password: "")
+    }
+
+    expectThrows(saying: "the file is encrypted with the security handler /Standarx, which is not supported") {
+        _ = try CosDocument.parse(replaced(file, "/Filter/Standard", "/Filter/Standarx"), password: "")
+    }
+
+    expectThrows(saying: "unsupported encryption: revision 9") {
+        _ = try CosDocument.parse(replaced(file, "/R 4", "/R 9"), password: "")
+    }
+}
+
+@test
+fn aFileIsOpenedFromItsPath() throws {
+    let read = try CosDocument.open("tests/data/security/r4-aes.pdf", password: "owner")
+    try check(read)
+    expectThrows(saying: "the password was not accepted as the user or the owner password") {
+        _ = try CosDocument.open("tests/data/security/r4-aes.pdf", password: "nope")
+    }
+}

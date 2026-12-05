@@ -1,0 +1,96 @@
+module Pdf.Cos
+
+/// What encrypts a document's strings and streams as `CosWriter` writes
+/// them, and decrypts them as the parser reads them: the document's
+/// security handler (ISO 32000-2 7.6), which `Pdf.Security` provides.
+///
+/// The writer, given one in `CosWriteOptions.security`, writes its
+/// dictionary as the encryption dictionary, unencrypted and outside any
+/// object stream (7.6.2), names it in the trailer's `/Encrypt`, and makes
+/// its `fileIdentifier` the first string of `/ID`. Every other object
+/// written directly has its strings encrypted, and every stream its data,
+/// after the filters (7.6.2) — except the cross-reference stream, the
+/// objects packed in an object stream (the object stream is encrypted
+/// whole), and, when `encryptsMetadata` is false, the metadata stream,
+/// which gets an `/Identity` crypt filter (7.6.5).
+///
+/// ```sable
+/// // A handler that XORs, for the example; Pdf.Security's is the real one.
+/// struct Flip: SecurityHandler {
+///     fn decrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[>..] {
+///         var result: U8[>..] = []
+///         for byte in data {
+///             result.append(byte ^ 0xFF)
+///         }
+///
+///         return result
+///     }
+///
+///     fn encrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[>..] {
+///         return try decrypt(data, cryptFilter: cryptFilter)
+///     }
+/// }
+///
+/// @derive(Debug)
+/// struct Flipping: DocumentSecurity {
+///     var dictionary: CosDictionary {
+///         get {
+///             var dictionary = CosDictionary()
+///             dictionary.set(CosName.Filter, .name("Flip"))
+///             return dictionary
+///         }
+///     }
+///
+///     var fileIdentifier: U8[>..] => [1, 2, 3, 4]
+///     var requiredVersion: PdfVersion => .V1_4
+///     var extensionLevel: Int? => none
+///     var encryptsMetadata: Bool => true
+///     var stringFilter: CosName => CosName("StdCF")
+///     var streamFilter: CosName => CosName("StdCF")
+///     var warnings: String[>..] => []
+///
+///     fn securityHandler(for object: ObjectReference) -> any SecurityHandler {
+///         return Flip()
+///     }
+/// }
+///
+/// let security = Flipping()
+/// let options = CosWriteOptions(compress: false, security: security)
+/// assert(options.security != none)
+/// let cipher = security.securityHandler(for: ObjectReference(number: 1))
+/// assert(try! cipher.encrypt([0x00, 0x0F], cryptFilter: security.stringFilter) == [0xFF, 0xF0])
+/// assert(security.dictionary.name(CosName.Filter) == CosName("Flip"))
+/// ```
+public protocol DocumentSecurity: Sendable, Debug {
+    /// The encryption dictionary (7.6.2, Table 20), written as it is.
+    var dictionary: CosDictionary { get }
+
+    /// The first string of the file identifier (14.4) the keys are made
+    /// with (7.6.4.3.2): the file must be written with it.
+    var fileIdentifier: U8[>..] { get }
+
+    /// The earliest version of PDF a file so encrypted may have.
+    var requiredVersion: PdfVersion { get }
+
+    /// The Adobe extension level (7.12) a file of version 1.7 so encrypted
+    /// states in its catalog's `/Extensions /ADBE`, or none.
+    var extensionLevel: Int? { get }
+
+    /// Whether the metadata stream is encrypted (`/EncryptMetadata`).
+    var encryptsMetadata: Bool { get }
+
+    /// The crypt filter strings are encrypted with (`/StrF`).
+    var stringFilter: CosName { get }
+
+    /// The crypt filter streams without a `Crypt` filter of their own are
+    /// encrypted with (`/StmF`).
+    var streamFilter: CosName { get }
+
+    /// What opening an encrypted file read past, as sentences: none for a
+    /// handler made to write one.
+    var warnings: String[>..] { get }
+
+    /// The handler for one object's strings and streams, whose keys
+    /// depend on its number (7.6.3.3, Algorithm 1).
+    fn securityHandler(for object: ObjectReference) -> any SecurityHandler
+}

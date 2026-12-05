@@ -1,0 +1,49 @@
+module Pdf.Security
+
+import Pdf.Cos
+
+/// How a crypt filter encrypts (ISO 32000-2 7.6.5, Table 25, `/CFM`):
+/// not at all, with RC4, with AES-128 or with AES-256.
+///
+/// ```sable
+/// assert(CryptMethod.AesV2.name == CosName("AESV2"))
+/// assert(CryptMethod.named(CosName("V2")) == .Rc4)
+/// assert(CryptMethod.named(CosName("Rot13")) == none)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public enum CryptMethod: Sendable {
+    /// `/None`: the data is not encrypted.
+    None
+
+    /// `/V2`: RC4, under the object's key (Algorithm 1).
+    Rc4
+
+    /// `/AESV2`: AES-128 in CBC mode, under the object's key (Algorithm 1).
+    AesV2
+
+    /// `/AESV3`: AES-256 in CBC mode, under the file key (Algorithm 1.A).
+    AesV3
+
+    /// The name `/CFM` gives it.
+    public var name: CosName {
+        get {
+            return match self {
+                case .None  => CosName("None")
+                case .Rc4   => CosName("V2")
+                case .AesV2 => CosName("AESV2")
+                case .AesV3 => CosName("AESV3")
+            }
+        }
+    }
+
+    /// The method `/CFM` names, or none.
+    public static fn named(_ name: CosName) -> CryptMethod? {
+        for method in [CryptMethod.None, .Rc4, .AesV2, .AesV3] {
+            if method.name == name {
+                return method
+            }
+        }
+
+        return none
+    }
+}

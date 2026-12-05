@@ -1,0 +1,109 @@
+module Pdf.Security
+
+/// What an encrypted document lets a reader do (ISO 32000-2 7.6.4.2,
+/// Table 22, `/P`): a `Bool` for each of the bits 3 to 6 and 9 to 12.
+///
+/// Readers are asked to keep to them; the library does not, as qpdf did
+/// not: it is not a viewer, and a document opened with the user password
+/// can be read whatever they say. Writing a document unencrypted drops
+/// them.
+///
+/// Revision 2 has bits 3 to 6 only. Read from a revision 2 file, bit 6
+/// stands for form filling too, bit 4 for assembly, bit 3 for printing
+/// at full quality and bit 5 for accessibility, as they did then.
+///
+/// ```sable
+/// let everything = Permissions()
+/// assert(everything.value(revision: .R4) == -4)
+///
+/// let readOnly = Permissions(printing: false, modification: false, contentExtraction: false, annotation: false, fillingForms: false, assembly: false, highQualityPrinting: false)
+/// // Bits 7, 8 and 13 to 32 are 1; bit 10, accessibility, stays.
+/// assert(readOnly.value(revision: .R6) == -3904 + 512)
+/// assert(Permissions.read(readOnly.value(revision: .R6), revision: .R6) == readOnly)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct Permissions: Sendable {
+    /// Bit 3: printing (at low quality unless bit 12 is set, from
+    /// revision 3).
+    public var printing: Bool
+
+    /// Bit 4: changing the contents other than as bits 6, 9 and 11 allow.
+    public var modification: Bool
+
+    /// Bit 5: copying or extracting text and graphics.
+    public var contentExtraction: Bool
+
+    /// Bit 6: adding or changing annotations, and filling in forms.
+    public var annotation: Bool
+
+    /// Bit 9: filling in existing form fields, even when bit 6 is clear.
+    public var fillingForms: Bool
+
+    /// Bit 10: extracting text and graphics for accessibility. ISO
+    /// 32000-2 deprecates it: readers are to ignore it and always allow
+    /// it, and the library always sets it unless asked not to.
+    public var accessibility: Bool
+
+    /// Bit 11: assembling the document: inserting, rotating and deleting
+    /// pages, making bookmarks and thumbnails.
+    public var assembly: Bool
+
+    /// Bit 12: printing at full quality.
+    public var highQualityPrinting: Bool
+
+    /// The permissions, each allowed unless it is said otherwise.
+    public init(printing: Bool = true, modification: Bool = true, contentExtraction: Bool = true, annotation: Bool = true, fillingForms: Bool = true, accessibility: Bool = true, assembly: Bool = true, highQualityPrinting: Bool = true) {
+        self.printing = printing
+        self.modification = modification
+        self.contentExtraction = contentExtraction
+        self.annotation = annotation
+        self.fillingForms = fillingForms
+        self.accessibility = accessibility
+        self.assembly = assembly
+        self.highQualityPrinting = highQualityPrinting
+    }
+
+    /// `/P` for the revision: the bits of the permissions, bits 1 and 2
+    /// clear, and the reserved bits 7, 8 and 13 to 32 set; for revision 2,
+    /// bits 9 to 12 set too, as it reserves them.
+    public fn value(revision: SecurityRevision) -> I32 {
+        var bits: U32 = 0xFFFFF0C0
+        bits = Permissions.set(bits, 3, printing)
+        bits = Permissions.set(bits, 4, modification)
+        bits = Permissions.set(bits, 5, contentExtraction)
+        bits = Permissions.set(bits, 6, annotation)
+        if revision == .R2 {
+            bits = bits | 0xF00
+        } else {
+            bits = Permissions.set(bits, 9, fillingForms)
+            bits = Permissions.set(bits, 10, accessibility)
+            bits = Permissions.set(bits, 11, assembly)
+            bits = Permissions.set(bits, 12, highQualityPrinting)
+        }
+
+        return I32.truncating(bits)
+    }
+
+    /// The permissions `/P` gives, read as unsigned bits.
+    public static fn read(_ value: I32, revision: SecurityRevision) -> Permissions {
+        let bits = U32.truncating(value)
+        let print = Permissions.bit(bits, 3)
+        let modify = Permissions.bit(bits, 4)
+        let extract = Permissions.bit(bits, 5)
+        let annotate = Permissions.bit(bits, 6)
+        if revision == .R2 {
+            return Permissions(printing: print, modification: modify, contentExtraction: extract, annotation: annotate, fillingForms: annotate, accessibility: extract, assembly: modify, highQualityPrinting: print)
+        }
+
+        return Permissions(printing: print, modification: modify, contentExtraction: extract, annotation: annotate, fillingForms: Permissions.bit(bits, 9), accessibility: Permissions.bit(bits, 10), assembly: Permissions.bit(bits, 11), highQualityPrinting: Permissions.bit(bits, 12))
+    }
+
+    static fn bit(_ bits: U32, _ number: Int) -> Bool {
+        return ((bits >> ((number - 1) as U32)) & 1) == 1
+    }
+
+    static fn set(_ bits: U32, _ number: Int, _ on: Bool) -> U32 {
+        let mask: U32 = 1 << ((number - 1) as U32)
+        return on ? bits | mask : bits & ~mask
+    }
+}
