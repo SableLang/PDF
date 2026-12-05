@@ -1,0 +1,110 @@
+module LengthTests
+
+// Length and the mm(), cm() and inch() extensions: QuestPDF.UnitTests'
+// LengthTests and LengthExtensionsTests. Its tests against the obsolete Unit
+// have no counterpart, as Unit is not here (#3 row 45): the constants are
+// checked instead.
+
+import Sable.Testing
+import Pdf
+
+// ---- LengthTests ------------------------------------------------------------
+
+@test
+fn theConstantsAreSinglePrecisionQuotients() {
+    expect(Length.pointsPerInch == 72)
+    expect(Length.pointsPerCentimetre == F32(72) / F32(2.54))
+    expect(Length.pointsPerMillimetre == F32(7.2) / F32(2.54))
+    // The obsolete Unit's factors, as QuestPDF had them.
+    expect(Length.pointsPerCentimetre.bits == F32(28.346457).bits)
+    expect(Length.pointsPerMillimetre.bits == F32(2.8346457).bits)
+}
+
+@test(arguments: [(F64(0), F32(0)), (F64(1), F32(2.8346457)), (F64(25.4), F32(72)), (F64(210), F32(595.27563)), (F64(297), F32(841.8898))])
+fn mmConvertsMillimetresToPoints(_ value: F64, _ points: F32) {
+    expect(Length.mm(value) == points, "\(Length.mm(value))")
+}
+
+@test(arguments: [(F64(0), F32(0)), (F64(1), F32(28.346457)), (F64(2.54), F32(72)), (F64(10), F32(283.46457))])
+fn cmConvertsCentimetresToPoints(_ value: F64, _ points: F32) {
+    expect(Length.cm(value) == points, "\(Length.cm(value))")
+}
+
+@test(arguments: [(F64(0), F32(0)), (F64(1), F32(72)), (F64(8.5), F32(612)), (F64(0.5), F32(36))])
+fn inchConvertsInchesToPoints(_ value: F64, _ points: F32) {
+    expect(Length.inch(value) == points)
+}
+
+@test
+fn wholeNumbersAndFloatsAndDoublesGiveTheSameResult() {
+    for n in [0, 1, 7, 210, 297, 1000] {
+        expect(Length.mm(F64(n)) == Length.mm(F64(F32(n))))
+        expect(Length.cm(F64(n)) == Length.cm(F64(F32(n))))
+        expect(Length.inch(F64(n)) == Length.inch(F64(F32(n))))
+    }
+}
+
+@test
+fn conversionUsesSinglePrecisionArithmetic() {
+    // In double precision 0.1 mm is 0.28346456692913385; QuestPDF rounds
+    // 0.1 to single precision first and multiplies there.
+    let value: F64 = 0.1
+    expect(Length.mm(value).bits == (F32(value) * Length.pointsPerMillimetre).bits)
+    expect(Length.cm(value).bits == (F32(value) * Length.pointsPerCentimetre).bits)
+    expect(Length.inch(value).bits == (F32(value) * 72).bits)
+    forAll(Gen<F64>.float(in: -10_000.0...10_000.0), cases: 2000) { (x: F64) in
+        expect(Length.mm(x).bits == (F32(x) * Length.pointsPerMillimetre).bits)
+    }
+}
+
+// ---- LengthExtensionsTests --------------------------------------------------
+
+@test
+fn numbersAreConvertedToPoints() {
+    expect(1.inch() == 72)
+    expect(F32(2.54).cm() == 72)
+    expect((25.4).mm() == 72)
+}
+
+@test
+fn mmGivesTheSameResultAsLengthClassForEveryNumberType() {
+    for n in [-3, 0, 1, 15, 210, 297] {
+        expect(n.mm() == Length.mm(F64(n)))
+        expect(F32(n).mm() == Length.mm(F64(n)))
+        expect(F64(n).mm() == Length.mm(F64(n)))
+    }
+
+    expect(F32(12.5).mm() == Length.mm(12.5))
+    expect((12.5).mm() == Length.mm(12.5))
+}
+
+@test
+fn cmGivesTheSameResultAsLengthClassForEveryNumberType() {
+    for n in [-3, 0, 1, 15, 21] {
+        expect(n.cm() == Length.cm(F64(n)))
+        expect(F32(n).cm() == Length.cm(F64(n)))
+        expect(F64(n).cm() == Length.cm(F64(n)))
+    }
+
+    expect(F32(1.25).cm() == Length.cm(1.25))
+    expect((1.25).cm() == Length.cm(1.25))
+}
+
+@test
+fn inchGivesTheSameResultAsLengthClassForEveryNumberType() {
+    for n in [-3, 0, 1, 8, 11] {
+        expect(n.inch() == Length.inch(F64(n)))
+        expect(F32(n).inch() == Length.inch(F64(n)))
+        expect(F64(n).inch() == Length.inch(F64(n)))
+    }
+
+    expect(F32(8.5).inch() == Length.inch(8.5))
+    expect((8.5).inch() == Length.inch(8.5))
+}
+
+@test
+fn negativeNumbersCanBeConverted() {
+    expect((-10).mm() == -Length.mm(10))
+    expect(F32(-1).cm() == -Length.pointsPerCentimetre)
+    expect((-0.5).inch() == -36)
+}

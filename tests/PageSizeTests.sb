@@ -1,0 +1,61 @@
+module PageSizeTests
+
+// PageSize: QuestPDF's checks and messages, zero taken, its orientations,
+// and layout's Size.
+
+import Sable.Testing
+import Sable.Collections.{ Set }
+import Pdf
+import Pdf.Layout.{ Size }
+
+@test
+fn theSidesAreKept() {
+    let size = PageSize(100, 200.5)
+    expect(size.width == 100 && size.height == 200.5)
+    expect(PageSize(210.mm(), 297.mm()).width == Length.mm(210))
+}
+
+@test
+fn zeroIsTaken() {
+    expect(PageSize(0, 0).width == 0)
+    expect(PageSize(0, 10).height == 10)
+    expect(PageSize(10, 0).height == 0)
+}
+
+@test
+fn aNegativeSideStops() {
+    expectPanic("Page width must be greater than 0.") {
+        _ = PageSize(-1, 10)
+    }
+
+    expectPanic("Page height must be greater than 0.") {
+        _ = PageSize(10, -0.5)
+    }
+}
+
+@test(arguments: [
+    (F32(100), F32(200), F32(100), F32(200), F32(200), F32(100)),
+    (F32(200), F32(100), F32(100), F32(200), F32(200), F32(100)),
+    (F32(50), F32(50), F32(50), F32(50), F32(50), F32(50)),
+])
+fn portraitAndLandscapeWorkBothWays(_ width: F32, _ height: F32, _ pw: F32, _ ph: F32, _ lw: F32, _ lh: F32) {
+    let size = PageSize(width, height)
+    expect(size.portrait() == PageSize(pw, ph))
+    expect(size.landscape() == PageSize(lw, lh))
+    expect(size.portrait().landscape() == size.landscape())
+}
+
+@test
+fn theSizeIsLayouts() {
+    expect(PageSize(595, 842).size == Size(width: 595, height: 842))
+}
+
+@test
+fn equalityIsByValue() {
+    var seen = Set<PageSize>()
+    seen.insert(PageSize(1, 2))
+    seen.insert(PageSize(1, 2))
+    seen.insert(PageSize(2, 1))
+    expect(seen.count == 2)
+    expect(PageSize(1, 2).debugDescription().contains("PageSize"))
+}

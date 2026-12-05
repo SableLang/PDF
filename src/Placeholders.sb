@@ -1,0 +1,548 @@
+module Pdf
+
+import Pdf.Canvas.{ Colors }
+import Sable.Concurrency.{ Mutex }
+import Sable.Drawing.{ Color, Image, Png, Rgba8 }
+import Sable.Globalization
+import Sable.Time
+
+/// Made-up content for sketching a layout before the real content exists:
+/// QuestPDF's `Placeholders`. Words, sentences and paragraphs, names,
+/// e-mail addresses, telephone numbers and addresses of web pages, prices,
+/// dates and times, numbers, colours of the palette, and images.
+///
+/// Every generator draws from one random source. Without a generator it is
+/// the shared one, seeded once from the system's random numbers, so it
+/// differs from run to run; `reseed(_:)` fixes it, and from then on the
+/// same calls give the same text. Each generator also takes a generator of
+/// the caller's own, `using:`, which shares nothing with any other: what a
+/// test or a parallel caller passes. The shared one is behind a lock.
+///
+/// The dates are around now and written in the system's locale, and the
+/// prices and numbers in its way, unless `relativeTo:` and `locale:` say
+/// otherwise; nothing else reads the clock or the locale.
+///
+/// The words are not QuestPDF's list: they are the distinct words of the
+/// passage of Cicero's *De finibus bonorum et malorum* (1.32–33, 45 BC)
+/// that "lorem ipsum" was made from, in the public domain; a long word, of
+/// more than eight letters, is what QuestPDF takes for names and addresses.
+///
+/// ```sable
+/// var generator = Pcg64(seed: 7)
+/// let sentence = Placeholders.sentence(using: &generator)
+/// assert(sentence.hasSuffix("."))
+/// assert(Placeholders.loremIpsum().hasPrefix("Lorem ipsum dolor sit amet"))
+/// ```
+public struct Placeholders {
+    init() { }
+
+    // The words, each once, in the order the passage has them.
+    static let words: String[>..] = [
+        "sed", "ut", "perspiciatis", "unde", "omnis", "iste", "natus", "error", "sit",
+        "voluptatem", "accusantium", "doloremque", "laudantium", "totam", "rem", "aperiam",
+        "eaque", "ipsa", "quae", "ab", "illo", "inventore", "veritatis", "et", "quasi",
+        "architecto", "beatae", "vitae", "dicta", "sunt", "explicabo", "nemo", "enim",
+        "ipsam", "quia", "voluptas", "aspernatur", "aut", "odit", "fugit", "consequuntur",
+        "magni", "dolores", "eos", "qui", "ratione", "sequi", "nesciunt", "neque", "porro",
+        "quisquam", "est", "dolorem", "ipsum", "dolor", "amet", "consectetur", "adipisci",
+        "velit", "non", "numquam", "eius", "modi", "tempora", "incidunt", "labore",
+        "dolore", "magnam", "aliquam", "quaerat", "ad", "minima", "veniam", "quis",
+        "nostrum", "exercitationem", "ullam", "corporis", "suscipit", "laboriosam", "nisi",
+        "aliquid", "ex", "ea", "commodi", "consequatur", "autem", "vel", "eum", "iure",
+        "reprehenderit", "in", "voluptate", "esse", "quam", "nihil", "molestiae", "illum",
+        "fugiat", "quo", "nulla", "pariatur", "at", "vero", "accusamus", "iusto", "odio",
+        "dignissimos", "ducimus", "blanditiis", "praesentium", "voluptatum", "deleniti",
+        "atque", "corrupti", "quos", "quas", "molestias", "excepturi", "sint", "obcaecati",
+        "cupiditate", "provident", "similique", "culpa", "officia", "deserunt", "mollitia",
+        "animi", "id", "laborum", "dolorum", "fuga", "harum", "quidem", "rerum", "facilis",
+        "expedita", "distinctio", "nam", "libero", "tempore", "cum", "soluta", "nobis",
+        "eligendi", "optio", "cumque", "impedit", "minus", "quod", "maxime", "placeat",
+        "facere", "possimus", "assumenda", "repellendus", "temporibus", "quibusdam",
+        "officiis", "debitis", "necessitatibus", "saepe", "eveniet", "voluptates",
+        "repudiandae", "recusandae", "itaque", "earum", "hic", "tenetur", "a", "sapiente",
+        "delectus", "reiciendis", "voluptatibus", "maiores", "alias", "perferendis",
+        "doloribus", "asperiores", "repellat",
+    ]
+
+    // The words of more than eight letters.
+    static let longWords: String[>..] = Placeholders.words.filter { $0.count > 8 }
+
+    // The 19 hues of the palette, each as its lighten3 and its medium shade.
+    static let backgroundColors: Color[>..] = [
+        Colors.Red.lighten3, Colors.Pink.lighten3, Colors.Purple.lighten3, Colors.DeepPurple.lighten3,
+        Colors.Indigo.lighten3, Colors.Blue.lighten3, Colors.LightBlue.lighten3, Colors.Cyan.lighten3,
+        Colors.Teal.lighten3, Colors.Green.lighten3, Colors.LightGreen.lighten3, Colors.Lime.lighten3,
+        Colors.Yellow.lighten3, Colors.Amber.lighten3, Colors.Orange.lighten3, Colors.DeepOrange.lighten3,
+        Colors.Brown.lighten3, Colors.Grey.lighten3, Colors.BlueGrey.lighten3,
+    ]
+
+    static let mediumColors: Color[>..] = [
+        Colors.Red.medium, Colors.Pink.medium, Colors.Purple.medium, Colors.DeepPurple.medium,
+        Colors.Indigo.medium, Colors.Blue.medium, Colors.LightBlue.medium, Colors.Cyan.medium,
+        Colors.Teal.medium, Colors.Green.medium, Colors.LightGreen.medium, Colors.Lime.medium,
+        Colors.Yellow.medium, Colors.Amber.medium, Colors.Orange.medium, Colors.DeepOrange.medium,
+        Colors.Brown.medium, Colors.Grey.medium, Colors.BlueGrey.medium,
+    ]
+
+    // The shared source, seeded from the system once.
+    static let shared: Mutex<Pcg64> = Mutex(Placeholders.systemSeeded())
+
+    static fn systemSeeded() -> Pcg64 {
+        var system = SystemRandomNumberGenerator()
+        return Pcg64(seed: system.next())
+    }
+
+    /// Seeds the shared source, so that what follows is the same on every
+    /// run: what QuestPDF's callers do by giving its `Random` field a seeded
+    /// `Random`.
+    ///
+    /// ```sable
+    /// Placeholders.reseed(42)
+    /// let first = Placeholders.paragraph()
+    /// Placeholders.reseed(42)
+    /// assert(Placeholders.paragraph() == first)
+    /// ```
+    public static fn reseed(_ seed: U64) {
+        Placeholders.shared.withLock { $0 = Pcg64(seed: seed) }
+    }
+
+    // ---- Text ---------------------------------------------------------------
+
+    /// The classic paragraph of filler text, always the same: "Lorem ipsum
+    /// dolor sit amet, consectetur adipisicing elit, …".
+    ///
+    /// ```sable
+    /// assert(Placeholders.loremIpsum().hasSuffix("id est laborum."))
+    /// ```
+    public static fn loremIpsum() -> String {
+        return "Lorem ipsum dolor sit amet, consectetur adipisicing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum."
+    }
+
+    /// Two or three words, the first capitalised.
+    ///
+    /// ```sable
+    /// let label = Placeholders.label()
+    /// assert(label.split(separator: ' ').count >= 2)
+    /// ```
+    public static fn label() -> String {
+        return Placeholders.shared.withLock { Placeholders.label(using: &$0) }
+    }
+
+    /// Two or three words, the first capitalised, drawn from the generator.
+    public static fn label<G: RandomNumberGenerator>(using generator: inout G) -> String {
+        return Placeholders.capitalised(Placeholders.randomWords(2, 3, using: &generator))
+    }
+
+    /// A sentence: six to twelve words, the first capitalised, and a full
+    /// stop.
+    ///
+    /// ```sable
+    /// assert(Placeholders.sentence().hasSuffix("."))
+    /// ```
+    public static fn sentence() -> String {
+        return Placeholders.shared.withLock { Placeholders.sentence(using: &$0) }
+    }
+
+    /// A sentence drawn from the generator.
+    public static fn sentence<G: RandomNumberGenerator>(using generator: inout G) -> String {
+        return Placeholders.capitalised(Placeholders.randomWords(6, 12, using: &generator)) + "."
+    }
+
+    /// A question: four to eight words, the first capitalised, and a
+    /// question mark.
+    ///
+    /// ```sable
+    /// assert(Placeholders.question().hasSuffix("?"))
+    /// ```
+    public static fn question() -> String {
+        return Placeholders.shared.withLock { Placeholders.question(using: &$0) }
+    }
+
+    /// A question drawn from the generator.
+    public static fn question<G: RandomNumberGenerator>(using generator: inout G) -> String {
+        return Placeholders.capitalised(Placeholders.randomWords(4, 8, using: &generator)) + "?"
+    }
+
+    /// A paragraph: three to five sentences, a space between them.
+    ///
+    /// ```sable
+    /// assert(Placeholders.paragraph().hasSuffix("."))
+    /// ```
+    public static fn paragraph() -> String {
+        return Placeholders.shared.withLock { Placeholders.paragraph(using: &$0) }
+    }
+
+    /// A paragraph drawn from the generator.
+    public static fn paragraph<G: RandomNumberGenerator>(using generator: inout G) -> String {
+        let count = Placeholders.between(3, 5, using: &generator)
+        var sentences: String[>..] = []
+        for _ in 0..<count {
+            sentences.append(Placeholders.sentence(using: &generator))
+        }
+
+        return sentences.joined(separator: " ")
+    }
+
+    /// Two to four paragraphs, a line break between them.
+    ///
+    /// ```sable
+    /// assert(Placeholders.paragraphs().contains("\n"))
+    /// ```
+    public static fn paragraphs() -> String {
+        return Placeholders.shared.withLock { Placeholders.paragraphs(using: &$0) }
+    }
+
+    /// Paragraphs drawn from the generator.
+    public static fn paragraphs<G: RandomNumberGenerator>(using generator: inout G) -> String {
+        let count = Placeholders.between(2, 4, using: &generator)
+        var paragraphs: String[>..] = []
+        for _ in 0..<count {
+            paragraphs.append(Placeholders.paragraph(using: &generator))
+        }
+
+        return paragraphs.joined(separator: "\n")
+    }
+
+    /// An e-mail address: a long word, a number from 10 to 98, `@`, a long
+    /// word and `.com`.
+    ///
+    /// ```sable
+    /// assert(Placeholders.email().hasSuffix(".com"))
+    /// ```
+    public static fn email() -> String {
+        return Placeholders.shared.withLock { Placeholders.email(using: &$0) }
+    }
+
+    /// An e-mail address drawn from the generator.
+    public static fn email<G: RandomNumberGenerator>(using generator: inout G) -> String {
+        let user = Placeholders.longWord(using: &generator)
+        let number = Placeholders.between(10, 98, using: &generator)
+        let domain = Placeholders.longWord(using: &generator)
+        return "\(user)\(number)@\(domain).com"
+    }
+
+    /// A name: two long words, each capitalised.
+    ///
+    /// ```sable
+    /// assert(Placeholders.name().split(separator: ' ').count == 2)
+    /// ```
+    public static fn name() -> String {
+        return Placeholders.shared.withLock { Placeholders.name(using: &$0) }
+    }
+
+    /// A name drawn from the generator.
+    public static fn name<G: RandomNumberGenerator>(using generator: inout G) -> String {
+        let first = Placeholders.capitalised(Placeholders.longWord(using: &generator))
+        let last = Placeholders.capitalised(Placeholders.longWord(using: &generator))
+        return "\(first) \(last)"
+    }
+
+    /// A telephone number: `100-998`, `100-998` and `1000-9998`, each drawn
+    /// from that range, with hyphens between them.
+    ///
+    /// ```sable
+    /// assert(Placeholders.phoneNumber().count == 12)
+    /// ```
+    public static fn phoneNumber() -> String {
+        return Placeholders.shared.withLock { Placeholders.phoneNumber(using: &$0) }
+    }
+
+    /// A telephone number drawn from the generator.
+    public static fn phoneNumber<G: RandomNumberGenerator>(using generator: inout G) -> String {
+        let area = Placeholders.between(100, 998, using: &generator)
+        let exchange = Placeholders.between(100, 998, using: &generator)
+        let line = Placeholders.between(1000, 9998, using: &generator)
+        return "\(area)-\(exchange)-\(line)"
+    }
+
+    /// The address of a web page: `www.`, a long word and `.com`.
+    ///
+    /// ```sable
+    /// assert(Placeholders.webpageUrl().hasPrefix("www."))
+    /// ```
+    public static fn webpageUrl() -> String {
+        return Placeholders.shared.withLock { Placeholders.webpageUrl(using: &$0) }
+    }
+
+    /// The address of a web page drawn from the generator.
+    public static fn webpageUrl<G: RandomNumberGenerator>(using generator: inout G) -> String {
+        return "www.\(Placeholders.longWord(using: &generator)).com"
+    }
+
+    /// A price, a whole number from 0 to 100 and 0.99, written as money in
+    /// the currency and the locale: QuestPDF writes it in the system
+    /// locale's own currency (`"C"`), which Sable.Globalization does not
+    /// know a locale for, so the currency is given and is the US dollar
+    /// unless said.
+    ///
+    /// ```sable
+    /// var generator = Pcg64(seed: 1)
+    /// let price = Placeholders.price(currency: "EUR", locale: Locale.of("en")!, using: &generator)
+    /// assert(price.hasPrefix("€") && price.hasSuffix(".99"))
+    /// ```
+    public static fn price(currency: String = "USD", locale: Locale = Locale.current) -> String {
+        return Placeholders.shared.withLock { Placeholders.price(currency: currency, locale: locale, using: &$0) }
+    }
+
+    /// A price drawn from the generator.
+    public static fn price<G: RandomNumberGenerator>(currency: String = "USD", locale: Locale, using generator: inout G) -> String {
+        let value = (Placeholders.unit(using: &generator) * 100).rounded() + 0.99
+        return value.format(NumberFormat.currency(currency), locale: locale)
+    }
+
+    // ---- Dates ------------------------------------------------------------
+
+    /// A time within 500 days of the moment, either way, as the locale
+    /// writes a time at length (QuestPDF `"T"`; the locale's medium time
+    /// here, its hours, minutes and seconds).
+    ///
+    /// ```sable
+    /// var generator = Pcg64(seed: 3)
+    /// let moment = OffsetDateTime.of(year: 2026, month: 1, day: 1, offset: UtcOffset.utc)!
+    /// let time = Placeholders.time(relativeTo: moment, locale: Locale.of("de")!, using: &generator)
+    /// assert(time.count == 8)
+    /// ```
+    public static fn time(relativeTo moment: OffsetDateTime = OffsetDateTime.now(), locale: Locale = Locale.current) -> String {
+        return Placeholders.shared.withLock { Placeholders.time(relativeTo: moment, locale: locale, using: &$0) }
+    }
+
+    /// A time drawn from the generator.
+    public static fn time<G: RandomNumberGenerator>(relativeTo moment: OffsetDateTime, locale: Locale, using generator: inout G) -> String {
+        return DateTimeFormatter(time: .Medium, locale: locale).format(Placeholders.instant(near: moment, using: &generator))
+    }
+
+    /// A date within 500 days of the moment, either way, as the locale
+    /// writes it shortly (QuestPDF `"d"`).
+    ///
+    /// ```sable
+    /// var generator = Pcg64(seed: 3)
+    /// let moment = OffsetDateTime.of(year: 2026, month: 1, day: 1, offset: UtcOffset.utc)!
+    /// let text = Placeholders.shortDate(relativeTo: moment, locale: Locale.of("en-US")!, using: &generator)
+    /// assert(text.contains("/"))
+    /// ```
+    public static fn shortDate(relativeTo moment: OffsetDateTime = OffsetDateTime.now(), locale: Locale = Locale.current) -> String {
+        return Placeholders.shared.withLock { Placeholders.shortDate(relativeTo: moment, locale: locale, using: &$0) }
+    }
+
+    /// A short date drawn from the generator.
+    public static fn shortDate<G: RandomNumberGenerator>(relativeTo moment: OffsetDateTime, locale: Locale, using generator: inout G) -> String {
+        return DateTimeFormatter(date: .Short, locale: locale).format(Placeholders.instant(near: moment, using: &generator))
+    }
+
+    /// A date within 500 days of the moment, either way, as the locale
+    /// writes it at length, with the weekday (QuestPDF `"D"`).
+    ///
+    /// ```sable
+    /// var generator = Pcg64(seed: 3)
+    /// let moment = OffsetDateTime.of(year: 2026, month: 1, day: 1, offset: UtcOffset.utc)!
+    /// let text = Placeholders.longDate(relativeTo: moment, locale: Locale.of("en-US")!, using: &generator)
+    /// assert(text.contains(","))
+    /// ```
+    public static fn longDate(relativeTo moment: OffsetDateTime = OffsetDateTime.now(), locale: Locale = Locale.current) -> String {
+        return Placeholders.shared.withLock { Placeholders.longDate(relativeTo: moment, locale: locale, using: &$0) }
+    }
+
+    /// A long date drawn from the generator.
+    public static fn longDate<G: RandomNumberGenerator>(relativeTo moment: OffsetDateTime, locale: Locale, using generator: inout G) -> String {
+        return DateTimeFormatter(date: .Full, locale: locale).format(Placeholders.instant(near: moment, using: &generator))
+    }
+
+    /// A date and time within 500 days of the moment, either way: the short
+    /// date and the time at length (QuestPDF `"G"`).
+    ///
+    /// ```sable
+    /// var generator = Pcg64(seed: 3)
+    /// let moment = OffsetDateTime.of(year: 2026, month: 1, day: 1, offset: UtcOffset.utc)!
+    /// let text = Placeholders.dateTime(relativeTo: moment, locale: Locale.of("en-US")!, using: &generator)
+    /// assert(text.contains(":"))
+    /// ```
+    public static fn dateTime(relativeTo moment: OffsetDateTime = OffsetDateTime.now(), locale: Locale = Locale.current) -> String {
+        return Placeholders.shared.withLock { Placeholders.dateTime(relativeTo: moment, locale: locale, using: &$0) }
+    }
+
+    /// A date and time drawn from the generator.
+    public static fn dateTime<G: RandomNumberGenerator>(relativeTo moment: OffsetDateTime, locale: Locale, using generator: inout G) -> String {
+        return DateTimeFormatter(date: .Short, time: .Medium, locale: locale).format(Placeholders.instant(near: moment, using: &generator))
+    }
+
+    // ---- Numbers ----------------------------------------------------------
+
+    /// A whole number from 0 to 9999, in ASCII digits.
+    ///
+    /// ```sable
+    /// assert(try! Int.parse(Placeholders.integer()) <= 9999)
+    /// ```
+    public static fn integer() -> String {
+        return Placeholders.shared.withLock { Placeholders.integer(using: &$0) }
+    }
+
+    /// A whole number drawn from the generator.
+    public static fn integer<G: RandomNumberGenerator>(using generator: inout G) -> String {
+        return "\(Placeholders.between(0, 9999, using: &generator))"
+    }
+
+    /// A number below 99 with two decimals and its thousands grouped, as the
+    /// locale writes it (QuestPDF `"N2"`).
+    ///
+    /// ```sable
+    /// var generator = Pcg64(seed: 5)
+    /// let number = Placeholders.decimal(locale: Locale.of("en")!, using: &generator)
+    /// assert(number.split(separator: '.')[1].count == 2)
+    /// ```
+    public static fn decimal(locale: Locale = Locale.current) -> String {
+        return Placeholders.shared.withLock { Placeholders.decimal(locale: locale, using: &$0) }
+    }
+
+    /// A number with two decimals drawn from the generator.
+    public static fn decimal<G: RandomNumberGenerator>(locale: Locale, using generator: inout G) -> String {
+        let value = Placeholders.unit(using: &generator) * F64(Placeholders.between(0, 99, using: &generator))
+        var format = NumberFormat.decimal
+        format.minimumFractionDigits = 2
+        format.maximumFractionDigits = 2
+        return value.format(format, locale: locale)
+    }
+
+    /// A percentage from 0 to 100, with no decimals, as the locale writes the
+    /// number (QuestPDF `"N0"`), and `%`.
+    ///
+    /// ```sable
+    /// assert(Placeholders.percent().hasSuffix("%"))
+    /// ```
+    public static fn percent(locale: Locale = Locale.current) -> String {
+        return Placeholders.shared.withLock { Placeholders.percent(locale: locale, using: &$0) }
+    }
+
+    /// A percentage drawn from the generator.
+    public static fn percent<G: RandomNumberGenerator>(locale: Locale, using generator: inout G) -> String {
+        var format = NumberFormat.decimal
+        format.maximumFractionDigits = 0
+        return (Placeholders.unit(using: &generator) * 100).format(format, locale: locale) + "%"
+    }
+
+    // ---- Colours ----------------------------------------------------------
+
+    /// A light colour for a background: the `lighten3` shade of one of the
+    /// palette's 19 hues.
+    ///
+    /// ```sable
+    /// assert(Placeholders.backgroundColor().rgba8.a == 255)
+    /// ```
+    public static fn backgroundColor() -> Color {
+        return Placeholders.shared.withLock { Placeholders.backgroundColor(using: &$0) }
+    }
+
+    /// A background colour drawn from the generator.
+    public static fn backgroundColor<G: RandomNumberGenerator>(using generator: inout G) -> Color {
+        return Placeholders.backgroundColors[Placeholders.below(Placeholders.backgroundColors.count, using: &generator)]
+    }
+
+    /// A colour: the `medium` shade of one of the palette's 19 hues.
+    ///
+    /// ```sable
+    /// assert(Placeholders.color().rgba8.a == 255)
+    /// ```
+    public static fn color() -> Color {
+        return Placeholders.shared.withLock { Placeholders.color(using: &$0) }
+    }
+
+    /// A colour drawn from the generator.
+    public static fn color<G: RandomNumberGenerator>(using generator: inout G) -> Color {
+        return Placeholders.mediumColors[Placeholders.below(Placeholders.mediumColors.count, using: &generator)]
+    }
+
+    // ---- Images -----------------------------------------------------------
+
+    /// A PNG image of a diagonal gradient between two different background
+    /// colours, from the top left to the bottom right: something to put
+    /// where a picture will be. It is small, and scaled up where it is
+    /// placed: where a side is 64 or more, both are divided, in whole
+    /// numbers, so that the longer is 64, keeping about the same shape. A
+    /// side that is not positive stops the program.
+    ///
+    /// QuestPDF paints a pattern of its own in native code; the gradient is
+    /// this library's.
+    ///
+    /// ```sable
+    /// let image: Image<Rgba8> = try! Png.decode(Placeholders.image(400, 200))
+    /// assert(image.width == 64 && image.height == 32)
+    /// ```
+    public static fn image(_ width: Int, _ height: Int) -> U8[>..] {
+        return Placeholders.shared.withLock { Placeholders.image(width, height, using: &$0) }
+    }
+
+    /// An image drawn from the generator.
+    public static fn image<G: RandomNumberGenerator>(_ width: Int, _ height: Int, using generator: inout G) -> U8[>..] {
+        precondition(width > 0 && height > 0, "Image width and height must be greater than 0.")
+        var w = width
+        var h = height
+        let longer = width > height ? width : height
+        if longer >= 64 {
+            w = width * 64 / longer > 0 ? width * 64 / longer : 1
+            h = height * 64 / longer > 0 ? height * 64 / longer : 1
+        }
+
+        let first = Placeholders.backgroundColor(using: &generator)
+        var second = Placeholders.backgroundColor(using: &generator)
+        while second == first {
+            second = Placeholders.backgroundColor(using: &generator)
+        }
+
+        let span = F32(w - 1 + h - 1)
+        let image = Image<Rgba8>(width: w, height: h) { x, y in
+            let t = span == 0 ? F32(0) : F32(x + y) / span
+            return Rgba8(r: Placeholders.mix(first.rgba8.r, second.rgba8.r, t), g: Placeholders.mix(first.rgba8.g, second.rgba8.g, t), b: Placeholders.mix(first.rgba8.b, second.rgba8.b, t), a: 255)
+        }
+
+        return Png.encode(image)
+    }
+
+    // ---- Drawing ------------------------------------------------------------
+
+    // A whole number from low to high, both included.
+    static fn between<G: RandomNumberGenerator>(_ low: Int, _ high: Int, using generator: inout G) -> Int {
+        return low + generator.next(upperBound: high - low + 1)
+    }
+
+    // A whole number from 0 up to, not including, the bound.
+    static fn below<G: RandomNumberGenerator>(_ bound: Int, using generator: inout G) -> Int {
+        return generator.next(upperBound: bound)
+    }
+
+    // A number from 0 up to, not including, 1.
+    static fn unit<G: RandomNumberGenerator>(using generator: inout G) -> F64 {
+        return F64(generator.next() >> 11) / 9_007_199_254_740_992.0
+    }
+
+    static fn randomWords<G: RandomNumberGenerator>(_ fewest: Int, _ most: Int, using generator: inout G) -> String {
+        let count = Placeholders.between(fewest, most, using: &generator)
+        var chosen: String[>..] = []
+        for _ in 0..<count {
+            chosen.append(Placeholders.words[Placeholders.below(Placeholders.words.count, using: &generator)])
+        }
+
+        return chosen.joined(separator: " ")
+    }
+
+    static fn longWord<G: RandomNumberGenerator>(using generator: inout G) -> String {
+        return Placeholders.longWords[Placeholders.below(Placeholders.longWords.count, using: &generator)]
+    }
+
+    static fn capitalised(_ text: String) -> String {
+        guard let first = text.first else {
+            return text
+        }
+
+        return first.uppercased() + String(text.dropFirst(1))
+    }
+
+    // The moment moved by up to 500 days either way.
+    static fn instant<G: RandomNumberGenerator>(near moment: OffsetDateTime, using generator: inout G) -> OffsetDateTime {
+        let days = Placeholders.unit(using: &generator) * 1000 - 500
+        return moment.adding(Duration.seconds(days * 86_400))
+    }
+
+    // The byte a fraction t of the way from a to b.
+    static fn mix(_ a: U8, _ b: U8, _ t: F32) -> U8 {
+        return U8(F32(a) + (F32(b) - F32(a)) * t + 0.5)
+    }
+}

@@ -1,0 +1,890 @@
+module Pdf.Canvas
+
+import Sable.Drawing
+
+/// The Material Design palette, as QuestPDF has it (`Colors`), as
+/// Sable.Drawing's `Color`, the library's colour type: black,
+/// white and transparent, and 19 hues of 10 shades each, `lighten5` (the
+/// lightest) to `lighten1`, `medium`, and `darken1` to `darken4` (the
+/// darkest); 16 of them have 4 accents more, `accent1` to `accent4`. Brown,
+/// Grey and BlueGrey have none. That is 257 colours, every one opaque but
+/// `transparent`.
+///
+/// The values are Material Design's published palette (2014). A hue is a
+/// type of its own, read as QuestPDF's are: `Colors.Red.medium` for its
+/// `Colors.Red.Medium`.
+///
+/// ```sable
+/// assert(Colors.Red.medium == Color(0xFFF44336))
+/// assert(Colors.BlueGrey.darken4.description == "#263238")
+/// assert(Colors.transparent.rgba8.a == 0)
+/// ```
+public struct Colors {
+    init() { }
+
+    /// Opaque black, `#000000`: Sable.Drawing's `Color.black`.
+    public static let black: Color = Color.black
+
+    /// Opaque white, `#FFFFFF`: Sable.Drawing's `Color.white`.
+    public static let white: Color = Color.white
+
+    /// Transparent black, `#00000000`.
+    public static let transparent = Color(0x0000_0000)
+
+    /// The red hue.
+    public struct Red {
+        init() { }
+
+        /// Lighten 5, the lightest: `#FFEBEE`.
+        public static let lighten5 = Color(0xFFFF_EBEE)
+
+        /// Lighten 4: `#FFCDD2`.
+        public static let lighten4 = Color(0xFFFF_CDD2)
+
+        /// Lighten 3: `#EF9A9A`.
+        public static let lighten3 = Color(0xFFEF_9A9A)
+
+        /// Lighten 2: `#E57373`.
+        public static let lighten2 = Color(0xFFE5_7373)
+
+        /// Lighten 1: `#EF5350`.
+        public static let lighten1 = Color(0xFFEF_5350)
+
+        /// The primary shade, 500: `#F44336`.
+        public static let medium = Color(0xFFF4_4336)
+
+        /// Darken 1: `#E53935`.
+        public static let darken1 = Color(0xFFE5_3935)
+
+        /// Darken 2: `#D32F2F`.
+        public static let darken2 = Color(0xFFD3_2F2F)
+
+        /// Darken 3: `#C62828`.
+        public static let darken3 = Color(0xFFC6_2828)
+
+        /// Darken 4, the darkest: `#B71C1C`.
+        public static let darken4 = Color(0xFFB7_1C1C)
+
+        /// Accent 1, A100: `#FF8A80`.
+        public static let accent1 = Color(0xFFFF_8A80)
+
+        /// Accent 2, A200: `#FF5252`.
+        public static let accent2 = Color(0xFFFF_5252)
+
+        /// Accent 3, A400: `#FF1744`.
+        public static let accent3 = Color(0xFFFF_1744)
+
+        /// Accent 4, A700: `#D50000`.
+        public static let accent4 = Color(0xFFD5_0000)
+    }
+
+    /// The pink hue.
+    public struct Pink {
+        init() { }
+
+        /// Lighten 5, the lightest: `#FCE4EC`.
+        public static let lighten5 = Color(0xFFFC_E4EC)
+
+        /// Lighten 4: `#F8BBD0`.
+        public static let lighten4 = Color(0xFFF8_BBD0)
+
+        /// Lighten 3: `#F48FB1`.
+        public static let lighten3 = Color(0xFFF4_8FB1)
+
+        /// Lighten 2: `#F06292`.
+        public static let lighten2 = Color(0xFFF0_6292)
+
+        /// Lighten 1: `#EC407A`.
+        public static let lighten1 = Color(0xFFEC_407A)
+
+        /// The primary shade, 500: `#E91E63`.
+        public static let medium = Color(0xFFE9_1E63)
+
+        /// Darken 1: `#D81B60`.
+        public static let darken1 = Color(0xFFD8_1B60)
+
+        /// Darken 2: `#C2185B`.
+        public static let darken2 = Color(0xFFC2_185B)
+
+        /// Darken 3: `#AD1457`.
+        public static let darken3 = Color(0xFFAD_1457)
+
+        /// Darken 4, the darkest: `#880E4F`.
+        public static let darken4 = Color(0xFF88_0E4F)
+
+        /// Accent 1, A100: `#FF80AB`.
+        public static let accent1 = Color(0xFFFF_80AB)
+
+        /// Accent 2, A200: `#FF4081`.
+        public static let accent2 = Color(0xFFFF_4081)
+
+        /// Accent 3, A400: `#F50057`.
+        public static let accent3 = Color(0xFFF5_0057)
+
+        /// Accent 4, A700: `#C51162`.
+        public static let accent4 = Color(0xFFC5_1162)
+    }
+
+    /// The purple hue.
+    public struct Purple {
+        init() { }
+
+        /// Lighten 5, the lightest: `#F3E5F5`.
+        public static let lighten5 = Color(0xFFF3_E5F5)
+
+        /// Lighten 4: `#E1BEE7`.
+        public static let lighten4 = Color(0xFFE1_BEE7)
+
+        /// Lighten 3: `#CE93D8`.
+        public static let lighten3 = Color(0xFFCE_93D8)
+
+        /// Lighten 2: `#BA68C8`.
+        public static let lighten2 = Color(0xFFBA_68C8)
+
+        /// Lighten 1: `#AB47BC`.
+        public static let lighten1 = Color(0xFFAB_47BC)
+
+        /// The primary shade, 500: `#9C27B0`.
+        public static let medium = Color(0xFF9C_27B0)
+
+        /// Darken 1: `#8E24AA`.
+        public static let darken1 = Color(0xFF8E_24AA)
+
+        /// Darken 2: `#7B1FA2`.
+        public static let darken2 = Color(0xFF7B_1FA2)
+
+        /// Darken 3: `#6A1B9A`.
+        public static let darken3 = Color(0xFF6A_1B9A)
+
+        /// Darken 4, the darkest: `#4A148C`.
+        public static let darken4 = Color(0xFF4A_148C)
+
+        /// Accent 1, A100: `#EA80FC`.
+        public static let accent1 = Color(0xFFEA_80FC)
+
+        /// Accent 2, A200: `#E040FB`.
+        public static let accent2 = Color(0xFFE0_40FB)
+
+        /// Accent 3, A400: `#D500F9`.
+        public static let accent3 = Color(0xFFD5_00F9)
+
+        /// Accent 4, A700: `#AA00FF`.
+        public static let accent4 = Color(0xFFAA_00FF)
+    }
+
+    /// The deep purple hue.
+    public struct DeepPurple {
+        init() { }
+
+        /// Lighten 5, the lightest: `#EDE7F6`.
+        public static let lighten5 = Color(0xFFED_E7F6)
+
+        /// Lighten 4: `#D1C4E9`.
+        public static let lighten4 = Color(0xFFD1_C4E9)
+
+        /// Lighten 3: `#B39DDB`.
+        public static let lighten3 = Color(0xFFB3_9DDB)
+
+        /// Lighten 2: `#9575CD`.
+        public static let lighten2 = Color(0xFF95_75CD)
+
+        /// Lighten 1: `#7E57C2`.
+        public static let lighten1 = Color(0xFF7E_57C2)
+
+        /// The primary shade, 500: `#673AB7`.
+        public static let medium = Color(0xFF67_3AB7)
+
+        /// Darken 1: `#5E35B1`.
+        public static let darken1 = Color(0xFF5E_35B1)
+
+        /// Darken 2: `#512DA8`.
+        public static let darken2 = Color(0xFF51_2DA8)
+
+        /// Darken 3: `#4527A0`.
+        public static let darken3 = Color(0xFF45_27A0)
+
+        /// Darken 4, the darkest: `#311B92`.
+        public static let darken4 = Color(0xFF31_1B92)
+
+        /// Accent 1, A100: `#B388FF`.
+        public static let accent1 = Color(0xFFB3_88FF)
+
+        /// Accent 2, A200: `#7C4DFF`.
+        public static let accent2 = Color(0xFF7C_4DFF)
+
+        /// Accent 3, A400: `#651FFF`.
+        public static let accent3 = Color(0xFF65_1FFF)
+
+        /// Accent 4, A700: `#6200EA`.
+        public static let accent4 = Color(0xFF62_00EA)
+    }
+
+    /// The indigo hue.
+    public struct Indigo {
+        init() { }
+
+        /// Lighten 5, the lightest: `#E8EAF6`.
+        public static let lighten5 = Color(0xFFE8_EAF6)
+
+        /// Lighten 4: `#C5CAE9`.
+        public static let lighten4 = Color(0xFFC5_CAE9)
+
+        /// Lighten 3: `#9FA8DA`.
+        public static let lighten3 = Color(0xFF9F_A8DA)
+
+        /// Lighten 2: `#7986CB`.
+        public static let lighten2 = Color(0xFF79_86CB)
+
+        /// Lighten 1: `#5C6BC0`.
+        public static let lighten1 = Color(0xFF5C_6BC0)
+
+        /// The primary shade, 500: `#3F51B5`.
+        public static let medium = Color(0xFF3F_51B5)
+
+        /// Darken 1: `#3949AB`.
+        public static let darken1 = Color(0xFF39_49AB)
+
+        /// Darken 2: `#303F9F`.
+        public static let darken2 = Color(0xFF30_3F9F)
+
+        /// Darken 3: `#283593`.
+        public static let darken3 = Color(0xFF28_3593)
+
+        /// Darken 4, the darkest: `#1A237E`.
+        public static let darken4 = Color(0xFF1A_237E)
+
+        /// Accent 1, A100: `#8C9EFF`.
+        public static let accent1 = Color(0xFF8C_9EFF)
+
+        /// Accent 2, A200: `#536DFE`.
+        public static let accent2 = Color(0xFF53_6DFE)
+
+        /// Accent 3, A400: `#3D5AFE`.
+        public static let accent3 = Color(0xFF3D_5AFE)
+
+        /// Accent 4, A700: `#304FFE`.
+        public static let accent4 = Color(0xFF30_4FFE)
+    }
+
+    /// The blue hue.
+    public struct Blue {
+        init() { }
+
+        /// Lighten 5, the lightest: `#E3F2FD`.
+        public static let lighten5 = Color(0xFFE3_F2FD)
+
+        /// Lighten 4: `#BBDEFB`.
+        public static let lighten4 = Color(0xFFBB_DEFB)
+
+        /// Lighten 3: `#90CAF9`.
+        public static let lighten3 = Color(0xFF90_CAF9)
+
+        /// Lighten 2: `#64B5F6`.
+        public static let lighten2 = Color(0xFF64_B5F6)
+
+        /// Lighten 1: `#42A5F5`.
+        public static let lighten1 = Color(0xFF42_A5F5)
+
+        /// The primary shade, 500: `#2196F3`.
+        public static let medium = Color(0xFF21_96F3)
+
+        /// Darken 1: `#1E88E5`.
+        public static let darken1 = Color(0xFF1E_88E5)
+
+        /// Darken 2: `#1976D2`.
+        public static let darken2 = Color(0xFF19_76D2)
+
+        /// Darken 3: `#1565C0`.
+        public static let darken3 = Color(0xFF15_65C0)
+
+        /// Darken 4, the darkest: `#0D47A1`.
+        public static let darken4 = Color(0xFF0D_47A1)
+
+        /// Accent 1, A100: `#82B1FF`.
+        public static let accent1 = Color(0xFF82_B1FF)
+
+        /// Accent 2, A200: `#448AFF`.
+        public static let accent2 = Color(0xFF44_8AFF)
+
+        /// Accent 3, A400: `#2979FF`.
+        public static let accent3 = Color(0xFF29_79FF)
+
+        /// Accent 4, A700: `#2962FF`.
+        public static let accent4 = Color(0xFF29_62FF)
+    }
+
+    /// The light blue hue.
+    public struct LightBlue {
+        init() { }
+
+        /// Lighten 5, the lightest: `#E1F5FE`.
+        public static let lighten5 = Color(0xFFE1_F5FE)
+
+        /// Lighten 4: `#B3E5FC`.
+        public static let lighten4 = Color(0xFFB3_E5FC)
+
+        /// Lighten 3: `#81D4FA`.
+        public static let lighten3 = Color(0xFF81_D4FA)
+
+        /// Lighten 2: `#4FC3F7`.
+        public static let lighten2 = Color(0xFF4F_C3F7)
+
+        /// Lighten 1: `#29B6F6`.
+        public static let lighten1 = Color(0xFF29_B6F6)
+
+        /// The primary shade, 500: `#03A9F4`.
+        public static let medium = Color(0xFF03_A9F4)
+
+        /// Darken 1: `#039BE5`.
+        public static let darken1 = Color(0xFF03_9BE5)
+
+        /// Darken 2: `#0288D1`.
+        public static let darken2 = Color(0xFF02_88D1)
+
+        /// Darken 3: `#0277BD`.
+        public static let darken3 = Color(0xFF02_77BD)
+
+        /// Darken 4, the darkest: `#01579B`.
+        public static let darken4 = Color(0xFF01_579B)
+
+        /// Accent 1, A100: `#80D8FF`.
+        public static let accent1 = Color(0xFF80_D8FF)
+
+        /// Accent 2, A200: `#40C4FF`.
+        public static let accent2 = Color(0xFF40_C4FF)
+
+        /// Accent 3, A400: `#00B0FF`.
+        public static let accent3 = Color(0xFF00_B0FF)
+
+        /// Accent 4, A700: `#0091EA`.
+        public static let accent4 = Color(0xFF00_91EA)
+    }
+
+    /// The cyan hue.
+    public struct Cyan {
+        init() { }
+
+        /// Lighten 5, the lightest: `#E0F7FA`.
+        public static let lighten5 = Color(0xFFE0_F7FA)
+
+        /// Lighten 4: `#B2EBF2`.
+        public static let lighten4 = Color(0xFFB2_EBF2)
+
+        /// Lighten 3: `#80DEEA`.
+        public static let lighten3 = Color(0xFF80_DEEA)
+
+        /// Lighten 2: `#4DD0E1`.
+        public static let lighten2 = Color(0xFF4D_D0E1)
+
+        /// Lighten 1: `#26C6DA`.
+        public static let lighten1 = Color(0xFF26_C6DA)
+
+        /// The primary shade, 500: `#00BCD4`.
+        public static let medium = Color(0xFF00_BCD4)
+
+        /// Darken 1: `#00ACC1`.
+        public static let darken1 = Color(0xFF00_ACC1)
+
+        /// Darken 2: `#0097A7`.
+        public static let darken2 = Color(0xFF00_97A7)
+
+        /// Darken 3: `#00838F`.
+        public static let darken3 = Color(0xFF00_838F)
+
+        /// Darken 4, the darkest: `#006064`.
+        public static let darken4 = Color(0xFF00_6064)
+
+        /// Accent 1, A100: `#84FFFF`.
+        public static let accent1 = Color(0xFF84_FFFF)
+
+        /// Accent 2, A200: `#18FFFF`.
+        public static let accent2 = Color(0xFF18_FFFF)
+
+        /// Accent 3, A400: `#00E5FF`.
+        public static let accent3 = Color(0xFF00_E5FF)
+
+        /// Accent 4, A700: `#00B8D4`.
+        public static let accent4 = Color(0xFF00_B8D4)
+    }
+
+    /// The teal hue.
+    public struct Teal {
+        init() { }
+
+        /// Lighten 5, the lightest: `#E0F2F1`.
+        public static let lighten5 = Color(0xFFE0_F2F1)
+
+        /// Lighten 4: `#B2DFDB`.
+        public static let lighten4 = Color(0xFFB2_DFDB)
+
+        /// Lighten 3: `#80CBC4`.
+        public static let lighten3 = Color(0xFF80_CBC4)
+
+        /// Lighten 2: `#4DB6AC`.
+        public static let lighten2 = Color(0xFF4D_B6AC)
+
+        /// Lighten 1: `#26A69A`.
+        public static let lighten1 = Color(0xFF26_A69A)
+
+        /// The primary shade, 500: `#009688`.
+        public static let medium = Color(0xFF00_9688)
+
+        /// Darken 1: `#00897B`.
+        public static let darken1 = Color(0xFF00_897B)
+
+        /// Darken 2: `#00796B`.
+        public static let darken2 = Color(0xFF00_796B)
+
+        /// Darken 3: `#00695C`.
+        public static let darken3 = Color(0xFF00_695C)
+
+        /// Darken 4, the darkest: `#004D40`.
+        public static let darken4 = Color(0xFF00_4D40)
+
+        /// Accent 1, A100: `#A7FFEB`.
+        public static let accent1 = Color(0xFFA7_FFEB)
+
+        /// Accent 2, A200: `#64FFDA`.
+        public static let accent2 = Color(0xFF64_FFDA)
+
+        /// Accent 3, A400: `#1DE9B6`.
+        public static let accent3 = Color(0xFF1D_E9B6)
+
+        /// Accent 4, A700: `#00BFA5`.
+        public static let accent4 = Color(0xFF00_BFA5)
+    }
+
+    /// The green hue.
+    public struct Green {
+        init() { }
+
+        /// Lighten 5, the lightest: `#E8F5E9`.
+        public static let lighten5 = Color(0xFFE8_F5E9)
+
+        /// Lighten 4: `#C8E6C9`.
+        public static let lighten4 = Color(0xFFC8_E6C9)
+
+        /// Lighten 3: `#A5D6A7`.
+        public static let lighten3 = Color(0xFFA5_D6A7)
+
+        /// Lighten 2: `#81C784`.
+        public static let lighten2 = Color(0xFF81_C784)
+
+        /// Lighten 1: `#66BB6A`.
+        public static let lighten1 = Color(0xFF66_BB6A)
+
+        /// The primary shade, 500: `#4CAF50`.
+        public static let medium = Color(0xFF4C_AF50)
+
+        /// Darken 1: `#43A047`.
+        public static let darken1 = Color(0xFF43_A047)
+
+        /// Darken 2: `#388E3C`.
+        public static let darken2 = Color(0xFF38_8E3C)
+
+        /// Darken 3: `#2E7D32`.
+        public static let darken3 = Color(0xFF2E_7D32)
+
+        /// Darken 4, the darkest: `#1B5E20`.
+        public static let darken4 = Color(0xFF1B_5E20)
+
+        /// Accent 1, A100: `#B9F6CA`.
+        public static let accent1 = Color(0xFFB9_F6CA)
+
+        /// Accent 2, A200: `#69F0AE`.
+        public static let accent2 = Color(0xFF69_F0AE)
+
+        /// Accent 3, A400: `#00E676`.
+        public static let accent3 = Color(0xFF00_E676)
+
+        /// Accent 4, A700: `#00C853`.
+        public static let accent4 = Color(0xFF00_C853)
+    }
+
+    /// The light green hue.
+    public struct LightGreen {
+        init() { }
+
+        /// Lighten 5, the lightest: `#F1F8E9`.
+        public static let lighten5 = Color(0xFFF1_F8E9)
+
+        /// Lighten 4: `#DCEDC8`.
+        public static let lighten4 = Color(0xFFDC_EDC8)
+
+        /// Lighten 3: `#C5E1A5`.
+        public static let lighten3 = Color(0xFFC5_E1A5)
+
+        /// Lighten 2: `#AED581`.
+        public static let lighten2 = Color(0xFFAE_D581)
+
+        /// Lighten 1: `#9CCC65`.
+        public static let lighten1 = Color(0xFF9C_CC65)
+
+        /// The primary shade, 500: `#8BC34A`.
+        public static let medium = Color(0xFF8B_C34A)
+
+        /// Darken 1: `#7CB342`.
+        public static let darken1 = Color(0xFF7C_B342)
+
+        /// Darken 2: `#689F38`.
+        public static let darken2 = Color(0xFF68_9F38)
+
+        /// Darken 3: `#558B2F`.
+        public static let darken3 = Color(0xFF55_8B2F)
+
+        /// Darken 4, the darkest: `#33691E`.
+        public static let darken4 = Color(0xFF33_691E)
+
+        /// Accent 1, A100: `#CCFF90`.
+        public static let accent1 = Color(0xFFCC_FF90)
+
+        /// Accent 2, A200: `#B2FF59`.
+        public static let accent2 = Color(0xFFB2_FF59)
+
+        /// Accent 3, A400: `#76FF03`.
+        public static let accent3 = Color(0xFF76_FF03)
+
+        /// Accent 4, A700: `#64DD17`.
+        public static let accent4 = Color(0xFF64_DD17)
+    }
+
+    /// The lime hue.
+    public struct Lime {
+        init() { }
+
+        /// Lighten 5, the lightest: `#F9FBE7`.
+        public static let lighten5 = Color(0xFFF9_FBE7)
+
+        /// Lighten 4: `#F0F4C3`.
+        public static let lighten4 = Color(0xFFF0_F4C3)
+
+        /// Lighten 3: `#E6EE9C`.
+        public static let lighten3 = Color(0xFFE6_EE9C)
+
+        /// Lighten 2: `#DCE775`.
+        public static let lighten2 = Color(0xFFDC_E775)
+
+        /// Lighten 1: `#D4E157`.
+        public static let lighten1 = Color(0xFFD4_E157)
+
+        /// The primary shade, 500: `#CDDC39`.
+        public static let medium = Color(0xFFCD_DC39)
+
+        /// Darken 1: `#C0CA33`.
+        public static let darken1 = Color(0xFFC0_CA33)
+
+        /// Darken 2: `#AFB42B`.
+        public static let darken2 = Color(0xFFAF_B42B)
+
+        /// Darken 3: `#9E9D24`.
+        public static let darken3 = Color(0xFF9E_9D24)
+
+        /// Darken 4, the darkest: `#827717`.
+        public static let darken4 = Color(0xFF82_7717)
+
+        /// Accent 1, A100: `#F4FF81`.
+        public static let accent1 = Color(0xFFF4_FF81)
+
+        /// Accent 2, A200: `#EEFF41`.
+        public static let accent2 = Color(0xFFEE_FF41)
+
+        /// Accent 3, A400: `#C6FF00`.
+        public static let accent3 = Color(0xFFC6_FF00)
+
+        /// Accent 4, A700: `#AEEA00`.
+        public static let accent4 = Color(0xFFAE_EA00)
+    }
+
+    /// The yellow hue.
+    public struct Yellow {
+        init() { }
+
+        /// Lighten 5, the lightest: `#FFFDE7`.
+        public static let lighten5 = Color(0xFFFF_FDE7)
+
+        /// Lighten 4: `#FFF9C4`.
+        public static let lighten4 = Color(0xFFFF_F9C4)
+
+        /// Lighten 3: `#FFF59D`.
+        public static let lighten3 = Color(0xFFFF_F59D)
+
+        /// Lighten 2: `#FFF176`.
+        public static let lighten2 = Color(0xFFFF_F176)
+
+        /// Lighten 1: `#FFEE58`.
+        public static let lighten1 = Color(0xFFFF_EE58)
+
+        /// The primary shade, 500: `#FFEB3B`.
+        public static let medium = Color(0xFFFF_EB3B)
+
+        /// Darken 1: `#FDD835`.
+        public static let darken1 = Color(0xFFFD_D835)
+
+        /// Darken 2: `#FBC02D`.
+        public static let darken2 = Color(0xFFFB_C02D)
+
+        /// Darken 3: `#F9A825`.
+        public static let darken3 = Color(0xFFF9_A825)
+
+        /// Darken 4, the darkest: `#F57F17`.
+        public static let darken4 = Color(0xFFF5_7F17)
+
+        /// Accent 1, A100: `#FFFF8D`.
+        public static let accent1 = Color(0xFFFF_FF8D)
+
+        /// Accent 2, A200: `#FFFF00`.
+        public static let accent2 = Color(0xFFFF_FF00)
+
+        /// Accent 3, A400: `#FFEA00`.
+        public static let accent3 = Color(0xFFFF_EA00)
+
+        /// Accent 4, A700: `#FFD600`.
+        public static let accent4 = Color(0xFFFF_D600)
+    }
+
+    /// The amber hue.
+    public struct Amber {
+        init() { }
+
+        /// Lighten 5, the lightest: `#FFF8E1`.
+        public static let lighten5 = Color(0xFFFF_F8E1)
+
+        /// Lighten 4: `#FFECB3`.
+        public static let lighten4 = Color(0xFFFF_ECB3)
+
+        /// Lighten 3: `#FFE082`.
+        public static let lighten3 = Color(0xFFFF_E082)
+
+        /// Lighten 2: `#FFD54F`.
+        public static let lighten2 = Color(0xFFFF_D54F)
+
+        /// Lighten 1: `#FFCA28`.
+        public static let lighten1 = Color(0xFFFF_CA28)
+
+        /// The primary shade, 500: `#FFC107`.
+        public static let medium = Color(0xFFFF_C107)
+
+        /// Darken 1: `#FFB300`.
+        public static let darken1 = Color(0xFFFF_B300)
+
+        /// Darken 2: `#FFA000`.
+        public static let darken2 = Color(0xFFFF_A000)
+
+        /// Darken 3: `#FF8F00`.
+        public static let darken3 = Color(0xFFFF_8F00)
+
+        /// Darken 4, the darkest: `#FF6F00`.
+        public static let darken4 = Color(0xFFFF_6F00)
+
+        /// Accent 1, A100: `#FFE57F`.
+        public static let accent1 = Color(0xFFFF_E57F)
+
+        /// Accent 2, A200: `#FFD740`.
+        public static let accent2 = Color(0xFFFF_D740)
+
+        /// Accent 3, A400: `#FFC400`.
+        public static let accent3 = Color(0xFFFF_C400)
+
+        /// Accent 4, A700: `#FFAB00`.
+        public static let accent4 = Color(0xFFFF_AB00)
+    }
+
+    /// The orange hue.
+    public struct Orange {
+        init() { }
+
+        /// Lighten 5, the lightest: `#FFF3E0`.
+        public static let lighten5 = Color(0xFFFF_F3E0)
+
+        /// Lighten 4: `#FFE0B2`.
+        public static let lighten4 = Color(0xFFFF_E0B2)
+
+        /// Lighten 3: `#FFCC80`.
+        public static let lighten3 = Color(0xFFFF_CC80)
+
+        /// Lighten 2: `#FFB74D`.
+        public static let lighten2 = Color(0xFFFF_B74D)
+
+        /// Lighten 1: `#FFA726`.
+        public static let lighten1 = Color(0xFFFF_A726)
+
+        /// The primary shade, 500: `#FF9800`.
+        public static let medium = Color(0xFFFF_9800)
+
+        /// Darken 1: `#FB8C00`.
+        public static let darken1 = Color(0xFFFB_8C00)
+
+        /// Darken 2: `#F57C00`.
+        public static let darken2 = Color(0xFFF5_7C00)
+
+        /// Darken 3: `#EF6C00`.
+        public static let darken3 = Color(0xFFEF_6C00)
+
+        /// Darken 4, the darkest: `#E65100`.
+        public static let darken4 = Color(0xFFE6_5100)
+
+        /// Accent 1, A100: `#FFD180`.
+        public static let accent1 = Color(0xFFFF_D180)
+
+        /// Accent 2, A200: `#FFAB40`.
+        public static let accent2 = Color(0xFFFF_AB40)
+
+        /// Accent 3, A400: `#FF9100`.
+        public static let accent3 = Color(0xFFFF_9100)
+
+        /// Accent 4, A700: `#FF6D00`.
+        public static let accent4 = Color(0xFFFF_6D00)
+    }
+
+    /// The deep orange hue.
+    public struct DeepOrange {
+        init() { }
+
+        /// Lighten 5, the lightest: `#FBE9E7`.
+        public static let lighten5 = Color(0xFFFB_E9E7)
+
+        /// Lighten 4: `#FFCCBC`.
+        public static let lighten4 = Color(0xFFFF_CCBC)
+
+        /// Lighten 3: `#FFAB91`.
+        public static let lighten3 = Color(0xFFFF_AB91)
+
+        /// Lighten 2: `#FF8A65`.
+        public static let lighten2 = Color(0xFFFF_8A65)
+
+        /// Lighten 1: `#FF7043`.
+        public static let lighten1 = Color(0xFFFF_7043)
+
+        /// The primary shade, 500: `#FF5722`.
+        public static let medium = Color(0xFFFF_5722)
+
+        /// Darken 1: `#F4511E`.
+        public static let darken1 = Color(0xFFF4_511E)
+
+        /// Darken 2: `#E64A19`.
+        public static let darken2 = Color(0xFFE6_4A19)
+
+        /// Darken 3: `#D84315`.
+        public static let darken3 = Color(0xFFD8_4315)
+
+        /// Darken 4, the darkest: `#BF360C`.
+        public static let darken4 = Color(0xFFBF_360C)
+
+        /// Accent 1, A100: `#FF9E80`.
+        public static let accent1 = Color(0xFFFF_9E80)
+
+        /// Accent 2, A200: `#FF6E40`.
+        public static let accent2 = Color(0xFFFF_6E40)
+
+        /// Accent 3, A400: `#FF3D00`.
+        public static let accent3 = Color(0xFFFF_3D00)
+
+        /// Accent 4, A700: `#DD2C00`.
+        public static let accent4 = Color(0xFFDD_2C00)
+    }
+
+    /// The brown hue, which has no accents.
+    public struct Brown {
+        init() { }
+
+        /// Lighten 5, the lightest: `#EFEBE9`.
+        public static let lighten5 = Color(0xFFEF_EBE9)
+
+        /// Lighten 4: `#D7CCC8`.
+        public static let lighten4 = Color(0xFFD7_CCC8)
+
+        /// Lighten 3: `#BCAAA4`.
+        public static let lighten3 = Color(0xFFBC_AAA4)
+
+        /// Lighten 2: `#A1887F`.
+        public static let lighten2 = Color(0xFFA1_887F)
+
+        /// Lighten 1: `#8D6E63`.
+        public static let lighten1 = Color(0xFF8D_6E63)
+
+        /// The primary shade, 500: `#795548`.
+        public static let medium = Color(0xFF79_5548)
+
+        /// Darken 1: `#6D4C41`.
+        public static let darken1 = Color(0xFF6D_4C41)
+
+        /// Darken 2: `#5D4037`.
+        public static let darken2 = Color(0xFF5D_4037)
+
+        /// Darken 3: `#4E342E`.
+        public static let darken3 = Color(0xFF4E_342E)
+
+        /// Darken 4, the darkest: `#3E2723`.
+        public static let darken4 = Color(0xFF3E_2723)
+    }
+
+    /// The grey hue, which has no accents.
+    public struct Grey {
+        init() { }
+
+        /// Lighten 5, the lightest: `#FAFAFA`.
+        public static let lighten5 = Color(0xFFFA_FAFA)
+
+        /// Lighten 4: `#F5F5F5`.
+        public static let lighten4 = Color(0xFFF5_F5F5)
+
+        /// Lighten 3: `#EEEEEE`.
+        public static let lighten3 = Color(0xFFEE_EEEE)
+
+        /// Lighten 2: `#E0E0E0`.
+        public static let lighten2 = Color(0xFFE0_E0E0)
+
+        /// Lighten 1: `#BDBDBD`.
+        public static let lighten1 = Color(0xFFBD_BDBD)
+
+        /// The primary shade, 500: `#9E9E9E`.
+        public static let medium = Color(0xFF9E_9E9E)
+
+        /// Darken 1: `#757575`.
+        public static let darken1 = Color(0xFF75_7575)
+
+        /// Darken 2: `#616161`.
+        public static let darken2 = Color(0xFF61_6161)
+
+        /// Darken 3: `#424242`.
+        public static let darken3 = Color(0xFF42_4242)
+
+        /// Darken 4, the darkest: `#212121`.
+        public static let darken4 = Color(0xFF21_2121)
+    }
+
+    /// The blue grey hue, which has no accents.
+    public struct BlueGrey {
+        init() { }
+
+        /// Lighten 5, the lightest: `#ECEFF1`.
+        public static let lighten5 = Color(0xFFEC_EFF1)
+
+        /// Lighten 4: `#CFD8DC`.
+        public static let lighten4 = Color(0xFFCF_D8DC)
+
+        /// Lighten 3: `#B0BEC5`.
+        public static let lighten3 = Color(0xFFB0_BEC5)
+
+        /// Lighten 2: `#90A4AE`.
+        public static let lighten2 = Color(0xFF90_A4AE)
+
+        /// Lighten 1: `#78909C`.
+        public static let lighten1 = Color(0xFF78_909C)
+
+        /// The primary shade, 500: `#607D8B`.
+        public static let medium = Color(0xFF60_7D8B)
+
+        /// Darken 1: `#546E7A`.
+        public static let darken1 = Color(0xFF54_6E7A)
+
+        /// Darken 2: `#455A64`.
+        public static let darken2 = Color(0xFF45_5A64)
+
+        /// Darken 3: `#37474F`.
+        public static let darken3 = Color(0xFF37_474F)
+
+        /// Darken 4, the darkest: `#263238`.
+        public static let darken4 = Color(0xFF26_3238)
+    }
+}

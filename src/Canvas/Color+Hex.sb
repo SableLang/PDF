@@ -1,0 +1,165 @@
+module Pdf.Canvas
+
+import Sable.Drawing
+
+// QuestPDF's Color (Infrastructure/Color.cs, Helpers/ColorParser.cs) on
+// Sable.Drawing's Color, which is this library's colour type: there is one
+// spelling of a colour (AGENTS.md). Sable.Drawing keeps each component as an
+// F32 from 0 to 1; a colour made of bytes, as every colour here is, keeps
+// them exactly, and `argb` gives them back.
+//
+// Where the two differ, Sable.Drawing's stands, as an extension cannot
+// replace it:
+// - `hex` is Sable.Drawing's CSS text, `#rrggbb` or `#rrggbbaa`; QuestPDF's
+//   integer value is `argb` here, and its text `description`.
+// - QuestPDF's byte components `Alpha`, `Red`, `Green` and `Blue` are
+//   `rgba8.a`, `.r`, `.g` and `.b`: `Color.red`, `.green` and `.blue` are
+//   Sable.Drawing's named colours.
+// - `withAlpha(_: F32)` is Sable.Drawing's: the fraction is kept as it is,
+//   not truncated to a byte (QuestPDF makes 0.5 the byte 127, here it is
+//   128 once written as one), and is not checked to be from 0 to 1.
+//   QuestPDF's byte overload, `withAlpha(byte)`, is not here: beside
+//   Sable.Drawing's it makes `withAlpha(1)` ambiguous, in Anbu too (an
+//   extension reaches every module); `Color.fromArgb` takes a byte.
+// - `Color.parse` reads CSS's `#RRGGBBAA`; `fromHex` reads QuestPDF's
+//   `#AARRGGBB`.
+
+extension Color {
+    /// The colour whose value is `argb`, laid out `0xAARRGGBB`, kept as it
+    /// is: `Color(0)` is transparent black. `fromUInt(_:)` is QuestPDF's
+    /// conversion from an integer, which makes a small value opaque.
+    ///
+    /// ```sable
+    /// assert(Color(0x80FF0000).rgba8 == Rgba8(r: 255, g: 0, b: 0, a: 128))
+    /// assert(Color(0) == Color.transparent)
+    /// ```
+    public init(_ argb: U32) {
+        self.init(Rgba8(r: U8.truncating(argb >> 16), g: U8.truncating(argb >> 8), b: U8.truncating(argb), a: U8.truncating(argb >> 24)))
+    }
+
+    /// The value, `0xAARRGGBB`, each component rounded to a byte: what
+    /// QuestPDF converts a colour to as a `uint`.
+    ///
+    /// ```sable
+    /// assert(Color(0x80FF8800).argb == 0x80FF8800)
+    /// assert(Color.red.argb == 0xFFFF0000)
+    /// ```
+    public var argb: U32 {
+        get {
+            let p = rgba8
+            return U32(p.a) << 24 | U32(p.r) << 16 | U32(p.g) << 8 | U32(p.b)
+        }
+    }
+
+    /// The opaque colour of the three bytes.
+    ///
+    /// ```sable
+    /// assert(Color.fromRgb(1, 2, 3).argb == 0xFF010203)
+    /// ```
+    public static fn fromRgb(_ red: U8, _ green: U8, _ blue: U8) -> Color {
+        return Color(Rgba8(r: red, g: green, b: blue, a: 255))
+    }
+
+    /// The colour of the four bytes.
+    ///
+    /// ```sable
+    /// assert(Color.fromArgb(0x10, 1, 2, 3).argb == 0x10010203)
+    /// ```
+    public static fn fromArgb(_ alpha: U8, _ red: U8, _ green: U8, _ blue: U8) -> Color {
+        return Color(Rgba8(r: red, g: green, b: blue, a: alpha))
+    }
+
+    /// The colour an integer stands for, as QuestPDF converts a `uint`: a
+    /// value at or below `0xFFFFFF` is made opaque, so `0xFF8800` is opaque
+    /// orange, and a greater one is kept as it is. Fully transparent black
+    /// cannot be written so (`fromUInt(0)` is opaque black): `Color(0)` is
+    /// it (#3 row 12).
+    ///
+    /// ```sable
+    /// assert(Color.fromUInt(0xFF8800).argb == 0xFFFF8800)
+    /// assert(Color.fromUInt(0x20FF8800).argb == 0x20FF8800)
+    /// assert(Color.fromUInt(0) == Color.black)
+    /// ```
+    public static fn fromUInt(_ value: U32) -> Color {
+        return Color(value <= 0x00FF_FFFF ? value | 0xFF00_0000 : value)
+    }
+
+    /// The colour hex text writes, as QuestPDF reads it (`ColorParser`):
+    /// `#RGB`, `#ARGB`, `#RRGGBB` or `#AARRGGBB`, the hash optional (and any
+    /// number of them taken off), surrounding white space ignored, the
+    /// digits in either case. A form without alpha is opaque; a short
+    /// form's digits are each written twice, so `#F80` is `#FF8800`. Other
+    /// text throws `ColorParseError.InvalidFormat`, with QuestPDF's message.
+    ///
+    /// Eight digits are alpha first, unlike CSS's, which `Color.parse`
+    /// reads. Nothing is cached: QuestPDF keeps every result in a
+    /// process-wide dictionary, which a parse this cheap does not need.
+    ///
+    /// ```sable
+    /// assert(try! Color.fromHex("#F80") == Color(0xFFFF8800))
+    /// assert(try! Color.fromHex(" 20cf ") == Color(0x2200CCFF))
+    /// assert(try! Color.fromHex("##80FF8800") == Color(0x80FF8800))
+    /// ```
+    public static fn fromHex(_ text: String) throws(ColorParseError) -> Color {
+        let trimmed = text.trimmed()
+        let bytes = trimmed.utf8
+        var start = 0
+        while start < bytes.count && bytes[start] == 0x23 {
+            start += 1
+        }
+
+        let count = bytes.count - start
+        if count != 3 && count != 4 && count != 6 && count != 8 {
+            throw ColorParseError.InvalidFormat(text)
+        }
+
+        var value: U32 = 0
+        var index = start
+        while index < bytes.count {
+            guard let digit = hexDigit(bytes[index]) else {
+                throw ColorParseError.InvalidFormat(text)
+            }
+
+            value = count <= 4 ? value << 8 | digit << 4 | digit : value << 4 | digit
+            index += 1
+        }
+
+        return count == 3 || count == 6 ? Color(value | 0xFF00_0000) : Color(value)
+    }
+
+    /// The colour as QuestPDF writes it, in upper-case hex: `#RRGGBB` when
+    /// it is opaque, `#AARRGGBB` when it is not. `fromHex(_:)` reads it back.
+    ///
+    /// ```sable
+    /// assert(Color(0xFFFF8800).description == "#FF8800")
+    /// assert(Color(0x20FF8800).description == "#20FF8800")
+    /// assert(Color(0).description == "#00000000")
+    /// ```
+    public var description: String {
+        get {
+            let value = argb
+            if value >> 24 == 0xFF {
+                return "#\(value & 0x00FF_FFFF:06X)"
+            }
+
+            return "#\(value:08X)"
+        }
+    }
+}
+
+// The value of an ASCII hex digit, in either case; none for any other byte.
+fn hexDigit(_ byte: U8) -> U32? {
+    if byte >= 0x30 && byte <= 0x39 {
+        return U32(byte - 0x30)
+    }
+
+    if byte >= 0x41 && byte <= 0x46 {
+        return U32(byte - 0x41 + 10)
+    }
+
+    if byte >= 0x61 && byte <= 0x66 {
+        return U32(byte - 0x61 + 10)
+    }
+
+    return none
+}

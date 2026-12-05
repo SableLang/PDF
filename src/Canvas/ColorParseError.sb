@@ -1,0 +1,25 @@
+module Pdf.Canvas
+
+/// Why text is not a colour: what `Color.fromHex(_:)` throws, with
+/// QuestPDF's message word for word.
+///
+/// ```sable
+/// let error = ColorParseError.InvalidFormat("#12")
+/// assert(error.description().hasPrefix("The provided value '#12' is not a valid hex color."))
+/// ```
+@derive(Equatable, Debug)
+public union ColorParseError: Error {
+    /// The text is not in any of the four hex forms.
+    InvalidFormat(String)
+
+    /// What went wrong, and the forms that are read.
+    ///
+    /// ```sable
+    /// assert(ColorParseError.InvalidFormat("").description().contains("#RGB, #ARGB, #RRGGBB, #AARRGGBB"))
+    /// ```
+    public fn description() -> String {
+        return match self {
+            case .InvalidFormat(let input) => "The provided value '\(input)' is not a valid hex color. The following formats are supported: #RGB, #ARGB, #RRGGBB, #AARRGGBB. The hash sign is optional so the following formats are also valid: RGB, ARGB, RRGGBB, AARRGGBB. For example #FF8800 is a solid orange color, while #20CF is a barely visible aqua color."
+        }
+    }
+}

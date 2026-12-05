@@ -1,0 +1,310 @@
+module PlaceholdersTests
+
+// Placeholders: with a fixed seed, moment and locale every generator gives
+// the same text (snapshots); over 10 000 draws each keeps to its shape and
+// range; the image is a PNG of the scaled size in two colours; the shared
+// source is the same after the same seed. Nothing here reads the clock, the
+// system's locale or its random numbers: every call is given a generator.
+
+import Sable.Testing
+import Sable.Drawing.{ Image, Png, Rgba8 }
+import Sable.Globalization
+import Sable.Time
+import Pdf
+
+let english: Locale = Locale.of("en-US")!
+let moment: OffsetDateTime = OffsetDateTime.of(year: 2026, month: 6, day: 15, hour: 12, minute: 30, offset: UtcOffset.utc)!
+
+// The words of the list, and those of more than eight letters.
+fn words(_ text: String) -> String[>..] {
+    return text.split(separator: ' ').map { String($0) }
+}
+
+fn isLower(_ word: String) -> Bool {
+    return !word.isEmpty && word.utf8.allSatisfy { $0 >= 0x61 && $0 <= 0x7A }
+}
+
+fn isCapitalised(_ word: String) -> Bool {
+    let bytes = word.utf8
+    if bytes.count == 0 || bytes[0] < 0x41 || bytes[0] > 0x5A {
+        return false
+    }
+
+    return isLower(String(word.dropFirst(1))) || word.count == 1
+}
+
+fn number(_ text: String) -> Int {
+    return try! Int.parse(text)
+}
+
+let hues: String[>..] = ["Red", "Pink", "Purple", "DeepPurple", "Indigo", "Blue", "LightBlue", "Cyan", "Teal", "Green", "LightGreen", "Lime", "Yellow", "Amber", "Orange", "DeepOrange", "Brown", "Grey", "BlueGrey"]
+
+let lightShades: Color[>..] = [
+    Colors.Red.lighten3, Colors.Pink.lighten3, Colors.Purple.lighten3, Colors.DeepPurple.lighten3,
+    Colors.Indigo.lighten3, Colors.Blue.lighten3, Colors.LightBlue.lighten3, Colors.Cyan.lighten3,
+    Colors.Teal.lighten3, Colors.Green.lighten3, Colors.LightGreen.lighten3, Colors.Lime.lighten3,
+    Colors.Yellow.lighten3, Colors.Amber.lighten3, Colors.Orange.lighten3, Colors.DeepOrange.lighten3,
+    Colors.Brown.lighten3, Colors.Grey.lighten3, Colors.BlueGrey.lighten3,
+]
+
+let mediumShades: Color[>..] = [
+    Colors.Red.medium, Colors.Pink.medium, Colors.Purple.medium, Colors.DeepPurple.medium,
+    Colors.Indigo.medium, Colors.Blue.medium, Colors.LightBlue.medium, Colors.Cyan.medium,
+    Colors.Teal.medium, Colors.Green.medium, Colors.LightGreen.medium, Colors.Lime.medium,
+    Colors.Yellow.medium, Colors.Amber.medium, Colors.Orange.medium, Colors.DeepOrange.medium,
+    Colors.Brown.medium, Colors.Grey.medium, Colors.BlueGrey.medium,
+]
+
+let draws = 10_000
+
+// ---- Snapshots --------------------------------------------------------------
+
+// Every generator, in turn, from one seeded generator.
+fn everything(seed: U64) -> String {
+    var g = Pcg64(seed: seed)
+    let lines: String[>..] = [
+        Placeholders.label(using: &g),
+        Placeholders.sentence(using: &g),
+        Placeholders.question(using: &g),
+        Placeholders.paragraph(using: &g),
+        Placeholders.paragraphs(using: &g),
+        Placeholders.email(using: &g),
+        Placeholders.name(using: &g),
+        Placeholders.phoneNumber(using: &g),
+        Placeholders.webpageUrl(using: &g),
+        Placeholders.price(locale: english, using: &g),
+        Placeholders.price(currency: "EUR", locale: Locale.of("de")!, using: &g),
+        Placeholders.time(relativeTo: moment, locale: english, using: &g),
+        Placeholders.shortDate(relativeTo: moment, locale: english, using: &g),
+        Placeholders.longDate(relativeTo: moment, locale: english, using: &g),
+        Placeholders.dateTime(relativeTo: moment, locale: english, using: &g),
+        Placeholders.integer(using: &g),
+        Placeholders.decimal(locale: english, using: &g),
+        Placeholders.percent(locale: english, using: &g),
+        Placeholders.backgroundColor(using: &g).description,
+        Placeholders.color(using: &g).description,
+    ]
+    return lines.joined(separator: "\n")
+}
+
+@test
+fn aSeedGivesTheSameTextEveryTime() {
+    assertSnapshot(everything(seed: 2026))
+    expect(everything(seed: 2026) == everything(seed: 2026))
+    expect(everything(seed: 2026) != everything(seed: 2027))
+}
+
+@test
+fn theSharedSourceRepeatsAfterTheSameSeed() {
+    Placeholders.reseed(99)
+    let first = [Placeholders.label(), Placeholders.sentence(), Placeholders.question(), Placeholders.paragraph(), Placeholders.paragraphs(), Placeholders.email(), Placeholders.name(), Placeholders.phoneNumber(), Placeholders.webpageUrl(), Placeholders.integer(), Placeholders.color().description, Placeholders.backgroundColor().description]
+    let image = Placeholders.image(10, 10)
+    Placeholders.reseed(99)
+    let second = [Placeholders.label(), Placeholders.sentence(), Placeholders.question(), Placeholders.paragraph(), Placeholders.paragraphs(), Placeholders.email(), Placeholders.name(), Placeholders.phoneNumber(), Placeholders.webpageUrl(), Placeholders.integer(), Placeholders.color().description, Placeholders.backgroundColor().description]
+    expect(first == second)
+    expect(Placeholders.image(10, 10) == image)
+    // The shared source's generators with the locale and the moment given.
+    Placeholders.reseed(5)
+    let fixed = [Placeholders.price(locale: english), Placeholders.time(relativeTo: moment, locale: english), Placeholders.shortDate(relativeTo: moment, locale: english), Placeholders.longDate(relativeTo: moment, locale: english), Placeholders.dateTime(relativeTo: moment, locale: english), Placeholders.decimal(locale: english), Placeholders.percent(locale: english)]
+    Placeholders.reseed(5)
+    expect(fixed == [Placeholders.price(locale: english), Placeholders.time(relativeTo: moment, locale: english), Placeholders.shortDate(relativeTo: moment, locale: english), Placeholders.longDate(relativeTo: moment, locale: english), Placeholders.dateTime(relativeTo: moment, locale: english), Placeholders.decimal(locale: english), Placeholders.percent(locale: english)])
+}
+
+@test
+fn loremIpsumIsTheClassicParagraph() {
+    let text = Placeholders.loremIpsum()
+    expect(text.hasPrefix("Lorem ipsum dolor sit amet, consectetur adipisicing elit, sed do eiusmod tempor incididunt"))
+    expect(text.hasSuffix("sunt in culpa qui officia deserunt mollit anim id est laborum."))
+    expect(words(text).count == 69)
+}
+
+// ---- Shapes -----------------------------------------------------------------
+
+// Words that begin with a capital, the rest of the list's words, and the
+// count between the bounds.
+fn checkWords(_ text: String, _ fewest: Int, _ most: Int) {
+    let list = words(text)
+    expect(list.count >= fewest && list.count <= most, "'\(text)'")
+    expect(isCapitalised(list[0]), "'\(text)'")
+    for word in list.dropFirst(1) {
+        expect(isLower(word), "'\(text)'")
+    }
+}
+
+fn stripped(_ text: String) -> String {
+    return String(text.dropLast(1))
+}
+
+@test
+fn labelsSentencesAndQuestionsHaveTheirWords() {
+    var g = Pcg64(seed: 1)
+    for _ in 0..<draws {
+        checkWords(Placeholders.label(using: &g), 2, 3)
+        let sentence = Placeholders.sentence(using: &g)
+        expect(sentence.hasSuffix("."))
+        checkWords(stripped(sentence), 6, 12)
+        let question = Placeholders.question(using: &g)
+        expect(question.hasSuffix("?"))
+        checkWords(stripped(question), 4, 8)
+    }
+}
+
+fn checkParagraph(_ paragraph: String) {
+    expect(paragraph.hasSuffix("."))
+    let sentences = stripped(paragraph).split(". ").map { String($0) }
+    expect(sentences.count >= 3 && sentences.count <= 5, "'\(paragraph)'")
+    for sentence in sentences {
+        checkWords(sentence, 6, 12)
+    }
+}
+
+@test
+fn paragraphsHaveTheirSentences() {
+    var g = Pcg64(seed: 2)
+    for _ in 0..<draws {
+        checkParagraph(Placeholders.paragraph(using: &g))
+    }
+
+    for _ in 0..<draws / 10 {
+        let paragraphs = Placeholders.paragraphs(using: &g).split(separator: '\n').map { String($0) }
+        expect(paragraphs.count >= 2 && paragraphs.count <= 4)
+        for paragraph in paragraphs {
+            checkParagraph(paragraph)
+        }
+    }
+}
+
+fn isLong(_ word: String) -> Bool {
+    return isLower(word) && word.count > 8
+}
+
+@test
+fn addressesNamesAndNumbersHaveTheirPatterns() {
+    var g = Pcg64(seed: 3)
+    for _ in 0..<draws {
+        let email = Placeholders.email(using: &g).split(separator: '@').map { String($0) }
+        require(email.count == 2)
+        let user = email[0]
+        let digits = String(user.dropFirst(user.count - 2))
+        expect(isLong(String(user.dropLast(2))) && number(digits) >= 10 && number(digits) <= 98, "\(user)")
+        expect(email[1].hasSuffix(".com") && isLong(String(email[1].dropLast(4))))
+
+        let name = words(Placeholders.name(using: &g))
+        expect(name.count == 2)
+        for part in name {
+            expect(isCapitalised(part) && part.count > 8)
+        }
+
+        let phone = Placeholders.phoneNumber(using: &g).split(separator: '-').map { String($0) }
+        require(phone.count == 3)
+        expect(number(phone[0]) >= 100 && number(phone[0]) <= 998)
+        expect(number(phone[1]) >= 100 && number(phone[1]) <= 998)
+        expect(number(phone[2]) >= 1000 && number(phone[2]) <= 9998)
+
+        let url = Placeholders.webpageUrl(using: &g)
+        expect(url.hasPrefix("www.") && url.hasSuffix(".com") && isLong(String(url.dropFirst(4).dropLast(4))), "\(url)")
+    }
+}
+
+@test
+fn numbersKeepToTheirRanges() throws {
+    var g = Pcg64(seed: 4)
+    var plain = NumberFormat.decimal
+    plain.grouping = .Never
+    for _ in 0..<draws {
+        let integer = number(Placeholders.integer(using: &g))
+        expect(integer >= 0 && integer <= 9999)
+
+        let price = Placeholders.price(locale: english, using: &g)
+        expect(price.hasPrefix("$") && price.hasSuffix(".99"), "\(price)")
+        let dollars: F64 = try F64.parse(String(price.dropFirst(1)), locale: english)
+        expect(dollars >= 0.99 && dollars <= 100.99)
+
+        let decimal = Placeholders.decimal(locale: english, using: &g)
+        let parts = decimal.split(separator: '.')
+        expect(parts.count == 2 && parts[1].count == 2, "\(decimal)")
+        let value: F64 = try F64.parse(decimal, locale: english)
+        expect(value >= 0 && value < 99)
+
+        let percent = Placeholders.percent(locale: english, using: &g)
+        expect(percent.hasSuffix("%"))
+        let share = number(String(percent.dropLast(1)))
+        expect(share >= 0 && share <= 100)
+    }
+}
+
+@test
+fn datesAreWithinFiveHundredDays() throws {
+    var g = Pcg64(seed: 5)
+    let short = DateTimeFormatter(date: .Short, locale: english)
+    let long = DateTimeFormatter(date: .Full, locale: english)
+    let both = DateTimeFormatter(date: .Short, time: .Medium, locale: english)
+    let time = DateTimeFormatter(time: .Medium, locale: english)
+    var earliest = 0
+    var latest = 0
+    for _ in 0..<draws {
+        let days = [
+            moment.date.daysUntil(try short.parseDate(Placeholders.shortDate(relativeTo: moment, locale: english, using: &g))),
+            moment.date.daysUntil(try long.parseDate(Placeholders.longDate(relativeTo: moment, locale: english, using: &g))),
+            moment.date.daysUntil(try both.parseDateTime(Placeholders.dateTime(relativeTo: moment, locale: english, using: &g)).date),
+        ]
+        for day in days {
+            expect(day >= -500 && day <= 500, "\(day)")
+            earliest = day < earliest ? day : earliest
+            latest = day > latest ? day : latest
+        }
+
+        _ = try time.parseTime(Placeholders.time(relativeTo: moment, locale: english, using: &g))
+    }
+
+    expect(earliest < -450 && latest > 450)
+}
+
+@test
+fn coloursAreFromTheirShade() {
+    var g = Pcg64(seed: 6)
+    var light = 0
+    var medium = 0
+    for _ in 0..<draws {
+        let background = Placeholders.backgroundColor(using: &g)
+        expect(lightShades.contains(background))
+        let color = Placeholders.color(using: &g)
+        expect(mediumShades.contains(color))
+        light |= 1 << lightShades.firstIndex(of: background)!
+        medium |= 1 << mediumShades.firstIndex(of: color)!
+    }
+
+    expect(light == (1 << hues.count) - 1 && medium == (1 << hues.count) - 1)
+}
+
+// ---- Images -----------------------------------------------------------------
+
+@test(arguments: [
+    (10, 20, 10, 20),
+    (63, 63, 63, 63),
+    (64, 64, 64, 64),
+    (400, 200, 64, 32),
+    (200, 400, 32, 64),
+    (1000, 10, 64, 1),
+    (128, 100, 64, 50),
+    (2, 1, 2, 1),
+])
+fn anImageIsAPngOfTheScaledSize(_ width: Int, _ height: Int, _ w: Int, _ h: Int) throws {
+    var g = Pcg64(seed: U64(width * 1000 + height))
+    let image: Image<Rgba8> = try Png.decode(Placeholders.image(width, height, using: &g))
+    expect(image.width == w && image.height == h)
+    let first = image[x: 0, y: 0]
+    let last = image[x: w - 1, y: h - 1]
+    expect(first != last)
+    expect(lightShades.contains(Color.fromRgb(first.r, first.g, first.b)))
+    expect(lightShades.contains(Color.fromRgb(last.r, last.g, last.b)))
+    expect(first.a == 255 && last.a == 255)
+}
+
+@test
+fn anImageWithoutAreaStops() {
+    expectPanic("Image width and height must be greater than 0.") {
+        var g = Pcg64(seed: 1)
+        _ = Placeholders.image(0, 10, using: &g)
+    }
+}
