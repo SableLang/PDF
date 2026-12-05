@@ -1,0 +1,23 @@
+module ImageEmbedOptionsTests
+
+// ImageEmbedOptions: QuestPDF's defaults, and what PDF/A sets (#25).
+
+import Sable.Testing
+import Sable.Drawing
+import Pdf.Images
+
+@test
+fn theDefaultsAreQuestPdfs() {
+    let options = ImageEmbedOptions()
+    expect(!options.predictor && options.compressionLevel == 3)
+    expect(options.deviceCmyk && options.maximumIccVersion == none)
+    expect(options.limits == ImageLimits())
+}
+
+@test
+fn everyOptionIsKept() {
+    let options = ImageEmbedOptions(predictor: true, compressionLevel: 9, deviceCmyk: false, maximumIccVersion: 4, limits: ImageLimits(maximumWidth: 10))
+    expect(options.predictor && options.compressionLevel == 9 && !options.deviceCmyk)
+    expect(options.maximumIccVersion == 4 && options.limits.maximumWidth == 10)
+    expect(options != ImageEmbedOptions())
+}

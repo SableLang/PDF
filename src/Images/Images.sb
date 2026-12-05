@@ -5,7 +5,22 @@ module Pdf.Images
 // re-encodes an image for the size it is drawn at.
 //
 // After QuestPDF's Infrastructure/Image.cs and the image calls into Skia.
-// Codecs are Sable.Drawing's (#8).
+// Codecs are Sable.Drawing's (#8). Written from ISO 32000-2 8.9 (images),
+// 8.6.5.5 (ICC profiles) and 11.6.5.3 (soft masks).
+//
+// `ImageEmbedder` writes a document's images, each distinct one once, as
+// `ImageXObject`s in an `ImageColorSpace`; what it gives back, an
+// `EmbeddedImage`, is drawn with `Pdf.Content.ContentWriter`, its EXIF
+// orientation applied by the placement matrix. `ImageXObject.read` takes an
+// image back from a parsed file. Sample data is always Flate-compressed
+// (#3's proposal, row 43).
+//
+// Waiting on Sable (#8): a JPEG's components, process and Adobe transform
+// are read from its markers here (`JpegHeader`), and PNGs are decoded and
+// re-compressed rather than passed through, and keep no `iCCP` profile.
+// Waiting here: the pipeline's images and variants (#20), with a first-level
+// sharing key by the image's identity; PDF/A's colour rules (#25), which set
+// `ImageEmbedOptions`; the rasterised comparison of what is drawn (#55).
 //
 // Issues: #19, #20.
 //

@@ -1,0 +1,723 @@
+module ImageEmbedderTests
+
+// Image XObjects as ImageEmbedder writes them (ISO 32000-2 8.9), a test a
+// row of #19 §2: JPEGs passed through byte for byte with the colour space,
+// /Decode and /ColorTransform their markers call for (fixtures from Sable's
+// encoder, and hand-made where it cannot encode: Adobe RGB, CMYK and YCCK,
+// EXIF orientations, ICC profiles, the kinds refused); decoded images as
+// Flate samples with soft masks; ICC profiles; sharing; limits. Each file
+// is written whole and read back with Pdf.Cos.
+
+import Sable.Testing
+import Sable.Drawing
+import Sable.IO
+import Sable.Process
+import Pdf.Cos
+import Pdf.Content
+import Pdf.Images
+
+// ---- Fixtures ---------------------------------------------------------------
+
+fn bytes(_ text: String) -> U8[>..] => text.utf8.toArray()
+
+fn big(_ value: Int) -> U8[>..] => [((value >> 8) & 0xFF) as U8, (value & 0xFF) as U8]
+
+fn segment(_ marker: U8, _ body: U8[:]) -> U8[>..] {
+    var made: U8[>..] = [0xFF, marker]
+    made.append(contentsOf: big(body.count + 2))
+    made.append(contentsOf: body)
+    return made
+}
+
+// An 8-by-8 baseline JPEG, made by hand, each component one flat block of
+// the value given: a quantisation table of ones, a DC table coding the
+// categories 0 to 11 in four bits each, an AC table of end-of-block alone.
+// Sable's encoder writes neither Adobe markers nor CMYK, so these stand in.
+fn handMade(_ values: Int[>..], adobe: Int? = none, jfif: Bool = false, rgbIdentifiers: Bool = false, extra: U8[>..] = [], frame: U8 = 0xC0, precision: U8 = 8, height: Int = 8) -> U8[>..] {
+    let n = values.count
+    var made: U8[>..] = [0xFF, 0xD8]
+    if jfif {
+        made.append(contentsOf: segment(0xE0, [0x4A, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0]))
+    }
+
+    made.append(contentsOf: extra)
+    if let transform = adobe {
+        made.append(contentsOf: segment(0xEE, [0x41, 0x64, 0x6F, 0x62, 0x65, 0, 100, 0, 0, 0, 0, transform as U8]))
+    }
+
+    var table: U8[>..] = [0]
+    for _ in 0..<64 {
+        table.append(1)
+    }
+
+    made.append(contentsOf: segment(0xDB, table))
+    var sof: U8[>..] = [precision]
+    sof.append(contentsOf: big(height))
+    sof.append(contentsOf: big(8))
+    sof.append(n as U8)
+    let ids: U8[>..] = [0x52, 0x47, 0x42]
+    for i in 0..<n {
+        sof.append(rgbIdentifiers && n == 3 ? ids[i] : (i + 1) as U8)
+        sof.append(0x11)
+        sof.append(0)
+    }
+
+    made.append(contentsOf: segment(frame, sof))
+    var dc: U8[>..] = [0x00, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for symbol in 0..<12 {
+        dc.append(symbol as U8)
+    }
+
+    made.append(contentsOf: segment(0xC4, dc))
+    made.append(contentsOf: segment(0xC4, [0x10, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00]))
+    var sos: U8[>..] = [n as U8]
+    for i in 0..<n {
+        sos.append(rgbIdentifiers && n == 3 ? ids[i] : (i + 1) as U8)
+        sos.append(0x00)
+    }
+
+    sos.append(contentsOf: [0, 63, 0])
+    made.append(contentsOf: segment(0xDA, sos))
+
+    // The scan: for each component, its DC category in four bits, the
+    // difference's bits, and end-of-block, '0'.
+    var bits: Bool[>..] = []
+    for value in values {
+        let difference = (value - 128) * 8
+        var magnitude = difference < 0 ? -difference : difference
+        var category = 0
+        while magnitude > 0 {
+            category += 1
+            magnitude >>= 1
+        }
+
+        for shift in 0..<4 {
+            bits.append(((category >> (3 - shift)) & 1) == 1)
+        }
+
+        let coded = difference < 0 ? difference + (1 << category) - 1 : difference
+        var b = category - 1
+        while b >= 0 {
+            bits.append(((coded >> b) & 1) == 1)
+            b -= 1
+        }
+
+        bits.append(false)
+    }
+
+    while bits.count % 8 != 0 {
+        bits.append(true)
+    }
+
+    var at = 0
+    while at < bits.count {
+        var byte = 0
+        for k in 0..<8 {
+            byte = byte << 1 | (bits[at + k] ? 1 : 0)
+        }
+
+        made.append(byte as U8)
+        if byte == 0xFF {
+            made.append(0)
+        }
+
+        at += 8
+    }
+
+    made.append(contentsOf: [0xFF, 0xD9])
+    return made
+}
+
+// An APP1 EXIF segment saying the orientation, little-endian.
+fn exif(_ orientation: Int) -> U8[>..] {
+    var body = bytes("Exif")
+    body.append(contentsOf: [0, 0, 0x49, 0x49, 0x2A, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, orientation as U8, 0, 0, 0, 0, 0, 0, 0])
+    return segment(0xE1, body)
+}
+
+// An ICC profile's header and a little more: the space, the version.
+fn profile(_ space: String, version: U8 = 2, filler: U8 = 0) -> U8[>..] {
+    var data = U8[>..](repeating: filler, count: 160)
+    data[8] = version
+    data[9] = 0x10
+    let name = bytes(space)
+    let signature = bytes("acsp")
+    for i in 0..<4 {
+        data[16 + i] = name[i]
+        data[36 + i] = signature[i]
+    }
+
+    return data
+}
+
+// An APP2 ICC_PROFILE segment holding the profile whole.
+fn iccSegment(_ data: U8[:]) -> U8[>..] {
+    var body = bytes("ICC_PROFILE")
+    body.append(contentsOf: [0, 1, 1])
+    body.append(contentsOf: data)
+    return segment(0xE2, body)
+}
+
+// What was written, finished as a file with a page drawing each image, and
+// read back.
+final class Output {
+    let writer: CosWriter<MemoryStream>
+    let embedder: ImageEmbedder
+    var drawn: EmbeddedImage[>..]
+
+    init(options: ImageEmbedOptions = ImageEmbedOptions(), compress: Bool = false) {
+        self.writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: compress))
+        self.embedder = ImageEmbedder(options: options)
+        self.drawn = []
+    }
+
+    fn add(_ image: EmbeddedImage) -> EmbeddedImage {
+        drawn.append(image)
+        return image
+    }
+
+    fn file(pages: Int = 1) throws -> U8[>..] {
+        let catalog = try writer.reserve()
+        let tree = try writer.reserve()
+        var kids = CosArray()
+        for _ in 0..<pages {
+            let page = try writer.reserve()
+            let contents = try writer.reserve()
+            let content = ContentWriter(pageHeight: 200)
+            var names = ResourceNames()
+            var y: F32 = 0
+            for image in drawn {
+                let name = names.name(for: image.resource, as: .Image)
+                try image.draw(on: content, named: name, in: RectF(x: 0, y: y, width: 40, height: 40))
+                y += 40
+            }
+
+            var leaf = CosDictionary()
+            leaf.set(CosName.Type, .name("Page"))
+            leaf.set(CosName.Parent, .Reference(tree))
+            leaf.set(CosName.MediaBox, .Array(CosArray.numbers([0, 0, 200, 200])))
+            leaf.set(CosName.Resources, .Dictionary(names.dictionary))
+            leaf.set(CosName.Contents, .Reference(contents))
+            try writer.write(.Dictionary(leaf), as: page)
+            try writer.writeStream(CosStream(data: try content.finish()), as: contents)
+            kids.append(.Reference(page))
+        }
+
+        var root = CosDictionary()
+        root.set(CosName.Type, .name("Catalog"))
+        root.set(CosName.Pages, .Reference(tree))
+        try writer.write(.Dictionary(root), as: catalog)
+        var pagesDictionary = CosDictionary()
+        pagesDictionary.set(CosName.Type, .name("Pages"))
+        pagesDictionary.set(CosName.Kids, .Array(kids))
+        pagesDictionary.set(CosName.Count, .Integer(pages as I64))
+        try writer.write(.Dictionary(pagesDictionary), as: tree)
+        try writer.finish(root: catalog, info: none)
+        return writer.sink.bytes
+    }
+
+    fn document(pages: Int = 1) throws -> CosDocument => try CosDocument.parse(try file(pages: pages), options: ParseOptions(repair: false))
+}
+
+fn stream(_ document: CosDocument, _ reference: ObjectReference) -> CosStream => document.resolve(reference)!.streamValue!
+
+fn text(_ dictionary: CosDictionary) -> String {
+    var encoder = CosEncoder()
+    var copy = dictionary
+    _ = copy.remove(CosName.Length)
+    try! encoder.dictionary(copy)
+    return encoder.text
+}
+
+fn count(_ needle: String, in haystack: U8[:]) -> Int {
+    let pattern = bytes(needle)
+    var found = 0
+    var at = 0
+    while at + pattern.count <= haystack.count {
+        var same = true
+        for k in 0..<pattern.count {
+            if haystack[at + k] != pattern[k] {
+                same = false
+                break
+            }
+        }
+
+        if same {
+            found += 1
+        }
+
+        at += 1
+    }
+
+    return found
+}
+
+fn photo() -> Image<Rgb8> => Image<Rgb8>(width: 16, height: 8) { (x, y) in Rgb8(r: (x * 15) as U8, g: (y * 30) as U8, b: 90) }
+
+// ---- JPEG passed through ---------------------------------------------------
+
+@test
+fn aGreyJpegIsPassedThroughByteForByte() throws {
+    let jpeg = Jpeg.encode(Image<L8>(width: 16, height: 8) { (x, y) in L8(value: (x * 16 + y) as U8) }, quality: 90)
+    let output = Output()
+    let image = output.add(try output.embedder.embed(jpeg: jpeg, into: output.writer))
+    let document = try output.document()
+    let written = stream(document, image.reference)
+    expect(written.data == jpeg)
+    expect(text(written.dictionary) == "<</Type/XObject/Subtype/Image/Width 16/Height 8/ColorSpace/DeviceGray/BitsPerComponent 8/Filter/DCTDecode>>")
+    expect(image.isJpeg && image.orientation == .Normal && image.softMask == none && image.profile == none)
+
+    // Read back, its samples are the JPEG's.
+    let xobject = try ImageXObject.read(written.dictionary, resolver: document)
+    let samples = try xobject.samples(of: written, resolver: document)
+    let decoded = try Jpeg.decode(jpeg, applyOrientation: false) as Image<L8>
+    expect(samples[3 * 16 + 5] == decoded[5, 3].value)
+}
+
+@test
+fn aJfifColourJpegIsDeviceRgbWithTheDefaultTransform() throws {
+    let jpeg = Jpeg.encode(photo(), quality: 90)
+    let output = Output()
+    let image = output.add(try output.embedder.embed(jpeg: jpeg, into: output.writer))
+    let document = try output.document()
+    let written = stream(document, image.reference)
+    expect(written.data == jpeg)
+    expect(text(written.dictionary) == "<</Type/XObject/Subtype/Image/Width 16/Height 8/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode>>")
+    let samples = try ImageXObject.read(written.dictionary).samples(of: written)
+    let decoded = try Jpeg.decode(jpeg, applyOrientation: false) as Image<Rgb8>
+    expect(samples[(2 * 16 + 6) * 3 + 1] == decoded[6, 2].g)
+}
+
+@test
+fn aJpegOfRgbComponentsWithoutMarkersIsNotReadAsYCbCr() throws {
+    let jpeg = handMade([200, 100, 50], rgbIdentifiers: true)
+    let output = Output()
+    let image = output.add(try output.embedder.embed(jpeg: jpeg, into: output.writer))
+    let document = try output.document()
+    let written = stream(document, image.reference)
+    expect(text(written.dictionary) == "<</Type/XObject/Subtype/Image/Width 8/Height 8/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/DecodeParms<</ColorTransform 0>>>>")
+    let samples = try ImageXObject.read(written.dictionary).samples(of: written)
+    expect(samples[0] == 200 && samples[1] == 100 && samples[2] == 50)
+}
+
+@test
+fn anAdobeRgbJpegFollowsItsMarker() throws {
+    let jpeg = handMade([10, 120, 240], adobe: 0)
+    let output = Output()
+    let image = output.add(try output.embedder.embed(jpeg: jpeg, into: output.writer))
+    let document = try output.document()
+    let written = stream(document, image.reference)
+    expect(text(written.dictionary) == "<</Type/XObject/Subtype/Image/Width 8/Height 8/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode>>")
+    let samples = try ImageXObject.read(written.dictionary).samples(of: written)
+    expect(samples[0] == 10 && samples[1] == 120 && samples[2] == 240)
+}
+
+@test(arguments: [0, 2])
+fn anAdobeFourComponentJpegIsInvertedCmyk(_ transform: Int) throws {
+    let jpeg = handMade([30, 60, 90, 120], adobe: transform)
+    let output = Output()
+    let image = output.add(try output.embedder.embed(jpeg: jpeg, into: output.writer))
+    let written = stream(try output.document(), image.reference)
+    expect(written.data == jpeg)
+    expect(text(written.dictionary) == "<</Type/XObject/Subtype/Image/Width 8/Height 8/ColorSpace/DeviceCMYK/BitsPerComponent 8/Decode[1 0 1 0 1 0 1 0]/Filter/DCTDecode>>")
+}
+
+@test
+fn aFourComponentJpegWithoutAnAdobeMarkerIsNotInverted() throws {
+    let output = Output()
+    let image = try output.embedder.embed(jpeg: handMade([30, 60, 90, 120]), into: output.writer)
+    let written = stream(try output.document(), image.reference)
+    expect(text(written.dictionary) == "<</Type/XObject/Subtype/Image/Width 8/Height 8/ColorSpace/DeviceCMYK/BitsPerComponent 8/Filter/DCTDecode>>")
+}
+
+@test
+fn withoutDeviceCmykACmykJpegIsDecodedToRgbSamples() throws {
+    let jpeg = handMade([30, 60, 90, 120], adobe: 0)
+    let output = Output(options: ImageEmbedOptions(deviceCmyk: false))
+    let image = output.add(try output.embedder.embed(jpeg: jpeg, into: output.writer))
+    expect(!image.isJpeg)
+    let document = try output.document()
+    let written = stream(document, image.reference)
+    let xobject = try ImageXObject.read(written.dictionary)
+    expect(xobject.colorSpace != ImageColorSpace.DeviceCmyk)
+    let decoded = try Jpeg.decode(jpeg) as Image<Rgb8>
+    let samples = try xobject.samples(of: written)
+    let pixel = decoded[0, 0]
+    if xobject.colorSpace == ImageColorSpace.DeviceGray {
+        expect(samples[0] == pixel.r)
+    } else {
+        expect(samples[0] == pixel.r && samples[1] == pixel.g && samples[2] == pixel.b)
+    }
+
+    // Embedded again, it is the same image.
+    expect(try output.embedder.embed(jpeg: jpeg, into: output.writer) == image)
+}
+
+@test
+fn withoutDeviceCmykACmykJpegWithAProfileStaysIccBased() throws {
+    let jpeg = handMade([30, 60, 90, 120], adobe: 2, extra: iccSegment(profile("CMYK")))
+    let output = Output(options: ImageEmbedOptions(deviceCmyk: false, maximumIccVersion: 4))
+    let image = output.add(try output.embedder.embed(jpeg: jpeg, into: output.writer))
+    let document = try output.document()
+    let written = stream(document, image.reference)
+    expect(image.isJpeg && image.profile != none)
+    expect(text(written.dictionary) == "<</Type/XObject/Subtype/Image/Width 8/Height 8/ColorSpace[/ICCBased \(image.profile!.number) 0 R]/BitsPerComponent 8/Decode[1 0 1 0 1 0 1 0]/Filter/DCTDecode>>")
+    let profileStream = stream(document, image.profile!)
+    expect(text(profileStream.dictionary) == "<</N 4/Alternate/DeviceCMYK/Filter/FlateDecode>>")
+    expect(try profileStream.decodedData() == profile("CMYK"))
+    expect(try ImageXObject.read(written.dictionary, resolver: document).colorSpace == ImageColorSpace.IccBased(image.profile!, components: 4))
+}
+
+@test
+fn jpegsWithTheSameProfileShareOneProfileStream() throws {
+    let rgb = profile("RGB ")
+    let first = handMade([1, 2, 3], adobe: 0, extra: iccSegment(rgb))
+    let second = handMade([4, 5, 6], adobe: 0, extra: iccSegment(rgb))
+    let output = Output()
+    let a = output.add(try output.embedder.embed(jpeg: first, into: output.writer))
+    let b = output.add(try output.embedder.embed(jpeg: second, into: output.writer))
+    expect(a.reference != b.reference && a.profile == b.profile && a.profile != none)
+    let file = try output.file()
+    expect(count("/N 3/Alternate/DeviceRGB", in: file) == 1)
+    expect(output.embedder.warnings.isEmpty)
+}
+
+@test
+fn aProfileOfOtherComponentsIsDroppedWithAWarning() throws {
+    let output = Output()
+    let image = try output.embedder.embed(jpeg: handMade([1, 2, 3], adobe: 0, extra: iccSegment(profile("GRAY"))), into: output.writer)
+    expect(image.profile == none)
+    expect(output.embedder.warnings == ["an ICC profile of 1 component(s) was dropped from an image of 3"])
+    let written = stream(try output.document(), image.reference)
+    expect(try ImageXObject.read(written.dictionary).colorSpace == ImageColorSpace.DeviceRgb)
+}
+
+@test
+fn aProfileLaterThanAllowedIsDroppedWithAWarning() throws {
+    let output = Output(options: ImageEmbedOptions(maximumIccVersion: 4))
+    let image = try output.embedder.embed(jpeg: handMade([1, 2, 3], adobe: 0, extra: iccSegment(profile("RGB ", version: 5))), into: output.writer)
+    expect(image.profile == none)
+    expect(output.embedder.warnings == ["an ICC profile of version 5 was dropped: no later than 4 is allowed"])
+}
+
+@test
+fn aProfileWithNoUsableHeaderIsDroppedWithAWarning() throws {
+    let output = Output()
+    var bad = profile("RGB ")
+    bad[36] = 0
+    let image = try output.embedder.embed(jpeg: handMade([1, 2, 3], adobe: 0, extra: iccSegment(bad)), into: output.writer)
+    expect(image.profile == none)
+    expect(output.embedder.warnings == ["an ICC profile with no grey, RGB or CMYK header was dropped"])
+}
+
+@test(arguments: [1, 2, 3, 4, 5, 6, 7, 8])
+fn aJpegKeepsItsBytesAndItsOrientation(_ value: Int) throws {
+    let jpeg = handMade([60, 120, 180], adobe: 0, extra: exif(value), height: 16)
+    let output = Output()
+    let image = output.add(try output.embedder.embed(jpeg: jpeg, into: output.writer))
+    expect(image.orientation == ImageOrientation.fromExif(value)!)
+    expect(image.width == 8 && image.height == 16)
+    expect(image.displayedWidth == (value >= 5 ? 16 : 8))
+    let written = stream(try output.document(), image.reference)
+    expect(written.data == jpeg)
+    expect(text(written.dictionary).contains("/Width 8/Height 16/"))
+}
+
+@test(arguments: [
+    (U8(0xC3), U8(8), "a lossless JPEG, which Sable cannot decode, is not embedded (#8)"),
+    (U8(0xC5), U8(8), "a hierarchical JPEG, which Sable cannot decode, is not embedded (#8)"),
+    (U8(0xC9), U8(8), "an arithmetic-coded JPEG, which Sable cannot decode, is not embedded (#8)"),
+    (U8(0xC1), U8(12), "a JPEG of 12 bits a sample, which Sable cannot decode, is not embedded (#8)"),
+])
+fn jpegsSableCannotDecodeAreRefused(_ frame: U8, _ precision: U8, _ message: String) {
+    let output = Output()
+    let error = expectThrows(ImageXObjectError.self) {
+        _ = try output.embedder.embed(jpeg: handMade([128], frame: frame, precision: precision), into: output.writer)
+    }
+
+    expect(error?.description() == message)
+}
+
+@test
+fn malformedJpegsAreRefused() {
+    let output = Output()
+    let cases: (U8[>..], String)[>..] = [
+        ([0xFF, 0xD8, 0xFF, 0xD9], "a JPEG with no frame header"),
+        ([0x00, 0x01, 0x02, 0x03], "a JPEG with no frame header"),
+        ([0xFF, 0xD8, 0x00, 0x00, 0x00, 0x00], "a JPEG with no frame header"),
+        ([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x40, 0x00, 0x00], "a JPEG with no frame header"),
+        (handMade([1, 2]), "a JPEG of 2 components"),
+        (handMade([1], height: 0), "a JPEG of 8 by 0 pixels"),
+    ]
+
+    for (jpeg, message) in cases {
+        let error = expectThrows(ImageXObjectError.self) {
+            _ = try output.embedder.embed(jpeg: jpeg, into: output.writer)
+        }
+
+        expect(error?.description() == message)
+    }
+}
+
+@test
+fn fillBytesBeforeAMarkerAreSkipped() throws {
+    var jpeg: U8[>..] = [0xFF, 0xD8, 0xFF]
+    let plain = handMade([90])
+    jpeg.append(contentsOf: plain[2..<plain.count])
+    let output = Output()
+    let image = try output.embedder.embed(jpeg: jpeg, into: output.writer)
+    expect(image.width == 8 && image.isJpeg)
+}
+
+@test
+fn aJpegPastTheLimitsIsRefusedBeforeItIsRead() {
+    let output = Output(options: ImageEmbedOptions(limits: ImageLimits(maximumWidth: 4)))
+    let error = expectThrows(ImageXObjectError.self) {
+        _ = try output.embedder.embed(jpeg: handMade([1]), into: output.writer)
+    }
+
+    expect(error?.description() == "an image of 8 by 8 pixels is past the limits")
+}
+
+// ---- Decoded images --------------------------------------------------------
+
+@test
+fn anOpaqueColourImageIsRgbSamplesWithNoMask() throws {
+    let output = Output()
+    let image = output.add(try output.embedder.embed(photo(), into: output.writer))
+    expect(image.softMask == none && !image.isJpeg)
+    let written = stream(try output.document(), image.reference)
+    expect(text(written.dictionary) == "<</Type/XObject/Subtype/Image/Width 16/Height 8/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/FlateDecode>>")
+    let samples = try ImageXObject.read(written.dictionary).samples(of: written)
+    expect(samples.count == 16 * 8 * 3)
+    expect(samples[(3 * 16 + 5) * 3] == 75 && samples[(3 * 16 + 5) * 3 + 1] == 90 && samples[(3 * 16 + 5) * 3 + 2] == 90)
+}
+
+@test
+fn aGreyImageIsOneComponent() throws {
+    let output = Output()
+    let source = Image<Rgba8>(width: 4, height: 2) { (x, y) in Rgba8(r: (x * 50 + y) as U8, g: (x * 50 + y) as U8, b: (x * 50 + y) as U8) }
+    let image = output.add(try output.embedder.embed(source, into: output.writer))
+    let written = stream(try output.document(), image.reference)
+    let xobject = try ImageXObject.read(written.dictionary)
+    expect(xobject.colorSpace == ImageColorSpace.DeviceGray && image.softMask == none)
+    expect(try xobject.samples(of: written) == [0, 50, 100, 150, 1, 51, 101, 151])
+}
+
+@test
+fn anImageWithAlphaHasASoftMask() throws {
+    let output = Output()
+    let source = Image<Rgba8>(width: 3, height: 1) { (x, _) in Rgba8(r: 255, g: 0, b: 0, a: (x * 100) as U8) }
+    let image = output.add(try output.embedder.embed(source, into: output.writer))
+    let document = try output.document()
+    let written = stream(document, image.reference)
+    expect(text(written.dictionary) == "<</Type/XObject/Subtype/Image/Width 3/Height 1/ColorSpace/DeviceRGB/BitsPerComponent 8/SMask \(image.softMask!.number) 0 R/Filter/FlateDecode>>")
+    let mask = stream(document, image.softMask!)
+    expect(text(mask.dictionary) == "<</Type/XObject/Subtype/Image/Width 3/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8/Filter/FlateDecode>>")
+    expect(try ImageXObject.read(mask.dictionary).samples(of: mask) == [0, 100, 200])
+    expect(output.embedder.imageCount == 1)
+}
+
+@test
+fn anAlphaOfAll255HasNoMask() throws {
+    let output = Output()
+    let image = try output.embedder.embed(Image<La8>(width: 2, height: 2, fill: La8(value: 9, a: 255)), into: output.writer)
+    expect(image.softMask == none)
+}
+
+@test
+fn greyWithAlphaIsGreySamplesAndAMask() throws {
+    let output = Output()
+    let image = output.add(try output.embedder.embed(Image<La8>(width: 2, height: 1) { (x, _) in La8(value: 70, a: (x * 255) as U8) }, into: output.writer))
+    let document = try output.document()
+    let written = stream(document, image.reference)
+    expect(try ImageXObject.read(written.dictionary).samples(of: written) == [70, 70])
+    let mask = stream(document, image.softMask!)
+    expect(try ImageXObject.read(mask.dictionary).samples(of: mask) == [0, 255])
+}
+
+@test
+fn premultipliedColourIsWrittenStraight() throws {
+    let output = Output()
+    let straight = Image<Rgba8>(width: 1, height: 1, fill: Rgba8(r: 200, g: 100, b: 0, a: 128))
+    let image = output.add(try output.embedder.embed(straight.premultiplied(), into: output.writer))
+    let written = stream(try output.document(), image.reference)
+    let samples = try ImageXObject.read(written.dictionary).samples(of: written)
+    let back = straight.premultiplied().unpremultiplied()[0, 0]
+    expect(samples == [back.r, back.g, back.b])
+}
+
+@test
+fn sixteenBitsAreReducedToEight() throws {
+    let output = Output()
+    let image = output.add(try output.embedder.embed(Image<Rgba16>(width: 1, height: 1, fill: Rgba16(r: 65535, g: 0, b: 32896)), into: output.writer))
+    let written = stream(try output.document(), image.reference)
+    let xobject = try ImageXObject.read(written.dictionary)
+    expect(xobject.bitsPerComponent == 8)
+    expect(try xobject.samples(of: written) == [255, 0, 128])
+}
+
+@test
+fn anRgbProfileKeepsAGreyImageRgb() throws {
+    let output = Output()
+    let image = output.add(try output.embedder.embed(Image<L8>(width: 2, height: 1, fill: L8(value: 5)), iccProfile: profile("RGB "), into: output.writer))
+    let document = try output.document()
+    let written = stream(document, image.reference)
+    let xobject = try ImageXObject.read(written.dictionary, resolver: document)
+    expect(xobject.colorSpace == ImageColorSpace.IccBased(image.profile!, components: 3))
+    expect(try xobject.samples(of: written) == [5, 5, 5, 5, 5, 5])
+}
+
+@test
+fn aGreyProfileOnAColourImageIsDropped() throws {
+    let output = Output()
+    let image = try output.embedder.embed(photo(), iccProfile: profile("GRAY"), into: output.writer)
+    expect(image.profile == none && output.embedder.warnings.count == 1)
+}
+
+@test
+fn thePredictorIsUsedWhenAskedFor() throws {
+    let output = Output(options: ImageEmbedOptions(predictor: true))
+    let image = output.add(try output.embedder.embed(photo(), into: output.writer))
+    let grey = output.add(try output.embedder.embed(Image<L8>(width: 5, height: 3) { (x, y) in L8(value: (x + y) as U8) }, into: output.writer))
+    let document = try output.document()
+    let written = stream(document, image.reference)
+    expect(text(written.dictionary).hasSuffix("/Filter/FlateDecode/DecodeParms<</Predictor 15/Colors 3/Columns 16>>>>"))
+    let samples = try ImageXObject.read(written.dictionary).samples(of: written)
+    expect(samples[(7 * 16 + 15) * 3] == 225 && samples[(7 * 16 + 15) * 3 + 1] == 210)
+    let greyStream = stream(document, grey.reference)
+    expect(text(greyStream.dictionary).hasSuffix("/DecodeParms<</Predictor 15/Columns 5>>>>"))
+    expect(try ImageXObject.read(greyStream.dictionary).samples(of: greyStream)[14] == 6)
+}
+
+@test
+fn samplesAreCompressedWhenTheDocumentIsNot() throws {
+    // #3's proposal, row 43: the file is written with compress off.
+    let output = Output()
+    let image = output.add(try output.embedder.embed(Image<L8>(width: 64, height: 64, fill: L8(value: 1)), into: output.writer))
+    let written = stream(try output.document(), image.reference)
+    expect(written.dictionary.name(CosName.Filter) == CosName.FlateDecode)
+    expect(written.data.count < 64 * 64 / 4)
+}
+
+@test
+fn anEmptyImageOrOnePastTheLimitsIsRefused() {
+    let output = Output(options: ImageEmbedOptions(limits: ImageLimits(maximumBytes: 100)))
+    var error = expectThrows(ImageXObjectError.self) {
+        _ = try output.embedder.embed(Image<L8>(width: 0, height: 3, fill: L8(value: 0)), into: output.writer)
+    }
+
+    expect(error?.description() == "an image of 0 by 3 pixels")
+    error = expectThrows(ImageXObjectError.self) {
+        _ = try output.embedder.embed(Image<L8>(width: 10, height: 10, fill: L8(value: 0)), into: output.writer)
+    }
+
+    expect(error?.description() == "an image of 10 by 10 pixels is past the limits")
+}
+
+// ---- Files -------------------------------------------------------------------
+
+@test(arguments: [ImageFormat.Png, .Bmp, .Gif, .WebP, .Tiff, .Ico, .Qoi])
+fn aFileOfEachFormatIsDecodedAndEmbedded(_ format: ImageFormat) throws {
+    let source = Image<Rgba8>(width: 4, height: 3) { (x, y) in Rgba8(r: (x * 60) as U8, g: (y * 80) as U8, b: 10, a: x == 3 ? 0 : 255) }
+    let file = source.encoded(as: format)
+    let output = Output()
+    let image = output.add(try output.embedder.embed(file: file, into: output.writer))
+    let document = try output.document()
+    let written = stream(document, image.reference)
+    let samples = try ImageXObject.read(written.dictionary).samples(of: written)
+    let decoded = try Image<Rgba8>.decode(file)
+    expect(samples[0] == decoded[0, 0].r && samples[(2 * 4 + 1) * 3 + 1] == decoded[1, 2].g)
+    expect(image.softMask != none, "\(format:?) keeps its alpha")
+    let mask = stream(document, image.softMask!)
+    expect(try ImageXObject.read(mask.dictionary).samples(of: mask)[3] == decoded[3, 0].a)
+}
+
+@test
+fn aJpegFileIsPassedThrough() throws {
+    let jpeg = Jpeg.encode(photo(), quality: 80)
+    let output = Output()
+    let image = try output.embedder.embed(file: jpeg, into: output.writer)
+    expect(image.isJpeg)
+}
+
+@test
+fn bytesOfNoKnownFormatAreRefused() {
+    let output = Output()
+    let error = expectThrows(ImageXObjectError.self) {
+        _ = try output.embedder.embed(file: [1, 2, 3, 4], into: output.writer)
+    }
+
+    expect(error?.description() == ImageError.UnknownFormat.description())
+    let broken = expectThrows(ImageXObjectError.self) {
+        var png = Png.encode(photo())
+        png.removeLast(20)
+        _ = try output.embedder.embed(file: png, into: output.writer)
+    }
+
+    expect(broken != none)
+}
+
+// ---- Sharing -------------------------------------------------------------------
+
+@test
+fn anImageDrawnOnAHundredPagesIsOneXObject() throws {
+    let output = Output()
+    let logo = Png.encode(photo())
+    _ = output.add(try output.embedder.embed(file: logo, into: output.writer))
+    let file = try output.file(pages: 100)
+    expect(count("/Subtype/Image", in: file) == 1)
+    expect(count("/I0 Do", in: file) == 100)
+}
+
+@test
+fn theSameBytesLoadedTwiceAreOneXObject() throws {
+    let output = Output()
+    let jpeg = Jpeg.encode(photo(), quality: 75)
+    let first = try output.embedder.embed(file: jpeg, into: output.writer)
+    let second = try output.embedder.embed(file: jpeg.toArray(), into: output.writer)
+    let png = Png.encode(photo())
+    let third = try output.embedder.embed(file: png, into: output.writer)
+    let fourth = try output.embedder.embed(photo(), into: output.writer)
+    expect(first == second && third == fourth && first != third)
+    expect(output.embedder.imageCount == 2)
+}
+
+@test
+fn theSameImagesGiveTheSameBytes() throws {
+    fn make() throws -> U8[>..] {
+        let output = Output(compress: true)
+        _ = output.add(try output.embedder.embed(jpeg: Jpeg.encode(photo(), quality: 75), into: output.writer))
+        _ = output.add(try output.embedder.embed(Image<La8>(width: 3, height: 3) { (x, y) in La8(value: (x * 9) as U8, a: (y * 90) as U8) }, into: output.writer))
+        return try output.file(pages: 2)
+    }
+
+    expect(try make() == try make())
+}
+
+// ---- External checks ---------------------------------------------------------
+
+fn qpdfIsInstalled() -> Bool {
+    if let completed = try? Process.run("qpdf", ["--version"]) {
+        return completed.succeeded
+    }
+
+    return false
+}
+
+@test
+fn qpdfFindsNothingWrongWithTheImages() throws {
+    try skip(if: !qpdfIsInstalled(), "qpdf is not installed; CI installs it and runs this check")
+    let directory = "target/image-embedder-tests"
+    try Directory.create(directory, recursive: true)
+    for compress in [false, true] {
+        let output = Output(compress: compress)
+        _ = output.add(try output.embedder.embed(jpeg: Jpeg.encode(photo(), quality: 75), into: output.writer))
+        _ = output.add(try output.embedder.embed(jpeg: handMade([30, 60, 90, 120], adobe: 0, extra: exif(6)), into: output.writer))
+        _ = output.add(try output.embedder.embed(Image<Rgba8>(width: 3, height: 3) { (x, y) in Rgba8(r: (x * 80) as U8, g: 0, b: (y * 80) as U8, a: 128) }, iccProfile: profile("RGB "), into: output.writer))
+        let path = "\(directory)/images-\(compress).pdf"
+        try File.writeBytes(path, try output.file(pages: 2))
+        let completed = try Process.run("qpdf", ["--check", path])
+        expect(completed.succeeded, "qpdf --check \(path): \(completed.output) \(completed.errors)")
+    }
+}

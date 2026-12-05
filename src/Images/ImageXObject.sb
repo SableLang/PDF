@@ -1,0 +1,241 @@
+module Pdf.Images
+
+import Pdf.Cos
+import Sable.Drawing
+
+/// An image XObject's dictionary (ISO 32000-2 8.9.5, Table 87): its size,
+/// colour space, bits a component, decode array, masks and rendering
+/// hints. `ImageEmbedder` writes one per image; `read` takes one back from
+/// a parsed file, checked as untrusted input, and `samples(of:)` its data.
+///
+/// The keys are written in one order, so the same image gives the same
+/// bytes: `/Type /XObject /Subtype /Image /Width /Height /ColorSpace
+/// /BitsPerComponent /Decode /ImageMask /Mask /SMask /Interpolate /Intent`,
+/// each only where it is set. The filter's keys are the stream's. What this
+/// library writes never has `/Interpolate` true (ISO 19005-2 6.2.8) nor
+/// `/Alternates` or `/OPI` (forbidden there), and these are not modelled;
+/// a file's other keys are left out of what `read` gives.
+///
+/// ```sable
+/// let image = ImageXObject(width: 2, height: 3, colorSpace: .DeviceRgb, softMask: ObjectReference(number: 5))
+/// var dictionary = CosDictionary()
+/// image.write(to: &dictionary)
+/// var encoder = CosEncoder()
+/// try! encoder.dictionary(dictionary)
+/// assert(encoder.text == "<</Type/XObject/Subtype/Image/Width 2/Height 3/ColorSpace/DeviceRGB/BitsPerComponent 8/SMask 5 0 R>>")
+/// assert(image.rowLength == 6 && image.sampleLength == 18)
+/// let back = try! ImageXObject.read(dictionary)
+/// assert(back == image)
+/// ```
+@derive(Equatable, Debug)
+public struct ImageXObject: Sendable {
+    /// Its width in samples.
+    public var width: Int
+
+    /// Its height in samples.
+    public var height: Int
+
+    /// The colour space of its samples: none for a stencil mask
+    /// (`/ImageMask true`), and for a JPEG 2000 image that leaves it to its
+    /// data.
+    public var colorSpace: ImageColorSpace?
+
+    /// How many bits a component takes: 1, 2, 4, 8 or 16.
+    public var bitsPerComponent: Int
+
+    /// `/Decode` (8.9.5.2): two numbers a component mapping its samples
+    /// into its range, empty for the default.
+    public var decode: F64[>..]
+
+    /// Whether it is a stencil mask (8.9.6.2): one bit a sample, painted in
+    /// the fill colour.
+    public var isImageMask: Bool
+
+    /// `/Mask` (8.9.6.3, 8.9.6.4): a stencil mask's stream or a colour-key
+    /// array, as the file has it. Never written by `ImageEmbedder`.
+    public var mask: CosObject?
+
+    /// `/SMask` (11.6.5.3): the soft mask, an image XObject of alpha.
+    public var softMask: ObjectReference?
+
+    /// `/Interpolate` (8.9.5.3).
+    public var interpolate: Bool
+
+    /// `/Intent` (8.6.5.8): a rendering intent other than the state's.
+    public var intent: CosName?
+
+    /// An image of the size, space and depth, with the rest as given.
+    public init(width: Int, height: Int, colorSpace: ImageColorSpace?, bitsPerComponent: Int = 8, decode: F64[>..] = [], isImageMask: Bool = false, mask: CosObject? = none, softMask: ObjectReference? = none, interpolate: Bool = false, intent: CosName? = none) {
+        self.width = width
+        self.height = height
+        self.colorSpace = colorSpace
+        self.bitsPerComponent = bitsPerComponent
+        self.decode = decode
+        self.isImageMask = isImageMask
+        self.mask = mask
+        self.softMask = softMask
+        self.interpolate = interpolate
+        self.intent = intent
+    }
+
+    /// How many components a sample has: a stencil mask's one, and for a
+    /// JPEG 2000 image without a colour space, 0 (its data says).
+    public var components: Int => isImageMask ? 1 : (colorSpace?.components ?? 0)
+
+    /// How many bytes a row of samples takes: rows start on a byte (8.9.3).
+    public var rowLength: Int => (width * components * bitsPerComponent + 7) / 8
+
+    /// How many bytes its samples take, decoded.
+    public var sampleLength: Int => rowLength * height
+
+    /// Its entries set in the dictionary, in the order above; entries it
+    /// leaves at their default are removed.
+    public fn write(to dictionary: inout CosDictionary) {
+        dictionary.set(CosName.Type, .name("XObject"))
+        dictionary.set(CosName.Subtype, .name("Image"))
+        dictionary.set(CosName("Width"), .Integer(width as I64))
+        dictionary.set(CosName("Height"), .Integer(height as I64))
+        if let space = colorSpace, !isImageMask {
+            dictionary.set(CosName("ColorSpace"), space.object)
+        } else {
+            _ = dictionary.remove(CosName("ColorSpace"))
+        }
+
+        dictionary.set(CosName("BitsPerComponent"), .Integer(bitsPerComponent as I64))
+        dictionary.set(CosName("Decode"), decode.isEmpty ? .Null : .Array(CosArray.numbers(decode)))
+        dictionary.set(CosName("ImageMask"), isImageMask ? .Boolean(true) : .Null)
+        dictionary.set(CosName("Mask"), mask ?? .Null)
+        dictionary.set(CosName("SMask"), softMask == none ? .Null : .Reference(softMask!))
+        dictionary.set(CosName("Interpolate"), interpolate ? .Boolean(true) : .Null)
+        dictionary.set(CosName("Intent"), intent == none ? .Null : .Name(intent!))
+    }
+
+    /// The image a dictionary describes, read as untrusted: `/Subtype
+    /// /Image`, a positive `/Width` and `/Height` within the limits, a
+    /// colour space unless it is a stencil mask or JPEG 2000 (8.9.5), a
+    /// `/BitsPerComponent` of 1, 2, 4, 8 or 16 (1 for a stencil mask), a
+    /// `/Decode` of two numbers a component, and an `/SMask` that is a
+    /// reference. Anything else is `ImageXObjectError.Invalid`, and a size
+    /// past the limits `ImageXObjectError.TooLarge`.
+    public static fn read(_ dictionary: CosDictionary, resolver: (any CosResolver)? = none, limits: ImageLimits = ImageLimits()) throws(ImageXObjectError) -> ImageXObject {
+        if dictionary.name(CosName.Subtype, resolver: resolver)?.text != "Image" {
+            throw .Invalid(what: "an image XObject's /Subtype is not /Image")
+        }
+
+        let width = dictionary.int(CosName("Width"), resolver: resolver) ?? 0
+        let height = dictionary.int(CosName("Height"), resolver: resolver) ?? 0
+        if width <= 0 || height <= 0 {
+            throw .Invalid(what: "an image of \(width) by \(height) samples")
+        }
+
+        if width > limits.maximumWidth || height > limits.maximumHeight || limits.maximumBytes / width < height {
+            throw .TooLarge(what: "an image of \(width) by \(height) samples")
+        }
+
+        let isMask = dictionary.bool(CosName("ImageMask"), resolver: resolver) ?? false
+        let isJpx = ImageXObject.filtered(dictionary, by: "JPXDecode", resolver: resolver)
+        var space: ImageColorSpace? = none
+        if !isMask {
+            if let object = dictionary.get(CosName("ColorSpace")) {
+                space = try ImageColorSpace.read(object, resolver: resolver)
+            } else if !isJpx {
+                throw .Invalid(what: "an image XObject with no /ColorSpace")
+            }
+        }
+
+        var bits = dictionary.int(CosName("BitsPerComponent"), resolver: resolver) ?? (isMask ? 1 : 0)
+        if bits == 0 && isJpx {
+            bits = 8
+        }
+
+        if isMask ? bits != 1 : (bits != 1 && bits != 2 && bits != 4 && bits != 8 && bits != 16) {
+            throw .Invalid(what: "an image of \(bits) bits a component")
+        }
+
+        var image = ImageXObject(width: width, height: height, colorSpace: space, bitsPerComponent: bits, isImageMask: isMask)
+        if let array = dictionary.array(CosName("Decode"), resolver: resolver) {
+            var values: F64[>..] = []
+            for element in array.elements {
+                guard let value = element.resolved(resolver).numberValue else {
+                    throw .Invalid(what: "a /Decode entry that is not a number")
+                }
+
+                values.append(value)
+            }
+
+            if image.components != 0 && values.count != 2 * image.components {
+                throw .Invalid(what: "a /Decode of \(values.count) numbers for \(image.components) component(s)")
+            }
+
+            image.decode = values
+        }
+
+        if let object = dictionary.get(CosName("SMask")) {
+            guard let reference = object.referenceValue else {
+                throw .Invalid(what: "an /SMask that is not a reference to a stream")
+            }
+
+            image.softMask = reference
+        }
+
+        image.mask = dictionary.get(CosName("Mask"))
+        image.interpolate = dictionary.bool(CosName("Interpolate"), resolver: resolver) ?? false
+        image.intent = dictionary.name(CosName("Intent"), resolver: resolver)
+        return image
+    }
+
+    /// The image's samples, decoded from the stream through its filters
+    /// (`/DCTDecode` as `Pdf.Cos` decodes it) and checked against its
+    /// size: data shorter than `sampleLength` is
+    /// `ImageXObjectError.Invalid`, and data past it is cut off. The
+    /// filters' output is bounded by the limits. A JPEG 2000 image's data
+    /// is not decoded here.
+    ///
+    /// ```sable
+    /// let image = ImageXObject(width: 3, height: 1, colorSpace: .DeviceGray)
+    /// var dictionary = CosDictionary()
+    /// image.write(to: &dictionary)
+    /// let stream = CosStream(dictionary: dictionary, data: [1, 2, 3, 4])
+    /// assert(try! image.samples(of: stream) == [1, 2, 3])
+    /// ```
+    public fn samples(of stream: CosStream, resolver: (any CosResolver)? = none, limits: FilterLimits = FilterLimits()) throws(ImageXObjectError) -> U8[>..] {
+        let expected = sampleLength
+        var data: U8[>..] = []
+        do {
+            data = try stream.decodedData(limits: limits, resolver: resolver)
+        } catch {
+            throw .Filter(error)
+        }
+
+        if data.count < expected {
+            throw .Invalid(what: "an image of \(width) by \(height) needs \(expected) bytes of samples, and its data has \(data.count)")
+        }
+
+        if data.count > expected {
+            data.removeLast(data.count - expected)
+        }
+
+        return data
+    }
+
+    // Whether the stream's filters include the one named.
+    static fn filtered(_ dictionary: CosDictionary, by name: String, resolver: (any CosResolver)?) -> Bool {
+        guard let filter = dictionary.resolved(CosName.Filter, resolver: resolver) else {
+            return false
+        }
+
+        if let single = filter.nameValue {
+            return single.text == name
+        }
+
+        if let array = filter.arrayValue {
+            for element in array.elements {
+                if element.resolved(resolver).nameValue?.text == name {
+                    return true
+                }
+            }
+        }
+
+        return false
+    }
+}

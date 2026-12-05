@@ -1,0 +1,164 @@
+module ImageXObjectTests
+
+// ImageXObject: an image dictionary (ISO 32000-2 8.9.5) written in its one
+// order, read back from what a file may hold, checked as untrusted input,
+// and its samples checked against its size.
+
+import Sable.Testing
+import Sable.Drawing
+import Pdf.Cos
+import Pdf.Images
+
+struct Objects: CosResolver {
+    var objects: [ObjectReference: CosObject]
+
+    fn resolve(_ reference: ObjectReference) -> CosObject? => objects[reference]
+}
+
+fn text(_ dictionary: CosDictionary) -> String {
+    var encoder = CosEncoder()
+    try! encoder.dictionary(dictionary)
+    return encoder.text
+}
+
+// A 2-by-2 image's dictionary with the entries.
+fn sized(_ more: (String, CosObject)[>..]) -> CosDictionary {
+    var entries: (String, CosObject)[>..] = [("Width", .Integer(2)), ("Height", .Integer(2))]
+    entries.append(contentsOf: more)
+    return dictionary(entries)
+}
+
+fn dictionary(_ entries: (String, CosObject)[>..]) -> CosDictionary {
+    var result = CosDictionary()
+    result.set(CosName.Type, .name("XObject"))
+    result.set(CosName.Subtype, .name("Image"))
+    for (key, value) in entries {
+        result.set(CosName(key), value)
+    }
+
+    return result
+}
+
+@test
+fn everyEntryIsWrittenInItsOrder() throws {
+    let image = ImageXObject(width: 4, height: 2, colorSpace: .DeviceCmyk, bitsPerComponent: 8, decode: [1, 0, 1, 0, 1, 0, 1, 0], mask: .Reference(ObjectReference(number: 3)), softMask: ObjectReference(number: 4), interpolate: true, intent: CosName("Perceptual"))
+    var written = CosDictionary()
+    image.write(to: &written)
+    expect(text(written) == "<</Type/XObject/Subtype/Image/Width 4/Height 2/ColorSpace/DeviceCMYK/BitsPerComponent 8/Decode[1 0 1 0 1 0 1 0]/Mask 3 0 R/SMask 4 0 R/Interpolate true/Intent/Perceptual>>")
+    expect(try ImageXObject.read(written) == image)
+}
+
+@test
+fn aStencilMaskHasNoColourSpace() throws {
+    let mask = ImageXObject(width: 9, height: 2, colorSpace: .DeviceGray, bitsPerComponent: 1, isImageMask: true)
+    var written = CosDictionary()
+    written.set(CosName("ColorSpace"), .name("DeviceRGB"))
+    mask.write(to: &written)
+    expect(text(written) == "<</Type/XObject/Subtype/Image/Width 9/Height 2/BitsPerComponent 1/ImageMask true>>")
+    expect(mask.components == 1 && mask.rowLength == 2 && mask.sampleLength == 4)
+    let back = try ImageXObject.read(written)
+    expect(back.isImageMask && back.colorSpace == none && back.bitsPerComponent == 1)
+
+    // Read without /BitsPerComponent, a stencil mask is still 1 bit.
+    _ = written.remove(CosName("BitsPerComponent"))
+    expect(try ImageXObject.read(written).bitsPerComponent == 1)
+}
+
+@test
+fn rowsStartOnAByte() {
+    expect(ImageXObject(width: 3, height: 5, colorSpace: .DeviceRgb, bitsPerComponent: 4).rowLength == 5)
+    expect(ImageXObject(width: 3, height: 5, colorSpace: .DeviceGray, bitsPerComponent: 16).sampleLength == 30)
+}
+
+@test
+fn aJpeg2000ImageMayLeaveItsSpaceAndDepthToItsData() throws {
+    let image = try ImageXObject.read(dictionary([("Width", .Integer(2)), ("Height", .Integer(2)), ("Filter", .Array(CosArray([.name("JPXDecode")])))]))
+    expect(image.colorSpace == none && image.bitsPerComponent == 8 && image.components == 0)
+}
+
+@test
+fn entriesAreReadThroughReferences() throws {
+    let width = ObjectReference(number: 1)
+    let resolver = Objects(objects: [width: .Integer(5)])
+    let image = try ImageXObject.read(dictionary([("Width", .Reference(width)), ("Height", .Integer(1)), ("ColorSpace", .name("DeviceGray")), ("BitsPerComponent", .Integer(8))]), resolver: resolver)
+    expect(image.width == 5)
+}
+
+@test
+fn invalidDictionariesAreRefused() {
+    let space: (String, CosObject) = ("ColorSpace", .name("DeviceRGB"))
+    let bits: (String, CosObject) = ("BitsPerComponent", .Integer(8))
+    var notImage = sized([])
+    notImage.set(CosName.Subtype, .name("Form"))
+    let cases: (CosDictionary, String)[>..] = [
+        (notImage, "an image XObject's /Subtype is not /Image"),
+        (dictionary([("Width", .Integer(0)), ("Height", .Integer(2)), space, bits]), "an image of 0 by 2 samples"),
+        (dictionary([("Width", .Integer(2)), space, bits]), "an image of 2 by 0 samples"),
+        (sized([bits]), "an image XObject with no /ColorSpace"),
+        (sized([space, ("BitsPerComponent", .Integer(3))]), "an image of 3 bits a component"),
+        (sized([space]), "an image of 0 bits a component"),
+        (sized([("ImageMask", .Boolean(true)), bits]), "an image of 8 bits a component"),
+        (sized([space, bits, ("Decode", .Array(CosArray.numbers([0, 1])))]), "a /Decode of 2 numbers for 3 component(s)"),
+        (sized([space, bits, ("Decode", .Array(CosArray([.name("x")])))]), "a /Decode entry that is not a number"),
+        (sized([space, bits, ("SMask", .Dictionary(CosDictionary()))]), "an /SMask that is not a reference to a stream"),
+        (sized([("ColorSpace", .name("Pattern")), bits]), "/Pattern is not an image's colour space"),
+    ]
+
+    for (entries, message) in cases {
+        let error = expectThrows(ImageXObjectError.self) {
+            _ = try ImageXObject.read(entries)
+        }
+
+        expect(error?.description() == message, message)
+    }
+}
+
+@test
+fn anImagePastTheLimitsIsRefused() {
+    let huge = dictionary([("Width", .Integer(100000)), ("Height", .Integer(100000)), ("ColorSpace", .name("DeviceRGB")), ("BitsPerComponent", .Integer(8))])
+    let error = expectThrows(ImageXObjectError.self) {
+        _ = try ImageXObject.read(huge)
+    }
+
+    expect(error?.description() == "an image of 100000 by 100000 samples is past the limits")
+    let small = dictionary([("Width", .Integer(100)), ("Height", .Integer(100)), ("ColorSpace", .name("DeviceRGB")), ("BitsPerComponent", .Integer(8))])
+    let bytes = expectThrows(ImageXObjectError.self) {
+        _ = try ImageXObject.read(small, limits: ImageLimits(maximumBytes: 99))
+    }
+
+    expect(bytes?.description() == "an image of 100 by 100 samples is past the limits")
+}
+
+@test
+fn samplesMustCoverTheImage() throws {
+    let image = ImageXObject(width: 2, height: 2, colorSpace: .DeviceRgb)
+    var written = CosDictionary()
+    image.write(to: &written)
+    let short = CosStream(dictionary: written, data: U8[>..](repeating: 1, count: 11))
+    let error = expectThrows(ImageXObjectError.self) {
+        _ = try image.samples(of: short)
+    }
+
+    expect(error?.description() == "an image of 2 by 2 needs 12 bytes of samples, and its data has 11")
+    let long = CosStream(dictionary: written, data: U8[>..](repeating: 1, count: 20))
+    expect(try image.samples(of: long).count == 12)
+}
+
+@test
+fn filteredSamplesAreDecodedAndTheirErrorsCarried() throws {
+    let image = ImageXObject(width: 2, height: 1, colorSpace: .DeviceGray)
+    var written = CosDictionary()
+    image.write(to: &written)
+    written.set(CosName.Filter, .name("ASCIIHexDecode"))
+    expect(try image.samples(of: CosStream(dictionary: written, data: "0A0B>".utf8.toArray(), state: .Encoded)) == [10, 11])
+    written.set(CosName.Filter, .name("NoSuchDecode"))
+    let error = expectThrows(ImageXObjectError.self) {
+        _ = try image.samples(of: CosStream(dictionary: written, data: [0], state: .Encoded))
+    }
+
+    if case .Filter(_) = error! {
+        expect(true)
+    } else {
+        expect(false, "a filter's error is carried as .Filter")
+    }
+}
