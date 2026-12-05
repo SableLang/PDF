@@ -1,0 +1,121 @@
+module Pdf.Layout
+
+/// What an element answers to "how much of you fits here?": QuestPDF's
+/// `SpacePlan`. Measuring never draws and never moves an element's paging
+/// state, so a parent may measure a child as often as it likes before it
+/// decides what to give it.
+///
+/// - `empty()`: nothing (more) to draw. The element was drawn in full on an
+///   earlier page, or is hidden; it takes no space and counts as complete.
+/// - `wrap(_:)`: not even a part fits; the element moves to the next page.
+///   The reason is kept for the layout error (#53).
+/// - `partialRender(width:height:)`: a part fits in that size, and the rest
+///   continues on the next page.
+/// - `fullRender(width:height:)`: all that is left fits in that size.
+///
+/// An element with nothing in it measures as `fullRender(0, 0)`, not as
+/// `empty()`: see `Empty`.
+///
+/// ```sable
+/// let plan = SpacePlan.partialRender(width: 100, height: 25.5)
+/// assert(plan.type == .PartialRender && plan.size == Size(width: 100, height: 25.5))
+/// assert(plan.description == "PartialRender (Width: 100.000, Height: 25.500)")
+/// assert(SpacePlan.wrap("The available space is negative.").description == "Wrap")
+/// ```
+@derive(Equatable, Debug)
+package struct SpacePlan: Sendable {
+    /// Which of the four answers this is.
+    package let type: SpacePlanType
+
+    /// The width the element takes; 0 for `Empty` and `Wrap`.
+    package let width: F32
+
+    /// The height the element takes; 0 for `Empty` and `Wrap`.
+    package let height: F32
+
+    /// Why the element wraps, for a `Wrap`; `none` otherwise.
+    package let wrapReason: String?
+
+    /// For a `Wrap` forwarded up through containers, the elements it came
+    /// through below the one that returns it, outermost first, ending with
+    /// the one that wrapped. Empty where the wrap was decided.
+    ///
+    /// QuestPDF replaces a forwarded reason with "Forwarded from child";
+    /// this keeps the child's reason and adds the path (#3, row 14, as
+    /// proposed).
+    package let wrapPath: String[>..]
+
+    init(type: SpacePlanType, width: F32, height: F32, wrapReason: String?, wrapPath: String[>..]) {
+        assert(width.isFinite && height.isFinite, "a space plan's width and height must be finite")
+        self.type = type
+        self.width = width
+        self.height = height
+        self.wrapReason = wrapReason
+        self.wrapPath = wrapPath
+    }
+
+    /// Nothing (more) to draw.
+    package static fn empty() -> SpacePlan {
+        return SpacePlan(type: .Empty, width: 0, height: 0, wrapReason: none, wrapPath: [])
+    }
+
+    /// Not even a part fits here, for `reason`.
+    package static fn wrap(_ reason: String) -> SpacePlan {
+        return SpacePlan(type: .Wrap, width: 0, height: 0, wrapReason: reason, wrapPath: [])
+    }
+
+    /// A part fits in `width` by `height`; the rest continues on the next
+    /// page.
+    package static fn partialRender(width: F32, height: F32) -> SpacePlan {
+        return SpacePlan(type: .PartialRender, width: width, height: height, wrapReason: none, wrapPath: [])
+    }
+
+    /// A part fits in `size`; the rest continues on the next page.
+    package static fn partialRender(_ size: Size) -> SpacePlan {
+        return SpacePlan.partialRender(width: size.width, height: size.height)
+    }
+
+    /// All that is left fits in `width` by `height`.
+    package static fn fullRender(width: F32, height: F32) -> SpacePlan {
+        return SpacePlan(type: .FullRender, width: width, height: height, wrapReason: none, wrapPath: [])
+    }
+
+    /// All that is left fits in `size`.
+    package static fn fullRender(_ size: Size) -> SpacePlan {
+        return SpacePlan.fullRender(width: size.width, height: size.height)
+    }
+
+    /// A child's wrap as its parent returns it: the child's reason, with
+    /// the child's name put in front of its path.
+    ///
+    /// ```sable
+    /// let plan = SpacePlan.wrap("too tall").forwarded(through: "Padding")
+    /// assert(plan.wrapReason == "too tall" && plan.wrapPath == ["Padding"])
+    /// assert(plan.forwarded(through: "Container").wrapPath == ["Container", "Padding"])
+    /// ```
+    package fn forwarded(through child: String) -> SpacePlan {
+        precondition(type == .Wrap, "only a wrap is forwarded")
+        var path: String[>..] = [child]
+        for name in wrapPath {
+            path.append(name)
+        }
+
+        return SpacePlan(type: .Wrap, width: 0, height: 0, wrapReason: wrapReason, wrapPath: path)
+    }
+
+    /// The width and height the element takes.
+    package var size: Size => Size(width: width, height: height)
+
+    /// The plan as QuestPDF writes it: `Wrap` for a wrap, otherwise its
+    /// type and size with three decimals, `FullRender (Width: 10.000,
+    /// Height: 20.000)`.
+    package var description: String {
+        get {
+            if type == .Wrap {
+                return "Wrap"
+            }
+
+            return "\(type) (Width: \(width:,.3f), Height: \(height:,.3f))"
+        }
+    }
+}

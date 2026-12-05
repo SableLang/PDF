@@ -1,0 +1,137 @@
+module Pdf.Layout
+
+/// Something laid out on a page: QuestPDF's `IElement` and its internal
+/// `Element`. Users hold elements (dynamic content, detached content, #51)
+/// but cannot measure or draw them; the layout members are the package's.
+///
+/// An element is measured, as often as its parent likes, against the space
+/// it is offered (`measure(_:)`, which answers a `SpacePlan` and changes
+/// nothing), and then drawn into the space its parent decided on
+/// (`draw(_:)`, which may differ from any size measured, and which moves
+/// the element's paging state on, `Stateful`). A page's worth of each
+/// element is drawn on each page until it measures as empty.
+///
+/// Neither throws. An element that has to abort records a `DocumentError`
+/// on its `PageContext` (`fail(_:)`) and wraps, or draws nothing;
+/// generation throws the recorded error (#43). So no forwarding element
+/// needs `try`.
+///
+/// ```sable
+/// let slot: Element = Container.detached()
+/// assert(slot.measure(Size(width: 100, height: 20)) == SpacePlan.fullRender(width: 0, height: 0))
+/// assert(slot.measure(Size(width: 100, height: -1)).wrapReason == "The available space is negative.")
+/// assert(slot.elementName == "Container" && slot.children()[0] === Empty.shared)
+/// ```
+public open abstract class Element {
+    /// What the element draws into: given to every element before each
+    /// rendering pass (#43). `none` until then.
+    package var canvas: (any DrawingCanvas)? = none
+
+    /// Where in the user's code the element was made, as the attach
+    /// primitive records it (`Container.attach(_:named:file:line:function:)`);
+    /// read by the layout error (#53).
+    package var codeLocation: SourceLocation? = none
+
+    /// An element; made only inside the package.
+    package init() { }
+
+    /// The element's children: none, the one child of a container, or the
+    /// items of Column, Row, Layers and the others.
+    package open fn children() -> Element[>..] {
+        return []
+    }
+
+    /// Replaces every child with `wrap(child)`: how the generator puts its
+    /// caching and debugging proxies between an element and its children
+    /// (#43, #53). Row leaves its items in place: the proxies go below them
+    /// (#45).
+    package open fn createProxy(_ _wrap: (Element) -> Element) { }
+
+    /// How much of what is left of the element fits in `available`. May be
+    /// called any number of times per page, with any sizes, and never moves
+    /// the paging state.
+    package open abstract fn measure(_ available: Size) -> SpacePlan
+
+    /// Draws a page's worth of the element into `available`, the space its
+    /// parent decided on, and moves its paging state on.
+    package open abstract fn draw(_ available: Size)
+
+    /// How the element is configured, in a line, for the layout error's
+    /// "Configuration" (#53) and the previewer (#56); `none` by default.
+    package open fn companionHint() -> String? {
+        return none
+    }
+
+    /// The text the previewer (#56) searches the element by; `none` by
+    /// default.
+    package open fn companionSearchableContent() -> String? {
+        return none
+    }
+
+    /// The element's properties as name and value, for the previewer (#56);
+    /// none by default.
+    package open fn companionProperties() -> (String, String)[>..] {
+        return []
+    }
+
+    /// Releases what the element itself holds beyond its memory (an
+    /// image's decoded pixels, #49). `releaseResources()` calls it on every
+    /// element of a tree; nothing by default.
+    package open fn releaseOwnResources() { }
+
+    /// The element's type name, without its module: `Container`, `Padding`.
+    /// A forwarded wrap's path is made of these.
+    package var elementName: String {
+        get {
+            let name = type(of: self).name
+            let segments = name.split(separator: '.')
+            return String(segments[segments.count - 1])
+        }
+    }
+
+    /// Whether the element has nothing (more) to draw: it measures as
+    /// `Empty` in no space at all. `Empty` itself is not: it measures as a
+    /// full render of no size.
+    package var isEmpty: Bool => measure(Size.zero).type == .Empty
+
+    /// Calls `visit` on every element of the tree below this one and on this
+    /// one, children before their parent, in order.
+    ///
+    /// ```sable
+    /// let outer = Container.detached()
+    /// let inner = outer.container()
+    /// var visited: Element[>..] = []
+    /// outer.visitChildren { element in
+    ///     visited.append(element)
+    /// }
+    ///
+    /// assert(visited.count == 3 && visited[1] === inner && visited[2] === outer)
+    /// ```
+    package fn visitChildren(_ visit: (Element) -> Void) {
+        for child in children() {
+            child.visitChildren(visit)
+        }
+
+        visit(self)
+    }
+
+    /// Releases what every element of the tree holds beyond its memory
+    /// (QuestPDF `ReleaseDisposableChildren`): once a document is generated.
+    package fn releaseResources() {
+        visitChildren { element in
+            element.releaseOwnResources()
+        }
+    }
+
+    /// Resets the paging state of every stateful element of the tree:
+    /// `hard` as `Stateful.resetState(hard:)` takes it. The generator does
+    /// a hard reset at the start of each rendering pass (#43),
+    /// `RepeatContent` a soft one once its content is drawn (#47).
+    package fn resetStatefulElements(hard: Bool) {
+        visitChildren { element in
+            if let stateful = element as? any Stateful {
+                stateful.resetState(hard: hard)
+            }
+        }
+    }
+}

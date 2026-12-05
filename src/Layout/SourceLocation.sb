@@ -1,0 +1,49 @@
+module Pdf.Layout
+
+/// Where in the user's code an element was made: the file, the line and
+/// the function of the call that attached it, and, for content composed in
+/// a closure, the name the caller gave it. QuestPDF takes that name from the
+/// caller's argument expression; Sable has no such capture for a library's
+/// function, so `compose`, `style` and `element` (#51) take a `named:` label
+/// instead (#3, row 54, as proposed).
+///
+/// The layout error (#53) and the previewer (#56) show it.
+///
+/// ```sable
+/// let location = SourceLocation(file: "Invoice.sb", line: 42, function: "compose(_:)", name: "composeHeader")
+/// assert(location.description == "composeHeader in compose(_:) at Invoice.sb:42")
+/// assert(SourceLocation(file: "Invoice.sb", line: 7, function: "main()").description == "main() at Invoice.sb:7")
+/// ```
+@derive(Equatable, Hashable, Debug)
+package struct SourceLocation: Sendable {
+    /// The file of the call.
+    package var file: String
+
+    /// The line of the call.
+    package var line: Int
+
+    /// The function the call was made in.
+    package var function: String
+
+    /// The name the caller gave the content, if any.
+    package var name: String?
+
+    /// A location in `file` at `line`, in `function`.
+    package init(file: String, line: Int, function: String, name: String? = none) {
+        self.file = file
+        self.line = line
+        self.function = function
+        self.name = name
+    }
+
+    /// The location as the layout error writes it.
+    package var description: String {
+        get {
+            if let name = name {
+                return "\(name) in \(function) at \(file):\(line)"
+            }
+
+            return "\(function) at \(file):\(line)"
+        }
+    }
+}

@@ -1,0 +1,30 @@
+module Pdf.Layout
+
+// The tolerant comparisons layout makes between lengths (QuestPDF's
+// Helpers.cs): one length is greater than another only when it is by more
+// than Size.epsilon, so that rounding in a sum of floats does not decide
+// whether content fits.
+
+extension F32 {
+    /// Whether this is greater than `other` by more than `Size.epsilon`.
+    ///
+    /// ```sable
+    /// let width: F32 = 100.009
+    /// assert(!width.isGreater(than: 100))
+    /// assert(F32(100.011).isGreater(than: 100))
+    /// ```
+    package fn isGreater(than other: F32) -> Bool {
+        return self > other + Size.epsilon
+    }
+
+    /// Whether this is less than `other` by more than `Size.epsilon`.
+    ///
+    /// ```sable
+    /// let height: F32 = 99.991
+    /// assert(!height.isLess(than: 100))
+    /// assert(F32(99.989).isLess(than: 100))
+    /// ```
+    package fn isLess(than other: F32) -> Bool {
+        return self < other - Size.epsilon
+    }
+}

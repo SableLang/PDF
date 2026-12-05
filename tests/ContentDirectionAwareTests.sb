@@ -1,0 +1,29 @@
+module ContentDirectionAwareTests
+
+// ContentDirectionAware: the direction set on an element, as the direction
+// pass (#43) will.
+
+import Sable.Testing
+import Pdf.Layout
+
+final class Mirrored: Element, ContentDirectionAware {
+    var contentDirection: ContentDirection = .LeftToRight
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        return SpacePlan.fullRender(width: contentDirection == .RightToLeft ? 1 : 0, height: 0)
+    }
+
+    override fn draw(_ available: Size) { }
+}
+
+@test
+fn theDirectionIsSetFromOutside() {
+    let element = Mirrored()
+    let aware: Element = element
+    if var direction = aware as? any ContentDirectionAware {
+        direction.contentDirection = .RightToLeft
+    }
+
+    expect(element.contentDirection == .RightToLeft)
+    expect(element.measure(Size.max).width == 1)
+}

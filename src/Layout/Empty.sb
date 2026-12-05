@@ -1,0 +1,33 @@
+module Pdf.Layout
+
+/// No content: the child of every container until one is given, shared by
+/// all of them. QuestPDF's `Empty` element.
+///
+/// It measures as a full render of no size, not as `SpacePlan.empty()`: "an
+/// element with nothing in it" and "nothing left to draw" are different
+/// answers, and the containers that page their items rely on the difference
+/// (#3, row 15, as proposed: QuestPDF's behaviour kept). Offered a negative
+/// space, it wraps.
+///
+/// ```sable
+/// let empty = Empty.shared
+/// assert(empty.measure(Size.zero) == SpacePlan.fullRender(width: 0, height: 0))
+/// assert(empty.measure(Size(width: -1, height: 10)).wrapReason == "The available space is negative.")
+/// assert(!empty.isEmpty)
+/// ```
+package final class Empty: Element {
+    /// The one empty element.
+    package static let shared = Empty()
+
+    /// A full render of no size, or a wrap if `available` is negative.
+    package override fn measure(_ available: Size) -> SpacePlan {
+        if available.isNegative {
+            return SpacePlan.wrap("The available space is negative.")
+        }
+
+        return SpacePlan.fullRender(width: 0, height: 0)
+    }
+
+    /// Draws nothing.
+    package override fn draw(_ available: Size) { }
+}

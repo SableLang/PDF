@@ -1,0 +1,69 @@
+module Pdf.Layout
+
+import Sable.IO
+
+/// Why a document could not be generated: QuestPDF's four exceptions, and a
+/// failed output.
+///
+/// - `Compose`: the document was composed wrongly (QuestPDF
+///   `DocumentComposeException`). A method of a container or a descriptor
+///   that is given a bad argument or misused records the error with
+///   QuestPDF's message and has no other effect, so a chain goes on;
+///   generation throws the first one before layout starts (#44).
+/// - `Layout`: the content does not fit, page after page (QuestPDF
+///   `DocumentLayoutException`, #43, #53).
+/// - `Drawing`: drawing failed (QuestPDF `DocumentDrawingException`, #43).
+/// - `Initialization`: what the library needs could not be set up (QuestPDF
+///   `InitializationException`): a font, a codec.
+/// - `Io`: the stream or file being written to failed (#44).
+///
+/// ```sable
+/// let error = DocumentError.Compose(message: "Space must be greater or equal to 0.")
+/// assert(error.description() == "Space must be greater or equal to 0.")
+/// assert(error.source == none)
+/// ```
+public union DocumentError: Error {
+    /// The document was composed wrongly.
+    Compose(message: String)
+
+    /// The content could not be laid out.
+    Layout(message: String)
+
+    /// The content could not be drawn, because of `cause` if it is given.
+    Drawing(message: String, cause: (any Error)?)
+
+    /// What generation needs could not be set up, because of `cause` if it
+    /// is given.
+    Initialization(message: String, cause: (any Error)?)
+
+    /// Writing the output failed.
+    Io(IoError)
+
+    /// What went wrong, in a sentence.
+    ///
+    /// ```sable
+    /// assert(DocumentError.Layout(message: "The content does not fit.").description() == "The content does not fit.")
+    /// ```
+    public fn description() -> String {
+        return match self {
+            case .Compose(let message)           => message
+            case .Layout(let message)            => message
+            case .Drawing(let message, _)        => message
+            case .Initialization(let message, _) => message
+            case .Io(let error)                  => error.description()
+        }
+    }
+
+    /// The error this one is because of: a drawing or initialisation
+    /// error's cause, or the I/O error.
+    public var source: (any Error)? {
+        get {
+            return match self {
+                case .Drawing(_, let cause)        => cause
+                case .Initialization(_, let cause) => cause
+                case .Io(let error)                => error
+                default                            => none
+            }
+        }
+    }
+}

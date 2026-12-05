@@ -1,0 +1,48 @@
+module Pdf.Layout
+
+import Sable.Math.Geometry
+
+/// Where an element was drawn: its page, its position and size in points on
+/// that page, and the transform it was drawn under. QuestPDF's
+/// `PageElementLocation`, recorded by `captureContentPosition` (#51) and
+/// read back with `Document.getContentCapturedPositions` (#44).
+///
+/// ```sable
+/// let location = PageElementLocation(id: "chart", pageNumber: 2, x: 50, y: 100, width: 200, height: 150)
+/// assert(location.pageNumber == 2 && location.transform.isIdentity)
+/// ```
+@derive(Equatable, Debug)
+public struct PageElementLocation: Sendable {
+    /// The id the content was captured under.
+    public var id: String
+
+    /// The page it was drawn on, from 1.
+    public var pageNumber: Int
+
+    /// Its distance from the page's left edge, in points.
+    public var x: F32
+
+    /// Its distance from the page's top edge, in points.
+    public var y: F32
+
+    /// Its width, in points.
+    public var width: F32
+
+    /// Its height, in points.
+    public var height: F32
+
+    /// The transform it was drawn under, beyond its position: the identity
+    /// unless it was rotated, scaled or flipped.
+    public var transform: Matrix4x4
+
+    /// A location; the transform is the identity unless given.
+    public init(id: String, pageNumber: Int, x: F32, y: F32, width: F32, height: F32, transform: Matrix4x4 = Matrix4x4.identity) {
+        self.id = id
+        self.pageNumber = pageNumber
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.transform = transform
+    }
+}

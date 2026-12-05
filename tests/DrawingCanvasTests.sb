@@ -1,0 +1,37 @@
+module DrawingCanvasTests
+
+// DrawingCanvas: the part of #32's canvas protocol the element protocol
+// uses, given to an element and called through it.
+
+import Sable.Testing
+import Pdf.Layout
+
+final class RecordingCanvas: DrawingCanvas {
+    var offsets: Position[>..] = []
+
+    fn translate(_ offset: Position) {
+        offsets.append(offset)
+    }
+}
+
+final class Shifted: Element {
+    override fn measure(_ available: Size) -> SpacePlan {
+        return SpacePlan.fullRender(available)
+    }
+
+    override fn draw(_ available: Size) {
+        canvas?.translate(Position(x: 5, y: 7))
+        canvas?.translate(Position(x: 5, y: 7).reversed())
+    }
+}
+
+@test
+fn anElementDrawsThroughTheCanvasItIsGiven() {
+    let canvas = RecordingCanvas()
+    let element = Shifted()
+    element.draw(Size.max)
+    expect(canvas.offsets.isEmpty)
+    element.canvas = canvas
+    element.draw(Size.max)
+    expect(canvas.offsets == [Position(x: 5, y: 7), Position(x: -5, y: -7)])
+}

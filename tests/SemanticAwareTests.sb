@@ -1,0 +1,29 @@
+module SemanticAwareTests
+
+// SemanticAware: a marker until the semantic tree (#52, #21) gives it its
+// requirement; elements that take part are found by it.
+
+import Sable.Testing
+import Pdf.Layout
+
+final class Figure: Element, SemanticAware {
+    override fn measure(_ available: Size) -> SpacePlan {
+        return SpacePlan.empty()
+    }
+
+    override fn draw(_ available: Size) { }
+}
+
+@test
+fn awareElementsAreFound() {
+    let root = Container.detached()
+    _ = root.attach(Figure())
+    var found = 0
+    root.visitChildren { element in
+        if element is any SemanticAware {
+            found += 1
+        }
+    }
+
+    expect(found == 1)
+}

@@ -1,0 +1,22 @@
+module PageElementLocationTests
+
+// PageElementLocation: its fields, and the identity transform by default.
+
+import Sable.Testing
+import Sable.Math.Geometry
+import Pdf.Layout
+
+@test
+fn theTransformIsTheIdentityByDefault() {
+    let location = PageElementLocation(id: "a", pageNumber: 3, x: 1, y: 2, width: 3, height: 4)
+    expect(location.id == "a" && location.pageNumber == 3)
+    expect(location.x == 1 && location.y == 2 && location.width == 3 && location.height == 4)
+    expect(location.transform == Matrix4x4.identity)
+}
+
+@test
+fn aTransformIsKept() {
+    let scale = Matrix4x4(1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
+    let location = PageElementLocation(id: "a", pageNumber: 1, x: 0, y: 0, width: 1, height: 1, transform: scale)
+    expect(location.transform == scale && !location.transform.isIdentity)
+}

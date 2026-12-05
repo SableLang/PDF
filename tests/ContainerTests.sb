@@ -1,0 +1,155 @@
+module ContainerTests
+
+// Container: measure and draw forwarded to the child, a child's wrap kept
+// with its path (#3, row 14, as proposed), and the attach primitive: one
+// child, QuestPDF's message for a second (ComposeAndStyleTests'
+// ...ThrowsWhenContainerAlreadyHasContent, reached here directly until the
+// fluent methods of #51 exist), the merge pattern, the source location and
+// a detached container's errors handed over.
+
+import Sable.Testing
+import Pdf.Layout
+
+final class Leaf: Element {
+    var plan: SpacePlan
+    var measured: Size[>..] = []
+    var drawn: Size[>..] = []
+
+    init(_ plan: SpacePlan) {
+        self.plan = plan
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        measured.append(available)
+        return plan
+    }
+
+    override fn draw(_ available: Size) {
+        drawn.append(available)
+    }
+}
+
+@test(arguments: [
+    SpacePlan.empty(),
+    SpacePlan.partialRender(width: 10, height: 20),
+    SpacePlan.fullRender(width: 30, height: 40),
+])
+fn measureReturnsTheChildsPlan(_ plan: SpacePlan) {
+    let container = Container.detached()
+    let leaf = container.attach(Leaf(plan))
+    let available = Size(width: 100, height: 200)
+    expect(container.measure(available) == plan)
+    expect(leaf.measured == [available])
+}
+
+@test
+fn anEmptyContainerMeasuresAsEmptyDoes() {
+    let container = Container.detached()
+    expect(container.measure(Size(width: 10, height: 10)) == SpacePlan.fullRender(width: 0, height: 0))
+    expect(container.measure(Size(width: 10, height: -1)).wrapReason == "The available space is negative.")
+}
+
+@test
+fn aChildsWrapKeepsItsReasonAndGainsThePath() {
+    let outer = Container.detached()
+    let inner = outer.container()
+    _ = inner.attach(Leaf(SpacePlan.wrap("The leaf does not fit.")))
+    let plan = outer.measure(Size(width: 10, height: 10))
+    expect(plan.type == .Wrap)
+    expect(plan.wrapReason == "The leaf does not fit.")
+    expect(plan.wrapPath == ["Container", "Leaf"])
+    expect(inner.measure(Size(width: 10, height: 10)).wrapPath == ["Leaf"])
+}
+
+@test
+fn drawGivesTheChildTheSameSpace() {
+    let container = Container.detached()
+    let leaf = container.attach(Leaf(SpacePlan.fullRender(width: 1, height: 1)))
+    container.draw(Size(width: 50, height: 60))
+    expect(leaf.drawn == [Size(width: 50, height: 60)])
+    expect(leaf.measured.isEmpty)
+}
+
+@test
+fn aSecondChildIsAComposeError() {
+    let container = Container.detached()
+    let first = container.attach(Leaf(SpacePlan.empty()))
+    let second = container.attach(Leaf(SpacePlan.empty()))
+    // The first child stays; the second is handed back unattached, so the
+    // chain goes on.
+    expect(container.child === first)
+    expect(second.codeLocation == none)
+    expect(container.composeErrors.messages == [Container.multipleChildrenMessage])
+    expect(Container.multipleChildrenMessage == "You should not assign multiple child elements to a single-child container. This may happen when a container variable is used outside of its scope/closure OR the container is used in multiple fluent API chains OR the container is used incorrectly in a loop. This exception is thrown to help you detect that some part of the code is overriding fragments of the document layout with a new content - essentially destroying existing content.")
+}
+
+@test
+fn generationThrowsTheComposeError() {
+    let container = Container.detached()
+    _ = container.container()
+    _ = container.container()
+    let thrown = expectThrows(DocumentError.self) {
+        try container.composeErrors.check()
+    }
+
+    if case .Some(.Compose(let message)) = thrown {
+        expect(message == Container.multipleChildrenMessage)
+    } else {
+        fail("no compose error was thrown")
+    }
+}
+
+@test
+fn theMergePatternKeepsTheSameElement() {
+    let container = Container.detached()
+    expect(container.attach(container) === container)
+    expect(container.child === Empty.shared)
+    expect(container.composeErrors.messages.isEmpty)
+}
+
+@test
+fn attachRecordsWhereTheCallWasMade() {
+    let container = Container.detached()
+    let leaf = container.attach(Leaf(SpacePlan.empty()), named: "header", file: "Invoice.sb", line: 12, function: "compose(_:)")
+    expect(leaf.codeLocation == SourceLocation(file: "Invoice.sb", line: 12, function: "compose(_:)", name: "header"))
+    let inner = Container.detached().container()
+    let location = require(inner.codeLocation)
+    expect(location.file.hasSuffix("ContainerTests.sb"))
+    expect(location.name == none)
+}
+
+@test
+fn aDetachedContainerHandsItsErrorsOverWhenPlaced() {
+    let document = Container.detached()
+    let detached = Container.detached()
+    let inner = detached.container()
+    _ = detached.container()
+    expect(detached.composeErrors.messages.count == 1)
+    _ = document.attach(detached)
+    expect(document.composeErrors.messages == [Container.multipleChildrenMessage])
+    // What is recorded below it later reaches the document too.
+    _ = inner.container()
+    _ = inner.container()
+    expect(document.composeErrors.messages.count == 2)
+}
+
+@test
+fn childrenAreTheOneChild() {
+    let container = Container.detached()
+    expect(container.children().count == 1 && container.children()[0] === Empty.shared)
+}
+
+@test
+fn createProxyWrapsTheChild() {
+    let container = Container.detached()
+    let leaf = container.attach(Leaf(SpacePlan.fullRender(width: 5, height: 5)))
+    let proxy = Container.detached()
+    container.createProxy { child in
+        proxy.child = child
+        return proxy
+    }
+
+    expect(container.child === proxy && proxy.child === leaf)
+    expect(container.measure(Size(width: 10, height: 10)) == SpacePlan.fullRender(width: 5, height: 5))
+}

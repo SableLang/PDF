@@ -1,0 +1,30 @@
+module ComponentTests
+
+// Component: content composed into the container it is given.
+
+import Sable.Testing
+import Pdf.Layout
+
+final class Card: Component {
+    var slots = 0
+
+    fn compose(_ container: Container) {
+        slots += 1
+        _ = container.container().container()
+    }
+}
+
+@test
+fn aComponentComposesIntoItsContainer() {
+    let card = Card()
+    let slot = Container.detached()
+    card.compose(slot)
+    expect(card.slots == 1)
+    var count = 0
+    slot.visitChildren { _ in
+        count += 1
+    }
+
+    // The slot, two containers and the empty element below them.
+    expect(count == 4)
+}

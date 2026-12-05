@@ -1,0 +1,20 @@
+module Pdf.Layout
+
+/// An element whose layout depends on the direction content flows in:
+/// QuestPDF's `IContentDirectionAware`. The direction pass (#43) sets it
+/// from the nearest `contentFromLeftToRight()` or
+/// `contentFromRightToLeft()` above the element (#46), else from the
+/// document's `DocumentSettings.contentDirection` (#44).
+///
+/// ```sable
+/// struct Mirrored: ContentDirectionAware {
+///     var contentDirection: ContentDirection = .LeftToRight
+/// }
+/// var element = Mirrored()
+/// element.contentDirection = .RightToLeft
+/// assert(element.contentDirection == .RightToLeft)
+/// ```
+package protocol ContentDirectionAware {
+    /// The direction content flows in, where the element is.
+    var contentDirection: ContentDirection { get set }
+}

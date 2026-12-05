@@ -1,0 +1,56 @@
+module ComposeErrorsTests
+
+// ComposeErrors: messages in order, the first thrown as a compose error,
+// and a log handed over to another.
+
+import Sable.Testing
+import Pdf.Layout
+
+@test
+fn anEmptyLogThrowsNothing() throws {
+    let errors = ComposeErrors()
+    expect(errors.messages.isEmpty && errors.first == none)
+    try errors.check()
+}
+
+@test
+fn theFirstMessageIsThrown() {
+    let errors = ComposeErrors()
+    errors.record("one")
+    errors.record("two")
+    expect(errors.messages == ["one", "two"])
+    let thrown = expectThrows(DocumentError.self) {
+        try errors.check()
+    }
+
+    expect(thrown?.description() == "one")
+}
+
+@test
+fn aHandedOverLogMovesItsMessagesAndForwardsLaterOnes() {
+    let document = ComposeErrors()
+    document.record("document")
+    let detached = ComposeErrors()
+    detached.record("detached")
+    detached.handOver(to: document)
+    expect(document.messages == ["document", "detached"])
+    expect(detached.messages == ["document", "detached"])
+    detached.record("later")
+    expect(document.messages == ["document", "detached", "later"])
+}
+
+@test
+fn handingOverFollowsBothChains() {
+    let a = ComposeErrors()
+    let b = ComposeErrors()
+    let c = ComposeErrors()
+    a.handOver(to: b)
+    b.handOver(to: c)
+    a.record("through two")
+    expect(c.messages == ["through two"])
+    // Handing a log over to itself, or to one it already ends in, changes
+    // nothing.
+    a.handOver(to: c)
+    c.handOver(to: a)
+    expect(c.messages == ["through two"] && a.messages == ["through two"])
+}

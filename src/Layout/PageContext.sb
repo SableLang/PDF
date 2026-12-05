@@ -1,0 +1,162 @@
+module Pdf.Layout
+
+/// What elements know of the document while it is generated: the page being
+/// laid out, how many pages there are, where each named section is, the
+/// positions content was captured at, and the first failure an element
+/// recorded. QuestPDF's `IPageContext` and `PageContext`.
+///
+/// There is one per rendering of a document, shared by both of its passes
+/// (#43), or one shared by the parts of a merged document with continuous
+/// page numbers (#44). The first pass counts the pages, so that the second
+/// can print "page 3 of 7".
+///
+/// ```sable
+/// let context = PageContext()
+/// context.incrementPageNumber()
+/// context.setSectionPage("intro")
+/// context.incrementPageNumber()
+/// context.setSectionPage("intro")
+/// assert(context.location("intro")?.length == 2)
+/// context.proceedToNextRenderingPhase()
+/// assert(!context.isInitialRenderingPhase && context.currentPage == 0 && context.documentLength == 2)
+/// ```
+package final class PageContext {
+    /// The size of the page being laid out; `none` while the root is
+    /// measured, before a page is begun.
+    package var currentPageSize: Size? = none
+
+    /// Whether this is the first of the two passes, which counts pages.
+    package private(set) var isInitialRenderingPhase = true
+
+    /// The largest page number seen: the document's page count, once the
+    /// first pass is over.
+    package private(set) var documentLength = 0
+
+    /// The page being laid out, from 1; 0 before the first.
+    package private(set) var currentPage = 0
+
+    /// The document of a merged document being laid out, once one is set.
+    package private(set) var documentId: Int? = none
+
+    /// The first failure an element recorded, which generation throws in
+    /// preference to the generic layout error (#43).
+    package private(set) var failure: DocumentError? = none
+
+    var locations: [String: DocumentLocation] = [:]
+    var positions: PageElementLocation[>..] = []
+
+    /// A context for a document, on no page yet, in its first pass.
+    package init() { }
+
+    /// Begins the next page, raising `documentLength` if it is the furthest
+    /// yet.
+    ///
+    /// ```sable
+    /// let context = PageContext()
+    /// context.incrementPageNumber()
+    /// context.incrementPageNumber()
+    /// context.decrementPageNumber()
+    /// assert(context.currentPage == 1 && context.documentLength == 2)
+    /// ```
+    package fn incrementPageNumber() {
+        currentPage += 1
+        if currentPage > documentLength {
+            documentLength = currentPage
+        }
+    }
+
+    /// Goes back a page: the page begun was not used.
+    package fn decrementPageNumber() {
+        currentPage -= 1
+    }
+
+    /// Ends the first pass: the second starts again before the first page,
+    /// knowing the page count.
+    package fn proceedToNextRenderingPhase() {
+        isInitialRenderingPhase = false
+        currentPage = 0
+    }
+
+    /// Lays out the part `id` of a merged document from here on: its section
+    /// names no longer collide with another part's.
+    ///
+    /// ```sable
+    /// let context = PageContext()
+    /// assert(context.documentLocationName("intro") == "intro")
+    /// context.setDocumentId(2)
+    /// assert(context.documentLocationName("intro") == "2:intro")
+    /// ```
+    package fn setDocumentId(_ id: Int) {
+        documentId = id
+    }
+
+    /// The name a section is kept under: its own, prefixed with the
+    /// document's id and a colon once one is set.
+    package fn documentLocationName(_ name: String) -> String {
+        if let id = documentId {
+            return "\(id):\(name)"
+        }
+
+        return name
+    }
+
+    /// Records that the section `name` is on the current page: the first
+    /// call makes it start and end here, later ones move its end.
+    package fn setSectionPage(_ name: String) {
+        let key = documentLocationName(name)
+        if var location = locations[key] {
+            location.pageEnd = currentPage
+            locations[key] = location
+            return
+        }
+
+        locations[key] = DocumentLocation(documentId: documentId ?? 0, name: name, pageStart: currentPage, pageEnd: currentPage)
+    }
+
+    /// The pages the section `name` of the current document is on, if it
+    /// has been drawn.
+    package fn location(_ name: String) -> DocumentLocation? {
+        return locations[documentLocationName(name)]
+    }
+
+    /// Records where content was drawn. Both passes record, and every page's
+    /// positions are kept.
+    package fn captureContentPosition(_ location: PageElementLocation) {
+        positions.append(location)
+    }
+
+    /// The positions captured under `id`, in the order they were drawn.
+    ///
+    /// ```sable
+    /// let context = PageContext()
+    /// context.captureContentPosition(PageElementLocation(id: "a", pageNumber: 1, x: 0, y: 0, width: 10, height: 10))
+    /// context.captureContentPosition(PageElementLocation(id: "b", pageNumber: 1, x: 0, y: 10, width: 10, height: 10))
+    /// assert(context.capturedPositions(id: "b").count == 1)
+    /// ```
+    package fn capturedPositions(id: String) -> PageElementLocation[>..] {
+        var found: PageElementLocation[>..] = []
+        for position in positions {
+            if position.id == id {
+                found.append(position)
+            }
+        }
+
+        return found
+    }
+
+    /// Records that an element had to abort: its measure returns a wrap, or
+    /// its draw draws nothing, and generation throws this error. The first
+    /// failure is kept.
+    ///
+    /// ```sable
+    /// let context = PageContext()
+    /// context.fail(.Layout(message: "first"))
+    /// context.fail(.Layout(message: "second"))
+    /// assert(context.failure?.description() == "first")
+    /// ```
+    package fn fail(_ error: DocumentError) {
+        if failure == none {
+            failure = error
+        }
+    }
+}

@@ -1,0 +1,42 @@
+module Pdf.Layout
+
+/// A point, or an offset, in points from the top-left corner, y down:
+/// where a child is placed in its parent's space. QuestPDF's `Position`.
+///
+/// Two positions are equal when each coordinate is within `Size.epsilon`
+/// of the other's, as layout compares lengths.
+///
+/// ```sable
+/// let offset = Position(x: 10, y: 20)
+/// assert(offset.reversed() == Position(x: -10, y: -20))
+/// assert(offset == Position(x: 10.005, y: 19.995))
+/// assert(offset.description == "(Left: 10.000, Top: 20.000)")
+/// ```
+@derive(Debug)
+package struct Position: Equatable, Sendable {
+    /// The origin.
+    package static let zero = Position(x: 0, y: 0)
+
+    /// The distance from the left, in points.
+    package var x: F32
+
+    /// The distance from the top, in points.
+    package var y: F32
+
+    /// The point `x` from the left and `y` from the top.
+    package init(x: F32, y: F32) {
+        self.x = x
+        self.y = y
+    }
+
+    /// The same offset the other way.
+    package fn reversed() -> Position {
+        return Position(x: -x, y: -y)
+    }
+
+    /// The position as QuestPDF writes it, with three decimals.
+    package var description: String => "(Left: \(x:,.3f), Top: \(y:,.3f))"
+
+    /// Whether each coordinate is within `Size.epsilon` of the other's.
+    package operator == (lhs: Position, rhs: Position) -> Bool => (lhs.x - rhs.x).abs() <= Size.epsilon && (lhs.y - rhs.y).abs() <= Size.epsilon
+}

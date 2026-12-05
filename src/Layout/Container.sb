@@ -1,0 +1,126 @@
+module Pdf.Layout
+
+/// A slot for one element: what every fluent method of the composing API is
+/// a method of (QuestPDF's `IContainer` and its internal
+/// `ContainerElement`), and, as a plain container, the element that only
+/// passes its child through (QuestPDF's `Container`).
+///
+/// A container measures and draws its child in the space it is given. The
+/// elements that change that space or how the child is drawn (`Padding`,
+/// `Alignment`, ...) are containers too, inside the package.
+///
+/// Every method that adds an element goes through `attach`: a container
+/// takes one child, and giving it a second is a compose error, recorded
+/// with QuestPDF's message on the document's `ComposeErrors`.
+///
+/// ```sable
+/// let root = Container.detached()
+/// let inner = root.container()
+/// assert(root.child === inner)
+/// assert(root.measure(Size(width: 100, height: 100)) == SpacePlan.fullRender(width: 0, height: 0))
+///
+/// _ = root.container()
+/// assert(root.composeErrors.messages.count == 1)
+/// ```
+public class Container: Element {
+    /// QuestPDF's message for a second child given to a container.
+    package static let multipleChildrenMessage = "You should not assign multiple child elements to a single-child container. This may happen when a container variable is used outside of its scope/closure OR the container is used in multiple fluent API chains OR the container is used incorrectly in a loop. This exception is thrown to help you detect that some part of the code is overriding fragments of the document layout with a new content - essentially destroying existing content."
+
+    /// The one child: `Empty.shared` until one is attached.
+    package var child: Element = Empty.shared
+
+    /// The compose errors of the document this container is part of.
+    package var composeErrors = ComposeErrors()
+
+    /// A container that is not part of a document yet: content built before
+    /// it is placed (QuestPDF `EmptyContainer.Create()`, #51). Compose
+    /// errors recorded through it move to the document's when it is placed.
+    ///
+    /// ```sable
+    /// let detached = Container.detached()
+    /// assert(detached.child === Empty.shared)
+    /// ```
+    public static fn detached() -> Container {
+        return Container()
+    }
+
+    /// Attaches a plain container that passes its child through, and
+    /// returns it, so the chain continues inside it. QuestPDF's
+    /// `Container()`.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// let inner = root.container()
+    /// assert(root.children()[0] === inner && inner.codeLocation != none)
+    /// ```
+    public fn container(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return attach(Container(), file: file, line: line, function: function)
+    }
+
+    /// Makes `element` this container's child and returns it, so the chain
+    /// continues inside it: the one way every fluent method adds an element
+    /// (QuestPDF `ElementExtensions.Element<T>`).
+    ///
+    /// - If the container already has a child that is not `Empty`, records
+    ///   the multiple-children compose error and returns `element` without
+    ///   attaching it.
+    /// - If `element` is the container itself (a builder that configures the
+    ///   element it was called on again: the merge pattern of `padding`,
+    ///   `alignment` and the like, #45 to #48), it stays as it is.
+    /// - Records where the call was made, with `name` if the caller gave
+    ///   one, on the element (#53).
+    /// - A container attached brings its compose errors to this document's.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// let inner = Container.detached()
+    /// _ = root.attach(inner, named: "header")
+    /// assert(root.child === inner && inner.codeLocation?.name == "header")
+    /// assert(inner.attach(inner) === inner && inner.child === Empty.shared)
+    /// ```
+    package fn attach<T: Element>(_ element: T, named name: String? = none, file: String = #file, line: Int = #line, function: String = #function) -> T {
+        let added = element as Element
+        if !(child is Empty) {
+            composeErrors.record(Container.multipleChildrenMessage)
+            return element
+        }
+
+        if added !== self {
+            child = added
+        }
+
+        added.codeLocation = SourceLocation(file: file, line: line, function: function, name: name)
+        if let placed = added as? Container {
+            placed.composeErrors.handOver(to: composeErrors)
+        }
+
+        return element
+    }
+
+    /// The child.
+    package override fn children() -> Element[>..] {
+        return [child]
+    }
+
+    /// Replaces the child with `wrap(child)`.
+    package override fn createProxy(_ wrap: (Element) -> Element) {
+        child = wrap(child)
+    }
+
+    /// The child's plan. A child's wrap is returned with the child's reason
+    /// kept and the child's name put in front of its path (#3, row 14, as
+    /// proposed; QuestPDF returns a new wrap, "Forwarded from child").
+    package override fn measure(_ available: Size) -> SpacePlan {
+        let plan = child.measure(available)
+        if plan.type == .Wrap {
+            return plan.forwarded(through: child.elementName)
+        }
+
+        return plan
+    }
+
+    /// Draws the child in the same space.
+    package override fn draw(_ available: Size) {
+        child.draw(available)
+    }
+}

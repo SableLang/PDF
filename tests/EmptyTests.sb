@@ -1,0 +1,44 @@
+module EmptyTests
+
+// Empty: one shared element, measured as a full render of no size (#3,
+// row 15, as proposed: QuestPDF's behaviour kept), wrapping in a negative
+// space.
+
+import Sable.Testing
+import Pdf.Layout
+
+@test
+fn itIsShared() {
+    expect(Empty.shared === Empty.shared)
+    expect(Container.detached().child === Empty.shared)
+}
+
+@test(arguments: [
+    Size(width: 0, height: 0),
+    Size(width: 100, height: 200),
+    Size(width: -0.009, height: 0),
+])
+fn measuresAsAFullRenderOfNoSize(_ available: Size) {
+    expect(Empty.shared.measure(available) == SpacePlan.fullRender(width: 0, height: 0))
+}
+
+@test(arguments: [
+    Size(width: -0.011, height: 0),
+    Size(width: 10, height: -5),
+])
+fn wrapsInANegativeSpace(_ available: Size) {
+    let plan = Empty.shared.measure(available)
+    expect(plan.type == .Wrap)
+    expect(plan.wrapReason == "The available space is negative.")
+}
+
+@test
+fn isNotEmpty() {
+    expect(!Empty.shared.isEmpty)
+}
+
+@test
+fn drawsNothing() {
+    Empty.shared.draw(Size(width: 10, height: 10))
+    expect(Empty.shared.children().isEmpty)
+}

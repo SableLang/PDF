@@ -1,0 +1,25 @@
+module Pdf.Layout
+
+/// The direction content flows in: which side a row starts from, which way
+/// a column's items are aligned by default, and the base direction of a
+/// paragraph. QuestPDF's `ContentDirection`.
+///
+/// An element that depends on it is told by the direction pass (#43): the
+/// nearest `contentFromLeftToRight()` or `contentFromRightToLeft()` above it
+/// (#46), else the document's `DocumentSettings.contentDirection` (#44).
+/// `Sable.Text.TextDirection` has the same two cases; this stays a type of
+/// its own and is converted where text is laid out (#39).
+///
+/// ```sable
+/// let direction = ContentDirection.RightToLeft
+/// assert(direction != .LeftToRight)
+/// assert("\(direction)" == "RightToLeft")
+/// ```
+@derive(Equatable, Hashable, Debug)
+public enum ContentDirection {
+    /// Left to right: the default.
+    LeftToRight
+
+    /// Right to left.
+    RightToLeft
+}

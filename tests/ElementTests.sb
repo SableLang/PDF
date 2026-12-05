@@ -1,0 +1,102 @@
+module ElementTests
+
+// Element: its defaults, its name, isEmpty, and the tree walks: visiting,
+// releasing resources and resetting paging state.
+
+import Sable.Testing
+import Pdf.Layout
+
+final class Leaf: Element, Stateful {
+    var plan: SpacePlan = SpacePlan.fullRender(width: 1, height: 1)
+    var released = 0
+    var resets: Bool[>..] = []
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        return plan
+    }
+
+    override fn draw(_ available: Size) { }
+
+    override fn releaseOwnResources() {
+        released += 1
+    }
+
+    fn resetState(hard: Bool) {
+        resets.append(hard)
+    }
+
+    fn saveState() -> any Any {
+        return resets.count
+    }
+
+    fn restoreState(_ state: any Any) { }
+}
+
+@test
+fn defaultsAreNone() {
+    let leaf = Leaf()
+    expect(leaf.canvas == none)
+    expect(leaf.codeLocation == none)
+    expect(leaf.children().isEmpty)
+    expect(leaf.companionHint() == none)
+    expect(leaf.companionSearchableContent() == none)
+    expect(leaf.companionProperties().isEmpty)
+}
+
+@test
+fn createProxyOfALeafDoesNothing() {
+    let leaf = Leaf()
+    var called = false
+    leaf.createProxy { child in
+        called = true
+        return child
+    }
+
+    expect(!called)
+}
+
+@test
+fn nameIsTheTypesWithoutItsModule() {
+    expect(Leaf().elementName == "Leaf")
+    expect(Container.detached().elementName == "Container")
+    expect(Empty.shared.elementName == "Empty")
+}
+
+@test
+fn isEmptyMeansAnEmptyPlanInNoSpace() {
+    let leaf = Leaf()
+    expect(!leaf.isEmpty)
+    leaf.plan = SpacePlan.empty()
+    expect(leaf.isEmpty)
+}
+
+@test
+fn visitChildrenIsPostOrder() {
+    let root = Container.detached()
+    let middle = root.container()
+    let leaf = middle.attach(Leaf())
+    var visited: Element[>..] = []
+    root.visitChildren { element in
+        visited.append(element)
+    }
+
+    expect(visited.count == 3)
+    expect(visited[0] === leaf && visited[1] === middle && visited[2] === root)
+}
+
+@test
+fn releaseResourcesReachesEveryElement() {
+    let root = Container.detached()
+    let leaf = root.container().attach(Leaf())
+    root.releaseResources()
+    expect(leaf.released == 1)
+}
+
+@test
+fn resetReachesTheStatefulElements() {
+    let root = Container.detached()
+    let leaf = root.container().attach(Leaf())
+    root.resetStatefulElements(hard: true)
+    root.resetStatefulElements(hard: false)
+    expect(leaf.resets == [true, false])
+}

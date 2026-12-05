@@ -1,0 +1,31 @@
+module PageContextAwareTests
+
+// PageContextAware: the document's context given to an element, as the
+// generator (#43) will.
+
+import Sable.Testing
+import Pdf.Layout
+
+final class PageNumber: Element, PageContextAware {
+    var pageContext = PageContext()
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        return SpacePlan.fullRender(width: F32(pageContext.currentPage), height: 0)
+    }
+
+    override fn draw(_ available: Size) { }
+}
+
+@test
+fn theContextIsShared() {
+    let context = PageContext()
+    let element = PageNumber()
+    let aware: Element = element
+    if var target = aware as? any PageContextAware {
+        target.pageContext = context
+    }
+
+    context.incrementPageNumber()
+    context.incrementPageNumber()
+    expect(element.measure(Size.max).width == 2)
+}

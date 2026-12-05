@@ -1,0 +1,21 @@
+module Pdf.Layout
+
+/// An element that reads page numbers, section locations or captured
+/// positions, or records a failure: QuestPDF's `IPageContextAware`. The
+/// generator (#43) gives it the document's `PageContext` before it is
+/// measured.
+///
+/// ```sable
+/// struct PageNumber: PageContextAware {
+///     var pageContext = PageContext()
+/// }
+/// let context = PageContext()
+/// var element = PageNumber()
+/// element.pageContext = context
+/// context.incrementPageNumber()
+/// assert(element.pageContext.currentPage == 1)
+/// ```
+package protocol PageContextAware {
+    /// The page context of the document being generated.
+    var pageContext: PageContext { get set }
+}
