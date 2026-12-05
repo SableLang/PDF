@@ -83,3 +83,16 @@ fn anUnblurredCoverageIsTheShapeAlone() {
     expect(coverage.width == 2 && coverage.height == 2)
     expect(coverage[0, 0].value == 255 && coverage[1, 1].value == 255)
 }
+
+@test
+fn theBlurOfASigmaIsTheInverseOfTheSigmaOfABlur() {
+    for blur in [F32(0.5), 1, 4, 10, 37.5] {
+        let back = BoxShadow.blur(forSigma: BoxShadow.shadowSigma(blur: blur))
+        expect((back - blur).abs() < 0.001, "\(blur) came back as \(back)")
+    }
+
+    expect(BoxShadow.blur(forSigma: 0) == 0 && BoxShadow.blur(forSigma: -1) == 0)
+    // Below the half unit every blur has: the least blur there is.
+    let least = BoxShadow.blur(forSigma: 0.1)
+    expect(least > 0 && BoxShadow.shadowSigma(blur: least) == 0.5)
+}

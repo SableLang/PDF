@@ -1,0 +1,41 @@
+module PdfDocumentOptionsTests
+
+// PdfDocumentOptions: QuestPDF's defaults, what they make of the file's
+// write options, and the file identifier they give.
+
+import Sable.Testing
+import Sable.Drawing
+import Sable.IO
+import Pdf.Cos
+import Pdf.Canvas
+
+@test
+fn theDefaultsAreQuestPdfs() {
+    let options = PdfDocumentOptions()
+    expect(options.compress && options.rasterDpi == 288 && options.fileIdentifier == none)
+    let write = options.writeOptions
+    expect(write.compress && write.compressionLevel == 3 && write.objectStreams && write.crossReference == .Stream)
+}
+
+@test
+fn uncompressedIsATableAndNoObjectStreams() {
+    let write = PdfDocumentOptions(compress: false).writeOptions
+    expect(!write.compress && !write.objectStreams && write.crossReference == .Table)
+}
+
+@test
+fn aGivenFileIdentifierIsTheFirstOfTheId() {
+    let identifier: U8[>..] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    let pdf = PdfDocumentCanvas(sink: MemoryStream(), options: PdfDocumentOptions(compress: false, fileIdentifier: identifier))
+    pdf.beginPage(size: SizeF(width: 10, height: 10))
+    try! pdf.endPage()
+    try! pdf.endDocument()
+    let file = try! CosDocument.parse(pdf.sink.bytes)
+    expect(file.fileIdentifier!.0 == identifier && file.fileIdentifier!.1 != identifier)
+}
+
+@test
+fn optionsCompareByValue() {
+    expect(PdfDocumentOptions(rasterDpi: 144) == PdfDocumentOptions(rasterDpi: 144))
+    expect(PdfDocumentOptions(rasterDpi: 144) != PdfDocumentOptions())
+}

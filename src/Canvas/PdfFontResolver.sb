@@ -1,0 +1,46 @@
+module Pdf.Canvas
+
+import Anbu.Draw.{ FontHandle }
+import Pdf.Cos.{ ObjectReference }
+import Pdf.Content.{ ContentGlyph }
+
+/// What the PDF back end asks of the fonts a page's glyph runs are in, to
+/// write a run as text (`TJ` under `Tf`, ISO 32000-2 9.4.3): the font's
+/// dictionary in the file being written, and each glyph's code and advance.
+///
+/// Font embedding is #18's, and waits on Rikarin/Sable#555 and #556; this is
+/// the seam it fills. A resolver writes its fonts — a Type0 font of
+/// `Identity-H` whose subset grows with the glyphs it is asked for, and the
+/// `ToUnicode` map the text noted with each glyph gives (9.10.3) — into the
+/// same `CosWriter` the back end writes to, under the reference it returns,
+/// by the end of the document. Until one exists, a `PdfBackEnd` has none,
+/// and counts the runs it skips (`skippedGlyphRuns`).
+///
+/// ```sable
+/// struct Helvetica: PdfFontResolver {
+///     fn font(for handle: FontHandle) -> ObjectReference? {
+///         return handle.id == 1 ? ObjectReference(number: 9) : none
+///     }
+///
+///     fn glyph(_ id: U32, in handle: FontHandle, text: String) -> ContentGlyph {
+///         return ContentGlyph(code: U16(id), x: 0, width: 500, text: text)
+///     }
+/// }
+///
+/// let fonts = Helvetica()
+/// assert(fonts.font(for: FontHandle(2)) == none)
+/// let glyph = fonts.glyph(36, in: FontHandle(1), text: "A")
+/// assert(glyph.code == 36 && glyph.width == 500)
+/// ```
+public protocol PdfFontResolver {
+    /// The font's dictionary in the file being written, or none for a font
+    /// the resolver does not have: a run in it is skipped.
+    fn font(for handle: FontHandle) -> ObjectReference?
+
+    /// The glyph as the font shows it: its code (the glyph id, under
+    /// `Identity-H`) and its advance in thousandths of an em, in a
+    /// `ContentGlyph` whose position and text the back end sets. The text it
+    /// stands for is given so the resolver can note it for `ToUnicode`; it is
+    /// empty for every glyph of a cluster but its first.
+    fn glyph(_ id: U32, in handle: FontHandle, text: String) -> ContentGlyph
+}
