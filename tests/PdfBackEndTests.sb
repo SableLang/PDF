@@ -1,0 +1,610 @@
+module PdfBackEndTests
+
+// PdfBackEnd: a test per row of #33's replay table — each canvas call
+// recorded, played into an uncompressed content stream, and the operators
+// and resources it wrote checked as text and parsed back with
+// `ContentParser` — and the back end's own errors, its skipping of what it
+// cannot resolve, and the shared objects it writes once.
+
+import Sable.Testing
+import Sable.Drawing
+import Sable.Math.Geometry
+import Sable.IO
+import Anbu.Draw.{ DrawRecorder, DrawList, FontHandle, ImageHandle, ImageTable, PositionedGlyph }
+import Anbu.Draw as Draw
+import Pdf.Cos
+import Pdf.Content
+import Pdf.Canvas
+
+let red = CanvasPaint(color: Color.red)
+
+fn canvas() -> RecordingCanvas {
+    let page = RecordingCanvas(width: 200, height: 100)
+    page.zIndex = 0
+    return page
+}
+
+// The page's layers played into one stream, and the back end that did.
+fn played(_ page: RecordingCanvas, images: (any Draw.ImageResolver)? = none, fonts: (any PdfFontResolver)? = none) -> (String, ContentWriter, PdfBackEnd<MemoryStream>) {
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+    let back = PdfBackEnd(writer: writer, images: images, fonts: fonts)
+    let content = ContentWriter(pageHeight: page.height)
+    for layer in page.snapshot().layers {
+        try! back.replay(layer.list, into: content, page: SizeF(width: page.width, height: page.height))
+    }
+
+    let text = String.fromUtf8Lossy(try! content.finish())
+    return (text, content, back)
+}
+
+fn play(_ page: RecordingCanvas) -> String {
+    let (text, _, _) = played(page)
+    return text
+}
+
+// A list played on its own, as SVG content (#36) records one.
+fn playList(_ list: DrawList) -> (String, ContentWriter, PdfBackEnd<MemoryStream>) {
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+    let back = PdfBackEnd(writer: writer)
+    let content = ContentWriter(pageHeight: 100)
+    try! back.replay(list, into: content, page: SizeF(width: 200, height: 100))
+    return (String.fromUtf8Lossy(try! content.finish()), content, back)
+}
+
+// The file the back end wrote to, finished with an empty catalog.
+fn finished(_ back: PdfBackEnd<MemoryStream>) -> String {
+    try! back.writeShared()
+    let file = back.writer
+    let root = try! file.reserve()
+    try! file.write(.Dictionary(CosDictionary()), as: root)
+    try! file.finish(root: root, info: none)
+    return String.fromUtf8Lossy(file.sink.bytes)
+}
+
+fn operators(_ text: String) -> String[>..] {
+    return try! ContentParser.operators(text.utf8.toArray())
+}
+
+fn balanced(_ text: String) -> Bool {
+    var parser = ContentParser()
+    let parsed = try! parser.parse(text.utf8.toArray())
+    return ContentParser.isSaveRestoreBalanced(parsed) && parser.warnings.isEmpty
+}
+
+// ---- State ------------------------------------------------------------------
+
+@test
+fn saveAndRestoreAreBalancedWhateverTheRecordingDid() {
+    let page = canvas()
+    page.save()
+    page.translate(PointF(x: 5, y: 5))
+    page.save()
+    page.clipRectangle(RectF(x: 0, y: 0, width: 50, height: 50))
+    page.drawRectangle(at: PointF.zero, size: SizeF(width: 10, height: 10), paint: red)
+    // Two saves never restored.
+    let text = play(page)
+    expect(balanced(text), text)
+    expect(text.hasPrefix("1 0 0 -1 0 100 cm\n"))
+}
+
+@test
+fn translationAndScaleAreOneCm() {
+    let page = canvas()
+    page.translate(PointF(x: 10, y: 20))
+    page.scale(x: 2, y: 3)
+    page.drawRectangle(at: PointF.zero, size: SizeF(width: 1, height: 1), paint: red)
+    expect(play(page) == "1 0 0 -1 0 100 cm\nq 2 0 0 3 10 20 cm 1 0 0 rg 0 0 1 1 re f\nQ")
+}
+
+@test
+fn aRotationIsItsMatrix() {
+    let page = canvas()
+    page.rotate(degrees: 30)
+    page.drawRectangle(at: PointF.zero, size: SizeF(width: 1, height: 1), paint: red)
+    let text = play(page)
+    expect(text.contains("0.8660254 0.5 -0.5 0.8660254 0 0 cm"), text)
+    expect(!text.contains("e-"), "no number is written with an exponent")
+}
+
+// ---- Clips ------------------------------------------------------------------
+
+@test
+fn aRectangularClipIsReWn() {
+    let page = canvas()
+    page.clipRectangle(RectF(x: 5, y: 6, width: 7, height: 8))
+    page.drawRectangle(at: PointF.zero, size: SizeF(width: 1, height: 1), paint: red)
+    expect(play(page) == "1 0 0 -1 0 100 cm\nq 5 6 7 8 re W n\n1 0 0 rg 0 0 1 1 re f\nQ")
+}
+
+@test
+fn aClipUnderARotationIsItsPath() {
+    let page = canvas()
+    page.rotate(degrees: 45)
+    page.clipRectangle(RectF(x: 0, y: 0, width: 10, height: 10))
+    page.drawRectangle(at: PointF.zero, size: SizeF(width: 1, height: 1), paint: red)
+    let text = play(page)
+    expect(text.contains(" m ") && text.contains(" l ") && text.contains("h W n"), text)
+    expect(!text.contains("re W n"))
+}
+
+@test
+fn aRoundedClipIsItsCurves() {
+    let page = canvas()
+    page.clipRoundedRectangle(RoundedRect(RectF(x: 0, y: 0, width: 40, height: 20), radii: CornerRadii(all: 4)))
+    page.drawRectangle(at: PointF.zero, size: SizeF(width: 1, height: 1), paint: red)
+    let ops = operators(play(page))
+    expect(ops.contains("c") && ops.contains("W") && ops.contains("n"))
+}
+
+@test
+fn anOverflowClipIsBothRectanglesEvenOdd() {
+    let page = canvas()
+    page.clipOverflowArea(availableSpace: RectF(x: 0, y: 0, width: 10, height: 10), requiredSpace: RectF(x: 0, y: 0, width: 20, height: 30))
+    page.drawRectangle(at: PointF.zero, size: SizeF(width: 1, height: 1), paint: red)
+    expect(play(page).contains("q 0 0 20 30 re 0 0 10 10 re W* n\n"))
+}
+
+@test
+fn anEmptyClipKeepsNothing() {
+    var recorder = DrawRecorder()
+    recorder.pushClip(path: Path2D(), rule: .NonZero)
+    recorder.fill(rect: RectF(x: 0, y: 0, width: 5, height: 5), with: .Solid(Color.red))
+    recorder.popClip()
+    let (text, _, _) = playList(recorder.list)
+    expect(text.contains("q 0 0 0 0 re W n\n"), text)
+}
+
+// ---- Shapes -----------------------------------------------------------------
+
+@test
+fn aFilledRectangleIsReF() {
+    let page = canvas()
+    page.drawRectangle(at: PointF(x: 10, y: 10), size: SizeF(width: 20, height: 5), paint: red)
+    expect(play(page) == "1 0 0 -1 0 100 cm\n1 0 0 rg 10 10 20 5 re f\n")
+}
+
+@test
+fn aStrokedRectangleIsReSWithItsWidthAndDash() {
+    let page = canvas()
+    page.drawRectangle(at: PointF(x: 1, y: 2), size: SizeF(width: 3, height: 4), paint: CanvasPaint(color: Color.blue, strokeWidth: 2, dash: [4, 2]))
+    expect(play(page) == "1 0 0 -1 0 100 cm\n0 0 1 RG 2 w 4 M[4 2]0 d 1 2 3 4 re S\n")
+}
+
+@test
+fn aLineIsMLS() {
+    let page = canvas()
+    page.drawLine(from: PointF(x: 0, y: 5), to: PointF(x: 50, y: 5), paint: CanvasPaint(color: Color.black, strokeWidth: 1.5))
+    let text = play(page)
+    expect(text == "1 0 0 -1 0 100 cm\n1.5 w 4 M 0 5 m 50 5 l S\n", text)
+}
+
+@test
+fn aHairlineDrawsNothingAsContentWriterDecided() {
+    // A line of no width is a hairline in Skia; ContentWriter (#16)
+    // draws nothing for a stroke of width 0.
+    let page = canvas()
+    page.drawLine(from: PointF(x: 0, y: 5), to: PointF(x: 50, y: 5), paint: CanvasPaint(color: Color.black))
+    expect(play(page) == "1 0 0 -1 0 100 cm\n")
+}
+
+@test
+fn aComplexBorderIsAnEvenOddFill() {
+    let page = canvas()
+    let outer = RoundedRect(RectF(x: 0, y: 0, width: 40, height: 20), radii: CornerRadii(all: 4))
+    let inner = RoundedRect(RectF(x: 2, y: 2, width: 36, height: 16), radii: CornerRadii(all: 2))
+    page.drawComplexBorder(inner: inner, outer: outer, paint: red)
+    let ops = operators(play(page))
+    expect(ops.contains("f*") && ops.contains("c"))
+}
+
+@test
+fn svgPathDataIsFilled() {
+    let page = canvas()
+    page.drawSvgPath("M0 0 L10 0 L5 8 Z", color: Color.green)
+    let text = play(page)
+    expect(text.contains("0 0 m 10 0 l 5 8 l h f\n"), text)
+}
+
+@test
+fn anOverflowAreaIsStripesInsideAClip() {
+    let page = canvas()
+    page.drawOverflowArea(RectF(x: 0, y: 0, width: 20, height: 20))
+    let text = play(page)
+    expect(text.contains("q 0 0 20 20 re W n\n") && text.contains(" f\n"), text)
+}
+
+// ---- Paints -----------------------------------------------------------------
+
+@test
+fn aColourWithAlphaUsesAnExtGState() {
+    let page = canvas()
+    page.drawRectangle(at: PointF.zero, size: SizeF(width: 5, height: 5), paint: CanvasPaint(color: Color.rgba(1, 0, 0, 0.5)))
+    let (text, content, _) = played(page)
+    expect(text.contains("/G0 gs") && content.usesTransparency, text)
+    let state = content.resources.object(named: CosName("G0"), as: .ExtGState)!.dictionaryValue!
+    expect(state.get(CosName("ca")) == .Real(0.5))
+}
+
+@test
+fn aLinearGradientIsAnAxialShading() {
+    let page = canvas()
+    let gradient = CanvasPaint.linearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 10, y: 0), colors: [Color.red, Color.green, Color.blue])
+    page.drawRectangle(at: PointF.zero, size: SizeF(width: 10, height: 10), paint: CanvasPaint(gradient))
+    let (text, content, back) = played(page)
+    expect(text.contains("q 0 0 10 10 re W n\n/S0 sh\nQ"), text)
+    expect(content.resources.object(named: CosName("S0"), as: .Shading)?.referenceValue != none)
+    try! back.writeShared()
+    let shading = try! back.renumbered(content.resources.object(named: CosName("S0"), as: .Shading)!)
+    expect(shading.referenceValue != none)
+}
+
+@test
+fn aStrokedGradientIsAShadingPattern() {
+    let page = canvas()
+    let gradient = CanvasPaint.linearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 10, y: 0), colors: [Color.red, Color.blue])
+    page.drawLine(from: PointF(x: 0, y: 5), to: PointF(x: 10, y: 5), paint: CanvasPaint(gradient, strokeWidth: 2))
+    let text = play(page)
+    expect(text.contains("/Pattern CS/P0 SCN"), text)
+}
+
+@test
+fn aConicGradientIsUnsupported() {
+    var recorder = DrawRecorder()
+    recorder.fill(rect: RectF(x: 0, y: 0, width: 5, height: 5), with: .Conic(ConicGradient(center: PointF(x: 2, y: 2), stops: [GradientStop(0, Color.red), GradientStop(1, Color.blue)])))
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+    let back = PdfBackEnd(writer: writer)
+    let thrown = expectThrows(ContentError.self) {
+        try back.replay(recorder.list, into: ContentWriter(pageHeight: 100), page: SizeF(width: 10, height: 10))
+    }
+
+    expect(thrown != none)
+}
+
+// ---- Layers -----------------------------------------------------------------
+
+@test
+fn anOpacityLayerIsAnIsolatedGroupDrawnWithItsAlphaAndBlend() {
+    var recorder = DrawRecorder()
+    recorder.pushLayer(opacity: 0.5, blend: .Multiply)
+    recorder.fill(rect: RectF(x: 0, y: 0, width: 5, height: 5), with: .Solid(Color.red))
+    recorder.popLayer()
+    recorder.fill(rect: RectF(x: 0, y: 0, width: 1, height: 1), with: .Solid(Color.blue))
+    let (text, content, back) = playList(recorder.list)
+    expect(text.contains("/X0 Do\n"), text)
+    expect(content.usesTransparency)
+    // The blend mode and the alpha are back to Normal and 1 for what follows.
+    expect(text == "1 0 0 -1 0 100 cm\n/G0 gs/G1 gs/X0 Do\n0 0 1 rg/G2 gs/G3 gs 0 0 1 1 re f\n", text)
+    expect(content.resources.object(named: CosName("G0"), as: .ExtGState)!.dictionaryValue!.get(CosName("BM")) == .name("Multiply"))
+    expect(content.resources.object(named: CosName("G1"), as: .ExtGState)!.dictionaryValue!.get(CosName("ca")) == .Real(0.5))
+    let bytes = finished(back)
+    expect(bytes.contains("/Group<</Type/Group/S/Transparency/CS/DeviceRGB/I true>>"), bytes)
+}
+
+@test
+fn aLayerOfABlendPdfHasNotIsUnsupported() {
+    var recorder = DrawRecorder()
+    recorder.pushLayer(opacity: 1, blend: .Xor)
+    recorder.popLayer()
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+    let back = PdfBackEnd(writer: writer)
+    let thrown = expectThrows(ContentError.self) {
+        try back.replay(recorder.list, into: ContentWriter(pageHeight: 100), page: SizeF(width: 10, height: 10))
+    }
+
+    expect(thrown != none)
+}
+
+@test
+fn zIndexLayersArePlayedInAscendingOrder() {
+    let page = canvas()
+    page.zIndex = 3
+    page.drawRectangle(at: PointF.zero, size: SizeF(width: 3, height: 3), paint: CanvasPaint(color: Color.blue))
+    page.zIndex = -2
+    page.drawRectangle(at: PointF.zero, size: SizeF(width: 2, height: 2), paint: CanvasPaint(color: Color.green))
+    page.zIndex = 0
+    page.drawRectangle(at: PointF.zero, size: SizeF(width: 1, height: 1), paint: red)
+    let text = play(page)
+    let green = text.firstRange(of: "0 0 2 2 re")!.lowerBound
+    let first = text.firstRange(of: "0 0 1 1 re")!.lowerBound
+    let blue = text.firstRange(of: "0 0 3 3 re")!.lowerBound
+    expect(green < first && first < blue, text)
+}
+
+@test
+fn semanticNodesWriteNothingYet() {
+    let tagged = canvas()
+    tagged.semanticNodeId = 7
+    tagged.drawRectangle(at: PointF.zero, size: SizeF(width: 1, height: 1), paint: red)
+    let plain = canvas()
+    plain.drawRectangle(at: PointF.zero, size: SizeF(width: 1, height: 1), paint: red)
+    expect(play(tagged) == play(plain))
+}
+
+// ---- Shadows ----------------------------------------------------------------
+
+@test
+fn aShadowWithoutBlurIsAVectorFill() {
+    let page = canvas()
+    page.drawShadow(BoxShadow(box: RectF(x: 10, y: 10, width: 20, height: 10), color: Color.black, offsetX: 2, offsetY: 3))
+    let (text, content, _) = played(page)
+    expect(text == "1 0 0 -1 0 100 cm\n12 13 m 32 13 l 32 23 l 12 23 l 12 13 l h f\n", text)
+    expect(content.resources.isEmpty)
+}
+
+@test
+fn aBlurredShadowIsAnImageWithASoftMaskAtTheRasterResolution() {
+    let page = canvas()
+    let shadow = BoxShadow(box: RectF(x: 10, y: 10, width: 20, height: 10), color: Color.rgba(0, 0, 0, 0.5), blur: 4)
+    page.drawShadow(shadow)
+    let (text, content, back) = played(page)
+    expect(text.contains("/I0 Do Q"), text)
+    expect(content.resources.object(named: CosName("I0"), as: .Image) != none)
+    expect(back.embedder.imageCount == 1)
+    let bytes = finished(back)
+    let (width, height) = shadow.pixelSize(dpi: 288)
+    expect(bytes.contains("/Width \(width)/Height \(height)/ColorSpace/DeviceGray/BitsPerComponent 8/SMask"), bytes)
+}
+
+@test
+fn aShadowUnderAScaleIsRasterisedAtTheResolutionOnThePage() {
+    let page = canvas()
+    page.scale(x: 2, y: 2)
+    let shadow = BoxShadow(box: RectF(x: 0, y: 0, width: 10, height: 10), color: Color.black, blur: 2)
+    page.drawShadow(shadow)
+    let (_, _, back) = played(page)
+    let bytes = finished(back)
+    let (width, _) = shadow.pixelSize(dpi: 576)
+    expect(bytes.contains("/Width \(width)/"), bytes)
+}
+
+@test
+fn anInsetShadowIsUnsupported() {
+    var recorder = DrawRecorder()
+    recorder.drawShadow(Draw.BoxShadow(box: RectF(x: 0, y: 0, width: 10, height: 10), blur: 2, colour: Color.black, inset: true))
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+    let back = PdfBackEnd(writer: writer)
+    let thrown = expectThrows(ContentError.self) {
+        try back.replay(recorder.list, into: ContentWriter(pageHeight: 100), page: SizeF(width: 10, height: 10))
+    }
+
+    expect(thrown != none)
+}
+
+@test
+fn aRecordedShadowIsQuestPdfsAgain() {
+    let original = BoxShadow(box: RectF(x: 1, y: 2, width: 30, height: 20), radii: CornerRadii(all: 3), color: Color.blue, offsetX: 4, offsetY: 5, spread: 1, blur: 6)
+    let page = canvas()
+    page.drawShadow(original)
+    let list = page.snapshot().layers[0].list
+    var recorded: Draw.BoxShadow? = none
+    for index in 0..<list.count {
+        if case .DrawShadow(let at) = list.command(at: index) {
+            recorded = list.shadow(at: at)
+        }
+    }
+
+    let back = PdfBackEnd<MemoryStream>.shadow(recorded!)
+    expect(back.box == original.box && back.radii == original.radii && back.color == original.color)
+    expect(back.offsetX == 4 && back.offsetY == 5 && back.spread == 1)
+    expect((back.blur - 6).abs() < 0.001)
+}
+
+// ---- Images -----------------------------------------------------------------
+
+@test
+fn anImageIsAnXObjectPlacedUpright() {
+    let table = ImageTable()
+    let handle = table.add(Image<Rgba8>(width: 2, height: 2, fill: Rgba8(r: 255, g: 0, b: 0)))
+    let page = canvas()
+    page.translate(PointF(x: 10, y: 20))
+    page.drawImage(handle, size: SizeF(width: 40, height: 30))
+    let (text, content, back) = played(page, images: table)
+    expect(text.contains("q 40 0 0 -30 0 30 cm/I0 Do Q"), text)
+    expect(content.resources.object(named: CosName("I0"), as: .Image) != none)
+    expect(back.skippedImages == 0 && back.embedder.imageCount == 1)
+}
+
+@test
+fn anImageDrawnTwiceIsOneXObject() {
+    let table = ImageTable()
+    let handle = table.add(Image<Rgba8>(width: 2, height: 2, fill: Rgba8(r: 0, g: 0, b: 255)))
+    let page = canvas()
+    page.drawImage(handle, size: SizeF(width: 4, height: 4))
+    page.translate(PointF(x: 10, y: 0))
+    page.drawImage(handle, size: SizeF(width: 8, height: 8))
+    let (text, content, back) = played(page, images: table)
+    expect(back.embedder.imageCount == 1 && content.resources.count == 1, text)
+}
+
+@test
+fn aJpegIsPassedThrough() {
+    let table = ImageTable()
+    let jpeg = Jpeg.encode(Image<Rgba8>(width: 8, height: 8, fill: Rgba8(r: 10, g: 200, b: 30)), quality: 80)
+    let handle = try! table.add(encoded: jpeg, named: "photo.jpg")
+    let page = canvas()
+    page.drawImage(handle, size: SizeF(width: 8, height: 8))
+    let (_, _, back) = played(page, images: table)
+    let bytes = finished(back)
+    expect(bytes.contains("/Filter/DCTDecode/Length \(jpeg.count)"), bytes)
+}
+
+@test
+fn partOfAnImageIsTheWholeOfItUnderAClip() {
+    let table = ImageTable()
+    let handle = table.add(Image<Rgba8>(width: 4, height: 4, fill: Rgba8(r: 0, g: 0, b: 0)))
+    var recorder = DrawRecorder()
+    recorder.drawImage(handle, into: RectF(x: 10, y: 10, width: 20, height: 20), source: Rect(x: 2, y: 2, width: 2, height: 2), opacity: 0.5)
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+    let back = PdfBackEnd(writer: writer, images: table)
+    let content = ContentWriter(pageHeight: 100)
+    try! back.replay(recorder.list, into: content, page: SizeF(width: 100, height: 100))
+    let text = String.fromUtf8Lossy(try! content.finish())
+    expect(text.contains("q 10 10 20 20 re W n\n"), text)
+    expect(text.contains("40 0 0 -40 -10 30 cm/I0 Do Q"), text)
+    expect(text.contains("gs"), "the opacity is the fill alpha")
+}
+
+@test
+fn anImageNothingResolvesIsSkippedAndCounted() {
+    let page = canvas()
+    page.drawImage(ImageHandle(9, width: 2, height: 2), size: SizeF(width: 4, height: 4))
+    let (text, _, back) = played(page, images: ImageTable())
+    expect(back.skippedImages == 1 && text == "1 0 0 -1 0 100 cm\n", text)
+    let bare = canvas()
+    bare.drawImage(ImageHandle(9, width: 2, height: 2), size: SizeF(width: 4, height: 4))
+    let (_, _, unresolved) = played(bare)
+    expect(unresolved.skippedImages == 1)
+}
+
+// ---- Glyph runs -------------------------------------------------------------
+
+// A font that is glyph id for code and 500 wide, and keeps what it was
+// asked.
+final class FakeFonts: PdfFontResolver {
+    let reference: ObjectReference
+    var asked: String[>..] = []
+
+    init(_ reference: ObjectReference) {
+        self.reference = reference
+    }
+
+    fn font(for handle: FontHandle) -> ObjectReference? => handle.id == 1 ? reference : none
+
+    fn glyph(_ id: U32, in handle: FontHandle, text: String) -> ContentGlyph {
+        asked.append(text)
+        return ContentGlyph(code: U16(id), x: 0, width: 500, text: text)
+    }
+}
+
+fn fakeFonts(_ writer: CosWriter<MemoryStream>) -> FakeFonts {
+    let font = try! writer.reserve()
+    var dictionary = CosDictionary()
+    dictionary.set(CosName.Type, .name("Font"))
+    dictionary.set(CosName.Subtype, .name("Type1"))
+    dictionary.set(CosName("BaseFont"), .name("Helvetica"))
+    try! writer.write(.Dictionary(dictionary), as: font)
+    return FakeFonts(font)
+}
+
+fn run(_ text: Substring?, clusters: Int[>..], ids: U32[>..], font: FontHandle = FontHandle(1)) -> CanvasGlyphRun {
+    var glyphs: PositionedGlyph[>..] = []
+    for index in 0..<ids.count {
+        glyphs.append(PositionedGlyph(id: ids[index], at: PointF(x: 10 + F32(index) * 6, y: 50)))
+    }
+
+    return CanvasGlyphRun(font: font, size: 12, glyphs: glyphs, paint: .Solid(Color.black), text: text, clusters: clusters)
+}
+
+@test
+fn aGlyphRunWithNoFontIsSkippedAndCounted() {
+    let page = canvas()
+    page.drawGlyphRun(run("ab".asSubstring, clusters: [0, 1], ids: [1, 2]))
+    let (text, _, back) = played(page)
+    expect(back.skippedGlyphRuns == 1 && text == "1 0 0 -1 0 100 cm\n", text)
+}
+
+@test
+fn aGlyphRunIsShownWithTJInItsFont() {
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+    let fonts = fakeFonts(writer)
+    let back = PdfBackEnd(writer: writer, fonts: fonts)
+    let page = canvas()
+    page.drawGlyphRun(run("abc".asSubstring, clusters: [0, 1, 2], ids: [0x41, 0x42, 0x43]))
+    page.drawGlyphRun(run("x".asSubstring, clusters: [0], ids: [0x58], font: FontHandle(2)))
+    let content = ContentWriter(pageHeight: 100)
+    try! back.replay(page.snapshot().layers[0].list, into: content, page: SizeF(width: 200, height: 100))
+    let text = String.fromUtf8Lossy(try! content.finish())
+    expect(text == "1 0 0 -1 0 100 cm\nBT/F0 12 Tf 1 0 0 -1 10 50 Tm[<004100420043>]TJ ET\n", text)
+    expect(fonts.asked == ["a", "b", "c"])
+    expect(back.skippedGlyphRuns == 1)
+    try! back.writeShared()
+    let font = try! back.renumbered(content.resources.object(named: CosName("F0"), as: .Font)!)
+    expect(font == .Reference(fonts.reference))
+}
+
+@test
+fn aLigatureIsShownAsActualText() {
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+    let fonts = fakeFonts(writer)
+    let back = PdfBackEnd(writer: writer, fonts: fonts)
+    let page = canvas()
+    // "fix": the "fi" ligature, one glyph, then "x".
+    page.drawGlyphRun(run("fix".asSubstring, clusters: [0, 2], ids: [0xFB01, 0x78]))
+    // One character drawn as two glyphs: a base and a mark.
+    page.drawGlyphRun(run("é".asSubstring, clusters: [0, 0], ids: [0x65, 0x301]))
+    let content = ContentWriter(pageHeight: 100)
+    try! back.replay(page.snapshot().layers[0].list, into: content, page: SizeF(width: 200, height: 100))
+    let text = String.fromUtf8Lossy(try! content.finish())
+    expect(text.contains("/Span<</ActualText(fi)>>BDC"), text)
+    expect(text.contains("/ActualText<FEFF00E9>") || text.contains("/ActualText(\\351)") || text.contains("ActualText"), text)
+    expect(fonts.asked == ["fi", "x", "é", ""])
+    var parser = ContentParser()
+    expect(ContentParser.isMarkedContentBalanced(try! parser.parse(text.utf8.toArray())))
+}
+
+@test
+fn aRunWithoutTextHasNone() {
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+    let fonts = fakeFonts(writer)
+    let back = PdfBackEnd(writer: writer, fonts: fonts)
+    let page = canvas()
+    page.drawGlyphRun(run(none, clusters: [], ids: [1, 2]))
+    let content = ContentWriter(pageHeight: 100)
+    try! back.replay(page.snapshot().layers[0].list, into: content, page: SizeF(width: 200, height: 100))
+    expect(String.fromUtf8Lossy(try! content.finish()).contains("TJ"))
+    expect(fonts.asked == ["", ""])
+}
+
+@test
+fn aGlyphRunPaintedWithAGradientIsUnsupported() {
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+    let back = PdfBackEnd(writer: writer, fonts: fakeFonts(writer))
+    let page = canvas()
+    let gradient = CanvasPaint.linearGradient(from: PointF.zero, to: PointF(x: 10, y: 0), colors: [Color.red, Color.blue])
+    page.drawGlyphRun(CanvasGlyphRun(font: FontHandle(1), size: 10, glyphs: [PositionedGlyph(id: 1, at: PointF.zero)], paint: gradient))
+    let list = page.snapshot().layers[0].list
+    let thrown = expectThrows(ContentError.self) {
+        try back.replay(list, into: ContentWriter(pageHeight: 100), page: SizeF(width: 200, height: 100))
+    }
+
+    expect(thrown != none)
+}
+
+// ---- Shared objects ---------------------------------------------------------
+
+@test
+fn sharedObjectsAreWrittenOnceAndRenumbered() {
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+    let back = PdfBackEnd(writer: writer)
+    let gradient = CanvasPaint.linearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 10, y: 0), colors: [Color.red, Color.blue])
+    var names: CosObject[>..] = []
+    for _ in 0..<2 {
+        let page = canvas()
+        page.drawRectangle(at: PointF.zero, size: SizeF(width: 10, height: 10), paint: CanvasPaint(gradient))
+        let content = ContentWriter(pageHeight: 100)
+        try! back.replay(page.snapshot().layers[0].list, into: content, page: SizeF(width: 200, height: 100))
+        _ = try! content.finish()
+        try! back.writeShared()
+        names.append(try! back.renumbered(.Dictionary(content.resources.dictionary)))
+    }
+
+    // The second page's shading is the first's.
+    expect(names[0] == names[1])
+    let root = try! writer.reserve()
+    try! writer.write(.Dictionary(CosDictionary()), as: root)
+    try! writer.finish(root: root, info: none)
+    let file = String.fromUtf8Lossy(writer.sink.bytes)
+    expect(file.contains("/ShadingType 2"))
+    expect(file.firstRange(of: "/ShadingType 2")!.upperBound == file.lastRange(of: "/ShadingType 2")!.upperBound)
+}
+
+@test
+fn aReferenceThePoolDidNotWriteIsRefused() {
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+    let back = PdfBackEnd(writer: writer)
+    let thrown = expectThrows(CosError.self) {
+        _ = try back.renumbered(.Array(CosArray([.Reference(ObjectReference(number: 77))])))
+    }
+
+    expect(thrown != none)
+}

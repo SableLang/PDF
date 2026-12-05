@@ -654,7 +654,21 @@ public final class CosWriter<W: Writer> {
         flushed += bytes.count
     }
 
-    fn flush() throws(CosError) {
+    /// What is written so far given to the sink, and the sink flushed:
+    /// what a document writer does at the end of each page, so that the
+    /// page reaches the sink then and an error the sink raises is thrown
+    /// then, as `CosError.Sink`.
+    ///
+    /// ```sable
+    /// let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+    /// let root = try! writer.reserve()
+    /// try! writer.write(.Dictionary(CosDictionary()), as: root)
+    /// assert(writer.sink.bytes.isEmpty)
+    /// try! writer.flush()
+    /// assert(String.fromUtf8Lossy(writer.sink.bytes).hasPrefix("%PDF-1.7\n"))
+    /// ```
+    public fn flush() throws(CosError) {
+        try usable()
         try give()
         do {
             try sink.flush()

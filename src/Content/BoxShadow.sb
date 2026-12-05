@@ -74,6 +74,25 @@ public struct BoxShadow: Sendable {
         return 0.57735 * blur + 0.5
     }
 
+    /// The blur `shadowSigma(blur:)` turns into the standard deviation: its
+    /// inverse, for a back end given the sigma a shadow was recorded with
+    /// (`Anbu.Draw.BoxShadow`, #33). 0 for none; a sigma below the half a
+    /// unit every blur has is given the least blur, which draws half a unit.
+    ///
+    /// ```sable
+    /// assert(BoxShadow.blur(forSigma: 0) == 0)
+    /// assert((BoxShadow.shadowSigma(blur: BoxShadow.blur(forSigma: 6.2735)) - 6.2735).abs() < 0.0001)
+    /// assert(BoxShadow.blur(forSigma: 0.25) > 0)
+    /// ```
+    public static fn blur(forSigma sigma: F32) -> F32 {
+        if !(sigma > 0) {
+            return 0
+        }
+
+        let blur = (sigma - 0.5) / 0.57735
+        return blur > F32.leastNormalMagnitude ? blur : F32.leastNormalMagnitude
+    }
+
     /// Whether it is blurred, and so drawn as an image.
     public var isBlurred: Bool => blur > 0
 

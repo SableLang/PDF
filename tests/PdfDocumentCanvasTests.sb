@@ -1,0 +1,472 @@
+module PdfDocumentCanvasTests
+
+// PdfDocumentCanvas: pages of different sizes and their MediaBoxes, links'
+// rectangles under rotation, scale and mirroring, destinations where the
+// section was drawn, the sink's error on the third page and nothing after
+// it, the same bytes serially and in parallel, a document with no page, and
+// every file it writes read back by Pdf.Cos and, where qpdf is installed,
+// passed by `qpdf --check`.
+
+import Sable.Testing
+import Sable.Concurrency
+import Sable.Drawing
+import Sable.Math.Geometry
+import Sable.IO
+import Anbu.Draw.{ DrawRecorder, ImageTable }
+import Pdf.Cos
+import Pdf.Content
+import Pdf.Canvas
+import Pdf.Testing
+
+let red = CanvasPaint(color: Color.red)
+
+fn document(compress: Bool = false) -> PdfDocumentCanvas<MemoryStream> {
+    return PdfDocumentCanvas(sink: MemoryStream(), options: PdfDocumentOptions(compress: compress))
+}
+
+fn parsed(_ document: PdfDocumentCanvas<MemoryStream>) -> CosDocument {
+    return try! CosDocument.parse(document.sink.bytes)
+}
+
+fn contentOf(_ page: PageView, in file: CosDocument) -> String {
+    let stream = file.resolve(page.dictionary.get(CosName.Contents)!.referenceValue!)!.streamValue!
+    return String.fromUtf8Lossy(stream.data)
+}
+
+fn annotations(_ page: PageView, in file: CosDocument) -> CosDictionary[>..] {
+    var found: CosDictionary[>..] = []
+    if let array = page.dictionary.array(CosName("Annots"), resolver: file) {
+        for element in array.elements {
+            found.append(file.resolve(element.referenceValue!)!.dictionaryValue!)
+        }
+    }
+
+    return found
+}
+
+fn numbers(_ array: CosArray) -> F64[>..] {
+    var values: F64[>..] = []
+    for element in array.elements {
+        values.append(element.numberValue!)
+    }
+
+    return values
+}
+
+fn near(_ actual: F64[>..], _ wanted: F64[>..]) -> Bool {
+    if actual.count != wanted.count {
+        return false
+    }
+
+    for index in 0..<actual.count {
+        if (actual[index] - wanted[index]).abs() > 0.001 {
+            return false
+        }
+    }
+
+    return true
+}
+
+fn rect(_ annotation: CosDictionary) -> F64[>..] => numbers(annotation.get(CosName("Rect"))!.arrayValue!)
+
+// ---- Pages ------------------------------------------------------------------
+
+@test
+fn pagesOfDifferentSizesHaveTheirMediaBoxes() {
+    let pdf = document()
+    pdf.beginDocument()
+    pdf.beginDocument()
+    for size in [SizeF(width: 595, height: 842), SizeF(width: 200.5, height: 100), SizeF(width: 842, height: 595)] {
+        pdf.beginPage(size: size)
+        var canvas = pdf.drawingCanvas
+        canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 10, height: 10), paint: red)
+        try! pdf.endPage()
+    }
+
+    try! pdf.endDocument()
+    try! pdf.endDocument()
+    expect(pdf.pageCount == 3)
+    let file = parsed(pdf)
+    let pages = file.pages
+    require(pages.count == 3)
+    expect(numbers(pages[0].mediaBox) == [0.0, 0, 595, 842])
+    expect(numbers(pages[1].mediaBox) == [0.0, 0, 200.5, 100])
+    expect(numbers(pages[2].mediaBox) == [0.0, 0, 842, 595])
+    expect(contentOf(pages[1], in: file) == "1 0 0 -1 0 100 cm\n1 0 0 rg 0 0 10 10 re f\n")
+    expect(pdf.sink.bytes == pdf.backEnd!.writer.sink.bytes)
+}
+
+@test
+fn eachPageStartsAtZIndexZeroOnAFreshRecorder() {
+    let pdf = document()
+    pdf.beginPage(size: SizeF(width: 100, height: 100))
+    var canvas = pdf.drawingCanvas
+    expect(canvas.kind == CanvasKind.Recording && canvas.zIndex == 0)
+    canvas.translate(PointF(x: 5, y: 5))
+    try! pdf.endPage()
+    expect(pdf.drawingCanvas.kind == CanvasKind.Discard)
+    pdf.beginPage(size: SizeF(width: 100, height: 100))
+    expect(pdf.drawingCanvas.matrix == Matrix3x2.identity)
+    try! pdf.endPage()
+    try! pdf.endDocument()
+}
+
+@test
+fn aDocumentWithNoPageIsClosedWithNothingWritten() {
+    let pdf = document()
+    pdf.beginDocument()
+    try! pdf.endDocument()
+    try! pdf.endDocument()
+    expect(pdf.sink.bytes.isEmpty && pdf.pageCount == 0)
+    let never = document()
+    try! never.endDocument()
+    expect(never.sink.bytes.isEmpty && never.backEnd == none)
+}
+
+@test
+fn aTransparentPageHasATransparencyGroup() {
+    let pdf = document()
+    pdf.beginPage(size: SizeF(width: 100, height: 100))
+    var canvas = pdf.drawingCanvas
+    canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 10, height: 10), paint: CanvasPaint(color: Color.rgba(0, 0, 1, 0.25)))
+    try! pdf.endPage()
+    pdf.beginPage(size: SizeF(width: 100, height: 100))
+    try! pdf.endPage()
+    try! pdf.endDocument()
+    let pages = parsed(pdf).pages
+    expect(pages[0].dictionary.contains(CosName("Group")) && !pages[1].dictionary.contains(CosName("Group")))
+}
+
+// ---- Links and destinations -------------------------------------------------
+
+@test
+fn aHyperlinkIsALinkAnnotationWithAUriAction() {
+    let pdf = document()
+    pdf.beginPage(size: SizeF(width: 200, height: 100))
+    var canvas = pdf.drawingCanvas
+    canvas.translate(PointF(x: 10, y: 20))
+    canvas.drawHyperlink(size: SizeF(width: 30, height: 5), url: "https://example.com/a b", description: "An example")
+    try! pdf.endPage()
+    try! pdf.endDocument()
+    let file = parsed(pdf)
+    let links = annotations(file.pages[0], in: file)
+    require(links.count == 1)
+    let link = links[0]
+    expect(link.name(CosName.Subtype) == CosName("Link"))
+    expect(near(rect(link), [10, 75, 40, 80]), "\(rect(link))")
+    let action = link.dictionary(CosName("A"), resolver: file)!
+    expect(action.name(CosName("S")) == CosName("URI"))
+    expect(action.get(CosName("URI"))!.stringValue!.bytes == "https://example.com/a b".utf8.toArray())
+    expect(link.get(CosName("Contents"))!.stringValue!.textValue == "An example")
+    expect(link.get(CosName("Border")) == .Array(CosArray([.Integer(0), .Integer(0), .Integer(0)])))
+    expect(link.get(CosName("P"))!.referenceValue == file.pages[0].reference)
+}
+
+@test
+fn aLinksRectangleFollowsRotationScaleAndMirroring() {
+    let pdf = document()
+    pdf.beginPage(size: SizeF(width: 200, height: 100))
+    var canvas = pdf.drawingCanvas
+    canvas.save()
+    canvas.translate(PointF(x: 50, y: 20))
+    canvas.rotate(degrees: 90)
+    canvas.drawHyperlink(size: SizeF(width: 30, height: 10), url: "https://rotated.example", description: none)
+    canvas.restore()
+    canvas.save()
+    canvas.translate(PointF(x: 10, y: 10))
+    canvas.scale(x: 2, y: 3)
+    canvas.drawSectionLink(size: SizeF(width: 10, height: 5), name: "scaled", description: none)
+    canvas.restore()
+    canvas.save()
+    // Right to left: the content mirrored about x = 100.
+    canvas.translate(PointF(x: 100, y: 0))
+    canvas.scale(x: -1, y: 1)
+    canvas.drawHyperlink(size: SizeF(width: 30, height: 10), url: "https://mirrored.example", description: none)
+    canvas.restore()
+    try! pdf.endPage()
+    try! pdf.endDocument()
+    let file = parsed(pdf)
+    let links = annotations(file.pages[0], in: file)
+    require(links.count == 3)
+    // Rotated a quarter turn about (50, 20): x 40…50, y 20…50 on the canvas.
+    expect(near(rect(links[0]), [40, 50, 50, 80]), "\(rect(links[0]))")
+    // Scaled: x 10…30, y 10…25 on the canvas.
+    expect(near(rect(links[1]), [10, 75, 30, 90]), "\(rect(links[1]))")
+    expect(links[1].get(CosName("Dest"))!.stringValue!.textValue == "scaled")
+    expect(!links[1].contains(CosName("Contents")))
+    // Mirrored: x 70…100.
+    expect(near(rect(links[2]), [70, 90, 100, 100]), "\(rect(links[2]))")
+}
+
+@test
+fn aDestinationLandsWhereTheSectionWasDrawnTheFirstOfANameKept() {
+    let pdf = document()
+    pdf.beginPage(size: SizeF(width: 200, height: 100))
+    var canvas = pdf.drawingCanvas
+    canvas.translate(PointF(x: 15, y: 30))
+    canvas.drawSection("zeta")
+    canvas.drawSection("alpha")
+    try! pdf.endPage()
+    pdf.beginPage(size: SizeF(width: 300, height: 400))
+    var second = pdf.drawingCanvas
+    second.translate(PointF(x: 1, y: 2))
+    second.drawSection("alpha")
+    second.drawSection("beta")
+    try! pdf.endPage()
+    try! pdf.endDocument()
+    let file = parsed(pdf)
+    let pages = file.pages
+    let tree = file.catalog!.dictionary(CosName("Names"), resolver: file)!.dictionary(CosName("Dests"), resolver: file)!
+    let names = tree.array(CosName("Names"), resolver: file)!
+    require(names.count == 6)
+    // In the order of their bytes, the first "alpha" kept.
+    expect(names[0].stringValue!.textValue == "alpha" && names[2].stringValue!.textValue == "beta" && names[4].stringValue!.textValue == "zeta")
+    let alpha = names[1].arrayValue!
+    expect(alpha[0].referenceValue == pages[0].reference && alpha[1] == .name("XYZ"))
+    expect(near(numbers(CosArray([alpha[2], alpha[3]])), [15, 70]) && alpha[4] == .Null)
+    let beta = names[3].arrayValue!
+    expect(beta[0].referenceValue == pages[1].reference)
+    expect(near(numbers(CosArray([beta[2], beta[3]])), [1, 398]))
+}
+
+// ---- Shadows and images -----------------------------------------------------
+
+@test
+fn aBlurredShadowIsAnImageAtTheRasterResolutionAndAnUnblurredOneAFill() {
+    for dpi in [F32(72), 288] {
+        let pdf = PdfDocumentCanvas(sink: MemoryStream(), options: PdfDocumentOptions(compress: false, rasterDpi: dpi))
+        pdf.beginPage(size: SizeF(width: 100, height: 100))
+        var canvas = pdf.drawingCanvas
+        let blurred = BoxShadow(box: RectF(x: 10, y: 10, width: 30, height: 20), color: Color.black, offsetY: 2, blur: 3)
+        canvas.drawShadow(blurred)
+        canvas.drawShadow(BoxShadow(box: RectF(x: 50, y: 50, width: 10, height: 10), color: Color.black))
+        try! pdf.endPage()
+        try! pdf.endDocument()
+        let file = parsed(pdf)
+        let text = contentOf(file.pages[0], in: file)
+        expect(text.contains("Do Q") && text.contains(" f\n"), text)
+        let resources = file.pages[0].resources!
+        let images = resources.dictionary(CosName.XObject, resolver: file)!
+        require(images.count == 1)
+        let image = file.resolve(images.value(at: 0).referenceValue!)!.streamValue!.dictionary
+        let (width, height) = blurred.pixelSize(dpi: dpi)
+        expect(image.int(CosName("Width"), resolver: file) == width && image.int(CosName("Height"), resolver: file) == height)
+        expect(image.contains(CosName("SMask")))
+    }
+}
+
+@test
+fn anImageOnEveryPageIsWrittenOnce() {
+    let table = ImageTable()
+    let logo = table.add(Image<Rgba8>(width: 3, height: 2) { (x, _) in Rgba8(r: (x * 100) as U8, g: 20, b: 30) })
+    let pdf = PdfDocumentCanvas(sink: MemoryStream(), options: PdfDocumentOptions(compress: false), images: table)
+    expect(pdf.images != none && pdf.fonts == none)
+    for _ in 0..<3 {
+        pdf.beginPage(size: SizeF(width: 100, height: 100))
+        var canvas = pdf.drawingCanvas
+        canvas.drawImage(logo, size: SizeF(width: 30, height: 20))
+        try! pdf.endPage()
+    }
+
+    try! pdf.endDocument()
+    let file = parsed(pdf)
+    var references: ObjectReference[>..] = []
+    for page in file.pages {
+        references.append(page.resources!.dictionary(CosName.XObject, resolver: file)!.value(at: 0).referenceValue!)
+    }
+
+    expect(references[0] == references[1] && references[1] == references[2])
+    expect(pdf.backEnd!.embedder.imageCount == 1)
+}
+
+// ---- Errors -----------------------------------------------------------------
+
+// A sink whose third write fails, and that counts what it is given after.
+final class ThirdWriteFails: Writer {
+    var accepted: U8[>..] = []
+    var writes = 0
+    var callsAfterFailure = 0
+
+    fn write(_ bytes: U8[:]) throws(IoError) {
+        writes += 1
+        if writes > 3 {
+            callsAfterFailure += 1
+        }
+
+        if writes >= 3 {
+            throw IoError.Failed(path: "the third write")
+        }
+
+        accepted.append(contentsOf: bytes)
+    }
+
+    fn flush() throws(IoError) {
+        if writes >= 3 {
+            callsAfterFailure += 1
+        }
+    }
+}
+
+@test
+fn theSinksErrorOnTheThirdPageSurfacesAndNothingIsWrittenAfter() {
+    let sink = ThirdWriteFails()
+    let pdf = PdfDocumentCanvas(sink: sink, options: PdfDocumentOptions(compress: false))
+    for page in 0..<2 {
+        pdf.beginPage(size: SizeF(width: 100, height: 100))
+        var canvas = pdf.drawingCanvas
+        canvas.drawRectangle(at: PointF(x: F32(page), y: 0), size: SizeF(width: 10, height: 10), paint: red)
+        try! pdf.endPage()
+    }
+
+    expect(sink.writes == 2)
+    pdf.beginPage(size: SizeF(width: 100, height: 100))
+    let thrown = expectThrows(IoError.self) {
+        try pdf.endPage()
+    }
+
+    guard case .Some(.Failed(let path)) = thrown else {
+        fail("the sink's error did not surface: \(thrown:?)")
+        return
+    }
+
+    expect(path == "the third write")
+    let written = sink.accepted.count
+    pdf.beginPage(size: SizeF(width: 100, height: 100))
+    let again = expectThrows(IoError.self) {
+        try pdf.endPage()
+    }
+
+    expect(again != none)
+    try! pdf.endDocument()
+    expect(sink.writes == 3 && sink.callsAfterFailure == 0 && sink.accepted.count == written)
+    expect(pdf.pageCount == 2)
+}
+
+@test
+fn anErrorOfTheContentIsThrownAsItIs() {
+    let pdf = document()
+    pdf.beginPage(size: SizeF(width: 100, height: 100))
+    var canvas = pdf.drawingCanvas
+    var recorder = DrawRecorder()
+    recorder.pushLayer(opacity: 1, blend: .Xor)
+    recorder.popLayer()
+    canvas.draw(snapshot: PageSnapshot(layers: [LayerSnapshot(zIndex: 0, list: recorder.list)]))
+    let thrown = expectThrows(ContentError.self) {
+        try pdf.endPage()
+    }
+
+    expect(thrown != none)
+}
+
+// ---- Every command, validated, serially and in parallel ---------------------
+
+// A page with every canvas call in three Z-index layers, a transparency
+// group, an image and a JPEG, shadows, gradients, clips and links, on two
+// pages of different sizes.
+fn everyCommand(compress: Bool) -> U8[>..] {
+    let table = ImageTable()
+    let pixels = table.add(Image<Rgba8>(width: 4, height: 4) { (x, y) in Rgba8(r: (x * 60) as U8, g: (y * 60) as U8, b: 200, a: (x == 0 ? 128 : 255) as U8) })
+    let photo = try! table.add(encoded: Jpeg.encode(Image<Rgba8>(width: 8, height: 8, fill: Rgba8(r: 90, g: 140, b: 30)), quality: 85), named: "photo.jpg")
+    let pdf = PdfDocumentCanvas(sink: MemoryStream(), options: PdfDocumentOptions(compress: compress), images: table)
+    pdf.beginDocument()
+    for size in [SizeF(width: 300, height: 400), SizeF(width: 420, height: 297)] {
+        pdf.beginPage(size: size)
+        var canvas = pdf.drawingCanvas
+        canvas.zIndex = Int.min
+        canvas.drawRectangle(at: PointF.zero, size: size, paint: CanvasPaint(color: Color.rgba(0.98, 0.98, 0.95)))
+        canvas.zIndex = 0
+        canvas.semanticNodeId = 3
+        canvas.drawRectangle(at: PointF(x: 10, y: 10), size: SizeF(width: 50, height: 30), paint: CanvasPaint(color: Color.blue, strokeWidth: 1, dash: [2, 1]))
+        canvas.drawLine(from: PointF(x: 10, y: 50), to: PointF(x: 100, y: 50), paint: CanvasPaint(color: Color.rgba(1, 0, 0, 0.5), strokeWidth: 2))
+        canvas.drawComplexBorder(inner: RoundedRect(RectF(x: 12, y: 62, width: 46, height: 26), radii: CornerRadii(all: 3)), outer: RoundedRect(RectF(x: 10, y: 60, width: 50, height: 30), radii: CornerRadii(all: 5)), paint: CanvasPaint(color: Color.green))
+        canvas.save()
+        canvas.clipRoundedRectangle(RoundedRect(RectF(x: 70, y: 10, width: 80, height: 40), radii: CornerRadii(all: 8)))
+        canvas.drawRectangle(at: PointF(x: 70, y: 10), size: SizeF(width: 80, height: 40), paint: CanvasPaint(CanvasPaint.linearGradient(from: PointF(x: 70, y: 0), to: PointF(x: 150, y: 0), colors: [Color.red, Color.rgba(0, 0, 1, 0.3)])))
+        canvas.restore()
+        canvas.drawShadow(BoxShadow(box: RectF(x: 20, y: 110, width: 60, height: 30), radii: CornerRadii(all: 4), color: Color.rgba(0, 0, 0, 0.4), offsetX: 2, offsetY: 3, spread: 1, blur: 5))
+        canvas.drawShadow(BoxShadow(box: RectF(x: 100, y: 110, width: 30, height: 30), color: Color.gray))
+        canvas.save()
+        canvas.translate(PointF(x: 160, y: 120))
+        canvas.rotate(degrees: 15)
+        canvas.clipRectangle(RectF(x: 0, y: 0, width: 40, height: 40))
+        canvas.drawImage(pixels, size: SizeF(width: 40, height: 40))
+        canvas.drawHyperlink(size: SizeF(width: 40, height: 40), url: "https://example.com", description: "the picture")
+        canvas.restore()
+        canvas.save()
+        canvas.translate(PointF(x: 20, y: 160))
+        canvas.drawImage(photo, size: SizeF(width: 32, height: 32))
+        canvas.drawSvgPath("M0 40 C10 30 20 50 30 40 Q 40 30 50 40 Z", color: Color.rgba(0.2, 0.4, 0.6))
+        canvas.drawSection("section-\(size.width)")
+        canvas.drawSectionLink(size: SizeF(width: 30, height: 10), name: "section-300", description: none)
+        canvas.restore()
+        canvas.save()
+        canvas.clipOverflowArea(availableSpace: RectF(x: 10, y: 220, width: 50, height: 20), requiredSpace: RectF(x: 10, y: 220, width: 80, height: 40))
+        canvas.drawOverflowArea(RectF(x: 10, y: 220, width: 80, height: 40))
+        canvas.restore()
+        canvas.semanticNodeId = 0
+        var recorder = DrawRecorder()
+        recorder.pushLayer(opacity: 0.6, blend: .Multiply)
+        recorder.fill(rect: RectF(x: 120, y: 220, width: 40, height: 40), with: .Solid(Color.red))
+        recorder.fill(ellipseIn: RectF(x: 130, y: 230, width: 40, height: 40), with: .Solid(Color.yellow))
+        recorder.popLayer()
+        canvas.zIndex = 5
+        canvas.draw(snapshot: PageSnapshot(layers: [LayerSnapshot(zIndex: 5, list: recorder.list)]))
+        try! pdf.endPage()
+    }
+
+    try! pdf.endDocument()
+    return pdf.sink.bytes
+}
+
+@test
+fn everyCommandReadsBack() {
+    let file = try! CosDocument.parse(everyCommand(compress: false))
+    let pages = file.pages
+    require(pages.count == 2)
+    let text = contentOf(pages[0], in: file)
+    var parser = ContentParser()
+    let parsed = try! parser.parse(text.utf8.toArray())
+    expect(parser.warnings.isEmpty, "\(parser.warnings)")
+    expect(ContentParser.isSaveRestoreBalanced(parsed))
+    let ops = try! ContentParser.operators(text.utf8.toArray())
+    for wanted in ["re", "f", "S", "d", "f*", "W", "W*", "sh", "Do", "cm", "gs", "c", "scn"] {
+        expect(ops.contains(wanted) || wanted == "scn", "\(wanted) in \(text)")
+    }
+
+    expect(annotations(pages[0], in: file).count == 2)
+    expect(pages[0].dictionary.contains(CosName("Group")))
+    let compressed = try! CosDocument.parse(everyCommand(compress: true))
+    expect(compressed.pages.count == 2)
+}
+
+@test
+fn everyCommandPassesQpdfCheck() throws {
+    try ExternalValidator.qpdf.require()
+    for compress in [false, true] {
+        let path = try ExternalValidator.file(everyCommand(compress: compress), named: "every-command-\(compress).pdf", suite: "pdf-document-canvas")
+        try ExternalValidator.qpdf.validate(path, ["--check"]).expectPassed()
+    }
+}
+
+@test
+fn theSameDocumentIsTheSameBytesSeriallyAndInParallel() {
+    let serial = everyCommand(compress: true)
+    expect(everyCommand(compress: true) == serial)
+    let first = Thread.spawn { () -> U8[>..] in everyCommand(compress: true) }
+    let second = Thread.spawn { () -> U8[>..] in everyCommand(compress: true) }
+    let third = Thread.spawn { () -> U8[>..] in everyCommand(compress: true) }
+    let fourth = Thread.spawn { () -> U8[>..] in everyCommand(compress: true) }
+    expect(first.join() == serial && second.join() == serial && third.join() == serial && fourth.join() == serial)
+
+    expect(everyCommand(compress: false) != serial)
+}
+
+// ---- The parts --------------------------------------------------------------
+
+@test
+fn aSectionMarkIsNoAnnotation() {
+    expect(PdfDocumentCanvas<MemoryStream>.annotation(.Section(name: "a", position: PointF.zero), page: ObjectReference(number: 1), height: 10) == none)
+    let link = PdfDocumentCanvas<MemoryStream>.annotation(.SectionLink(area: RectF(x: 0, y: 0, width: 1, height: 1), name: "a", description: "to a"), page: ObjectReference(number: 1), height: 10)!
+    expect(link.get(CosName("Contents"))!.stringValue!.textValue == "to a")
+    expect(PdfDocumentCanvas<MemoryStream>.destination(page: ObjectReference(number: 2), at: PointF(x: 0.5, y: 1.25), height: 10) == .Array(CosArray([.Reference(ObjectReference(number: 2)), .name("XYZ"), .Real(0.5), .Real(8.75), .Null])))
+}

@@ -1112,3 +1112,41 @@ fn qpdfFindsNothingWrongWithObjectAndCrossReferenceStreams() throws {
         expect(!report.output.contains("WARNING"), "qpdf --check \(name): \(report.output)")
     }
 }
+
+@test
+fn flushGivesTheSinkWhatIsWrittenSoFar() {
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+    try! writer.flush()
+    expect(writer.sink.bytes.isEmpty)
+    let root = try! writer.reserve()
+    try! writer.write(.Dictionary(CosDictionary()), as: root)
+    expect(writer.sink.bytes.isEmpty)
+    try! writer.flush()
+    expect(writer.sink.bytes.count == writer.bytesWritten)
+    try! writer.finish(root: root, info: none)
+    let thrown = expectThrows(CosError.self) {
+        try writer.flush()
+    }
+
+    expect(thrown != none, "a finished file is not flushed again")
+}
+
+@test
+fn flushThrowsTheSinksErrorAndAgainAfter() {
+    let sink = FailingSink(capacity: 4)
+    let writer = CosWriter(sink: sink, options: CosWriteOptions(compress: false))
+    let root = try! writer.reserve()
+    try! writer.write(.Dictionary(CosDictionary()), as: root)
+    for _ in 0..<2 {
+        let thrown = expectThrows(CosError.self) {
+            try writer.flush()
+        }
+
+        guard case .Some(.Sink(_)) = thrown else {
+            fail("the sink's error did not reach the caller: \(thrown:?)")
+            return
+        }
+    }
+
+    expect(sink.callsAfterFailure == 0)
+}

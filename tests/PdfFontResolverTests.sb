@@ -1,0 +1,56 @@
+module PdfFontResolverTests
+
+// PdfFontResolver: the seam #18 fills. A resolver's fonts are named in the
+// page's resources under the reference it gives, each glyph shown with the
+// code and advance it gives, and asked with the text the glyph stands for;
+// a font it does not have is a run skipped.
+
+import Sable.Testing
+import Sable.Drawing
+import Sable.IO
+import Anbu.Draw.{ FontHandle, PositionedGlyph }
+import Pdf.Cos
+import Pdf.Content
+import Pdf.Canvas
+
+// One font, every glyph 600 wide and coded as its id less one.
+final class Narrow: PdfFontResolver {
+    let reference: ObjectReference
+    var asked: U32[>..] = []
+
+    init(_ reference: ObjectReference) {
+        self.reference = reference
+    }
+
+    fn font(for handle: FontHandle) -> ObjectReference? => handle == FontHandle(4) ? reference : none
+
+    fn glyph(_ id: U32, in handle: FontHandle, text: String) -> ContentGlyph {
+        asked.append(id)
+        return ContentGlyph(code: U16(id - 1), x: 0, width: 600, text: text)
+    }
+}
+
+@test
+fn aResolversCodesAndAdvancesAreWhatIsShown() {
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+    let font = try! writer.reserve()
+    var dictionary = CosDictionary()
+    dictionary.set(CosName.Type, .name("Font"))
+    dictionary.set(CosName.Subtype, .name("Type1"))
+    dictionary.set(CosName("BaseFont"), .name("Courier"))
+    try! writer.write(.Dictionary(dictionary), as: font)
+    let fonts = Narrow(font)
+    let back = PdfBackEnd(writer: writer, fonts: fonts)
+    let canvas = RecordingCanvas(width: 100, height: 100)
+    canvas.zIndex = 0
+    // Advances of 600 at 10 points are 6 points: the third glyph is 1
+    // point further, an adjustment of -100.
+    let glyphs: PositionedGlyph[>..] = [PositionedGlyph(id: 0x22, at: PointF(x: 5, y: 20)), PositionedGlyph(id: 0x23, at: PointF(x: 11, y: 20)), PositionedGlyph(id: 0x24, at: PointF(x: 18, y: 20))]
+    canvas.drawGlyphRun(CanvasGlyphRun(font: FontHandle(4), size: 10, glyphs: glyphs, paint: .Solid(Color.rgba(0, 0, 1)), text: "abc".asSubstring, clusters: [0, 1, 2]))
+    let content = ContentWriter(pageHeight: 100)
+    try! back.replay(canvas.snapshot().layers[0].list, into: content, page: SizeF(width: 100, height: 100))
+    let text = String.fromUtf8Lossy(try! content.finish())
+    expect(text == "1 0 0 -1 0 100 cm\nBT 0 0 1 rg/F0 10 Tf 1 0 0 -1 5 20 Tm[<00210022>-100<0023>]TJ ET\n", text)
+    expect(fonts.asked == [0x22, 0x23, 0x24] && back.skippedGlyphRuns == 0)
+    expect(fonts.font(for: FontHandle(5)) == none)
+}

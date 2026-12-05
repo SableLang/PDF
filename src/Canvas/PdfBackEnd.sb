@@ -1,0 +1,596 @@
+module Pdf.Canvas
+
+import Sable.Drawing
+import Sable.IO
+import Sable.Math.Geometry
+import Anbu.Draw.{ DrawCommand, DrawGeometry, DrawList, DrawPath, DrawSlice, FontHandle, ImageHandle, ImageResolver, ImageTable }
+import Anbu.Draw as Draw
+import Pdf.Cos
+import Pdf.Content
+import Pdf.Images.{ EmbeddedImage, ImageEmbedder }
+
+/// Plays recorded pages into a PDF file (#33): the PDF back end beside
+/// Anbu's `SoftwareBackEnd` and `SvgBackEnd`, written here so that Anbu
+/// never learns of PDF. What Skia's PDF back end (SkPDF) did for QuestPDF.
+///
+/// Each command of an `Anbu.Draw.DrawList` becomes content-stream operators
+/// (`Pdf.Content.ContentWriter`, ISO 32000-2 8):
+///
+/// | Command | Written as |
+/// |---|---|
+/// | `FillPath` | the path, `f` or `f*`; a gradient as a shading under the path as a clip, its alphas a soft mask (8.7.4.2, 11.6.5) |
+/// | `StrokePath` | `w`, `J`, `j`, `M`, `d` as they change, the path, `S`; a gradient as a shading pattern (8.7.3.3) |
+/// | `PushClip` / `PopClip` | `q`, the path, `W n` or `W* n` / `Q` (8.5.4) |
+/// | `PushTransform` / `PopTransform` | `q`, `cm` / `Q` (8.4.4) |
+/// | `PushLayer` / `PopLayer` | an isolated transparency group, a form XObject drawn with `/ca` and `/BM` (11.4, 11.6.6) |
+/// | `DrawImage` | an image XObject through `Pdf.Images`' `ImageEmbedder`, each image once, placed with `cm` and `Do` (8.9.4) |
+/// | `DrawShadow` | unblurred, its path filled; blurred, an image of its colour whose `/SMask` is its coverage rasterised at `rasterDpi` (11.6.5.3) |
+/// | `DrawGlyphs` | `BT`, `Tf`, `Tm`, `TJ`, `ET` in the font `fonts` gives, with `/ActualText` where a cluster is not one glyph of one character (9.4, 14.9.4) |
+/// | `PushMarker` / `PopMarker` | nothing yet: marked content is #21's |
+///
+/// The page is the canvas's, y down from the top left, under the flip the
+/// content stream begins with (8.3.2.3); an image, drawn as the unit square,
+/// is flipped back where it is placed.
+///
+/// What every page shares — shadings, functions, patterns, soft masks, form
+/// XObjects — goes through a `ResourcePool` once per document, and is
+/// written to the file at the end of the page that first used it; images are
+/// written by the embedder as they are first drawn. So a page's objects
+/// reach the sink when the page ends, and the same pages give the same
+/// objects under the same numbers.
+///
+/// A glyph run whose font `fonts` does not have, or with no `fonts` at all —
+/// font embedding is #18's — is skipped and counted in `skippedGlyphRuns`;
+/// an image `images` does not resolve in `skippedImages`.
+///
+/// ```sable
+/// let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+/// let back = PdfBackEnd(writer: writer)
+/// let canvas = RecordingCanvas(width: 100, height: 50)
+/// canvas.zIndex = 0
+/// canvas.drawRectangle(at: PointF(x: 10, y: 10), size: SizeF(width: 20, height: 5), paint: CanvasPaint(color: Color.red))
+/// let content = ContentWriter(pageHeight: 50)
+/// try! back.replay(canvas.snapshot().layers[0].list, into: content, page: SizeF(width: 100, height: 50))
+/// assert(String.fromUtf8Lossy(try! content.finish()) == "1 0 0 -1 0 50 cm\n1 0 0 rg 10 10 20 5 re f\n")
+/// ```
+public final class PdfBackEnd<W: Writer> {
+    /// The file the objects are written to.
+    public let writer: CosWriter<W>
+
+    /// The resolution what cannot be vectors is rasterised at, in dots per
+    /// inch on the page.
+    public let rasterDpi: F32
+
+    /// What image handles are resolved through: an `ImageTable`'s encoded
+    /// bytes are embedded as they are (a JPEG passed through), any other
+    /// resolver's pixels as samples. None draws no image.
+    public var images: (any ImageResolver)?
+
+    /// The fonts glyph runs are shown in, or none until #18.
+    public var fonts: (any PdfFontResolver)?
+
+    /// How many glyph runs were skipped for want of their font.
+    public private(set) var skippedGlyphRuns: Int
+
+    /// How many images were skipped for want of their pixels.
+    public private(set) var skippedImages: Int
+
+    /// What wrote the images.
+    public let embedder: ImageEmbedder
+
+    // The objects shared between pages, numbered in the pool's own document
+    // until they are written, and each number there given its number in the
+    // file; `scanned` is the highest number of the pool's looked at so far.
+    var pool: ResourcePool
+    var numbers: [ObjectReference: ObjectReference]
+    var scanned: Int
+
+    // A number in the pool for each object of the file a stream names (an
+    // image, a font), so that every resource is named in one numbering.
+    var aliases: [ObjectReference: ObjectReference]
+
+    // Each image drawn, by its handle's id, as embedded and as named.
+    var embedded: [U64: EmbeddedImage]
+
+    // The state of the list being played: the writers, the page's first,
+    // each layer's after it; what each push opened; the matrix in force.
+    var writers: ContentWriter[>..]
+    var levels: ReplayLevel[>..]
+    var matrix: Matrix3x2
+    var area: RectF
+
+    /// A back end writing to the file, rasterising at the resolution.
+    public init(writer: CosWriter<W>, rasterDpi: F32 = 288, images: (any ImageResolver)? = none, fonts: (any PdfFontResolver)? = none) {
+        precondition(rasterDpi > 0 && rasterDpi.isFinite, "a raster resolution of \(rasterDpi) dpi")
+        self.writer = writer
+        self.rasterDpi = rasterDpi
+        self.images = images
+        self.fonts = fonts
+        self.skippedGlyphRuns = 0
+        self.skippedImages = 0
+        self.embedder = ImageEmbedder()
+        self.pool = ResourcePool()
+        self.numbers = [:]
+        self.scanned = 0
+        self.aliases = [:]
+        self.embedded = [:]
+        self.writers = []
+        self.levels = []
+        self.matrix = Matrix3x2.identity
+        self.area = RectF.zero
+    }
+
+    // ---- Playing a list -----------------------------------------------------
+
+    /// Every command of the list written into the content stream, in
+    /// order, on a page of the size; the list must be balanced. Shared
+    /// objects it needs are held until `writeShared()`.
+    public fn replay(_ list: DrawList, into content: ContentWriter, page: SizeF) throws {
+        precondition(list.isBalanced, "a list whose pushes and pops do not pair up cannot be played back")
+        writers = [content]
+        levels = []
+        matrix = Matrix3x2.identity
+        area = RectF(x: 0, y: 0, width: page.width, height: page.height)
+        for index in 0..<list.count {
+            try play(list.command(at: index), list)
+        }
+
+        writers = []
+    }
+
+    // The path appended to the one being built: `re` for each contour that
+    // is a rectangle as `DrawGeometry.append(rect:)` makes one (8.5.2.1),
+    // the whole path as it is otherwise.
+    fn shape(_ path: DrawPath, _ list: DrawList) {
+        if let rects = PdfBackEnd.rectangles(path, list.geometry) {
+            for rect in rects {
+                content.rect(rect)
+            }
+        } else {
+            content.path(list.geometry.path(path))
+        }
+    }
+
+    /// The rectangles the path is, each a contour of a move, three lines
+    /// along the axes, clockwise on the screen from the top left, and a
+    /// close; none for any other path.
+    static fn rectangles(_ path: DrawPath, _ geometry: DrawGeometry) -> RectF[>..]? {
+        if path.verbs.count == 0 || path.verbs.count % 5 != 0 || path.points.count != path.verbs.count / 5 * 4 {
+            return none
+        }
+
+        var rects: RectF[>..] = []
+        var verb = path.verbs.first
+        var point = path.points.first
+        while verb < path.verbs.end {
+            if geometry.verb(at: verb) != .MoveTo || geometry.verb(at: verb + 1) != .LineTo || geometry.verb(at: verb + 2) != .LineTo
+                || geometry.verb(at: verb + 3) != .LineTo || geometry.verb(at: verb + 4) != .Close {
+                return none
+            }
+
+            let a = geometry.point(at: point)
+            let b = geometry.point(at: point + 1)
+            let c = geometry.point(at: point + 2)
+            let d = geometry.point(at: point + 3)
+            if !(b.y == a.y && c.x == b.x && d.y == c.y && d.x == a.x && b.x >= a.x && c.y >= b.y) {
+                return none
+            }
+
+            rects.append(RectF(x: a.x, y: a.y, width: b.x - a.x, height: c.y - b.y))
+            verb += 5
+            point += 4
+        }
+
+        return rects
+    }
+
+    // The writer of the innermost layer.
+    var content: ContentWriter => writers[writers.count - 1]
+
+    fn play(_ command: DrawCommand, _ list: DrawList) throws {
+        match command {
+            case .FillPath(let path, let paint, let rule) => {
+                shape(path, list)
+                try content.fill(list.paint(at: paint), rule: rule, pool: &pool)
+            }
+            case .StrokePath(let path, let paint, let index) => {
+                let stroke = list.stroke(at: index)
+                content.setLineWidth(stroke.width)
+                content.setLineCap(stroke.cap)
+                content.setLineJoin(stroke.join)
+                content.setMiterLimit(stroke.miterLimit)
+                content.setDash(stroke.dash, phase: stroke.dashOffset)
+                shape(path, list)
+                try content.stroke(list.paint(at: paint), pool: &pool)
+            }
+            case .DrawGlyphs(let run, let font, let size, let paint, let text) => {
+                try drawGlyphs(run, font, size, list.paint(at: paint), text, list)
+            }
+            case .DrawImage(let image, let source, let destination, let opacity, _) => {
+                try drawImage(list.image(at: image), source, destination, opacity)
+            }
+            case .DrawShadow(let shadow) => try drawShadow(list.shadow(at: shadow))
+            case .PushClip(let path, let rule) => {
+                try content.save()
+                if path.isEmpty {
+                    // Nothing is inside an empty path.
+                    content.rect(RectF.zero)
+                } else {
+                    shape(path, list)
+                }
+
+                try content.clip(rule)
+                levels.append(.Clip)
+            }
+            case .PushTransform(let transform) => {
+                try content.save()
+                try content.concat(transform)
+                levels.append(.Transform(matrix))
+                matrix = transform * matrix
+            }
+            case .PopClip, .PopTransform => {
+                try content.restore()
+                if case .Transform(let before) = levels.removeLast() {
+                    matrix = before
+                }
+            }
+            case .PushLayer(let opacity, let blend) => {
+                guard let mode = PdfBlendMode.from(blend) else {
+                    throw ContentError.Unsupported(what: "a layer blended by \(blend)")
+                }
+
+                writers.append(ContentWriter(limits: writer.options.limits))
+                levels.append(.Layer(opacity: opacity, blend: mode))
+            }
+            case .PopLayer => {
+                if case .Layer(let opacity, let blend) = levels.removeLast() {
+                    try endLayer(opacity, blend)
+                }
+            }
+            case .PushMarker(_), .PopMarker => { }
+            default                         => throw ContentError.Unsupported(what: "a draw command this back end does not know")
+        }
+    }
+
+    // The layer's content as an isolated transparency group (11.6.6),
+    // drawn into the layer below with the opacity and the blend mode
+    // (11.3.5, 11.6.4.4). Its bounding box is the page, in the coordinates
+    // the layer was pushed in.
+    fn endLayer(_ opacity: F32, _ blend: PdfBlendMode) throws {
+        let inner = writers.removeLast()
+        guard let back = matrix.inverted() else {
+            _ = try inner.finish()
+            return
+        }
+
+        let bounds = back.transform(area)
+        let form = try FormXObject(content: inner, bounds: bounds, group: TransparencyGroup(isolated: true))
+        content.setBlendMode(blend)
+        try content.drawForm(form.reference(in: &pool), alpha: opacity)
+        content.setBlendMode(.Normal)
+    }
+
+    // ---- Images -------------------------------------------------------------
+
+    // The image drawn into the destination: the whole of it, or the source
+    // rectangle of its pixels, the rest cut away by a clip.
+    fn drawImage(_ handle: ImageHandle, _ source: Rect, _ destination: RectF, _ opacity: F32) throws {
+        if source.width <= 0 || source.height <= 0 || !(destination.width > 0) || !(destination.height > 0) {
+            return
+        }
+
+        guard let image = try embed(handle) else {
+            skippedImages += 1
+            return
+        }
+
+        let name = content.resourceName(for: .Reference(standIn(image.reference)), as: .Image)
+        if source == handle.bounds {
+            try image.draw(on: content, named: name, in: destination, alpha: opacity)
+            return
+        }
+
+        let sx = destination.width / F32(source.width)
+        let sy = destination.height / F32(source.height)
+        let whole = RectF(
+            x: destination.x - F32(source.x) * sx,
+            y: destination.y - F32(source.y) * sy,
+            width: F32(handle.width) * sx,
+            height: F32(handle.height) * sy
+        )
+        try content.save()
+        content.rect(destination)
+        try content.clip(.NonZero)
+        try image.draw(on: content, named: name, in: whole, alpha: opacity)
+        try content.restore()
+    }
+
+    // The image of the handle, embedded the first time it is drawn: an
+    // `ImageTable`'s encoded bytes as they are, other pixels as samples;
+    // none for a handle that resolves to nothing.
+    fn embed(_ handle: ImageHandle) throws -> EmbeddedImage? {
+        if let done = embedded[handle.id] {
+            return done
+        }
+
+        guard let resolver = images else {
+            return none
+        }
+
+        var image: EmbeddedImage? = none
+        if let table = resolver as? ImageTable, let bytes = table.encoded(for: handle) {
+            image = try embedder.embed(file: bytes, into: writer)
+        } else if let pixels = resolver.image(for: handle) {
+            image = try embedder.embed(pixels, into: writer)
+        }
+
+        if let found = image {
+            embedded[handle.id] = found
+        }
+
+        return image
+    }
+
+    // The pool's number for an object written to the file.
+    fn standIn(_ reference: ObjectReference) -> ObjectReference {
+        if let known = aliases[reference] {
+            return known
+        }
+
+        let stand = pool.document.add(.Null)
+        aliases[reference] = stand
+        numbers[stand] = reference
+        return stand
+    }
+
+    // ---- Shadows ------------------------------------------------------------
+
+    // The shadow as QuestPDF draws it (`Pdf.Content.BoxShadow`, #3 row 35):
+    // unblurred, a vector fill; blurred, its coverage at `rasterDpi` on the
+    // page as the soft mask of an image of its colour (11.6.5.3).
+    fn drawShadow(_ recorded: Draw.BoxShadow) throws {
+        if !recorded.isVisible {
+            return
+        }
+
+        if recorded.inset {
+            throw ContentError.Unsupported(what: "an inset shadow")
+        }
+
+        let shadow = PdfBackEnd.shadow(recorded)
+        if !shadow.isBlurred {
+            try content.drawShadow(shadow, pool: &pool)
+            return
+        }
+
+        // The resolution on the page, under the matrix's scale.
+        let scale = matrix.determinant.abs().squareRoot()
+        let dpi = rasterDpi * (scale > 0 ? scale : 1)
+        let coverage = shadow.coverage(dpi: dpi)
+        let colour = shadow.color
+        let r = PdfBackEnd.byte(colour.r)
+        let g = PdfBackEnd.byte(colour.g)
+        let b = PdfBackEnd.byte(colour.b)
+        let alpha = colour.a < 1 ? (colour.a > 0 ? colour.a : 0) : 1
+        let pixels = Image<Rgba8>(width: coverage.width, height: coverage.height) { x, y in
+            let covered = coverage[x, y].value
+            let a = alpha >= 1 ? covered : U8((F32(covered) * alpha).rounded(.ToNearestOrAwayFromZero))
+            return Rgba8(r: r, g: g, b: b, a: a)
+        }
+
+        let image = try embedder.embed(pixels, into: writer)
+        let name = content.resourceName(for: .Reference(standIn(image.reference)), as: .Image)
+        try image.draw(on: content, named: name, in: shadow.extent)
+    }
+
+    /// The shadow Anbu recorded, as `Pdf.Content` draws it: the canvas
+    /// records QuestPDF's blur as Anbu's, twice the sigma (`RecordingCanvas`),
+    /// so the blur is the one whose sigma that is.
+    ///
+    /// ```sable
+    /// let recorded = Anbu.Draw.BoxShadow(box: RectF(x: 0, y: 0, width: 10, height: 10), offsetY: 2, blur: 2 * BoxShadow.shadowSigma(blur: 4), colour: Color.black)
+    /// let shadow = PdfBackEnd<MemoryStream>.shadow(recorded)
+    /// assert((shadow.blur - 4).abs() < 0.0001 && shadow.offsetY == 2)
+    /// ```
+    public static fn shadow(_ recorded: Draw.BoxShadow) -> BoxShadow {
+        let r = recorded.radii
+        return BoxShadow(
+            box: recorded.box,
+            radii: CornerRadii(topLeft: r.topLeft, topRight: r.topRight, bottomRight: r.bottomRight, bottomLeft: r.bottomLeft),
+            color: recorded.colour,
+            offsetX: recorded.offsetX,
+            offsetY: recorded.offsetY,
+            spread: recorded.spread,
+            blur: BoxShadow.blur(forSigma: recorded.sigma)
+        )
+    }
+
+    static fn byte(_ value: F32) -> U8 {
+        let unit = value < 1 ? (value > 0 ? value : 0) : 1
+        return U8((unit * 255).rounded(.ToNearestOrAwayFromZero))
+    }
+
+    // ---- Glyph runs ---------------------------------------------------------
+
+    // The run as text in its font: each glyph's code and advance from
+    // `fonts`, its position relative to the first's, and the text of its
+    // cluster on the cluster's first glyph, as `/ActualText` where the
+    // cluster is not one glyph of one character (14.9.4).
+    fn drawGlyphs(_ run: DrawSlice, _ font: FontHandle, _ size: F32, _ paint: Paint, _ text: Int?, _ list: DrawList) throws {
+        if run.isEmpty {
+            return
+        }
+
+        guard let resolver = fonts, let reference = resolver.font(for: font) else {
+            skippedGlyphRuns += 1
+            return
+        }
+
+        guard case .Solid(let colour) = paint else {
+            throw ContentError.Unsupported(what: "a glyph run painted with a gradient")
+        }
+
+        let texts = PdfBackEnd.clusterTexts(run, text, list)
+        let origin = list.glyph(at: run.first).position
+        var glyphs: ContentGlyph[>..] = []
+        glyphs.reserveCapacity(run.count)
+        for offset in 0..<run.count {
+            let placed = list.glyph(at: run.first + offset)
+            let shown = resolver.glyph(placed.id, in: font, text: texts.text[offset])
+            glyphs.append(ContentGlyph(
+                code: shown.code,
+                x: placed.position.x - origin.x,
+                y: placed.position.y - origin.y,
+                width: shown.width,
+                text: texts.text[offset],
+                actualText: texts.actual[offset]
+            ))
+        }
+
+        content.setFont(content.resourceName(for: .Reference(standIn(reference)), as: .Font), size: size)
+        content.setFillColor(colour)
+        try content.showGlyphs(GlyphRun(origin: origin, glyphs: glyphs))
+    }
+
+    /// Each glyph's text: its cluster's, on the cluster's first glyph in the
+    /// run's order, and nothing on the others; and whether it is written as
+    /// `/ActualText`: where the cluster has more than one glyph, or its one
+    /// glyph stands for more than one character (a ligature). A run with no
+    /// text has none.
+    static fn clusterTexts(_ run: DrawSlice, _ index: Int?, _ list: DrawList) -> ClusterTexts {
+        var texts = ClusterTexts(count: run.count)
+        guard let at = index else {
+            return texts
+        }
+
+        let bytes = list.text(at: at).utf8.toArray()
+        let clusters = list.clusters(at: at)
+        // Each glyph's cluster, and where the next cluster starts.
+        for offset in 0..<run.count {
+            let start = list.cluster(at: clusters.first + offset)
+            var first = true
+            var glyphsInCluster = 0
+            var end = bytes.count
+            for other in 0..<run.count {
+                let cluster = list.cluster(at: clusters.first + other)
+                if cluster == start {
+                    glyphsInCluster += 1
+                    if other < offset {
+                        first = false
+                    }
+                } else if cluster > start && cluster < end {
+                    end = cluster
+                }
+            }
+
+            if !first || start < 0 || start > bytes.count {
+                texts.actual[offset] = glyphsInCluster > 1
+                continue
+            }
+
+            let piece = String.fromUtf8Lossy(bytes[start..<end])
+            texts.text[offset] = piece
+            texts.actual[offset] = glyphsInCluster > 1 || piece.count > 1
+        }
+
+        return texts
+    }
+
+    // ---- Writing what the pages share ---------------------------------------
+
+    /// The shared objects the pages played since the last call added to
+    /// the pool, written to the file, each under a number of the file's
+    /// given in the order the pool numbered them.
+    public fn writeShared() throws {
+        var fresh: ObjectReference[>..] = []
+        var next = scanned + 1
+        while pool.document.resolve(ObjectReference(number: next)) != none {
+            let reference = ObjectReference(number: next)
+            if numbers[reference] == none {
+                numbers[reference] = try writer.reserve()
+                fresh.append(reference)
+            }
+
+            next += 1
+        }
+
+        for reference in fresh {
+            let object = pool.document.resolve(reference)!
+            try writer.write(try renumbered(object, depth: 0), as: numbers[reference]!)
+        }
+
+        for number in (scanned + 1)..<next {
+            pool.document.remove(ObjectReference(number: number))
+        }
+
+        scanned = next - 1
+    }
+
+    /// A resource dictionary, or any object the pool's objects are named
+    /// in, with each of their references made the file's.
+    public fn renumbered(_ object: CosObject) throws -> CosObject {
+        return try renumbered(object, depth: 0)
+    }
+
+    fn renumbered(_ object: CosObject, depth: Int) throws(CosError) -> CosObject {
+        if depth > 64 {
+            throw CosError.Invalid(what: "a shared object nested deeper than 64")
+        }
+
+        match object {
+            case .Reference(let reference) => {
+                guard let number = numbers[reference] else {
+                    throw CosError.Invalid(what: "object \(reference.number) of the pool was not written")
+                }
+
+                return .Reference(number)
+            }
+            case .Array(let array) => {
+                var elements: CosObject[>..] = []
+                for element in array.elements {
+                    elements.append(try renumbered(element, depth: depth + 1))
+                }
+
+                return .Array(CosArray(elements))
+            }
+            case .Dictionary(let dictionary) => return .Dictionary(try renumbered(dictionary, depth: depth))
+            case .Stream(let stream) => {
+                var copy = stream
+                copy.dictionary = try renumbered(stream.dictionary, depth: depth)
+                return .Stream(copy)
+            }
+            case _ => return object
+        }
+    }
+
+    fn renumbered(_ dictionary: CosDictionary, depth: Int) throws(CosError) -> CosDictionary {
+        var result = CosDictionary()
+        for position in 0..<dictionary.count {
+            result.set(dictionary.key(at: position), try renumbered(dictionary.value(at: position), depth: depth + 1))
+        }
+
+        return result
+    }
+}
+
+// What a push opened, to be closed by its pop.
+union ReplayLevel {
+    Clip
+    Transform(Matrix3x2)
+    Layer(opacity: F32, blend: PdfBlendMode)
+}
+
+// Each glyph's text in a run, and whether it is `/ActualText`.
+struct ClusterTexts {
+    var text: String[>..]
+    var actual: Bool[>..]
+
+    init(count: Int) {
+        text = []
+        actual = []
+        for _ in 0..<count {
+            text.append("")
+            actual.append(false)
+        }
+    }
+}

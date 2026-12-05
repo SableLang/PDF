@@ -1,0 +1,49 @@
+module Pdf.Canvas
+
+import Pdf.Cos.{ CosWriteOptions }
+
+/// How a `PdfDocumentCanvas` writes its file: what QuestPDF's
+/// `SkPdfDocumentMetadata` gives Skia's PDF back end of the document's
+/// settings (#33), until `DocumentSettings` (#44) maps onto it.
+///
+/// - `compress`: QuestPDF's `CompressDocument`, on by default. On, content
+///   streams and the other streams that follow the setting are Flate
+///   compressed at zlib level 3, small objects go in object streams and the
+///   cross-reference section is a stream (ISO 32000-2 7.5.7, 7.5.8); off,
+///   they are written as they are, which is what tests read back.
+/// - `rasterDpi`: QuestPDF's `ImageRasterDpi`, 288 by default: the
+///   resolution, in dots per inch on the page, at which what PDF cannot
+///   draw as vectors — a blurred shadow — is rasterised.
+/// - `fileIdentifier`: the first string of the trailer's `/ID` (14.4), or
+///   none for the MD5 of the file, so that the same document gives the same
+///   bytes.
+///
+/// ```sable
+/// let options = PdfDocumentOptions()
+/// assert(options.compress && options.rasterDpi == 288 && options.fileIdentifier == none)
+/// assert(!PdfDocumentOptions(compress: false).writeOptions.compress)
+/// ```
+@derive(Equatable, Debug)
+public struct PdfDocumentOptions: Sendable {
+    /// Whether streams are compressed.
+    public var compress: Bool
+
+    /// The resolution what cannot be vectors is rasterised at, in dots per
+    /// inch on the page.
+    public var rasterDpi: F32
+
+    /// The permanent half of the file identifier, or none for one made
+    /// from the file's bytes.
+    public var fileIdentifier: U8[>..]?
+
+    /// The options, each given or its default. The resolution must be
+    /// above 0 and finite: the `PdfBackEnd` made with it traps otherwise.
+    public init(compress: Bool = true, rasterDpi: F32 = 288, fileIdentifier: U8[>..]? = none) {
+        self.compress = compress
+        self.rasterDpi = rasterDpi
+        self.fileIdentifier = fileIdentifier
+    }
+
+    /// What the file is written with (`Pdf.Cos`).
+    public var writeOptions: CosWriteOptions => CosWriteOptions(compress: compress, fileIdentifier: fileIdentifier)
+}

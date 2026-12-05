@@ -1,0 +1,431 @@
+module Pdf.Canvas
+
+import Sable.Drawing
+import Sable.IO
+import Anbu.Draw.{ ImageResolver }
+import Pdf.Cos
+import Pdf.Content.{ ContentWriter, TransparencyGroup }
+
+/// The document canvas that writes a PDF file (QuestPDF
+/// `PdfDocumentCanvas`): `generatePdf`'s back end (#33, #44).
+///
+/// `beginDocument` makes the file's writer over the sink; `beginPage`
+/// points `drawingCanvas` at a fresh `RecordingCanvas` of the page's size at
+/// Z index 0; `endPage` plays the page's layers, in ascending Z order, into
+/// one content stream through a `PdfBackEnd`, writes the page — its
+/// `/MediaBox` `[0 0 width height]` in points (ISO 32000-2 7.7.3.3), its
+/// resources, its link annotations, a transparency `/Group` when anything
+/// on it is transparent (11.6.6) — and gives the sink everything so far;
+/// `endDocument` writes the page tree, the named destinations, the catalog
+/// and the cross-reference section.
+///
+/// **Streaming.** The sink receives each page's objects when the page ends.
+/// What is held to the end is what depends on every page: each page's
+/// number, for the page tree, and the destinations, for their name tree.
+///
+/// **Links and destinations** (`CanvasMark`, 12.5.6.5, 12.3.2): a hyperlink
+/// is a `/Link` annotation with a `/URI` action, a section link one whose
+/// `/Dest` is the section's name, each with no border and its description
+/// as `/Contents`; its `/Rect` is the area the canvas gave the mark —
+/// already the bounds of the link under the canvas's matrix, rotation,
+/// scale and mirroring included — flipped to default user space. A section
+/// is a named destination `[page /XYZ left top null]` at the point it was
+/// drawn; of two of one name the first is kept.
+///
+/// **Errors.** What the sink throws is thrown, unwrapped, from the
+/// `endPage` or `endDocument` it happened in (QuestPDF
+/// `ThrowIfWriteFailed`), and nothing more is written after it: a later
+/// `endPage` throws it again, and `endDocument` does nothing. Errors of the
+/// content (a gradient PDF cannot draw, a `q` nested too deep) and of
+/// images are thrown as they are.
+///
+/// **Output.** The same pages with the same options give the same bytes:
+/// nothing depends on the clock or on the order of a hash map, and the
+/// file identifier is the MD5 of the file unless the options give one.
+///
+/// Waiting: the fonts of glyph runs on #18 (until then runs are skipped,
+/// `PdfBackEnd.skippedGlyphRuns`); the semantic tree, marked content and
+/// artifacts on #21; outlines on #22; metadata on #24; PDF/A and PDF/UA on
+/// #25 and #26; `DocumentMetadata` and `DocumentSettings` on #44.
+///
+/// ```sable
+/// let document = PdfDocumentCanvas(sink: MemoryStream(), options: PdfDocumentOptions(compress: false))
+/// document.beginDocument()
+/// document.beginPage(size: SizeF(width: 200, height: 100))
+/// var canvas = document.drawingCanvas
+/// canvas.drawRectangle(at: PointF(x: 10, y: 10), size: SizeF(width: 50, height: 20), paint: CanvasPaint(color: Color.red))
+/// canvas.drawHyperlink(size: SizeF(width: 50, height: 20), url: "https://example.com", description: none)
+/// try! document.endPage()
+/// try! document.endDocument()
+/// let file = String.fromUtf8Lossy(document.sink.bytes)
+/// assert(file.contains("/MediaBox[0 0 200 100]") && file.contains("/URI(https://example.com)"))
+/// assert(file.hasSuffix("%%EOF\n"))
+/// ```
+public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
+    /// How the file is written.
+    public let options: PdfDocumentOptions
+
+    /// What image handles are resolved through (`PdfBackEnd.images`).
+    public let images: (any ImageResolver)?
+
+    /// The fonts glyph runs are shown in (`PdfBackEnd.fonts`), or none
+    /// until #18.
+    public let fonts: (any PdfFontResolver)?
+
+    let proxy: ProxyCanvas
+    var initial: W
+    var back: PdfBackEnd<W>?
+    var recording: RecordingCanvas?
+    var size: SizeF
+    var pagesReference: ObjectReference?
+    var pages: ObjectReference[>..]
+    var destinationNames: CosString[>..]
+    var destinations: CosObject[>..]
+    var sinkFailure: IoError?
+    var closed: Bool
+
+    /// A canvas writing to the sink, which stays the caller's: it is never
+    /// closed.
+    public init(sink: W, options: PdfDocumentOptions = PdfDocumentOptions(), images: (any ImageResolver)? = none, fonts: (any PdfFontResolver)? = none) {
+        self.options = options
+        self.images = images
+        self.fonts = fonts
+        self.proxy = ProxyCanvas(target: TrackingCanvas(kind: .Discard))
+        self.initial = sink
+        self.back = none
+        self.recording = none
+        self.size = SizeF.zero
+        self.pagesReference = none
+        self.pages = []
+        self.destinationNames = []
+        self.destinations = []
+        self.sinkFailure = none
+        self.closed = false
+    }
+
+    /// The canvas the elements draw into: one for the whole document,
+    /// pointed at each page's recorder in turn.
+    public var drawingCanvas: any DrawingCanvas => proxy
+
+    /// The sink, with what has been written to it.
+    public var sink: W => back?.writer.sink ?? initial
+
+    /// The back end the pages are played through, once the document has
+    /// begun.
+    public var backEnd: PdfBackEnd<W>? => back
+
+    /// How many pages have been written.
+    public var pageCount: Int => pages.count
+
+    /// The file's writer made, once: a second call does nothing.
+    public fn beginDocument() {
+        if back != none {
+            return
+        }
+
+        let writer = CosWriter(sink: initial, options: options.writeOptions)
+        back = PdfBackEnd(writer: writer, rasterDpi: options.rasterDpi, images: images, fonts: fonts)
+    }
+
+    /// A page of the size begun: the drawing canvas points at a fresh
+    /// recorder of it, at Z index 0.
+    public fn beginPage(size: SizeF) {
+        beginDocument()
+        self.size = size
+        let page = RecordingCanvas(width: size.width, height: size.height)
+        page.zIndex = 0
+        recording = page
+        proxy.target = page
+    }
+
+    /// The page played and written, and given to the sink.
+    public fn endPage() throws {
+        guard let page = recording else {
+            preconditionFailure("endPage with no page begun")
+        }
+
+        recording = none
+        proxy.target = TrackingCanvas(kind: .Discard)
+        let snapshot = page.snapshot()
+        if let io = sinkFailure {
+            throw io
+        }
+
+        var caught: (any Error)? = none
+        do {
+            let written = try writePage(snapshot)
+            try back!.writer.flush()
+            pages.append(written)
+        } catch {
+            caught = error as any Error
+        }
+
+        // Thrown out here: thrown inside the catch, the sink's error would
+        // be made a `CosError` again.
+        if let error = caught {
+            try fail(error)
+        }
+    }
+
+    /// The page tree, the destinations, the catalog and the cross-reference
+    /// section written: once, and not after the sink failed. A document
+    /// that has had no page is closed with nothing written, as SkPDF closes
+    /// one.
+    public fn endDocument() throws {
+        if closed || sinkFailure != none {
+            return
+        }
+
+        closed = true
+        if pages.isEmpty {
+            // SkPDF writes nothing for a document that never had a page
+            // [inferred from `SkPDFDocument::onClose`]: a file with no page
+            // is not one qpdf passes.
+            return
+        }
+
+        var caught: (any Error)? = none
+        do {
+            try finish()
+        } catch {
+            caught = error as any Error
+        }
+
+        if let error = caught {
+            try fail(error)
+        }
+    }
+
+    // ---- Writing ------------------------------------------------------------
+
+    fn parent() throws -> ObjectReference {
+        if let known = pagesReference {
+            return known
+        }
+
+        let reference = try back!.writer.reserve()
+        pagesReference = reference
+        return reference
+    }
+
+    fn writePage(_ snapshot: PageSnapshot) throws -> ObjectReference {
+        let back = self.back!
+        let writer = back.writer
+        let parent = try parent()
+        let pageReference = try writer.reserve()
+        let content = ContentWriter(pageHeight: size.height, limits: writer.options.limits)
+        for layer in snapshot.layers {
+            try back.replay(layer.list, into: content, page: size)
+        }
+
+        let data = try content.finish()
+        try back.writeShared()
+        let resources = try back.renumbered(.Dictionary(content.resources.dictionary))
+
+        let contents = try writer.reserve()
+        try writer.write(.Stream(CosStream(data: data)), as: contents)
+
+        var annotations = CosArray()
+        for mark in snapshot.marks {
+            if let annotation = PdfDocumentCanvas.annotation(mark, page: pageReference, height: size.height) {
+                let reference = try writer.reserve()
+                try writer.write(.Dictionary(annotation), as: reference)
+                annotations.append(.Reference(reference))
+            } else if case .Section(let name, let position) = mark {
+                addDestination(name, PdfDocumentCanvas.destination(page: pageReference, at: position, height: size.height))
+            }
+        }
+
+        var dictionary = CosDictionary()
+        dictionary.set(CosName.Type, .name("Page"))
+        dictionary.set(CosName("Parent"), .Reference(parent))
+        dictionary.set(CosName.MediaBox, .Array(CosArray([PdfDocumentCanvas.number(0), PdfDocumentCanvas.number(0), PdfDocumentCanvas.number(size.width), PdfDocumentCanvas.number(size.height)])))
+        dictionary.set(CosName.Resources, resources)
+        dictionary.set(CosName.Contents, .Reference(contents))
+        if !annotations.isEmpty {
+            dictionary.set(CosName("Annots"), .Array(annotations))
+        }
+
+        if content.usesTransparency {
+            dictionary.set(CosName("Group"), .Dictionary(TransparencyGroup.page.dictionary))
+        }
+
+        try writer.write(.Dictionary(dictionary), as: pageReference)
+        return pageReference
+    }
+
+    fn finish() throws {
+        let writer = back!.writer
+        let parent = try parent()
+        var kids = CosArray()
+        for page in pages {
+            kids.append(.Reference(page))
+        }
+
+        var tree = CosDictionary()
+        tree.set(CosName.Type, .name("Pages"))
+        tree.set(CosName.Kids, .Array(kids))
+        tree.set(CosName.Count, .Integer(pages.count as I64))
+        try writer.write(.Dictionary(tree), as: parent)
+
+        var catalog = CosDictionary()
+        catalog.set(CosName.Type, .name("Catalog"))
+        catalog.set(CosName.Pages, .Reference(parent))
+        if !destinationNames.isEmpty {
+            var names = CosDictionary()
+            names.set(CosName("Dests"), .Dictionary(namedDestinations))
+            catalog.set(CosName("Names"), .Dictionary(names))
+        }
+
+        let root = try writer.reserve()
+        try writer.write(.Dictionary(catalog), as: root)
+        try writer.finish(root: root, info: none)
+    }
+
+    // An error raised while writing: the sink's, unwrapped and remembered,
+    // or any other as it is. Whether the sink failed is the writer's to
+    // say: once it has, it throws the sink's error from every call.
+    fn fail(_ original: any Error) throws {
+        var raised: IoError? = none
+        do {
+            try back!.writer.flush()
+        } catch {
+            if case .Sink(let io) = error {
+                raised = io
+            }
+        }
+
+        // Thrown out here: thrown inside the catch, it would be made a
+        // `CosError` again.
+        if let io = raised {
+            sinkFailure = io
+            throw io
+        }
+
+        throw original
+    }
+
+    /// The named destinations as the root of a name tree (7.9.6), its
+    /// names in the order of their bytes.
+    public var namedDestinations: CosDictionary {
+        get {
+            var names = CosArray()
+            for index in 0..<destinationNames.count {
+                names.append(.String(destinationNames[index]))
+                names.append(destinations[index])
+            }
+
+            var tree = CosDictionary()
+            tree.set(CosName("Names"), .Array(names))
+            return tree
+        }
+    }
+
+    // The destination kept under the name, in byte order; a name already
+    // there keeps its first.
+    fn addDestination(_ name: String, _ destination: CosObject) {
+        let key = CosString.text(name)
+        var low = 0
+        var high = destinationNames.count
+        while low < high {
+            let middle = (low + high) / 2
+            let order = PdfDocumentCanvas.compare(destinationNames[middle].bytes, key.bytes)
+            if order == 0 {
+                return
+            }
+
+            if order < 0 {
+                low = middle + 1
+            } else {
+                high = middle
+            }
+        }
+
+        destinationNames.insert(key, at: low)
+        destinations.insert(destination, at: low)
+    }
+
+    static fn compare(_ a: U8[:], _ b: U8[:]) -> Int {
+        var index = 0
+        while index < a.count && index < b.count {
+            if a[index] != b[index] {
+                return a[index] < b[index] ? -1 : 1
+            }
+
+            index += 1
+        }
+
+        return a.count == b.count ? 0 : (a.count < b.count ? -1 : 1)
+    }
+
+    /// The link annotation of a mark (12.5.6.5), or none for a section:
+    /// its rectangle the mark's area flipped to default user space on a
+    /// page of the height, `[left bottom right top]`.
+    ///
+    /// ```sable
+    /// let mark = CanvasMark.Hyperlink(area: RectF(x: 10, y: 20, width: 30, height: 5), url: "https://example.com", description: "Example")
+    /// let link = PdfDocumentCanvas<MemoryStream>.annotation(mark, page: ObjectReference(number: 3), height: 100)!
+    /// assert(link.get(CosName("Rect")) == .Array(CosArray.numbers([10.0, 75, 40, 80])))
+    /// assert(link.get(CosName("Contents")) == .text("Example"))
+    /// ```
+    public static fn annotation(_ mark: CanvasMark, page: ObjectReference, height: F32) -> CosDictionary? {
+        var dictionary = CosDictionary()
+        dictionary.set(CosName.Type, .name("Annot"))
+        dictionary.set(CosName.Subtype, .name("Link"))
+        match mark {
+            case .Hyperlink(let area, let url, let description) => {
+                dictionary.set(CosName("Rect"), .Array(rectangle(area, height: height)))
+                var action = CosDictionary()
+                action.set(CosName.Type, .name("Action"))
+                action.set(CosName("S"), .name("URI"))
+                action.set(CosName("URI"), .String(CosString(bytes: url.utf8.toArray())))
+                dictionary.set(CosName("A"), .Dictionary(action))
+                if let text = description {
+                    dictionary.set(CosName("Contents"), .text(text))
+                }
+            }
+            case .SectionLink(let area, let name, let description) => {
+                dictionary.set(CosName("Rect"), .Array(rectangle(area, height: height)))
+                dictionary.set(CosName("Dest"), .text(name))
+                if let text = description {
+                    dictionary.set(CosName("Contents"), .text(text))
+                }
+            }
+            case .Section(_, _) => return none
+        }
+
+        dictionary.set(CosName("P"), .Reference(page))
+        dictionary.set(CosName("Border"), .Array(CosArray([.Integer(0), .Integer(0), .Integer(0)])))
+        return dictionary
+    }
+
+    /// The destination of a section drawn at the point (12.3.2.2):
+    /// `[page /XYZ left top null]`, the point flipped to default user
+    /// space on a page of the height, the zoom left as it is.
+    ///
+    /// ```sable
+    /// let destination = PdfDocumentCanvas<MemoryStream>.destination(page: ObjectReference(number: 4), at: PointF(x: 15, y: 30), height: 100)
+    /// assert(destination == .Array(CosArray([.Reference(ObjectReference(number: 4)), .name("XYZ"), .Integer(15), .Integer(70), .Null])))
+    /// ```
+    public static fn destination(page: ObjectReference, at point: PointF, height: F32) -> CosObject {
+        return .Array(CosArray([.Reference(page), .name("XYZ"), number(point.x), number(height - point.y), .Null]))
+    }
+
+    static fn rectangle(_ area: RectF, height: F32) -> CosArray {
+        return CosArray([number(area.minX), number(height - area.maxY), number(area.maxX), number(height - area.minY)])
+    }
+
+    // A number as an object: an integer where it is whole, otherwise the
+    // real of its shortest F32 digits, never with an exponent (7.3.3).
+    static fn number(_ value: F32) -> CosObject {
+        if value == value.rounded(.TowardZero) && value >= -2147483648.0 && value <= 2147483647.0 {
+            return .Integer(value as I64)
+        }
+
+        if let parsed = try? F64.parse("\(value)") {
+            return .Real(parsed)
+        }
+
+        return .Real(F64(value))
+    }
+}
