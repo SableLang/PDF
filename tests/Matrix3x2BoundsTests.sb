@@ -1,0 +1,55 @@
+module Matrix3x2BoundsTests
+
+// Matrix3x2.transformedBounds(of:): a box at the origin, under rotations,
+// flips and their mixtures, bounded along the page's axes.
+
+import Sable.Testing
+import Sable.Drawing
+import Sable.Math.Geometry
+import Pdf.Canvas
+
+fn near(_ a: RectF, _ b: RectF) -> Bool {
+    return (a.x - b.x).abs() < 0.0001 && (a.y - b.y).abs() < 0.0001 && (a.width - b.width).abs() < 0.0001 && (a.height - b.height).abs() < 0.0001
+}
+
+let size = SizeF(width: 20, height: 10)
+
+@test
+fn theIdentityAndATranslationKeepTheBox() {
+    expect(Matrix3x2.identity.transformedBounds(of: size) == RectF(x: 0, y: 0, width: 20, height: 10))
+    expect(Matrix3x2(translation: Vector2(5, 7)).transformedBounds(of: size) == RectF(x: 5, y: 7, width: 20, height: 10))
+}
+
+@test
+fn rotationsTurnTheBox() {
+    let quarter = Matrix3x2(rotation: F32.pi / 2)
+    expect(near(quarter.transformedBounds(of: size), RectF(x: -10, y: 0, width: 10, height: 20)))
+    let half = Matrix3x2(rotation: F32.pi)
+    expect(near(half.transformedBounds(of: size), RectF(x: -20, y: -10, width: 20, height: 10)))
+    // At 45 degrees a box is bounded by its diagonal's reach.
+    let eighth = Matrix3x2(rotation: F32.pi / 4)
+    let r: F32 = 0.70710678
+    expect(near(eighth.transformedBounds(of: size), RectF(x: -10 * r, y: 0, width: 30 * r, height: 30 * r)))
+}
+
+@test
+fn flipsMirrorTheBox() {
+    expect(near(Matrix3x2(scale: Vector2(-1, 1)).transformedBounds(of: size), RectF(x: -20, y: 0, width: 20, height: 10)))
+    expect(near(Matrix3x2(scale: Vector2(1, -1)).transformedBounds(of: size), RectF(x: 0, y: -10, width: 20, height: 10)))
+    let mirroredAndMoved = Matrix3x2(scale: Vector2(-2, 1)) * Matrix3x2(translation: Vector2(100, 0))
+    expect(near(mirroredAndMoved.transformedBounds(of: size), RectF(x: 60, y: 0, width: 40, height: 10)))
+}
+
+@test
+fn aCanvasMatrixGivesTheSameAsTheCanvasMarks() {
+    let canvas = RecordingCanvas(width: 100, height: 100)
+    canvas.zIndex = 0
+    canvas.translate(PointF(x: 50, y: 50))
+    canvas.rotate(degrees: -90)
+    canvas.scale(x: -1, y: 1)
+    canvas.drawHyperlink(size: size, url: "u", description: none)
+    let expected = canvas.matrix.transformedBounds(of: size)
+    if case .Hyperlink(let area, _, _) = canvas.snapshot().marks[0] {
+        expect(area == expected)
+    }
+}

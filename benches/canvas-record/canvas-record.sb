@@ -1,0 +1,76 @@
+module CanvasRecordBench
+
+// Recording a page of mixed commands with RecordingCanvas: what every
+// element of a page does through the canvas (#32), before a back end plays
+// it (#33, #34, #35).
+//
+// The page is 30 rows, each in a structure element of its own, saved,
+// placed and clipped: a shadow, a background, a hairline, an icon and a run
+// of glyphs; and a footer in a layer of its own. 331 commands. The canvas is
+// restarted between pages, as a document canvas that keeps one would, so
+// what is measured is a page and not the first one; recording it allocates
+// nothing (RecordingCanvasTests holds it to that).
+//
+// QuestPDF records into an SkPictureRecorder in native code, so there is no
+// C# counterpart to put beside it; #58 compares whole documents instead.
+
+import Sable.Drawing
+import Sable.Testing
+import Anbu.Draw.{ FontHandle, ImageHandle, PositionedGlyph }
+import Pdf.Content.{ BoxShadow }
+import Pdf.Canvas
+
+let rows = 30
+
+fn glyphs() -> PositionedGlyph[>..] {
+    var all: PositionedGlyph[>..] = []
+    for index in 0..<24 {
+        all.append(PositionedGlyph(id: U32(index + 36), at: PointF(x: F32(index) * 6, y: 11)))
+    }
+
+    return all
+}
+
+fn page(_ canvas: RecordingCanvas, _ run: CanvasGlyphRun) {
+    let fill = CanvasPaint(color: Color.rgb(hex: 0xEEEEEE))
+    let hairline = CanvasPaint(color: Color.rgb(hex: 0x999999), strokeWidth: 0.5)
+    let icon = ImageHandle(1, width: 12, height: 12)
+    let shadow = BoxShadow(box: RectF(x: 0, y: 0, width: 500, height: 18), color: Color.black, offsetY: 1, blur: 2)
+    canvas.zIndex = 0
+    for row in 0..<rows {
+        canvas.semanticNodeId = row + 1
+        canvas.save()
+        canvas.translate(PointF(x: 40, y: 40 + F32(row) * 20))
+        canvas.clipRectangle(RectF(x: 0, y: 0, width: 515, height: 20))
+        canvas.drawShadow(shadow)
+        canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 500, height: 18), paint: fill)
+        canvas.drawLine(from: PointF(x: 0, y: 18), to: PointF(x: 500, y: 18), paint: hairline)
+        canvas.drawImage(icon, size: SizeF(width: 12, height: 12))
+        canvas.drawGlyphRun(run)
+        canvas.restore()
+    }
+
+    canvas.semanticNodeId = -1
+    canvas.zIndex = 1
+    canvas.drawRectangle(at: PointF(x: 0, y: 800), size: SizeF(width: 595, height: 42), paint: fill)
+    canvas.zIndex = 0
+    canvas.semanticNodeId = 0
+}
+
+/// A page recorded into a canvas that is reused.
+@bench
+fn recordingAPage(_ b: Bencher) {
+    let run = CanvasGlyphRun(font: FontHandle(1), size: 11, glyphs: glyphs(), paint: .Solid(Color.black))
+    let canvas = RecordingCanvas(width: 595, height: 842)
+    canvas.reserve(commands: 512)
+    page(canvas, run)
+    b.itemsPerIteration = 1
+    let pages = b.iterate {
+        canvas.restart()
+        page(canvas, run)
+        return 1
+    }
+
+    let recorded = canvas.snapshot()
+    b.check("\(pages) page, \(recorded.layers[0].list.count + recorded.layers[1].list.count) commands, \(recorded.layers[0].list.glyphCount) glyphs")
+}

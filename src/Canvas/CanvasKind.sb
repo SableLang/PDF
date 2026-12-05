@@ -1,0 +1,27 @@
+module Pdf.Canvas
+
+/// Which canvas an element is drawing into, for the few that must tell them
+/// apart without asking for a type (QuestPDF tests for
+/// `SkiaDrawingCanvas`, `SemanticDrawingCanvas` and `DiscardDrawingCanvas`).
+///
+/// `StyledBox` (#48) skips its painting on a `Discard` canvas; the
+/// previewer (#56) records where elements are only on a `Recording` one; the
+/// layout test engine (#55) records events on every one but `Discard`.
+///
+/// ```sable
+/// assert(RecordingCanvas(width: 10, height: 10).kind == CanvasKind.Recording)
+/// assert(TrackingCanvas(kind: .Discard).kind == CanvasKind.Discard)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public enum CanvasKind: Sendable {
+    /// A page being recorded for a back end to play (`RecordingCanvas`).
+    Recording
+
+    /// The first pass, which gathers the structure tree and draws nothing
+    /// (`TrackingCanvas`, `SemanticDocumentCanvas`).
+    Semantic
+
+    /// Nothing at all: measuring, the layout cache's first look, layout
+    /// tests (`TrackingCanvas`, `DiscardDocumentCanvas`).
+    Discard
+}

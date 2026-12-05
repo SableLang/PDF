@@ -12,6 +12,28 @@ module Pdf.Canvas
 // list is added to Anbu through its issues #345, #346, #347, #350 and
 // #351.
 //
+// What is here (#32): the canvas protocol, DrawingCanvas, and its three
+// canvases — RecordingCanvas, which records a page as one Anbu DrawRecorder
+// per layer and keeps the absolute matrix and save/restore of matrix and clip
+// itself; TrackingCanvas, QuestPDF's discarding and semantic canvases as one
+// type with a CanvasKind; ProxyCanvas, whose target is swapped page by page.
+// A page is a PageSnapshot of LayerSnapshots. A semantic node id is an Anbu
+// marker round what is drawn under it; links and destinations are
+// CanvasMarks, each leaving an empty marker of CanvasMark.markerId where it
+// was made. The calls take CanvasPaint, RoundedRect, CanvasGlyphRun,
+// Pdf.Content's BoxShadow and CornerRadii, and Anbu's ImageHandle and
+// FontHandle; Matrix3x2.transformedBounds(of:) is QuestPDF's
+// GetTransformedBoundingBox. DocumentCanvas is the document-level protocol,
+// with SemanticDocumentCanvas and DiscardDocumentCanvas.
+//
+// Following #3's proposals, still to be decided: a new layer takes neither
+// the semantic node nor the clip (row 34, LayerInheritance), and a shadow's
+// blur is drawn by BoxShadow.shadowSigma (row 35).
+//
+// Waiting: drawSvg on Anbu#350 (and Rikarin/Sable#557) and SvgImage (#36);
+// setSemanticTree on the semantic tree of #21; a document image type with its
+// encoded bytes on #20 (drawImage takes Anbu's ImageHandle until then).
+//
 // Issues: #32 (canvas, recorder, layers), #33 (PDF), #34 (raster), #35 (SVG).
 //
 // This file is the module's index and declares nothing: each type has a file

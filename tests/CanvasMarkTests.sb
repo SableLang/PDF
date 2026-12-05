@@ -1,0 +1,22 @@
+module CanvasMarkTests
+
+// CanvasMark: links and destinations, and the marker id no node has.
+
+import Sable.Testing
+import Sable.Drawing
+import Pdf.Canvas
+
+@test
+fn marksAreCompared() {
+    let area = RectF(x: 1, y: 2, width: 3, height: 4)
+    let link = CanvasMark.Hyperlink(area: area, url: "https://example.com", description: "Example")
+    expect(link == CanvasMark.Hyperlink(area: area, url: "https://example.com", description: "Example"))
+    expect(link != CanvasMark.Hyperlink(area: area, url: "https://example.com", description: none))
+    expect(CanvasMark.SectionLink(area: area, name: "a", description: none) != CanvasMark.Section(name: "a", position: PointF.zero))
+    expect(link.debugDescription().contains("Hyperlink"))
+}
+
+@test
+fn theMarkerIdIsNoNodes() {
+    expect(CanvasMark.markerId == Int.min)
+}

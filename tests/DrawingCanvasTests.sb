@@ -1,37 +1,38 @@
 module DrawingCanvasTests
 
-// DrawingCanvas: the part of #32's canvas protocol the element protocol
-// uses, given to an element and called through it.
+// DrawingCanvas: what an element does through the protocol reaches each
+// canvas as it should: recorded, tracked, or forwarded.
 
 import Sable.Testing
-import Pdf.Layout
+import Sable.Drawing
+import Sable.Math.Geometry
+import Pdf.Canvas
 
-final class RecordingCanvas: DrawingCanvas {
-    var offsets: Position[>..] = []
-
-    fn translate(_ offset: Position) {
-        offsets.append(offset)
-    }
-}
-
-final class Shifted: Element {
-    override fn measure(_ available: Size) -> SpacePlan {
-        return SpacePlan.fullRender(available)
-    }
-
-    override fn draw(_ available: Size) {
-        canvas?.translate(Position(x: 5, y: 7))
-        canvas?.translate(Position(x: 5, y: 7).reversed())
-    }
+// An element's draw: a child placed and clipped, in a node of its own.
+fn element(_ canvas: any DrawingCanvas) {
+    var held = canvas
+    held.semanticNodeId = 1
+    canvas.save()
+    canvas.translate(PointF(x: 5, y: 5))
+    canvas.clipRectangle(RectF(x: 0, y: 0, width: 10, height: 10))
+    canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 20, height: 20), paint: CanvasPaint(color: Color.red))
+    canvas.restore()
+    held.semanticNodeId = 0
 }
 
 @test
-fn anElementDrawsThroughTheCanvasItIsGiven() {
-    let canvas = RecordingCanvas()
-    let element = Shifted()
-    element.draw(Size.max)
-    expect(canvas.offsets.isEmpty)
-    element.canvas = canvas
-    element.draw(Size.max)
-    expect(canvas.offsets == [Position(x: 5, y: 7), Position(x: -5, y: -7)])
+fn anElementDrawsThroughTheProtocol() {
+    let recording = RecordingCanvas(width: 50, height: 50)
+    recording.zIndex = 0
+    element(recording)
+    let tracking = TrackingCanvas(kind: .Discard)
+    element(tracking)
+    let proxied = RecordingCanvas(width: 50, height: 50)
+    let proxy = ProxyCanvas(target: proxied)
+    proxy.zIndex = 0
+    element(proxy)
+    let page = recording.snapshot()
+    expect(page.list.count == 7 && page.list.bounds(at: 3) == RectF(x: 4, y: 4, width: 12, height: 12))
+    expect(tracking.matrix == Matrix3x2.identity && tracking.snapshot().isEmpty)
+    expect(proxied.snapshot() == page)
 }

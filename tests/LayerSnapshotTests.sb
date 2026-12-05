@@ -1,0 +1,40 @@
+module LayerSnapshotTests
+
+// LayerSnapshot: a balanced list, its Z index and its marks, compared by
+// what they hold.
+
+import Sable.Testing
+import Sable.Drawing
+import Anbu.Draw.{ DrawList, DrawRecorder }
+import Pdf.Canvas
+
+@test
+fn aLayerKeepsWhatItIsGiven() {
+    var recorder = DrawRecorder()
+    recorder.fill(rect: RectF(x: 0, y: 0, width: 1, height: 1), with: .Solid(Color.red))
+    let marks: CanvasMark[>..] = [CanvasMark.Section(name: "a", position: PointF.zero)]
+    let layer = LayerSnapshot(zIndex: -3, list: recorder.list, marks: marks)
+    expect(layer.zIndex == -3 && layer.list.count == 1 && layer.marks == marks)
+    expect(LayerSnapshot(zIndex: 0, list: DrawList()).marks.isEmpty)
+    expect(layer.debugDescription().contains("LayerSnapshot"))
+}
+
+@test
+fn layersAreComparedByWhatTheyHold() {
+    var recorder = DrawRecorder()
+    recorder.fill(rect: RectF(x: 0, y: 0, width: 1, height: 1), with: .Solid(Color.red))
+    let one = LayerSnapshot(zIndex: 1, list: recorder.list)
+    expect(one == LayerSnapshot(zIndex: 1, list: recorder.list))
+    expect(!(one == LayerSnapshot(zIndex: 2, list: recorder.list)))
+    expect(!(one == LayerSnapshot(zIndex: 1, list: DrawList())))
+    expect(!(one == LayerSnapshot(zIndex: 1, list: recorder.list, marks: [CanvasMark.Section(name: "a", position: PointF.zero)])))
+}
+
+@test
+fn anUnbalancedListIsNotALayer() {
+    expectPanic("balanced") {
+        var recorder = DrawRecorder()
+        recorder.pushMarker(1)
+        _ = LayerSnapshot(zIndex: 0, list: recorder.list)
+    }
+}

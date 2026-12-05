@@ -1,0 +1,734 @@
+module RecordingCanvasTests
+
+// RecordingCanvas: layers made on demand and played in ascending Z order,
+// the matrix carried across a switch, #3's row 34 as proposed (a new layer
+// takes neither the semantic node nor the clip) and the other way, save and
+// restore of matrix and clip, snapshots replayed under identity, markers,
+// marks, the calls recorded, the errors, allocation once reserved, and two
+// pages recorded on two threads.
+
+import Sable.Testing
+import Sable.Concurrency
+import Sable.Drawing
+import Sable.Math.Geometry
+import Anbu.Draw.{ DrawCommand, DrawCommandKind, DrawList, DrawPath, FontHandle, ImageHandle, PositionedGlyph }
+import Pdf.Content.{ BoxShadow, CornerRadii }
+import Pdf.Canvas
+
+let red = CanvasPaint(color: Color.red)
+let unit = SizeF(width: 10, height: 10)
+
+fn page() -> RecordingCanvas {
+    let canvas = RecordingCanvas(width: 200, height: 100)
+    canvas.zIndex = 0
+    return canvas
+}
+
+fn square(_ canvas: RecordingCanvas) {
+    canvas.drawRectangle(at: PointF.zero, size: unit, paint: red)
+}
+
+fn kinds(_ list: DrawList) -> DrawCommandKind[>..] {
+    var all: DrawCommandKind[>..] = []
+    for index in 0..<list.count {
+        all.append(list.command(at: index).kind)
+    }
+
+    return all
+}
+
+fn count(_ list: DrawList, _ kind: DrawCommandKind) -> Int {
+    var found = 0
+    for index in 0..<list.count {
+        if list.command(at: index).kind == kind {
+            found += 1
+        }
+    }
+
+    return found
+}
+
+fn transforms(_ list: DrawList) -> Matrix3x2[>..] {
+    var all: Matrix3x2[>..] = []
+    for index in 0..<list.count {
+        if case .PushTransform(let matrix) = list.command(at: index) {
+            all.append(matrix)
+        }
+    }
+
+    return all
+}
+
+fn markers(_ list: DrawList) -> Int[>..] {
+    var all: Int[>..] = []
+    for index in 0..<list.count {
+        if case .PushMarker(let id) = list.command(at: index) {
+            all.append(id)
+        }
+    }
+
+    return all
+}
+
+// ---- Z index ----------------------------------------------------------------
+
+@test
+fn layersAreMadeOnDemand() {
+    let canvas = RecordingCanvas(width: 100, height: 100)
+    expect(canvas.zIndex == 0 && canvas.kind == .Recording)
+    expect(canvas.width == 100 && canvas.height == 100 && canvas.inheritance == LayerInheritance.neither)
+    canvas.zIndex = 0
+    square(canvas)
+    canvas.zIndex = 3
+    expect(canvas.zIndex == 3)
+    canvas.zIndex = -2
+    square(canvas)
+    canvas.zIndex = 3
+    let snapshot = canvas.snapshot()
+    expect(snapshot.layers.count == 3)
+    expect(snapshot.layers[0].zIndex == -2 && snapshot.layers[1].zIndex == 0 && snapshot.layers[2].zIndex == 3)
+    expect(snapshot.layers[2].list.isEmpty)
+}
+
+@test
+fn layersReplayInAscendingOrderWithIntMinFirst() {
+    let canvas = page()
+    canvas.drawRectangle(at: PointF.zero, size: unit, paint: CanvasPaint(color: Color.green))
+    canvas.zIndex = Int.max
+    canvas.drawRectangle(at: PointF.zero, size: unit, paint: CanvasPaint(color: Color.blue))
+    canvas.zIndex = Int.min
+    canvas.drawRectangle(at: PointF.zero, size: unit, paint: CanvasPaint(color: Color.white))
+    canvas.zIndex = -1
+    canvas.drawRectangle(at: PointF.zero, size: unit, paint: CanvasPaint(color: Color.red))
+    let list = canvas.snapshot().list
+    require(list.count == 4)
+    expect(list.paint(at: 0) == Paint.Solid(Color.white))
+    expect(list.paint(at: 1) == Paint.Solid(Color.red))
+    expect(list.paint(at: 2) == Paint.Solid(Color.green))
+    expect(list.paint(at: 3) == Paint.Solid(Color.blue))
+}
+
+@test
+fn theMatrixIsCarriedAcrossASwitch() {
+    let canvas = page()
+    canvas.translate(PointF(x: 10, y: 20))
+    canvas.zIndex = 1
+    expect(canvas.matrix == Matrix3x2(translation: Vector2(10, 20)))
+    square(canvas)
+    canvas.scale(x: 2, y: 2)
+    // Back to an existing layer: it takes the matrix too.
+    canvas.zIndex = 0
+    expect(canvas.matrix == Matrix3x2(scale: Vector2(2, 2)) * Matrix3x2(translation: Vector2(10, 20)))
+    square(canvas)
+    let page = canvas.snapshot()
+    expect(transforms(page.layers[1].list) == [Matrix3x2(translation: Vector2(10, 20))])
+    expect(transforms(page.layers[0].list) == [Matrix3x2(scale: Vector2(2, 2)) * Matrix3x2(translation: Vector2(10, 20))])
+}
+
+@test
+fn aLayerSwitchInsideAClipLeavesTheClipBehind() {
+    // #3's row 34, as proposed: QuestPDF's behaviour.
+    let canvas = page()
+    canvas.clipRectangle(RectF(x: 0, y: 0, width: 5, height: 5))
+    canvas.zIndex = 1
+    square(canvas)
+    canvas.zIndex = 0
+    square(canvas)
+    let page = canvas.snapshot()
+    expect(kinds(page.layers[1].list) == [.FillPath])
+    expect(kinds(page.layers[0].list) == [.PushClip, .FillPath, .PopClip])
+}
+
+@test
+fn aNewLayerDoesNotTakeTheSemanticNode() {
+    // #3's row 34, as proposed: QuestPDF's behaviour; the next id set
+    // reaches it.
+    let canvas = page()
+    canvas.semanticNodeId = 7
+    canvas.zIndex = 1
+    square(canvas)
+    canvas.semanticNodeId = 8
+    square(canvas)
+    let list = canvas.snapshot().layers[1].list
+    expect(kinds(list) == [.FillPath, .PushMarker, .FillPath, .PopMarker])
+    expect(markers(list) == [8])
+}
+
+@test
+fn withInheritanceANewLayerTakesTheSemanticNodeAndTheClip() {
+    let canvas = RecordingCanvas(width: 100, height: 100, inheritance: LayerInheritance.both)
+    canvas.zIndex = 0
+    canvas.semanticNodeId = 7
+    canvas.clipRectangle(RectF(x: 0, y: 0, width: 5, height: 5))
+    canvas.zIndex = 1
+    square(canvas)
+    let list = canvas.snapshot().layers[1].list
+    expect(kinds(list) == [.PushMarker, .PushClip, .FillPath, .PopClip, .PopMarker])
+    expect(markers(list) == [7])
+    // The inherited clip is under every save of the new layer.
+    let again = RecordingCanvas(width: 100, height: 100, inheritance: LayerInheritance.both)
+    again.zIndex = 0
+    again.clipRectangle(RectF(x: 0, y: 0, width: 5, height: 5))
+    again.zIndex = 1
+    again.save()
+    again.restore()
+    square(again)
+    expect(count(again.snapshot().layers[1].list, .PushClip) == 1)
+}
+
+@test
+fn withInheritanceTheFirstLayerTakesANodeSetBeforeIt() {
+    let canvas = RecordingCanvas(width: 100, height: 100, inheritance: LayerInheritance.both)
+    canvas.semanticNodeId = 3
+    canvas.zIndex = 0
+    square(canvas)
+    expect(markers(canvas.snapshot().list) == [3])
+}
+
+// ---- Matrix -----------------------------------------------------------------
+
+@test
+fn translateScaleAndRotateComeBeforeTheMatrix() {
+    let canvas = page()
+    canvas.translate(PointF(x: 10, y: 0))
+    canvas.scale(x: 2, y: -1)
+    canvas.rotate(degrees: 90)
+    // A point of the canvas is rotated, then scaled, then moved.
+    let p = canvas.matrix.transform(PointF(x: 1, y: 0))
+    expect((p.x - 10).abs() < 0.0001 && (p.y + 1).abs() < 0.0001)
+    canvas.matrix = Matrix3x2.identity
+    expect(canvas.matrix == Matrix3x2.identity)
+    expect(RecordingCanvas(width: 1, height: 1).matrix == Matrix3x2.identity)
+}
+
+@test
+fn anIdentityMatrixPushesNoTransform() {
+    let canvas = page()
+    square(canvas)
+    canvas.translate(PointF(x: 1, y: 1))
+    square(canvas)
+    square(canvas)
+    canvas.translate(PointF(x: -1, y: -1))
+    square(canvas)
+    expect(kinds(canvas.snapshot().list) == [.FillPath, .PushTransform, .FillPath, .FillPath, .PopTransform, .FillPath])
+}
+
+// ---- Save and restore ---------------------------------------------------------
+
+@test
+fn restoreBringsBackTheMatrixAndTheClip() {
+    let canvas = page()
+    canvas.save()
+    canvas.translate(PointF(x: 5, y: 5))
+    canvas.clipRectangle(RectF(x: 0, y: 0, width: 4, height: 4))
+    square(canvas)
+    canvas.restore()
+    expect(canvas.matrix == Matrix3x2.identity)
+    square(canvas)
+    let list = canvas.snapshot().list
+    expect(kinds(list) == [.PushClip, .PushTransform, .FillPath, .PopTransform, .PopClip, .FillPath])
+    // The clip is in the page's coordinates: the rectangle moved, and what
+    // is drawn is cut to it (and the pixel Anbu leaves round it).
+    expect(list.bounds(at: 2) == RectF(x: 4, y: 4, width: 6, height: 6))
+}
+
+@test
+fn aSaveAroundNothingRecordsNothing() {
+    let canvas = page()
+    canvas.save()
+    canvas.translate(PointF(x: 5, y: 5))
+    canvas.clipRectangle(RectF(x: 0, y: 0, width: 4, height: 4))
+    canvas.restore()
+    square(canvas)
+    expect(kinds(canvas.snapshot().list) == [.FillPath])
+}
+
+@test
+fn aClipThatTookTheSamePlaceIsPushedAgain() {
+    let canvas = page()
+    canvas.save()
+    canvas.clipRectangle(RectF(x: 0, y: 0, width: 4, height: 4))
+    square(canvas)
+    canvas.restore()
+    canvas.save()
+    canvas.clipRectangle(RectF(x: 0, y: 0, width: 8, height: 8))
+    square(canvas)
+    canvas.restore()
+    // The layer's own list, whose bounds are cut to the page.
+    let list = canvas.snapshot().layers[0].list
+    expect(kinds(list) == [.PushClip, .FillPath, .PopClip, .PushClip, .FillPath, .PopClip])
+    expect(list.bounds(at: 1) == RectF(x: 0, y: 0, width: 5, height: 5))
+    expect(list.bounds(at: 4) == RectF(x: 0, y: 0, width: 9, height: 9))
+}
+
+@test
+fn clipsNestAndTheMatrixMovesUnderThem() {
+    let canvas = page()
+    canvas.clipRectangle(RectF(x: 0, y: 0, width: 50, height: 50))
+    square(canvas)
+    canvas.translate(PointF(x: 10, y: 0))
+    canvas.clipRectangle(RectF(x: 0, y: 0, width: 20, height: 20))
+    square(canvas)
+    let list = canvas.snapshot().list
+    expect(kinds(list) == [.PushClip, .FillPath, .PushClip, .PushTransform, .FillPath, .PopTransform, .PopClip, .PopClip])
+    expect(list.isBalanced)
+}
+
+@test
+fn eachLayerHasItsOwnSaves() {
+    let canvas = page()
+    canvas.save()
+    canvas.zIndex = 1
+    canvas.save()
+    canvas.restore()
+    canvas.zIndex = 0
+    canvas.restore()
+    expect(canvas.zIndex == 0)
+}
+
+@test
+fn clipsUnderARotationOrRoundedArePaths() {
+    let canvas = page()
+    canvas.rotate(degrees: 30)
+    canvas.clipRectangle(RectF(x: 0, y: 0, width: 4, height: 4))
+    canvas.matrix = Matrix3x2.identity
+    canvas.clipRoundedRectangle(RoundedRect(RectF(x: 0, y: 0, width: 40, height: 40), radii: CornerRadii(all: 4)))
+    canvas.clipRoundedRectangle(RoundedRect(RectF(x: 0, y: 0, width: 30, height: 30)))
+    canvas.clipOverflowArea(availableSpace: RectF(x: 0, y: 0, width: 10, height: 10), requiredSpace: RectF(x: 0, y: 0, width: 20, height: 20))
+    square(canvas)
+    let list = canvas.snapshot().list
+    var rules: FillRule[>..] = []
+    for index in 0..<list.count {
+        if case .PushClip(_, let rule) = list.command(at: index) {
+            rules.append(rule)
+        }
+    }
+
+    expect(rules == [.NonZero, .NonZero, .NonZero, .EvenOdd])
+    expect(count(list, .PushClip) == 4)
+}
+
+// ---- Semantic nodes -----------------------------------------------------------
+
+@test
+fn theSemanticNodeIsAMarkerAroundWhatIsDrawn() {
+    let canvas = page()
+    expect(canvas.semanticNodeId == 0)
+    canvas.semanticNodeId = 4
+    expect(canvas.semanticNodeId == 4)
+    square(canvas)
+    square(canvas)
+    canvas.semanticNodeId = -1
+    square(canvas)
+    canvas.semanticNodeId = 0
+    square(canvas)
+    // A node with nothing drawn records nothing.
+    canvas.semanticNodeId = 9
+    canvas.semanticNodeId = 0
+    let list = canvas.snapshot().list
+    expect(kinds(list) == [.PushMarker, .FillPath, .FillPath, .PopMarker, .PushMarker, .FillPath, .PopMarker, .FillPath])
+    expect(markers(list) == [4, -1])
+}
+
+@test
+fn theSemanticNodeReachesEveryExistingLayer() {
+    let canvas = page()
+    canvas.zIndex = 1
+    canvas.zIndex = 0
+    canvas.semanticNodeId = 5
+    canvas.zIndex = 1
+    square(canvas)
+    expect(markers(canvas.snapshot().layers[1].list) == [5])
+}
+
+@test
+fn aNewNodeUnderAClipPopsAndPushesTheClipAgain() {
+    let canvas = page()
+    canvas.clipRectangle(RectF(x: 0, y: 0, width: 5, height: 5))
+    canvas.translate(PointF(x: 1, y: 1))
+    canvas.semanticNodeId = 1
+    square(canvas)
+    canvas.semanticNodeId = 2
+    square(canvas)
+    let list = canvas.snapshot().list
+    expect(kinds(list) == [
+        .PushMarker, .PushClip, .PushTransform, .FillPath, .PopTransform, .PopClip, .PopMarker,
+        .PushMarker, .PushClip, .PushTransform, .FillPath, .PopTransform, .PopClip, .PopMarker,
+    ])
+}
+
+// ---- Snapshots ----------------------------------------------------------------
+
+@test
+fn aSnapshotReplaysUnderTheIdentityWhereverTheMatrixIs() {
+    let source = page()
+    source.translate(PointF(x: 30, y: 40))
+    square(source)
+    let snapshot = source.snapshot()
+
+    let target = page()
+    target.translate(PointF(x: 100, y: 0))
+    target.draw(snapshot: snapshot)
+    expect(target.matrix == Matrix3x2(translation: Vector2(100, 0)))
+    square(target)
+    let list = target.snapshot().list
+    expect(kinds(list) == [.PushTransform, .FillPath, .PopTransform, .PushTransform, .FillPath, .PopTransform])
+    expect(transforms(list) == [Matrix3x2(translation: Vector2(30, 40)), Matrix3x2(translation: Vector2(100, 0))])
+}
+
+@test
+fn aSnapshotReplayedTwiceGivesItsCommandsTwice() {
+    let source = page()
+    square(source)
+    source.drawLine(from: PointF.zero, to: PointF(x: 5, y: 5), paint: CanvasPaint(color: Color.black, strokeWidth: 1))
+    let snapshot = source.snapshot()
+    let target = page()
+    target.draw(snapshot: snapshot)
+    target.draw(snapshot: snapshot)
+    let list = target.snapshot().layers[0].list
+    expect(kinds(list) == [.FillPath, .StrokePath, .FillPath, .StrokePath])
+    let recorded = snapshot.layers[0].list
+    expect(!list.differs(at: 0, from: recorded) && !list.differs(at: 1, from: recorded))
+    expect(!list.differs(at: 2, from: list) && list.differs(at: 2, from: recorded))
+}
+
+@test
+fn aSnapshotReplayedIntoAnExistingLayerAppendsToIt() {
+    let source = page()
+    source.zIndex = 2
+    source.drawRectangle(at: PointF.zero, size: unit, paint: CanvasPaint(color: Color.blue))
+    source.zIndex = 5
+    source.drawRectangle(at: PointF.zero, size: unit, paint: CanvasPaint(color: Color.green))
+    let snapshot = source.snapshot()
+
+    let target = page()
+    target.zIndex = 2
+    square(target)
+    target.zIndex = 0
+    target.draw(snapshot: snapshot)
+    expect(target.zIndex == 0)
+    let layers = target.snapshot().layers
+    require(layers.count == 3)
+    expect(layers[1].zIndex == 2 && layers[1].list.count == 2)
+    expect(layers[1].list.paint(at: 0) == Paint.Solid(Color.red) && layers[1].list.paint(at: 1) == Paint.Solid(Color.blue))
+    expect(layers[2].zIndex == 5 && layers[2].list.count == 1)
+}
+
+@test
+fn aSnapshotKeepsItsMarksThroughAReplay() {
+    let source = page()
+    source.drawSection("top")
+    source.drawHyperlink(size: unit, url: "https://example.com", description: "Example")
+    let snapshot = source.snapshot()
+    let target = page()
+    target.drawSection("before")
+    target.draw(snapshot: snapshot)
+    let replayed = target.snapshot()
+    expect(replayed.marks.count == 3)
+    expect(replayed.marks[0] == CanvasMark.Section(name: "before", position: PointF.zero))
+    expect(replayed.marks[2] == CanvasMark.Hyperlink(area: RectF(x: 0, y: 0, width: 10, height: 10), url: "https://example.com", description: "Example"))
+    expect(markers(replayed.list) == [CanvasMark.markerId, CanvasMark.markerId, CanvasMark.markerId])
+}
+
+@test
+fn theSameCallsGiveTheSameSnapshot() {
+    let first = mixedPage()
+    let second = mixedPage()
+    expect(first == second)
+    expect(first.list == second.list)
+}
+
+@test
+fn restartForgetsThePageAndKeepsTheLayers() {
+    let canvas = page()
+    canvas.semanticNodeId = 3
+    canvas.zIndex = 4
+    square(canvas)
+    _ = canvas.snapshot()
+    canvas.restart()
+    expect(canvas.semanticNodeId == 0 && canvas.zIndex == 0)
+    canvas.zIndex = 0
+    square(canvas)
+    let page = canvas.snapshot()
+    // The layer of 4 is not used on this page, and is not on it.
+    expect(page.layers.count == 1 && page.layers[0].list.count == 1)
+}
+
+// ---- What is recorded ---------------------------------------------------------
+
+@test
+fn rectanglesFillOrStroke() {
+    let canvas = page()
+    canvas.drawRectangle(at: PointF(x: 1, y: 2), size: unit, paint: red)
+    canvas.drawRectangle(at: PointF(x: 1, y: 2), size: unit, paint: CanvasPaint(color: Color.red, strokeWidth: 2, dash: [1, 1]))
+    let list = canvas.snapshot().list
+    expect(kinds(list) == [.FillPath, .StrokePath])
+    expect(list.bounds(at: 0) == RectF(x: 0, y: 1, width: 12, height: 12))
+    expect(list.stroke(at: 0) == Stroke(width: 2, dash: [1, 1]))
+}
+
+@test
+fn anUnstrokedLineIsAHairline() {
+    let canvas = page()
+    canvas.drawLine(from: PointF.zero, to: PointF(x: 10, y: 0), paint: red)
+    let list = canvas.snapshot().list
+    expect(kinds(list) == [.StrokePath] && list.stroke(at: 0).width == 0)
+}
+
+@test
+fn aComplexBorderIsTheAreaBetweenTwoRoundedRectangles() {
+    let canvas = page()
+    let outer = RoundedRect(RectF(x: 0, y: 0, width: 20, height: 20), radii: CornerRadii(all: 4))
+    let inner = RoundedRect(RectF(x: 2, y: 2, width: 16, height: 16), radii: CornerRadii(all: 2))
+    canvas.drawComplexBorder(inner: inner, outer: outer, paint: red)
+    let list = canvas.snapshot().list
+    require(list.count == 1)
+    if case .FillPath(_, _, let rule) = list.command(at: 0) {
+        expect(rule == .EvenOdd)
+    } else {
+        recordFailure("a border is a fill")
+    }
+}
+
+@test
+fn aShadowIsRecordedWithTheProposedSigma() {
+    let canvas = page()
+    let box = RectF(x: 10, y: 10, width: 20, height: 10)
+    canvas.drawShadow(BoxShadow(box: box, radii: CornerRadii(all: 2), color: Color.black, offsetX: 1, offsetY: 2, spread: 0, blur: 10))
+    // A clear one draws nothing.
+    canvas.drawShadow(BoxShadow(box: box, color: Color.transparent, blur: 10))
+    let list = canvas.snapshot().list
+    require(list.count == 1 && list.shadowCount == 1)
+    let shadow = list.shadow(at: 0)
+    expect((shadow.sigma - BoxShadow.shadowSigma(blur: 10)).abs() < 0.0001)
+    expect(shadow.box == box && shadow.offsetX == 1 && shadow.offsetY == 2 && shadow.colour == Color.black)
+    expect(shadow.radii.topLeft == SizeF(width: 2, height: 2))
+}
+
+@test
+fn aGlyphRunKeepsItsTextAndClusters() {
+    let line = "a fine day"
+    let word = line[String.Index(utf8Offset: 2)..<String.Index(utf8Offset: 6)]
+    let glyphs: PositionedGlyph[>..] = [
+        PositionedGlyph(id: 192, at: PointF(x: 0, y: 12)),
+        PositionedGlyph(id: 81, at: PointF(x: 9, y: 12)),
+        PositionedGlyph(id: 72, at: PointF(x: 16, y: 12)),
+    ]
+    let canvas = page()
+    canvas.drawGlyphRun(CanvasGlyphRun(font: FontHandle(3), size: 12, glyphs: glyphs, paint: .Solid(Color.black), text: word, clusters: [2, 4, 5]))
+    let list = canvas.snapshot().list
+    require(list.count == 1 && list.glyphCount == 3)
+    expect(list.text(at: 0) == "fine" && list.cluster(at: 1) == 2)
+    if case .DrawGlyphs(_, let font, let size, _, _) = list.command(at: 0) {
+        expect(font == FontHandle(3) && size == 12)
+    }
+}
+
+@test
+fn anImageIsStretchedIntoItsSize() {
+    let canvas = page()
+    let photo = ImageHandle(9, width: 640, height: 480)
+    canvas.drawImage(photo, size: SizeF(width: 64, height: 48))
+    canvas.drawImage(photo, size: SizeF(width: 32, height: 24))
+    let list = canvas.snapshot().list
+    require(list.count == 2)
+    expect(list.imageCount == 1 && list.image(at: 0) == photo)
+    if case .DrawImage(_, let source, let destination, _, _) = list.command(at: 0) {
+        expect(source == photo.bounds && destination == RectF(x: 0, y: 0, width: 64, height: 48))
+    }
+}
+
+@test
+fn svgPathDataIsFilledNonZero() {
+    let canvas = page()
+    canvas.drawSvgPath("M 0 0 L 10 0 L 5 8 Z", color: Color.blue)
+    let list = canvas.snapshot().list
+    require(list.count == 1)
+    expect(list.paint(at: 0) == Paint.Solid(Color.blue))
+    if case .FillPath(_, _, let rule) = list.command(at: 0) {
+        expect(rule == .NonZero)
+    }
+}
+
+@test
+fn theOverflowAreaIsStripedInsideItself() {
+    let canvas = page()
+    canvas.drawOverflowArea(RectF(x: 10, y: 10, width: 40, height: 20))
+    let list = canvas.snapshot().list
+    expect(kinds(list) == [.PushClip, .FillPath, .PopClip])
+    expect(list.paint(at: 0) == Paint.Solid(RecordingCanvas.overflowColor))
+    expect(list.bounds(at: 1) == RectF(x: 9, y: 9, width: 42, height: 22))
+    expect(RecordingCanvas.overflowStripe == 4)
+}
+
+@test
+fn linksAndDestinationsAreMarksInThePagesCoordinates() {
+    let canvas = page()
+    canvas.semanticNodeId = 6
+    canvas.translate(PointF(x: 10, y: 20))
+    canvas.rotate(degrees: 90)
+    canvas.drawSectionLink(size: SizeF(width: 30, height: 5), name: "chapter", description: none)
+    canvas.drawSection("here")
+    let page = canvas.snapshot()
+    let marks = page.layers[0].marks
+    require(marks.count == 2)
+    if case .SectionLink(let area, let name, let description) = marks[0] {
+        expect((area.x - 5).abs() < 0.0001 && (area.y - 20).abs() < 0.0001)
+        expect((area.width - 5).abs() < 0.0001 && (area.height - 30).abs() < 0.0001)
+        expect(name == "chapter" && description == none)
+    } else {
+        recordFailure("a section link")
+    }
+
+    expect(marks[1] == CanvasMark.Section(name: "here", position: PointF(x: 10, y: 20)))
+    // Each mark's marker is inside the node it was made under.
+    expect(kinds(page.list) == [.PushMarker, .PushMarker, .PopMarker, .PushMarker, .PopMarker, .PopMarker])
+    expect(markers(page.list) == [6, CanvasMark.markerId, CanvasMark.markerId])
+}
+
+// ---- Errors ---------------------------------------------------------------------
+
+@test
+fn programmingErrorsStopTheProgram() {
+    expectPanic("restore with no save") {
+        page().restore()
+    }
+
+    expectPanic("a Z index is set before anything is drawn") {
+        square(RecordingCanvas(width: 10, height: 10))
+    }
+
+    expectPanic("SVG path data that does not parse") {
+        page().drawSvgPath("M 1 2 X", color: Color.red)
+    }
+
+    expectPanic("one snapshot") {
+        let canvas = page()
+        _ = canvas.snapshot()
+        _ = canvas.snapshot()
+    }
+
+    expectPanic("spent") {
+        let canvas = page()
+        _ = canvas.snapshot()
+        square(canvas)
+    }
+
+    expectPanic("spent") {
+        let canvas = page()
+        _ = canvas.snapshot()
+        canvas.zIndex = 1
+    }
+
+    expectPanic("the marks' marker") {
+        page().semanticNodeId = CanvasMark.markerId
+    }
+}
+
+// ---- Allocation and threads ---------------------------------------------------
+
+let glyphs: PositionedGlyph[>..] = [
+    PositionedGlyph(id: 36, at: PointF(x: 0, y: 11)),
+    PositionedGlyph(id: 37, at: PointF(x: 7, y: 11)),
+    PositionedGlyph(id: 38, at: PointF(x: 14, y: 11)),
+]
+
+/// A page of what elements draw most, 30 rows of it: a background, a
+/// hairline, a run of glyphs, an icon and a shadow, under a clip and a
+/// transform, in a structure element each, a footer in a layer of its own.
+/// What benches/canvas-record records, and what must allocate nothing once
+/// the canvas has its room.
+fn mixed(_ canvas: RecordingCanvas) {
+    let fill = CanvasPaint(color: Color.rgb(hex: 0xEEEEEE))
+    let hairline = CanvasPaint(color: Color.rgb(hex: 0x999999), strokeWidth: 0.5)
+    let ink = Paint.Solid(Color.black)
+    let icon = ImageHandle(1, width: 12, height: 12)
+    let shadow = BoxShadow(box: RectF(x: 0, y: 0, width: 500, height: 18), color: Color.black, offsetY: 1, blur: 2)
+    let run = CanvasGlyphRun(font: FontHandle(1), size: 11, glyphs: glyphs, paint: ink)
+    canvas.zIndex = 0
+    for row in 0..<30 {
+        canvas.semanticNodeId = row + 1
+        canvas.save()
+        canvas.translate(PointF(x: 40, y: 40 + F32(row) * 20))
+        canvas.clipRectangle(RectF(x: 0, y: 0, width: 515, height: 20))
+        canvas.drawShadow(shadow)
+        canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 500, height: 18), paint: fill)
+        canvas.drawLine(from: PointF(x: 0, y: 18), to: PointF(x: 500, y: 18), paint: hairline)
+        canvas.drawImage(icon, size: SizeF(width: 12, height: 12))
+        canvas.drawGlyphRun(run)
+        canvas.restore()
+    }
+
+    canvas.semanticNodeId = -1
+    canvas.zIndex = 1
+    canvas.drawRectangle(at: PointF(x: 0, y: 800), size: SizeF(width: 595, height: 42), paint: fill)
+    canvas.zIndex = 0
+    canvas.semanticNodeId = 0
+}
+
+fn mixedPage() -> PageSnapshot {
+    let canvas = RecordingCanvas(width: 595, height: 842)
+    mixed(canvas)
+    return canvas.snapshot()
+}
+
+@test
+fn recordingAMixedPageAllocatesNothingOnceReserved() {
+    let canvas = RecordingCanvas(width: 595, height: 842)
+    canvas.reserve(commands: 512)
+    // The first page is what the room is for; the second is measured.
+    mixed(canvas)
+    canvas.restart()
+    let before = Runtime.allocationCount()
+    mixed(canvas)
+    let made = Runtime.allocationCount() - before
+    expect(made == 0, "recording a page allocated \(made) time(s)")
+    let page = canvas.snapshot()
+    expect(page.layers.count == 2 && page.layers[0].list.count == 30 * 11)
+}
+
+// Everything a page holds, said as text: a list is not Sendable, and its
+// text is, to come back from a thread.
+fn described(_ page: PageSnapshot) -> String {
+    var text = ""
+    for layer in page.layers {
+        let list = layer.list
+        text += "layer \(layer.zIndex)\n"
+        for index in 0..<list.count {
+            text += list.command(at: index).debugDescription() + " " + list.bounds(at: index).debugDescription() + "\n"
+        }
+
+        for index in 0..<list.paintCount {
+            text += list.paint(at: index).debugDescription() + "\n"
+        }
+
+        for index in 0..<list.strokeCount {
+            text += list.stroke(at: index).debugDescription() + "\n"
+        }
+
+        for index in 0..<list.shadowCount {
+            text += list.shadow(at: index).debugDescription() + "\n"
+        }
+
+        for index in 0..<list.glyphCount {
+            text += list.glyph(at: index).debugDescription() + "\n"
+        }
+
+        for mark in layer.marks {
+            text += mark.debugDescription() + "\n"
+        }
+    }
+
+    return text
+}
+
+@test
+fn twoPagesRecordedOnTwoThreadsAreThePagesRecordedInTurn() {
+    let serial = described(mixedPage())
+    let first = Thread.spawn { () -> String in described(mixedPage()) }
+    let second = Thread.spawn { () -> String in described(mixedPage()) }
+    let one = first.join()
+    let two = second.join()
+    expect(serial.count > 1000)
+    expect(one == serial && two == serial)
+}

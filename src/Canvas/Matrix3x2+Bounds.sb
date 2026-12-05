@@ -1,0 +1,21 @@
+module Pdf.Canvas
+
+import Sable.Drawing
+import Sable.Math.Geometry
+
+// What the canvas's matrix is asked most: where a box of a size at its origin
+// ends up on the page. QuestPDF `GetTransformedBoundingBox(Size)`.
+
+extension Matrix3x2 {
+    /// The smallest rectangle along the page's axes that holds
+    /// `(0, 0, size)` moved by the matrix: what a tagged element's `BBox`
+    /// (#21), a link's rectangle (#22), `CaptureContentPosition` (#51) and
+    /// the previewer's element locations (#56) are.
+    ///
+    /// ```sable
+    /// let turned = Matrix3x2(rotation: F32.pi / 2) * Matrix3x2(translation: Vector2(50, 0))
+    /// let bounds = turned.transformedBounds(of: SizeF(width: 20, height: 10))
+    /// assert((bounds.x - 40).abs() < 0.0001 && (bounds.width - 10).abs() < 0.0001 && (bounds.height - 20).abs() < 0.0001)
+    /// ```
+    public fn transformedBounds(of size: SizeF) -> RectF => transform(RectF(x: 0, y: 0, width: size.width, height: size.height))
+}

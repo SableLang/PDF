@@ -1,0 +1,35 @@
+module Pdf.Canvas
+
+import Sable.Drawing
+
+/// A document canvas that keeps nothing (QuestPDF
+/// `DiscardDocumentCanvas`): its elements draw into a `TrackingCanvas` of
+/// kind `.Discard`, which is what layout tests generate to and what a
+/// document is measured with. Every call is a no-op.
+///
+/// ```sable
+/// let document = DiscardDocumentCanvas()
+/// document.beginDocument()
+/// document.beginPage(size: SizeF(width: 100, height: 100))
+/// assert(document.drawingCanvas.kind == CanvasKind.Discard)
+/// try! document.endPage()
+/// try! document.endDocument()
+/// ```
+public final class DiscardDocumentCanvas: DocumentCanvas {
+    let canvas: TrackingCanvas
+
+    /// A canvas that keeps nothing.
+    public init() {
+        canvas = TrackingCanvas(kind: .Discard)
+    }
+
+    public var drawingCanvas: any DrawingCanvas => canvas
+
+    public fn beginDocument() { }
+
+    public fn endDocument() throws { }
+
+    public fn beginPage(size: SizeF) { }
+
+    public fn endPage() throws { }
+}

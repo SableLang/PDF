@@ -1,0 +1,139 @@
+module Pdf.Canvas
+
+import Sable.Drawing
+import Sable.Math.Geometry
+import Anbu.Draw.{ ImageHandle }
+import Pdf.Content.{ BoxShadow }
+
+/// A canvas that forwards every call to another, which can be swapped
+/// (QuestPDF `ProxyDrawingCanvas`).
+///
+/// A document canvas gives its elements one proxy for the whole document
+/// and points it at a fresh `RecordingCanvas` for each page; the layout
+/// cache (#43) points its subtree's at a recorder of its own, or at a
+/// discarding canvas.
+///
+/// ```sable
+/// let proxy = ProxyCanvas(target: TrackingCanvas(kind: .Discard))
+/// assert(proxy.kind == CanvasKind.Discard)
+/// let page = RecordingCanvas(width: 10, height: 10)
+/// proxy.target = page
+/// proxy.zIndex = 0
+/// proxy.drawRectangle(at: PointF.zero, size: SizeF(width: 2, height: 2), paint: CanvasPaint(color: Color.red))
+/// assert(proxy.kind == CanvasKind.Recording && page.snapshot().list.count == 1)
+/// ```
+public final class ProxyCanvas: DrawingCanvas {
+    /// Where the calls go.
+    public var target: any DrawingCanvas
+
+    /// A proxy for the canvas.
+    public init(target: any DrawingCanvas) {
+        self.target = target
+    }
+
+    /// The target's.
+    public var kind: CanvasKind => target.kind
+
+    public fn snapshot() -> PageSnapshot => target.snapshot()
+
+    public fn draw(snapshot: PageSnapshot) {
+        target.draw(snapshot: snapshot)
+    }
+
+    public fn save() {
+        target.save()
+    }
+
+    public fn restore() {
+        target.restore()
+    }
+
+    public var zIndex: Int {
+        get => target.zIndex
+        set {
+            target.zIndex = newValue
+        }
+    }
+
+    public var matrix: Matrix3x2 {
+        get => target.matrix
+        set {
+            target.matrix = newValue
+        }
+    }
+
+    public fn translate(_ offset: PointF) {
+        target.translate(offset)
+    }
+
+    public fn scale(x: F32, y: F32) {
+        target.scale(x: x, y: y)
+    }
+
+    public fn rotate(degrees: F32) {
+        target.rotate(degrees: degrees)
+    }
+
+    public fn drawLine(from: PointF, to: PointF, paint: CanvasPaint) {
+        target.drawLine(from: from, to: to, paint: paint)
+    }
+
+    public fn drawRectangle(at position: PointF, size: SizeF, paint: CanvasPaint) {
+        target.drawRectangle(at: position, size: size, paint: paint)
+    }
+
+    public fn drawComplexBorder(inner: RoundedRect, outer: RoundedRect, paint: CanvasPaint) {
+        target.drawComplexBorder(inner: inner, outer: outer, paint: paint)
+    }
+
+    public fn drawShadow(_ shadow: BoxShadow) {
+        target.drawShadow(shadow)
+    }
+
+    public fn drawGlyphRun(_ run: CanvasGlyphRun) {
+        target.drawGlyphRun(run)
+    }
+
+    public fn drawImage(_ image: ImageHandle, size: SizeF) {
+        target.drawImage(image, size: size)
+    }
+
+    public fn drawSvgPath(_ data: String, color: Color) {
+        target.drawSvgPath(data, color: color)
+    }
+
+    public fn drawOverflowArea(_ rect: RectF) {
+        target.drawOverflowArea(rect)
+    }
+
+    public fn clipOverflowArea(availableSpace: RectF, requiredSpace: RectF) {
+        target.clipOverflowArea(availableSpace: availableSpace, requiredSpace: requiredSpace)
+    }
+
+    public fn clipRectangle(_ rect: RectF) {
+        target.clipRectangle(rect)
+    }
+
+    public fn clipRoundedRectangle(_ rect: RoundedRect) {
+        target.clipRoundedRectangle(rect)
+    }
+
+    public fn drawHyperlink(size: SizeF, url: String, description: String?) {
+        target.drawHyperlink(size: size, url: url, description: description)
+    }
+
+    public fn drawSectionLink(size: SizeF, name: String, description: String?) {
+        target.drawSectionLink(size: size, name: name, description: description)
+    }
+
+    public fn drawSection(_ name: String) {
+        target.drawSection(name)
+    }
+
+    public var semanticNodeId: Int {
+        get => target.semanticNodeId
+        set {
+            target.semanticNodeId = newValue
+        }
+    }
+}

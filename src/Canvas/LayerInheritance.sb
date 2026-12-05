@@ -1,0 +1,39 @@
+module Pdf.Canvas
+
+/// What a Z-index layer takes from the layer it was switched from when it is
+/// first made, besides the matrix, which it always takes (QuestPDF's
+/// `SetZIndex`).
+///
+/// Whether it takes the semantic node and the clip is #3's row 34, still to
+/// be decided. Until it is, `RecordingCanvas` follows the proposal there,
+/// `neither`, as QuestPDF does — what an element under `ZIndex` draws
+/// first in a new layer belongs to no node until the next id is set, and it
+/// escapes the clips of its ancestors. Deciding otherwise is a change of
+/// `RecordingCanvas.init`'s default, here, and of the tests that pin it.
+///
+/// ```sable
+/// assert(!LayerInheritance.neither.semanticNode && !LayerInheritance.neither.clip)
+/// assert(LayerInheritance.both.semanticNode && LayerInheritance.both.clip)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct LayerInheritance: Sendable {
+    /// Whether a new layer starts with the current semantic node id rather
+    /// than with none.
+    public var semanticNode: Bool
+
+    /// Whether a new layer starts inside the clips of the layer it was
+    /// switched from rather than with no clip.
+    public var clip: Bool
+
+    /// What a new layer takes.
+    public init(semanticNode: Bool, clip: Bool) {
+        self.semanticNode = semanticNode
+        self.clip = clip
+    }
+
+    /// Neither: QuestPDF's behaviour, and #3's proposal for row 34.
+    public static var neither: LayerInheritance => LayerInheritance(semanticNode: false, clip: false)
+
+    /// Both.
+    public static var both: LayerInheritance => LayerInheritance(semanticNode: true, clip: true)
+}

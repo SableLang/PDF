@@ -1,0 +1,591 @@
+module Pdf.Canvas
+
+import Sable.Drawing
+import Sable.Math.Geometry
+import Anbu.Draw.{ DrawRecorder, ImageHandle }
+import Anbu.Draw as Draw
+import Pdf.Content.{ BoxShadow, CornerRadii }
+
+/// The canvas a page is recorded with (QuestPDF `SkiaDrawingCanvas`): one
+/// `Anbu.Draw.DrawRecorder` per Z-index layer, made when the layer is first
+/// switched to, and a `PageSnapshot` of them all at the end.
+///
+/// The matrix is kept here, absolute, as QuestPDF's canvas keeps it, and so
+/// are `save` and `restore` of the matrix and the clip together, one stack
+/// per layer. The recorders are given them as Anbu takes them: a pushed
+/// transform and pushed clips, settled only when something is drawn, so that
+/// a `save` and `restore` around nothing records nothing. A clip is pushed
+/// in the page's coordinates, so it outlives the transform it was made
+/// under. A semantic node id is a marker (`PushMarker`) around what is drawn
+/// while it is current; a link or a destination is a `CanvasMark`.
+///
+/// Every call is recorded with what it needs — the matrix in force, the
+/// paint, the shape — so a snapshot plays with no layout and no element.
+/// Recording allocates nothing per command once the room is reserved
+/// (`reserve`) and the canvas reused (`restart`), except for the shapes that
+/// are paths of their own: rounded rectangles, borders, SVG path data, the
+/// overflow stripes, and clips under a rotation.
+///
+/// A new layer takes the matrix of the layer it was switched from, and what
+/// `inheritance` says of the semantic node and the clip: by default neither,
+/// as QuestPDF does, which is #3's proposal for row 34 (`LayerInheritance`).
+///
+/// ```sable
+/// let canvas = RecordingCanvas(width: 595, height: 842)
+/// canvas.zIndex = 0
+/// canvas.translate(PointF(x: 20, y: 30))
+/// canvas.zIndex = 5
+/// // The matrix is carried into the new layer.
+/// assert(canvas.matrix == Matrix3x2(translation: Vector2(20, 30)))
+/// canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 10, height: 10), paint: CanvasPaint(color: Color.red))
+/// let page = canvas.snapshot()
+/// assert(page.layers.count == 2 && page.layers[0].list.isEmpty && page.layers[1].list.count == 3)
+/// ```
+public final class RecordingCanvas: DrawingCanvas {
+    /// The width of what it records for, in points.
+    public let width: F32
+
+    /// The height of what it records for, in points.
+    public let height: F32
+
+    /// What a new layer takes from the one it was switched from.
+    public let inheritance: LayerInheritance
+
+    // The layers, by ascending Z index; only the live ones are the page's.
+    var layers: CanvasLayer[>..]
+    var current: Int?
+    var semantic: Int
+    var spent: Bool
+    var serial: Int
+    var room: Int
+    var verbRoom: Int
+    var pointRoom: Int
+
+    /// A canvas for a page of the size, recording nothing until a Z index is
+    /// set.
+    public init(width: F32, height: F32, inheritance: LayerInheritance = LayerInheritance.neither) {
+        self.width = width
+        self.height = height
+        self.inheritance = inheritance
+        layers = []
+        current = none
+        semantic = 0
+        spent = false
+        serial = 0
+        room = 0
+        verbRoom = 0
+        pointRoom = 0
+    }
+
+    /// `.Recording`.
+    public var kind: CanvasKind => .Recording
+
+    /// Room in every layer for that many commands, verbs and points
+    /// (`DrawRecorder.reserve`), so that recording allocates nothing until
+    /// it is used up.
+    public fn reserve(commands: Int, verbs: Int = 0, points: Int = 0) {
+        room = commands
+        verbRoom = verbs
+        pointRoom = points
+        for index in 0..<layers.count {
+            layers[index].recorder.reserve(commands: commands, verbs: verbs, points: points)
+        }
+    }
+
+    /// Forgets everything recorded, keeping the layers' room, for the next
+    /// page of the same size: no layer is current, the semantic node is 0,
+    /// and a snapshot taken before is not touched.
+    public fn restart() {
+        for index in 0..<layers.count {
+            layers[index].restart()
+        }
+
+        current = none
+        semantic = 0
+        spent = false
+    }
+
+    // ---- Snapshots ----------------------------------------------------------
+
+    public fn snapshot() -> PageSnapshot {
+        precondition(!spent, "a canvas gives one snapshot")
+        spent = true
+        var taken: LayerSnapshot[>..] = []
+        for index in 0..<layers.count {
+            if layers[index].live {
+                layers[index].close()
+                taken.append(LayerSnapshot(zIndex: layers[index].zIndex, list: layers[index].recorder.list, marks: layers[index].marks))
+            }
+        }
+
+        return PageSnapshot(layers: taken)
+    }
+
+    public fn draw(snapshot: PageSnapshot) {
+        let back = layer()
+        let z = layers[back].zIndex
+        for taken in snapshot.layers {
+            zIndex = taken.zIndex
+            let at = layer()
+            layers[at].settle(Matrix3x2.identity)
+            layers[at].recorder.append(taken.list)
+            layers[at].marks.append(contentsOf: taken.marks)
+        }
+
+        zIndex = z
+    }
+
+    // ---- State --------------------------------------------------------------
+
+    public fn save() {
+        let at = layer()
+        layers[at].saves.append(CanvasSave(matrix: layers[at].matrix, clips: layers[at].clips.count))
+    }
+
+    public fn restore() {
+        let at = layer()
+        precondition(!layers[at].saves.isEmpty, "restore with no save")
+        let saved = layers[at].saves.removeLast()
+        layers[at].matrix = saved.matrix
+        while layers[at].clips.count > saved.clips {
+            _ = layers[at].clips.removeLast()
+        }
+    }
+
+    public var zIndex: Int {
+        get {
+            if let at = current {
+                return layers[at].zIndex
+            }
+
+            return 0
+        }
+        set {
+            precondition(!spent, "a canvas is spent once its snapshot is taken")
+            var carried = Matrix3x2.identity
+            if let from = current {
+                carried = layers[from].matrix
+            }
+
+            let at = find(newValue)
+            if !layers[at].live {
+                revive(at)
+            }
+
+            layers[at].matrix = carried
+            current = at
+        }
+    }
+
+    public var matrix: Matrix3x2 {
+        get {
+            if let at = current {
+                return layers[at].matrix
+            }
+
+            return Matrix3x2.identity
+        }
+        set {
+            let at = layer()
+            layers[at].matrix = newValue
+        }
+    }
+
+    public fn translate(_ offset: PointF) {
+        let at = layer()
+        layers[at].matrix = Matrix3x2(translation: Vector2(offset.x, offset.y)) * layers[at].matrix
+    }
+
+    public fn scale(x: F32, y: F32) {
+        let at = layer()
+        layers[at].matrix = Matrix3x2(scale: Vector2(x, y)) * layers[at].matrix
+    }
+
+    public fn rotate(degrees: F32) {
+        let at = layer()
+        layers[at].matrix = Matrix3x2(rotation: degrees * F32.pi / 180) * layers[at].matrix
+    }
+
+    public var semanticNodeId: Int {
+        get => semantic
+        set {
+            precondition(newValue != CanvasMark.markerId, "\(newValue) is the marks' marker, not a semantic node")
+            semantic = newValue
+            for index in 0..<layers.count {
+                if layers[index].live {
+                    layers[index].semanticNodeId = newValue
+                }
+            }
+        }
+    }
+
+    // ---- Drawing ------------------------------------------------------------
+
+    public fn drawLine(from: PointF, to: PointF, paint: CanvasPaint) {
+        let at = drawing()
+        layers[at].recorder.stroke(line: from, to: to, paint.stroke ?? Stroke(width: 0), with: paint.fill)
+    }
+
+    public fn drawRectangle(at position: PointF, size: SizeF, paint: CanvasPaint) {
+        let at = drawing()
+        let rect = RectF(x: position.x, y: position.y, width: size.width, height: size.height)
+        if let stroke = paint.stroke {
+            layers[at].recorder.stroke(rect: rect, stroke, with: paint.fill)
+        } else {
+            layers[at].recorder.fill(rect: rect, with: paint.fill)
+        }
+    }
+
+    public fn drawComplexBorder(inner: RoundedRect, outer: RoundedRect, paint: CanvasPaint) {
+        let at = drawing()
+        var path = outer.path()
+        path.append(inner.path())
+        layers[at].recorder.fill(path: path, with: paint.fill, rule: .EvenOdd)
+    }
+
+    public fn drawShadow(_ shadow: BoxShadow) {
+        let at = drawing()
+        layers[at].recorder.drawShadow(RecordingCanvas.recorded(shadow))
+    }
+
+    /// The shadow as Anbu records one: the same box, corners, offset and
+    /// spread, and the blur Anbu draws with a sigma of half of it given as
+    /// twice the sigma #3's row 35 proposes (`BoxShadow.shadowSigma`), so
+    /// that every back end blurs it by that one rule.
+    static fn recorded(_ shadow: BoxShadow) -> Draw.BoxShadow {
+        let r = shadow.radii
+        let radii = Draw.CornerRadii(topLeft: r.topLeft, topRight: r.topRight, bottomRight: r.bottomRight, bottomLeft: r.bottomLeft)
+        return Draw.BoxShadow(
+            box: shadow.box,
+            radii: radii,
+            offsetX: shadow.offsetX,
+            offsetY: shadow.offsetY,
+            spread: shadow.spread,
+            blur: 2 * BoxShadow.shadowSigma(blur: shadow.blur),
+            colour: shadow.color
+        )
+    }
+
+    public fn drawGlyphRun(_ run: CanvasGlyphRun) {
+        let at = drawing()
+        layers[at].recorder.drawGlyphs(run.glyphs, font: run.font, size: run.size, with: run.paint, text: run.text, clusters: run.clusters)
+    }
+
+    public fn drawImage(_ image: ImageHandle, size: SizeF) {
+        let at = drawing()
+        layers[at].recorder.drawImage(image, into: RectF(x: 0, y: 0, width: size.width, height: size.height))
+    }
+
+    public fn drawSvgPath(_ data: String, color: Color) {
+        let parsed = Path2D.parse(data)
+        precondition(parsed != none, "SVG path data that does not parse: \(data)")
+        let at = drawing()
+        layers[at].recorder.fill(path: parsed!, with: .Solid(color), rule: .NonZero)
+    }
+
+    /// The overflow stripes' colour: QuestPDF's `Colors.Red.Medium`
+    /// [inferred: QuestPDF draws its overflow area in native code].
+    public static var overflowColor: Color => Color.rgb(hex: 0xF44336)
+
+    /// How wide each overflow stripe is, and the gap after it, in points
+    /// [inferred, as `overflowColor`].
+    public static var overflowStripe: F32 => 4
+
+    public fn drawOverflowArea(_ rect: RectF) {
+        let at = drawing()
+        layers[at].recorder.pushClip(rect: rect)
+        layers[at].recorder.fill(path: RecordingCanvas.stripes(rect), with: .Solid(RecordingCanvas.overflowColor), rule: .NonZero)
+        layers[at].recorder.popClip()
+    }
+
+    /// Bands of `overflowStripe` across, as wide apart, running down and to
+    /// the right at 45 degrees, covering the rectangle (which clips them).
+    static fn stripes(_ rect: RectF) -> Path2D {
+        var path = Path2D()
+        let across = RecordingCanvas.overflowStripe * 1.4142135
+        let step = 2 * across
+        let top = rect.minY
+        let bottom = rect.maxY
+        // A band is where x − y lies between c and c + across.
+        var c = rect.minX - bottom - across
+        let last = rect.maxX - top
+        while c < last {
+            path.moveTo(PointF(x: c + top, y: top))
+            path.lineTo(PointF(x: c + across + top, y: top))
+            path.lineTo(PointF(x: c + across + bottom, y: bottom))
+            path.lineTo(PointF(x: c + bottom, y: bottom))
+            path.close()
+            c += step
+        }
+
+        return path
+    }
+
+    // ---- Clips --------------------------------------------------------------
+
+    public fn clipOverflowArea(availableSpace: RectF, requiredSpace: RectF) {
+        var path = Path2D.rect(requiredSpace)
+        path.append(Path2D.rect(availableSpace))
+        clip(path, .EvenOdd)
+    }
+
+    public fn clipRectangle(_ rect: RectF) {
+        let at = layer()
+        let m = layers[at].matrix
+        if m.m12 == 0 && m.m21 == 0 {
+            // A translation and a scale keep a rectangle one.
+            add(.Rect(m.transform(rect)))
+        } else {
+            clip(Path2D.rect(rect), .NonZero)
+        }
+    }
+
+    public fn clipRoundedRectangle(_ rect: RoundedRect) {
+        if rect.isRectangle {
+            clipRectangle(rect.rect)
+        } else {
+            clip(rect.path(), .NonZero)
+        }
+    }
+
+    // A clip of the path, in the canvas's coordinates.
+    fn clip(_ path: Path2D, _ rule: FillRule) {
+        let at = layer()
+        add(.Path(path.transformed(by: layers[at].matrix), rule: rule))
+    }
+
+    fn add(_ shape: CanvasClipShape) {
+        let at = layer()
+        serial += 1
+        layers[at].clips.append(CanvasClip(shape: shape, serial: serial))
+    }
+
+    // ---- Links and destinations ---------------------------------------------
+
+    public fn drawHyperlink(size: SizeF, url: String, description: String?) {
+        let at = layer()
+        mark(.Hyperlink(area: layers[at].matrix.transformedBounds(of: size), url: url, description: description))
+    }
+
+    public fn drawSectionLink(size: SizeF, name: String, description: String?) {
+        let at = layer()
+        mark(.SectionLink(area: layers[at].matrix.transformedBounds(of: size), name: name, description: description))
+    }
+
+    public fn drawSection(_ name: String) {
+        let at = layer()
+        mark(.Section(name: name, position: layers[at].matrix.transform(PointF.zero)))
+    }
+
+    // The mark, and its marker where it was made, inside the semantic node:
+    // its area is the mark's, so no clip or transform is pushed for it.
+    fn mark(_ mark: CanvasMark) {
+        let at = layer()
+        layers[at].settleNode()
+        layers[at].recorder.pushMarker(CanvasMark.markerId)
+        layers[at].recorder.popMarker()
+        layers[at].marks.append(mark)
+    }
+
+    // ---- Layers -------------------------------------------------------------
+
+    // The current layer's index; a call before the first Z index is a
+    // programming error, as is any after the snapshot.
+    fn layer() -> Int {
+        precondition(!spent, "a canvas is spent once its snapshot is taken")
+        precondition(current != none, "a Z index is set before anything is drawn")
+        return current!
+    }
+
+    // The current layer's index, its recorder brought to the matrix, clip
+    // and semantic node in force.
+    fn drawing() -> Int {
+        let at = layer()
+        layers[at].settle(layers[at].matrix)
+        return at
+    }
+
+    // The index of the layer of the Z index, made where there is none.
+    fn find(_ z: Int) -> Int {
+        var index = 0
+        while index < layers.count && layers[index].zIndex < z {
+            index += 1
+        }
+
+        if index < layers.count && layers[index].zIndex == z {
+            return index
+        }
+
+        var recorder = DrawRecorder(clippedTo: RectF(x: 0, y: 0, width: width, height: height))
+        if room > 0 {
+            recorder.reserve(commands: room, verbs: verbRoom, points: pointRoom)
+        }
+
+        layers.insert(CanvasLayer(zIndex: z, recorder: recorder), at: index)
+        if let from = current {
+            if from >= index {
+                current = from + 1
+            }
+        }
+
+        return index
+    }
+
+    // The layer made live for this page, with what it inherits from the
+    // current one.
+    fn revive(_ at: Int) {
+        layers[at].live = true
+        layers[at].semanticNodeId = inheritance.semanticNode ? semantic : 0
+        if inheritance.clip {
+            if let from = current {
+                layers[at].clips.append(contentsOf: layers[from].clips)
+            }
+        }
+    }
+}
+
+// What `save` keeps of a layer.
+struct CanvasSave {
+    var matrix: Matrix3x2
+    var clips: Int
+}
+
+// A clip, in the page's coordinates.
+union CanvasClipShape {
+    Rect(RectF)
+    Path(Path2D, rule: FillRule)
+}
+
+// A clip of a layer, and the serial that tells it from one that took its
+// place after a `restore`.
+struct CanvasClip {
+    var shape: CanvasClipShape
+    var serial: Int
+}
+
+// One Z-index layer of a `RecordingCanvas`: its recorder, the state the
+// canvas keeps for it, and what of that state the recorder has been given.
+struct CanvasLayer {
+    let zIndex: Int
+    var recorder: DrawRecorder
+    var live: Bool
+    var marks: CanvasMark[>..]
+
+    // What is in force.
+    var matrix: Matrix3x2
+    var saves: CanvasSave[>..]
+    var clips: CanvasClip[>..]
+    var semanticNodeId: Int
+
+    // What the recorder has been given, outermost first: a marker, the
+    // clips, a transform.
+    var marker: Int?
+    var applied: Int[>..]
+    var transformed: Matrix3x2?
+
+    init(zIndex: Int, recorder: DrawRecorder) {
+        self.zIndex = zIndex
+        self.recorder = recorder
+        live = false
+        marks = []
+        matrix = Matrix3x2.identity
+        saves = []
+        clips = []
+        semanticNodeId = 0
+        marker = none
+        applied = []
+        transformed = none
+    }
+
+    // Empty, for the next page, keeping the room.
+    mutating fn restart() {
+        recorder.restart()
+        live = false
+        marks.removeAll(keepingCapacity: true)
+        matrix = Matrix3x2.identity
+        saves.removeAll(keepingCapacity: true)
+        clips.removeAll(keepingCapacity: true)
+        semanticNodeId = 0
+        marker = none
+        applied.removeAll(keepingCapacity: true)
+        transformed = none
+    }
+
+    // The recorder given the semantic node and the clips in force and the
+    // transform, pushing and popping no more than what differs.
+    mutating fn settle(_ transform: Matrix3x2) {
+        settleNode()
+        var kept = 0
+        while kept < applied.count && kept < clips.count && applied[kept] == clips[kept].serial {
+            kept += 1
+        }
+
+        if kept < applied.count || kept < clips.count {
+            unwind(to: kept)
+            for index in kept..<clips.count {
+                match clips[index].shape {
+                    case .Rect(let rect)           => recorder.pushClip(rect: rect)
+                    case .Path(let path, let rule) => recorder.pushClip(path: path, rule: rule)
+                }
+
+                applied.append(clips[index].serial)
+            }
+        }
+
+        if let pushed = transformed {
+            if pushed == transform {
+                return
+            }
+
+            recorder.popTransform()
+            transformed = none
+        }
+
+        if transform != Matrix3x2.identity {
+            recorder.pushTransform(transform)
+            transformed = transform
+        }
+    }
+
+    // The recorder given the semantic node in force: a marker, outside the
+    // clips and the transform, which are taken off to change it.
+    mutating fn settleNode() {
+        let wanted: Int? = semanticNodeId != 0 ? semanticNodeId : none
+        if marker == wanted {
+            return
+        }
+
+        unwind(to: 0)
+        if marker != none {
+            recorder.popMarker()
+        }
+
+        if let id = wanted {
+            recorder.pushMarker(id)
+        }
+
+        marker = wanted
+    }
+
+    // The transform taken off, and the clips down to the count.
+    mutating fn unwind(to count: Int) {
+        if transformed != none {
+            recorder.popTransform()
+            transformed = none
+        }
+
+        while applied.count > count {
+            _ = applied.removeLast()
+            recorder.popClip()
+        }
+    }
+
+    // Everything given to the recorder taken off, so its list is balanced.
+    mutating fn close() {
+        unwind(to: 0)
+        if marker != none {
+            recorder.popMarker()
+            marker = none
+        }
+    }
+}

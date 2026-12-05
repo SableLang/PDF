@@ -1,0 +1,29 @@
+module DocumentCanvasTests
+
+// DocumentCanvas: the generator's calls, in order, on any document canvas.
+
+import Sable.Testing
+import Sable.Drawing
+import Pdf.Canvas
+
+fn generate(_ document: any DocumentCanvas, pages: Int) throws -> Int {
+    document.beginDocument()
+    var drawn = 0
+    for _ in 0..<pages {
+        document.beginPage(size: SizeF(width: 595, height: 842))
+        var canvas = document.drawingCanvas
+        canvas.zIndex = 0
+        canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 10, height: 10), paint: CanvasPaint(color: Color.red))
+        drawn += canvas.snapshot().layers.count
+        try document.endPage()
+    }
+
+    try document.endDocument()
+    return drawn
+}
+
+@test
+fn theTrackingDocumentCanvasesTakeEveryCall() throws {
+    expect(try generate(SemanticDocumentCanvas(), pages: 3) == 0)
+    expect(try generate(DiscardDocumentCanvas(), pages: 2) == 0)
+}

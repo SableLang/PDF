@@ -1,0 +1,22 @@
+module DiscardDocumentCanvasTests
+
+// DiscardDocumentCanvas: a discarding tracking canvas, and no-ops.
+
+import Sable.Testing
+import Sable.Drawing
+import Pdf.Canvas
+
+@test
+fn itDrawsIntoADiscardingCanvasAndKeepsNothing() throws {
+    let document = DiscardDocumentCanvas()
+    document.beginDocument()
+    document.beginPage(size: SizeF(width: 10, height: 10))
+    let canvas = document.drawingCanvas
+    expect(canvas.kind == .Discard)
+    canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 1, height: 1), paint: CanvasPaint(color: Color.red))
+    expect(canvas.snapshot().isEmpty)
+    try document.endPage()
+    try document.endDocument()
+    canvas.translate(PointF(x: 1, y: 0))
+    expect(document.drawingCanvas.matrix == canvas.matrix)
+}
