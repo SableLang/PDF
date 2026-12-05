@@ -1,0 +1,82 @@
+module Pdf.Layout
+
+import Sable.Drawing.{ Color }
+
+/// How a line looks: QuestPDF's `LineDescriptor`, what `lineVertical(_:)`
+/// and `lineHorizontal(_:)` return. Each method sets one thing and returns
+/// the descriptor, so they chain; the last value given wins. A dash
+/// pattern or gradient that cannot be drawn is a compose error, and leaves
+/// the line as it was.
+///
+/// ```sable
+/// let root = Container.detached()
+/// _ = root.lineHorizontal(1).lineColor(Color.red).lineDashPattern([4, 2])
+/// let line = root.child as! Line
+/// assert(line.color == Color.red && line.dashPattern == [4, 2])
+/// ```
+public final class LineDescriptor {
+    /// The line described.
+    package let line: Line
+
+    let errors: ComposeErrors
+
+    /// A descriptor of the line that records its compose errors in
+    /// `errors`.
+    package init(_ line: Line, errors: ComposeErrors) {
+        self.line = line
+        self.errors = errors
+    }
+
+    /// The line's colour; black by default.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// _ = root.lineVertical(1).lineColor(Color.blue)
+    /// assert((root.child as! Line).color == Color.blue)
+    /// ```
+    public fn lineColor(_ color: Color) -> LineDescriptor {
+        line.color = color
+        return self
+    }
+
+    /// Dashes the line: on and off lengths in turn, in points, an even
+    /// number of them. The lengths are copied.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// _ = root.lineVertical(1).lineDashPattern([1, 2, 3])
+    /// assert(root.composeErrors.messages == ["The dash pattern must contain an even number of elements."])
+    /// ```
+    public fn lineDashPattern(_ pattern: F32[:]) -> LineDescriptor {
+        if pattern.isEmpty {
+            errors.record("The dash pattern cannot be empty.")
+            return self
+        }
+
+        if pattern.count % 2 != 0 {
+            errors.record("The dash pattern must contain an even number of elements.")
+            return self
+        }
+
+        line.dashPattern = pattern.toArray()
+        return self
+    }
+
+    /// Paints the line with a gradient of the colours, evenly spaced from
+    /// its start to its end. The colours are copied.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// _ = root.lineHorizontal(1).lineGradient([])
+    /// assert(root.composeErrors.messages == ["The gradient colors cannot be empty."])
+    /// ```
+    public fn lineGradient(_ colors: Color[:]) -> LineDescriptor {
+        if colors.isEmpty {
+            errors.record("The gradient colors cannot be empty.")
+            return self
+        }
+
+        line.gradientColors = colors.toArray()
+        return self
+    }
+}

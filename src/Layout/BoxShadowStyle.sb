@@ -1,0 +1,55 @@
+module Pdf.Layout
+
+import Sable.Drawing.{ Color }
+import Pdf.Canvas.{ Colors }
+
+/// How a box's shadow looks: QuestPDF's `BoxShadowStyle`, what
+/// `shadow(_:)` takes.
+///
+/// The shadow is the box moved by `offsetX` and `offsetY`, grown by
+/// `spread` on every side (shrunk when it is negative), its rounded corners
+/// following the box's, and blurred by `blur`, in the colour. Its sigma is
+/// #3's row 35 (`Pdf.Content.BoxShadow.shadowSigma(blur:)`). `shadow(_:)`
+/// copies the style, so changing it afterwards changes no box.
+///
+/// ```sable
+/// let style = BoxShadowStyle(offsetY: 2, blur: 4)
+/// assert(style.offsetX == 0 && style.spread == 0)
+/// assert(style.color == Colors.Grey.medium)
+/// let copy = style.copy()
+/// style.blur = 8
+/// assert(copy.blur == 4)
+/// ```
+public final class BoxShadowStyle {
+    /// How far the shadow is moved to the right, in points; left when
+    /// negative.
+    public var offsetX: F32
+
+    /// How far the shadow is moved down, in points; up when negative.
+    public var offsetY: F32
+
+    /// How far the shadow grows past the box on every side, in points;
+    /// it shrinks when negative.
+    public var spread: F32
+
+    /// How blurred the shadow is, in points; 0 is sharp, and a negative
+    /// blur is a compose error once given to `shadow(_:)`.
+    public var blur: F32
+
+    /// The shadow's colour.
+    public var color: Color
+
+    /// A style; by default a sharp grey shadow right under the box.
+    public init(offsetX: F32 = 0, offsetY: F32 = 0, spread: F32 = 0, blur: F32 = 0, color: Color = Colors.Grey.medium) {
+        self.offsetX = offsetX
+        self.offsetY = offsetY
+        self.spread = spread
+        self.blur = blur
+        self.color = color
+    }
+
+    /// A style of its own with the same values.
+    public fn copy() -> BoxShadowStyle {
+        return BoxShadowStyle(offsetX: offsetX, offsetY: offsetY, spread: spread, blur: blur, color: color)
+    }
+}

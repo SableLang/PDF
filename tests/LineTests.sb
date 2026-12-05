@@ -1,0 +1,205 @@
+module LineTests
+
+// Line: its type and thickness from the fluent methods, their compose
+// errors, the hint and its state (QuestPDF.UnitTests LineTests); the space
+// it needs and its rendering state (QuestPDF.LayoutTests LineTests); and
+// how it is stroked on a recording canvas.
+
+import Sable.Testing
+import Sable.Drawing.{ Color, Paint, PointF, Stroke }
+import Anbu.Draw.{ DrawList }
+import Pdf.Canvas
+import Pdf.Layout
+
+fn line(_ container: Container) -> Line => container.child as! Line
+
+fn size(_ width: F32, _ height: F32) -> Size => Size(width: width, height: height)
+
+@test
+fn verticalLineTypeIsSetCorrectly() {
+    let container = Container.detached()
+    _ = container.lineVertical(2)
+    expect(line(container).type == .Vertical && line(container).thickness == 2)
+}
+
+@test
+fn horizontalLineTypeIsSetCorrectly() {
+    let container = Container.detached()
+    _ = container.lineHorizontal(3)
+    expect(line(container).type == .Horizontal && line(container).thickness == 3)
+}
+
+@test(arguments: [F32(-5), -F32.leastNonzeroMagnitude])
+fn lineThicknessCannotBeNegative(_ thickness: F32) {
+    let container = Container.detached()
+    let descriptor = container.lineVertical(thickness)
+    expect(container.child is Empty && descriptor.line.thickness == thickness)
+    expect(container.composeErrors.messages == ["The Line thickness cannot be negative."])
+    // The descriptor still styles its line, which is not attached.
+    _ = descriptor.lineColor(Colors.Red.medium)
+    expect(descriptor.line.color == Colors.Red.medium)
+}
+
+@test
+fn lineThicknessCanBeEqualToZero() {
+    // A thickness of 0 is a hairline.
+    let container = Container.detached()
+    _ = container.lineHorizontal(0)
+    expect(line(container).thickness == 0 && container.composeErrors.messages.isEmpty)
+}
+
+@test
+fn lineColorIsSetCorrectly() {
+    let container = Container.detached()
+    _ = container.lineHorizontal(1).lineColor(Colors.Red.medium)
+    expect(line(container).color == Colors.Red.medium)
+}
+
+@test
+fn lineDashPatternCannotBeEmpty() {
+    let container = Container.detached()
+    _ = container.lineVertical(1).lineDashPattern([])
+    expect(container.composeErrors.messages == ["The dash pattern cannot be empty."])
+    expect(line(container).dashPattern.isEmpty)
+}
+
+@test
+fn lineDashPatternMustHaveEvenNumberOfElements() {
+    let container = Container.detached()
+    _ = container.lineVertical(1).lineDashPattern([1, 2, 3])
+    expect(container.composeErrors.messages == ["The dash pattern must contain an even number of elements."])
+    expect(line(container).dashPattern.isEmpty)
+}
+
+@test
+fn lineDashPatternIsSetCorrectly() {
+    let container = Container.detached()
+    _ = container.lineVertical(1).lineDashPattern([1, 2, 3, 4])
+    expect(line(container).dashPattern == [1, 2, 3, 4])
+}
+
+@test
+fn lineDashPatternIsNotAffectedByLaterChangesToTheProvidedArray() {
+    let container = Container.detached()
+    var pattern: F32[>..] = [1, 2]
+    _ = container.lineVertical(1).lineDashPattern(pattern)
+    pattern[0] = 100
+    expect(line(container).dashPattern == [1, 2])
+}
+
+@test
+fn lineGradientColorsCannotBeEmpty() {
+    let container = Container.detached()
+    _ = container.lineVertical(1).lineGradient([])
+    expect(container.composeErrors.messages == ["The gradient colors cannot be empty."])
+}
+
+@test
+fn lineGradientColorsAreSetCorrectly() {
+    let container = Container.detached()
+    var colors = [Colors.Red.medium, Colors.Green.medium, Colors.Blue.medium]
+    _ = container.lineVertical(1).lineGradient(colors)
+    colors[0] = Colors.black
+    expect(line(container).gradientColors == [Colors.Red.medium, Colors.Green.medium, Colors.Blue.medium])
+}
+
+@test
+fn verticalLineCompanionHint() {
+    let container = Container.detached()
+    _ = container.lineVertical(123.45)
+    expect(line(container).companionHint() == "Vertical 123.5")
+}
+
+@test
+fn horizontalLineCompanionHint() {
+    let container = Container.detached()
+    _ = container.lineHorizontal(234.56)
+    expect(line(container).companionHint() == "Horizontal 234.6")
+}
+
+@test
+fn lineSupportsStatefulOperations() {
+    let container = Container.detached()
+    _ = container.lineHorizontal(1)
+    let element = line(container)
+    expect(element.saveState() as! Bool == false)
+    element.restoreState(true)
+    expect(element.saveState() as! Bool == true)
+    element.resetState(hard: false)
+    expect(element.saveState() as! Bool == false)
+    element.restoreState(true)
+    element.resetState(hard: true)
+    expect(!element.isRendered)
+}
+
+// ---- Layout -------------------------------------------------------------------
+
+@test
+fn verticalLineRequiresSpaceEqualToItsThickness() {
+    let root = Container.detached()
+    _ = root.shrink().lineVertical(10)
+    expect(root.measure(size(5, 100)).wrapReason == "The line thickness is greater than the available horizontal space.")
+    expect(root.measure(size(10.005, 100)).type == .FullRender)
+}
+
+@test
+fn horizontalLineRequiresSpaceEqualToItsThickness() {
+    let root = Container.detached()
+    _ = root.shrink().lineHorizontal(10)
+    expect(root.measure(size(100, 5)).wrapReason == "The line thickness is greater than the available vertical space.")
+}
+
+@test
+fn aNegativeSpaceWraps() {
+    let element = Line()
+    expect(element.measure(size(-1, 10)).wrapReason == "The available space is negative.")
+}
+
+fn mounted(_ root: Element) -> RecordingCanvas {
+    let canvas = RecordingCanvas(width: 300, height: 300)
+    canvas.zIndex = 0
+    DocumentGenerator.injectDependencies(root, canvas: canvas, context: PageContext())
+    return canvas
+}
+
+@test
+fn checkRenderingState() {
+    let root = Container.detached()
+    _ = root.shrinkVertical().lineHorizontal(2)
+    let element = (root.child as! Container).child as! Line
+    let canvas = mounted(root)
+    expect(root.measure(size(240, 100)) == SpacePlan.fullRender(width: 0, height: 2))
+    root.draw(size(240, 100))
+    expect(element.isRendered)
+    expect(root.measure(size(240, 100)).type == .Empty)
+    let list = canvas.snapshot().list
+    expect(list.count == 1 && list.stroke(at: 0).width == 2)
+    expect(list.geometry.point(at: 0) == PointF(x: 0, y: 1) && list.geometry.point(at: 1) == PointF(x: 240, y: 1))
+    // Drawn again, it draws nothing more.
+    element.draw(size(240, 100))
+}
+
+@test
+fn aVerticalLineIsStrokedAlongTheHeightHalfItsThicknessIn() {
+    let element = Line()
+    element.thickness = 4
+    element.color = Colors.Blue.medium
+    element.dashPattern = [3, 1]
+    let canvas = mounted(element)
+    element.draw(size(10, 80))
+    let list = canvas.snapshot().list
+    expect(list.geometry.point(at: 0) == PointF(x: 2, y: 0) && list.geometry.point(at: 1) == PointF(x: 2, y: 80))
+    expect(list.stroke(at: 0) == Stroke(width: 4, cap: .Butt, join: .Miter, dash: [3, 1]))
+    expect(list.paint(at: 0) == Paint.Solid(Colors.Blue.medium))
+}
+
+@test
+fn aGradientRunsFromStartToEnd() {
+    let element = Line()
+    element.type = .Horizontal
+    element.gradientColors = [Colors.Red.medium, Colors.Blue.medium]
+    let canvas = mounted(element)
+    element.draw(size(100, 10))
+    let paint = canvas.snapshot().list.paint(at: 0)
+    expect(paint == CanvasPaint.linearGradient(from: PointF(x: 0, y: 0.5), to: PointF(x: 100, y: 0.5), colors: [Colors.Red.medium, Colors.Blue.medium]))
+}

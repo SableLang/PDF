@@ -1,0 +1,340 @@
+module Pdf.Layout
+
+import Sable.Drawing.{ Color }
+import Pdf.Canvas.{ Colors }
+
+// The background, border, corner and shadow methods of a container
+// (QuestPDF `StyledBoxExtensions`). Each configures the styled box it is
+// called on, or attaches a new one, and returns it, so a chain of them
+// styles one box; every value is the last one given. A negative width or
+// radius, a gradient of no colour and a negative blur are compose errors,
+// and leave the box as it was.
+
+extension Container {
+    /// Fills the box behind its content with the colour.
+    ///
+    /// ```sable
+    /// let box = Container.detached().background(Colors.Green.medium) as! StyledBox
+    /// assert(box.backgroundColor == Colors.Green.medium)
+    /// ```
+    public fn background(_ color: Color, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        let box = styled(file: file, line: line, function: function)
+        box.backgroundColor = color
+        return box
+    }
+
+    /// Fills the box behind its content with a gradient of the colours,
+    /// evenly spaced, at the angle in degrees: 0 left to right, 90 top to
+    /// bottom (see `StyledBox`). The colours are copied.
+    ///
+    /// ```sable
+    /// let box = Container.detached().backgroundLinearGradient(30, [Colors.Red.lighten3, Colors.Yellow.lighten3]) as! StyledBox
+    /// assert(box.extendedConfiguration!.backgroundGradientAngle == 30)
+    ///
+    /// let root = Container.detached()
+    /// _ = root.backgroundLinearGradient(0, [])
+    /// assert(root.composeErrors.messages == ["The background linear-gradient colors cannot be empty."])
+    /// ```
+    public fn backgroundLinearGradient(_ angle: F32, _ colors: Color[:], file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        if colors.isEmpty {
+            composeErrors.record("The background linear-gradient colors cannot be empty.")
+            return self
+        }
+
+        let box = styled(file: file, line: line, function: function)
+        let configuration = box.makeExtendedConfiguration()
+        configuration.backgroundGradientAngle = angle
+        configuration.backgroundGradientColors = colors.toArray()
+        return box
+    }
+
+    /// A border `value` points wide on every side; black unless a colour is
+    /// given.
+    ///
+    /// ```sable
+    /// let box = Container.detached().border(1.5) as! StyledBox
+    /// assert(box.borderLeft == 1.5 && box.borderBottom == 1.5 && box.borderColor == Colors.black)
+    ///
+    /// let root = Container.detached()
+    /// _ = root.border(-1)
+    /// assert(root.composeErrors.messages == ["The top border cannot be negative."])
+    /// ```
+    public fn border(_ value: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return bordered(left: value, top: value, right: value, bottom: value, file: file, line: line, function: function)
+    }
+
+    /// A border `all` points wide on every side, in the colour.
+    ///
+    /// ```sable
+    /// let box = Container.detached().border(1.25, Colors.Amber.darken2) as! StyledBox
+    /// assert(box.borderTop == 1.25 && box.borderColor == Colors.Amber.darken2)
+    /// ```
+    public fn border(_ all: F32, _ color: Color, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        if all < 0 {
+            composeErrors.record("The top border cannot be negative.")
+            return self
+        }
+
+        let box = border(all, file: file, line: line, function: function)
+        return box.borderColor(color, file: file, line: line, function: function)
+    }
+
+    /// A border `value` points wide on the left and the right.
+    ///
+    /// ```sable
+    /// let box = Container.detached().borderVertical(2) as! StyledBox
+    /// assert(box.borderLeft == 2 && box.borderRight == 2 && box.borderTop == 0)
+    /// ```
+    public fn borderVertical(_ value: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return bordered(left: value, top: none, right: value, bottom: none, file: file, line: line, function: function)
+    }
+
+    /// A border `value` points wide at the top and the bottom.
+    ///
+    /// ```sable
+    /// let box = Container.detached().borderHorizontal(2) as! StyledBox
+    /// assert(box.borderTop == 2 && box.borderBottom == 2 && box.borderLeft == 0)
+    /// ```
+    public fn borderHorizontal(_ value: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return bordered(left: none, top: value, right: none, bottom: value, file: file, line: line, function: function)
+    }
+
+    /// A border `value` points wide on the left.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// _ = root.borderLeft(-0.01)
+    /// assert(root.composeErrors.messages == ["The left border cannot be negative."])
+    /// ```
+    public fn borderLeft(_ value: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return bordered(left: value, top: none, right: none, bottom: none, file: file, line: line, function: function)
+    }
+
+    /// A border `value` points wide on the right.
+    ///
+    /// ```sable
+    /// let box = Container.detached().borderRight(3) as! StyledBox
+    /// assert(box.borderRight == 3 && box.borderLeft == 0)
+    /// ```
+    public fn borderRight(_ value: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return bordered(left: none, top: none, right: value, bottom: none, file: file, line: line, function: function)
+    }
+
+    /// A border `value` points wide at the top.
+    ///
+    /// ```sable
+    /// let box = Container.detached().borderTop(3) as! StyledBox
+    /// assert(box.borderTop == 3 && box.borderBottom == 0)
+    /// ```
+    public fn borderTop(_ value: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return bordered(left: none, top: value, right: none, bottom: none, file: file, line: line, function: function)
+    }
+
+    /// A border `value` points wide at the bottom.
+    ///
+    /// ```sable
+    /// let box = Container.detached().border(1).borderBottom(4) as! StyledBox
+    /// assert(box.borderBottom == 4 && box.borderTop == 1)
+    /// ```
+    public fn borderBottom(_ value: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return bordered(left: none, top: none, right: none, bottom: value, file: file, line: line, function: function)
+    }
+
+    /// The border's colour: before or after a width, it wins over the black
+    /// a width brings.
+    ///
+    /// ```sable
+    /// let box = Container.detached().borderColor(Colors.Red.darken3).border(1) as! StyledBox
+    /// assert(box.borderColor == Colors.Red.darken3)
+    /// ```
+    public fn borderColor(_ color: Color, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        let box = styled(file: file, line: line, function: function)
+        box.borderColor = color
+        return box
+    }
+
+    /// Paints the border with a gradient of the colours, evenly spaced, at
+    /// the angle in degrees, as `backgroundLinearGradient(_:_:)` does. The
+    /// colours are copied.
+    ///
+    /// ```sable
+    /// let box = Container.detached().border(2).borderLinearGradient(90, [Colors.Red.darken3, Colors.Orange.darken3]) as! StyledBox
+    /// assert(box.extendedConfiguration!.borderGradientColors == [Colors.Red.darken3, Colors.Orange.darken3])
+    ///
+    /// let root = Container.detached()
+    /// _ = root.borderLinearGradient(90, [])
+    /// assert(root.composeErrors.messages == ["The border linear-gradient colors cannot be empty."])
+    /// ```
+    public fn borderLinearGradient(_ angle: F32, _ colors: Color[:], file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        if colors.isEmpty {
+            composeErrors.record("The border linear-gradient colors cannot be empty.")
+            return self
+        }
+
+        let box = styled(file: file, line: line, function: function)
+        let configuration = box.makeExtendedConfiguration()
+        configuration.borderGradientAngle = angle
+        configuration.borderGradientColors = colors.toArray()
+        return box
+    }
+
+    /// Rounds every corner with the radius, in points; the background and
+    /// the content are clipped to them, and the border moves inside the
+    /// edges unless aligned otherwise.
+    ///
+    /// ```sable
+    /// let box = Container.detached().cornerRadius(8) as! StyledBox
+    /// assert(box.extendedConfiguration!.borderRadiusBottomLeft == 8)
+    ///
+    /// let root = Container.detached()
+    /// _ = root.cornerRadius(-8)
+    /// assert(root.composeErrors.messages == ["The top-left corner radius cannot be negative."])
+    /// ```
+    public fn cornerRadius(_ value: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return rounded(topLeft: value, topRight: value, bottomRight: value, bottomLeft: value, file: file, line: line, function: function)
+    }
+
+    /// Rounds the top-left corner with the radius.
+    ///
+    /// ```sable
+    /// let box = Container.detached().cornerRadiusTopLeft(6) as! StyledBox
+    /// assert(box.extendedConfiguration!.borderRadiusTopLeft == 6 && box.extendedConfiguration!.borderRadiusTopRight == 0)
+    /// ```
+    public fn cornerRadiusTopLeft(_ value: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return rounded(topLeft: value, topRight: none, bottomRight: none, bottomLeft: none, file: file, line: line, function: function)
+    }
+
+    /// Rounds the top-right corner with the radius.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// _ = root.cornerRadiusTopRight(-1)
+    /// assert(root.composeErrors.messages == ["The top-right corner radius cannot be negative."])
+    /// ```
+    public fn cornerRadiusTopRight(_ value: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return rounded(topLeft: none, topRight: value, bottomRight: none, bottomLeft: none, file: file, line: line, function: function)
+    }
+
+    /// Rounds the bottom-left corner with the radius.
+    ///
+    /// ```sable
+    /// let box = Container.detached().cornerRadiusBottomLeft(12) as! StyledBox
+    /// assert(box.extendedConfiguration!.borderRadiusBottomLeft == 12)
+    /// ```
+    public fn cornerRadiusBottomLeft(_ value: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return rounded(topLeft: none, topRight: none, bottomRight: none, bottomLeft: value, file: file, line: line, function: function)
+    }
+
+    /// Rounds the bottom-right corner with the radius.
+    ///
+    /// ```sable
+    /// let box = Container.detached().cornerRadiusBottomRight(14) as! StyledBox
+    /// assert(box.extendedConfiguration!.borderRadiusBottomRight == 14)
+    /// ```
+    public fn cornerRadiusBottomRight(_ value: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return rounded(topLeft: none, topRight: none, bottomRight: value, bottomLeft: none, file: file, line: line, function: function)
+    }
+
+    /// Draws the border outside the box's edges.
+    ///
+    /// ```sable
+    /// let box = Container.detached().border(2).borderAlignmentOutside() as! StyledBox
+    /// assert(box.extendedConfiguration!.borderAlignment == 1)
+    /// ```
+    public fn borderAlignmentOutside(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return aligned(1, file: file, line: line, function: function)
+    }
+
+    /// Draws the border centred on the box's edges.
+    ///
+    /// ```sable
+    /// let box = Container.detached().borderAlignmentMiddle() as! StyledBox
+    /// assert(box.extendedConfiguration!.borderAlignment == 0.5)
+    /// ```
+    public fn borderAlignmentMiddle(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return aligned(0.5, file: file, line: line, function: function)
+    }
+
+    /// Draws the border inside the box's edges.
+    ///
+    /// ```sable
+    /// let box = Container.detached().borderAlignmentInside() as! StyledBox
+    /// assert(box.extendedConfiguration!.borderAlignment == 0)
+    /// ```
+    public fn borderAlignmentInside(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return aligned(0, file: file, line: line, function: function)
+    }
+
+    /// Draws a shadow of the style under the box. The style is copied.
+    ///
+    /// ```sable
+    /// let box = Container.detached().shadow(BoxShadowStyle(offsetX: 5, offsetY: 10, spread: 20, blur: 15)) as! StyledBox
+    /// assert(box.extendedConfiguration!.shadow!.spread == 20)
+    ///
+    /// let root = Container.detached()
+    /// _ = root.shadow(BoxShadowStyle(blur: -1))
+    /// assert(root.composeErrors.messages == ["Shadow blur radius cannot be negative."])
+    /// ```
+    public fn shadow(_ style: BoxShadowStyle, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        if style.blur < 0 {
+            composeErrors.record("Shadow blur radius cannot be negative.")
+            return self
+        }
+
+        let box = styled(file: file, line: line, function: function)
+        box.makeExtendedConfiguration().shadow = style.copy()
+        return box
+    }
+
+    // The styled box this is, or a new one attached.
+    fn styled(file: String, line: Int, function: String) -> StyledBox {
+        let box = self as? StyledBox ?? StyledBox()
+        return attach(box, file: file, line: line, function: function)
+    }
+
+    // Sets the sides given, checking top, bottom, left and right in
+    // QuestPDF's order; a width turns a transparent colour black.
+    fn bordered(left: F32?, top: F32?, right: F32?, bottom: F32?, file: String, line: Int, function: String) -> Container {
+        for (name, value) in [("top", top), ("bottom", bottom), ("left", left), ("right", right)] {
+            if let width = value, width < 0 {
+                composeErrors.record("The \(name) border cannot be negative.")
+                return self
+            }
+        }
+
+        let box = styled(file: file, line: line, function: function)
+        box.borderLeft = left ?? box.borderLeft
+        box.borderTop = top ?? box.borderTop
+        box.borderRight = right ?? box.borderRight
+        box.borderBottom = bottom ?? box.borderBottom
+        if StyledBox.isTransparent(box.borderColor) {
+            box.borderColor = Colors.black
+        }
+
+        return box
+    }
+
+    // Sets the corners given, checking them clockwise from the top left.
+    fn rounded(topLeft: F32?, topRight: F32?, bottomRight: F32?, bottomLeft: F32?, file: String, line: Int, function: String) -> Container {
+        for (name, value) in [("top-left", topLeft), ("top-right", topRight), ("bottom-right", bottomRight), ("bottom-left", bottomLeft)] {
+            if let radius = value, radius < 0 {
+                composeErrors.record("The \(name) corner radius cannot be negative.")
+                return self
+            }
+        }
+
+        let box = styled(file: file, line: line, function: function)
+        let configuration = box.makeExtendedConfiguration()
+        configuration.borderRadiusTopLeft = topLeft ?? configuration.borderRadiusTopLeft
+        configuration.borderRadiusTopRight = topRight ?? configuration.borderRadiusTopRight
+        configuration.borderRadiusBottomRight = bottomRight ?? configuration.borderRadiusBottomRight
+        configuration.borderRadiusBottomLeft = bottomLeft ?? configuration.borderRadiusBottomLeft
+        return box
+    }
+
+    fn aligned(_ alignment: F32, file: String, line: Int, function: String) -> Container {
+        let box = styled(file: file, line: line, function: function)
+        box.makeExtendedConfiguration().borderAlignment = alignment
+        return box
+    }
+}
