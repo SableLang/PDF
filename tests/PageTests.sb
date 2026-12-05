@@ -338,6 +338,27 @@ fn theFooterFollowsTheContentOfAFlexiblePage() {
 }
 
 @test
+fn theHeaderContentAndFooterOfAFlexiblePageAreAsWideAsTheWidestAndAlignedToTheDirection() {
+    // The repeating header and footer (#47) draw the three at the width of
+    // the widest, right-aligned from right to left.
+    let canvas = generated { container in
+        container.page { page in
+            page.minSize(PageSize(100, 50))
+            page.maxSize(PageSize(400, 500))
+            page.contentFromRightToLeft()
+            _ = page.content().attach(Lines(1))
+            _ = page.footer().attach(Box(80, 10, Color.red))
+        }
+    }
+
+    expect(canvas.sizes == [SizeF(width: 100, height: 50)])
+    expect(drawn(canvas.pages[0]) == [
+        Drawn(color: Color.blue, bounds: RectF(x: 20, y: 0, width: 50, height: 10)),
+        Drawn(color: Color.red, bounds: RectF(x: 20, y: 10, width: 80, height: 10)),
+    ])
+}
+
+@test
 fn aContinuousPageIsAsTallAsItsContentAndBreaksAt14400Points() {
     let canvas = generated { container in
         container.page { page in
@@ -379,22 +400,26 @@ fn contentLargerThanThePageIsALayoutError() {
     }
 }
 
-@test
-fn aPageWrapsWhenTheSpaceIsSmallerThanItsMinimumOrItsSlotsDoNotFit() {
-    let errors = ComposeErrors()
-    let page = Page(composeErrors: errors)
+// A page of 100 x 100 with the slots given, composed.
+fn composed(header: Element = Empty(), content: Element = Empty(), footer: Element = Empty()) -> Page {
+    let page = Page(composeErrors: ComposeErrors())
     page.minSize = PageSize(100, 100)
     page.maxSize = PageSize(100, 100)
-    expect(page.measure(Size(width: 50, height: 500)).type == .Wrap)
-    (page.header as! Container).child = Box(200, 10, Color.red)
-    expect(page.measure(Size.max).wrapPath.contains("Header"))
-    (page.header as! Container).child = Empty()
-    (page.footer as! Container).child = Lines(30)
-    expect(page.measure(Size.max).wrapReason == "The footer does not fit on the page in full.")
-    (page.footer as! Container).child = Empty()
-    (page.content as! Container).child = Box(10, 200, Color.red)
-    expect(page.measure(Size.max).type == .Wrap)
-    page.draw(Size.max)
+    page.header.child = header
+    page.content.child = content
+    page.footer.child = footer
+    page.compose(page.body)
+    return page
+}
+
+@test
+fn aPageWrapsWhenTheSpaceIsSmallerThanItsMinimumOrItsSlotsDoNotFit() {
+    // Layers gives the primary layer's wrap its own reason (#45).
+    let reason = "The content of the primary layer does not fit (even partially) the available space."
+    expect(composed().measure(Size(width: 50, height: 500)).wrapReason == reason)
+    expect(composed(header: Box(200, 10, Color.red)).measure(Size.max).wrapReason == reason)
+    expect(composed(footer: Lines(30)).measure(Size.max).wrapReason == reason)
+    expect(composed(content: Box(10, 200, Color.red)).measure(Size.max).wrapReason == reason)
 }
 
 // ---- Slots ----------------------------------------------------------------------
@@ -471,15 +496,17 @@ fn eachPageSetStartsOnANewPageWithItsOwnSize() {
 }
 
 @test
-fn thePageNamesItsSlotsAsChildrenAndWrapsThem() {
+fn thePageIsComposedOfLayersAroundItsSlots() {
     let page = Page(composeErrors: ComposeErrors())
-    expect(page.children().count == 5)
-    page.createProxy { child in ElementProxy(child) }
-    for child in page.children() {
-        expect(child is ElementProxy)
-    }
-
     expect(page.bounds.min == PageSizes.a4.size && page.bounds.max == PageSizes.a4.size)
     page.minSize = PageSize(0, 20_000)
     expect(page.bounds.min == Size(width: 3, height: 14_400) && page.bounds.max == Size.max)
+    page.compose(page.body)
+    let layers = page.body.child as! Layers
+    require(layers.layers.count == 4)
+    expect(layers.primary === layers.layers[2])
+    expect(layers.layers[1].children()[0].children()[0] === page.background)
+    expect(layers.layers[3].children()[0].children()[0] === page.foreground)
+    page.createProxy { child in ElementProxy(child) }
+    expect(page.child is ElementProxy)
 }

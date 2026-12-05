@@ -4,43 +4,62 @@ import Sable.Drawing.{ PointF, SizeF }
 import Pdf.Layout
 import Pdf.Canvas.{ CanvasPaint }
 
-/// One page set of a document, laid out: what `PageDescriptor` configures
-/// and `DocumentContainer.page(_:)` adds (QuestPDF's internal `Page`).
+/// One page set of a document: what `PageDescriptor` configures and
+/// `DocumentContainer.page(_:)` adds, composed of layout elements as
+/// QuestPDF composes its internal `Page` component.
 ///
 /// Defaults: no minimum or maximum size (both become A4, 595 × 842, when
 /// neither is given), margins 0, a transparent page colour, no content
 /// direction of its own (the document's, `DocumentSettings`), and every
 /// slot empty.
 ///
-/// **Size.** The page is at least `minSize` and at most `maxSize`, each
-/// side kept between 3 and 14 400 points, ISO 32000-1 Annex C's smallest
-/// and largest (QuestPDF's limits), even when its content is empty. Where
-/// the two bounds are equal on an axis the content is stretched to fill
-/// that axis, so the footer of a page of constant size sits at its
-/// bottom; where they differ, the page is as large as its content and the
-/// footer follows the content directly.
+/// **Composition** (`compose(_:)`, run into `body` by
+/// `DocumentContainer.page(_:)` once the descriptor is done; the page
+/// measures and draws what it composed), outermost first — layers (`layers(_:)`),
+/// drawn in this order:
 ///
-/// **Composition**, from the bottom up: the page colour, under everything
-/// (on the lowest Z index); the background slot, the size of the page;
-/// then, inside the margins, the header at the top, the content below it
-/// and the footer below that; last the foreground slot, the size of the
-/// page. The header and the footer are measured and drawn in full on every
-/// page, and they, the background and the foreground start again on each
-/// page (a soft reset, as QuestPDF's repeating header and footer do); the
-/// content goes on from where the last page left it.
+/// 1. the page colour, filling the page, on the lowest Z index
+///    (`zIndex(Int.min)`);
+/// 2. the background slot, in the whole page;
+/// 3. the primary layer, which decides the page's size and paging:
+///    - the size: `minWidth`, `minHeight`, `maxWidth` and `maxHeight` from
+///      `bounds`, kept even when the content is empty
+///      (`enforceSizeWhenEmpty()`);
+///    - the margins, as `paddingLeft`, `paddingRight`, `paddingTop` and
+///      `paddingBottom`;
+///    - the header slot in `repeatingHeader(_:)` and the footer slot in
+///      `repeatingFooter(_:)`: both drawn in full on every page the
+///      content is on, started again on each;
+///    - `extendHorizontal()` where the minimum and maximum widths are
+///      equal and `extendVertical()` where the heights are, kept when the
+///      content is empty (`enforceExtendWhenEmpty()`): the content of a
+///      page of constant size fills it, so the footer sits at the bottom;
+///      where the bounds differ, the page is as large as its content and
+///      the footer follows the content directly;
+///    - the content slot, which goes on from page to page;
+/// 4. the foreground slot, in the whole page.
 ///
-/// Waiting: QuestPDF builds this from layers, constraints, padding, a
-/// repeating header and footer and extension (#45, #46, #47). Until those
-/// land it is laid out here, with the same outcome; the debug pointers
+/// The background and the foreground are layers in `repeat()`: drawn on
+/// every page the content is on, from their start again once drawn in
+/// full.
+///
+/// **Size.** Each side is kept between 3 and 14 400 points, ISO 32000-1
+/// Annex C's smallest and largest (QuestPDF's limits), even when the
+/// content is empty: an empty page of minimum size 0 × 0 is 3 × 3 points.
+/// A size of zero is rejected by `PageDescriptor` (#3, row 37).
+///
+/// Waiting: the page colour is filled by a small element of this file
+/// until StyledBox's `background(_:)` lands (#48); the debug pointers
 /// (#53), the artifacts of the background and foreground (#52) and the
-/// default text style (#38) join it with them.
+/// default text style (#38) join the composition with them.
 ///
 /// ```sable
 /// let page = Page(composeErrors: ComposeErrors())
+/// page.compose(page.body)
 /// let plan = page.measure(Size.max)
 /// assert(plan.type == .FullRender && plan.width == 595 && plan.height == 842)
 /// ```
-package final class Page: Element {
+package final class Page: Element, Component {
     /// The smallest side of a page, in points (ISO 32000-1 Annex C).
     package static let minimumSide: F32 = 3
 
@@ -72,32 +91,40 @@ package final class Page: Element {
     package var contentDirection: ContentDirection? = none
 
     /// The slot drawn under everything else, the size of the page.
-    package var background: Element
+    package let background: Container
 
     /// The slot drawn over everything else, the size of the page.
-    package var foreground: Element
+    package let foreground: Container
 
     /// The slot repeated at the top of every page, inside the margins.
-    package var header: Element
+    package let header: Container
 
     /// The slot that flows from page to page.
-    package var content: Element
+    package let content: Container
 
     /// The slot repeated below the content on every page.
-    package var footer: Element
+    package let footer: Container
 
     /// The compose errors of the document the page is part of.
     package let composeErrors: ComposeErrors
 
+    /// What the page is composed into by `DocumentContainer.page(_:)`.
+    package let body: Container
+
+    /// What the page measures and draws: `body`, or a proxy over it.
+    package private(set) var child: Element
+
     /// A page with every slot an empty container sharing the document's
-    /// compose errors.
+    /// compose errors; nothing is composed until `compose(_:)`.
     package init(composeErrors: ComposeErrors) {
-        self.composeErrors = composeErrors
         self.background = Page.slot(composeErrors)
         self.foreground = Page.slot(composeErrors)
         self.header = Page.slot(composeErrors)
         self.content = Page.slot(composeErrors)
         self.footer = Page.slot(composeErrors)
+        self.composeErrors = composeErrors
+        self.body = Page.slot(composeErrors)
+        self.child = body
         super.init()
     }
 
@@ -108,7 +135,15 @@ package final class Page: Element {
     }
 
     /// The bounds the page is laid out between: A4 for both when neither is
-    /// given, the other bound unlimited when one is.
+    /// given, the other bound unlimited when one is, and each side kept
+    /// between `minimumSide` and `maximumSide`.
+    ///
+    /// ```sable
+    /// let page = Page(composeErrors: ComposeErrors())
+    /// page.minSize = PageSize(0, 20_000)
+    /// assert(page.bounds.min == Size(width: 3, height: 14_400))
+    /// assert(page.bounds.max == Size(width: 14_400, height: 14_400))
+    /// ```
     package var bounds: (min: Size, max: Size) {
         get {
             if minSize == none && maxSize == none {
@@ -135,149 +170,101 @@ package final class Page: Element {
         return side
     }
 
-    /// The slots, bottom to top as they are drawn: background, header,
-    /// content, footer, foreground.
-    package override fn children() -> Element[>..] {
-        return [background, header, content, footer, foreground]
-    }
-
-    /// Wraps every slot.
-    package override fn createProxy(_ wrap: (Element) -> Element) {
-        background = wrap(background)
-        header = wrap(header)
-        content = wrap(content)
-        footer = wrap(footer)
-        foreground = wrap(foreground)
-    }
-
-    /// The page: a full render when the content ends on it, a partial one
-    /// when it goes on, of the page's size; a wrap when the content, the
-    /// header or the footer cannot be laid out in it.
-    package override fn measure(_ available: Size) -> SpacePlan {
-        return layout(available).plan
-    }
-
-    /// Draws the page colour, the background, the header, the content, the
-    /// footer and the foreground, and starts every slot but the content
-    /// again for the next page.
-    package override fn draw(_ available: Size) {
-        let laid = layout(available)
-        if laid.plan.type == .Wrap {
-            return
-        }
-
-        let size = Size(width: laid.plan.width, height: laid.plan.height)
-        guard var drawing = canvas else {
-            return
-        }
-
-        if pageColor.a > 0 {
-            let z = drawing.zIndex
-            drawing.zIndex = Int.min
-            drawing.drawRectangle(at: PointF.zero, size: SizeF(width: size.width, height: size.height), paint: CanvasPaint(color: pageColor))
-            drawing.zIndex = z
-        }
-
-        background.draw(size)
-        let inner = Size(width: size.width - marginLeft - marginRight, height: size.height - marginTop - marginBottom)
-        let contentHeight = inner.height - laid.header - laid.footer
-        let contentSize = Size(width: inner.width, height: laid.stretchHeight ? contentHeight : laid.content.height)
-        drawing.save()
-        drawing.translate(PointF(x: marginLeft, y: marginTop))
-        header.draw(Size(width: inner.width, height: laid.header))
-        drawing.translate(PointF(x: 0, y: laid.header))
-        if laid.content.type != .Empty {
-            content.draw(Size(width: laid.stretchWidth ? inner.width : laid.content.width, height: contentSize.height))
-        }
-
-        drawing.translate(PointF(x: 0, y: contentSize.height))
-        footer.draw(Size(width: inner.width, height: laid.footer))
-        drawing.restore()
-        foreground.draw(size)
-
-        for slot in [background, header, footer, foreground] {
-            slot.resetStatefulElements(hard: false)
-        }
-    }
-
-    // The page laid out in the space.
-    fn layout(_ available: Size) -> PageLayout {
+    /// Composes the page into `container` (see the type), from the size,
+    /// margins and colour as they are now. Called once, by
+    /// `DocumentContainer.page(_:)`, with the page's `body`.
+    ///
+    /// ```sable
+    /// let page = Page(composeErrors: ComposeErrors())
+    /// page.compose(page.body)
+    /// let layers = page.body.child as! Layers
+    /// assert(layers.layers.count == 4 && layers.primary === layers.layers[2])
+    /// ```
+    package fn compose(_ container: Container) {
         let limits = bounds
-        let stretchWidth = limits.min.width == limits.max.width
-        let stretchHeight = limits.min.height == limits.max.height
-        if limits.min.width.isGreater(than: available.width) || limits.min.height.isGreater(than: available.height) {
-            return PageLayout(SpacePlan.wrap("The available space is smaller than the page's minimum size."))
-        }
+        container.layers { layers in
+            _ = layers.layer().zIndex(Int.min).attach(PageColorFill(pageColor))
+            _ = layers.layer().attach(background)
+            let margins = layers.primaryLayer()
+                .minWidth(limits.min.width)
+                .minHeight(limits.min.height)
+                .maxWidth(limits.max.width)
+                .maxHeight(limits.max.height)
+                .enforceSizeWhenEmpty()
+                .paddingLeft(marginLeft)
+                .paddingRight(marginRight)
+                .paddingTop(marginTop)
+                .paddingBottom(marginBottom)
+            let headed = margins.repeatingHeader { slot in
+                _ = slot.attach(header)
+            }
 
-        let space = Size(width: Page.smaller(available.width, limits.max.width), height: Page.smaller(available.height, limits.max.height))
-        let inner = Size(width: space.width - marginLeft - marginRight, height: space.height - marginTop - marginBottom)
-        let top = header.measure(inner)
-        if top.type == .Wrap || top.type == .PartialRender {
-            return PageLayout(Page.wrapped(top, "Header"))
-        }
+            let footed = headed.repeatingFooter { slot in
+                _ = slot.attach(footer)
+            }
 
-        let bottom = footer.measure(inner)
-        if bottom.type == .Wrap || bottom.type == .PartialRender {
-            return PageLayout(Page.wrapped(bottom, "Footer"))
-        }
+            var filled = footed.enforceExtendWhenEmpty()
+            if limits.min.width == limits.max.width {
+                filled = filled.extendHorizontal()
+            }
 
-        let headerHeight = top.type == .Empty ? 0 : top.height
-        let footerHeight = bottom.type == .Empty ? 0 : bottom.height
-        let middle = content.measure(Size(width: inner.width, height: inner.height - headerHeight - footerHeight))
-        if middle.type == .Wrap {
-            return PageLayout(middle.forwarded(through: "Content"))
-        }
+            if limits.min.height == limits.max.height {
+                filled = filled.extendVertical()
+            }
 
-        let contentWidth = stretchWidth ? inner.width : (middle.type == .Empty ? 0 : middle.width)
-        let contentHeight = stretchHeight ? inner.height - headerHeight - footerHeight : (middle.type == .Empty ? 0 : middle.height)
-        var width = Page.larger(Page.larger(top.type == .Empty ? 0 : top.width, bottom.type == .Empty ? 0 : bottom.width), contentWidth)
-        var height = headerHeight + contentHeight + footerHeight
-        width = Page.larger(width + marginLeft + marginRight, limits.min.width)
-        height = Page.larger(height + marginTop + marginBottom, limits.min.height)
-        if width.isGreater(than: space.width) || height.isGreater(than: space.height) {
-            return PageLayout(SpacePlan.wrap("The content requires more space than the page has."))
+            _ = filled.attach(content)
+            _ = layers.layer().attach(foreground)
         }
-
-        let plan = middle.type == .PartialRender ? SpacePlan.partialRender(width: width, height: height) : SpacePlan.fullRender(width: width, height: height)
-        return PageLayout(plan: plan, header: headerHeight, footer: footerHeight, content: middle, stretchWidth: stretchWidth, stretchHeight: stretchHeight)
     }
 
-    // A header or footer that does not fit in full: a wrap, its own reason
-    // kept where it has one.
-    static fn wrapped(_ plan: SpacePlan, _ slot: String) -> SpacePlan {
+    /// The composed page.
+    package override fn children() -> Element[>..] {
+        return [child]
+    }
+
+    /// Wraps the composed page.
+    package override fn createProxy(_ wrap: (Element) -> Element) {
+        child = wrap(child)
+    }
+
+    /// The composed page's plan: a full render when the content ends on
+    /// this page, a partial one when it goes on; a wrap when the page's
+    /// minimum size, its header, its content or its footer does not fit.
+    package override fn measure(_ available: Size) -> SpacePlan {
+        let plan = child.measure(available)
         if plan.type == .Wrap {
-            return plan.forwarded(through: slot)
+            return plan.forwarded(through: child.elementName)
         }
 
-        return SpacePlan.wrap("The \(slot.lowercased()) does not fit on the page in full.")
+        return plan
     }
 
-    static fn smaller(_ a: F32, _ b: F32) -> F32 => a < b ? a : b
-
-    static fn larger(_ a: F32, _ b: F32) -> F32 => a > b ? a : b
+    /// Draws the composed page.
+    package override fn draw(_ available: Size) {
+        child.draw(available)
+    }
 }
 
-// A page laid out: its plan, the heights of its header and footer, the
-// content's plan, and on which axes the content is stretched to the page.
-struct PageLayout {
-    let plan: SpacePlan
-    let header: F32
-    let footer: F32
-    let content: SpacePlan
-    let stretchWidth: Bool
-    let stretchHeight: Bool
+// The page colour, filling the space it is drawn in, nothing when
+// transparent: stands in for `background(_:)` until StyledBox lands (#48).
+final class PageColorFill: Element {
+    let color: Color
 
-    init(plan: SpacePlan, header: F32, footer: F32, content: SpacePlan, stretchWidth: Bool, stretchHeight: Bool) {
-        self.plan = plan
-        self.header = header
-        self.footer = footer
-        self.content = content
-        self.stretchWidth = stretchWidth
-        self.stretchHeight = stretchHeight
+    init(_ color: Color) {
+        self.color = color
+        super.init()
     }
 
-    // A page that cannot be laid out.
-    init(_ wrap: SpacePlan) {
-        self.init(plan: wrap, header: 0, footer: 0, content: SpacePlan.empty(), stretchWidth: false, stretchHeight: false)
+    override fn measure(_ available: Size) -> SpacePlan {
+        return SpacePlan.empty()
+    }
+
+    override fn draw(_ available: Size) {
+        if color.a <= 0 {
+            return
+        }
+
+        let target = canvas!
+        target.drawRectangle(at: PointF.zero, size: SizeF(width: available.width, height: available.height), paint: CanvasPaint(color: color))
     }
 }

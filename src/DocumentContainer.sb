@@ -39,7 +39,8 @@ public final class DocumentContainer {
     /// An empty container: made only by generation.
     package init() { }
 
-    /// Adds a page set, configured by `build`, and returns this container.
+    /// Adds a page set, configured by `build` and then composed
+    /// (`Page.compose(_:)`), and returns this container.
     ///
     /// ```sable
     /// let document = Document.create { container in
@@ -53,6 +54,7 @@ public final class DocumentContainer {
     public fn page(_ build: (PageDescriptor) -> Void) -> DocumentContainer {
         let page = Page(composeErrors: composeErrors)
         build(PageDescriptor(page))
+        page.compose(page.body)
         pages.append(page)
         return self
     }

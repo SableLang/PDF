@@ -20,7 +20,14 @@ final class TooBig: Element {
     override fn draw(_ available: Size) { }
 }
 
-fn page() -> Page => Page(composeErrors: ComposeErrors())
+// A page set of one A4 page.
+final class Sheet: Element {
+    override fn measure(_ available: Size) -> SpacePlan => SpacePlan.fullRender(width: 595, height: 842)
+
+    override fn draw(_ available: Size) { }
+}
+
+fn page() -> Element => Sheet()
 
 @test
 fn pageSetsFollowOneAnother() {
