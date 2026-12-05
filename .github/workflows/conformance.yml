@@ -1,0 +1,123 @@
+# The external validators (#4): the judges that are not this library. A file
+# this library writes and then reads back proves only that its writer and its
+# reader agree; qpdf, veraPDF, Mustang and a second renderer are judges of
+# their own. Nightly, on demand, and on a pull request that changes what
+# they judge.
+#
+# The job installs each at the version its script in
+# tools/conformance/validators/ pins (what and why: tools/conformance/README.md)
+# and runs the whole suite with PDF_REQUIRE_VALIDATORS=1, so that a test that
+# needs a validator fails without it rather than skipping: on a developer's
+# machine the same tests skip, saying which script installs what they need.
+# Each test writes the files it judges under target/conformance/<suite>/ and
+# validates them itself (Pdf.Testing's ExternalValidator); a verdict a test
+# refuses leaves its report beside the file, and the last step gathers every
+# one — for veraPDF, every rule that failed — into the run's summary.
+#
+# What each validator judges today:
+#   qpdf --check   every file Pdf.Cos writes, in every combination of
+#                  CosWriteOptions, and again after Pdf.Cos parses it
+#                  (QpdfConformanceTests, CosWriterTests); the parser's
+#                  hand-made fixtures, where qpdf's verdict is compared with
+#                  the parser's warnings (CosParserTests); a page of every
+#                  operator Pdf.Content writes (ContentWriterTests).
+#   veraPDF        nothing yet: its subjects are PDF/A (#25) and PDF/UA (#26).
+#   Mustang        nothing yet: its subject is the invoice example (#57).
+#   mutool draw    nothing yet: its subject is the raster back end (#34).
+# The three are installed and their versions printed, so that the job that
+# gives them a subject only adds its tests.
+name: conformance
+
+on:
+  schedule:
+    # 03:20 UTC, after the day's pushes.
+    - cron: "20 3 * * *"
+  pull_request:
+    paths:
+      - "src/Conformance/**"
+      - "src/Tagging/**"
+      - "src/Metadata/**"
+      - "src/Cos/**"
+      - "src/Content/**"
+      - "src/Testing/**"
+      - "tests/QpdfConformanceTests.sb"
+      - "tests/CosWriterTests.sb"
+      - "tests/CosParserTests.sb"
+      - "tests/ContentWriterTests.sb"
+      - "tests/ExternalValidatorTests.sb"
+      - "tests/ValidatorReportTests.sb"
+      - "tools/conformance/**"
+      - ".github/workflows/conformance.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: conformance-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  validators:
+    name: qpdf, veraPDF, Mustang and mutool
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PDF_VALIDATORS: ${{ github.workspace }}/target/validators
+    steps:
+      - uses: actions/checkout@v4
+
+      # The version comes from the sable-toolchain pin at the root.
+      - uses: Rikarin/Sable@v0.7.0
+
+      # veraPDF needs Java 11 and Mustang 17.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # The downloads are checked against their pinned SHA-256 whether they
+      # come from the cache or not; MuPDF's build takes minutes, and is kept
+      # until its script changes.
+      - name: the validators' downloads and builds, from the cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            target/validators/downloads
+            target/validators/mutool-*
+          key: validators-${{ runner.os }}-${{ hashFiles('tools/conformance/validators/*.sh') }}
+
+      - name: install the validators
+        run: tools/conformance/validators/all.sh
+
+      - name: the versions installed
+        run: |
+          qpdf --version | head -n 1
+          verapdf --version | head -n 1
+          mustang --help 2>&1 | head -n 1
+          mutool -v 2>&1 | head -n 1
+
+      # The whole suite, so that every file a test writes is judged where a
+      # test judges it; a test whose validator is missing fails here.
+      - name: test, with every validator required
+        run: sable test
+        env:
+          PDF_REQUIRE_VALIDATORS: "1"
+
+      - name: every rule that failed
+        if: always()
+        run: python3 -I tools/conformance/validators/summary.py target/conformance >>"$GITHUB_STEP_SUMMARY"
+
+      # The files themselves, and the reports beside the ones refused, to be
+      # opened with the validator on another machine.
+      - name: the files the validators judged
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: conformance-files
+          path: target/conformance
+          if-no-files-found: ignore

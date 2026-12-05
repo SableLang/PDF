@@ -12,9 +12,9 @@ import Sable.Testing
 import Sable.Drawing
 import Sable.Math.Geometry
 import Sable.IO
-import Sable.Process
 import Pdf.Cos
 import Pdf.Content
+import Pdf.Testing
 
 fn text(_ writer: ContentWriter) -> String {
     return String.fromUtf8Lossy(try! writer.finish())
@@ -734,17 +734,9 @@ fn anExternalGraphicsStateMakesTheAlphaUnknown() {
 
 // ---- A page qpdf reads -------------------------------------------------------
 
-fn qpdfIsInstalled() -> Bool {
-    if let completed = try? Process.run("qpdf", ["--version"]) {
-        return completed.succeeded
-    }
-
-    return false
-}
-
 @test
 fn aPageWithTheStreamPassesQpdfCheck() throws {
-    try skip(if: !qpdfIsInstalled(), "qpdf is not installed; CI installs it and runs this check")
+    try ExternalValidator.qpdf.require()
     let content = everyOperator()
     let data = try content.finish()
     let sink = MemoryStream()
@@ -799,12 +791,8 @@ fn aPageWithTheStreamPassesQpdfCheck() throws {
     }
 
     try writer.finish(root: catalog, info: none)
-    let directory = "target/content-writer-tests"
-    try Directory.create(directory, recursive: true)
-    let path = "\(directory)/every-operator.pdf"
-    try File.writeBytes(path, writer.sink.bytes)
-    let completed = try Process.run("qpdf", ["--check", path])
-    expect(completed.succeeded, "qpdf --check: \(completed.output) \(completed.errors)")
+    let path = try ExternalValidator.file(writer.sink.bytes, named: "every-operator.pdf", suite: "content-writer")
+    try ExternalValidator.qpdf.validate(path, ["--check"]).expectPassed()
 }
 
 // A minimal object for a resource name: a Helvetica font, a 1×1 image, an
