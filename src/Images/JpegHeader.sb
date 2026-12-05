@@ -1,0 +1,96 @@
+module Pdf.Images
+
+// What a JPEG's markers before its first scan say (ITU-T T.81 B.2, and
+// Adobe's APP14 of Technical Note 5116): the frame's process, precision,
+// size and components, whether there is a JFIF marker, the Adobe marker's
+// colour transform, and whether three components are identified R, G, B.
+//
+// Read here because `ImageInfo` does not give a JPEG's components, process
+// or Adobe transform (#8, Rikarin/Sable#558). It is the same bounded walk
+// as `Pdf.Cos.DctCodec.scan`, which is internal to its module: both are in
+// #8's table, to be replaced by `ImageInfo` when Sable gives them. Each
+// step moves past a marker or ends, so the walk is bounded by the data.
+struct JpegHeader {
+    // The start-of-frame marker's second byte, 0 for none read.
+    var frame: Int = 0
+    var precision: Int = 0
+    var width: Int = 0
+    var height: Int = 0
+    var components: Int = 0
+    var jfif: Bool = false
+    var adobeTransform: Int? = none
+    var rgbIdentifiers: Bool = false
+
+    // Huffman-coded baseline (C0), extended sequential (C1) or progressive
+    // (C2): what Sable's decoder and every PDF reader decode. The others are
+    // lossless (C3), hierarchical (C5–C7) and arithmetic-coded (C9–CF).
+    var isHuffman: Bool => frame == 0xC0 || frame == 0xC1 || frame == 0xC2
+
+    var process: String {
+        get {
+            if frame == 0xC3 || frame == 0xC7 || frame == 0xCB || frame == 0xCF {
+                return "a lossless"
+            }
+
+            if frame == 0xC5 || frame == 0xC6 || frame == 0xCD || frame == 0xCE {
+                return "a hierarchical"
+            }
+
+            if frame >= 0xC9 {
+                return "an arithmetic-coded"
+            }
+
+            return "a Huffman-coded"
+        }
+    }
+
+    static fn read(_ data: U8[:]) -> JpegHeader {
+        var header = JpegHeader()
+        if data.count < 4 || data[0] != 0xFF || data[1] != 0xD8 {
+            return header
+        }
+
+        var at = 2
+        while at + 4 <= data.count {
+            if data[at] != 0xFF {
+                return header
+            }
+
+            let marker = data[at + 1]
+            if marker == 0xFF {
+                at += 1
+                continue
+            }
+
+            if marker == 0xDA || marker == 0xD9 {
+                return header
+            }
+
+            let length = (data[at + 2] as Int) << 8 | (data[at + 3] as Int)
+            if length < 2 || at + 2 + length > data.count {
+                return header
+            }
+
+            let body = at + 4
+            let size = length - 2
+            if marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC && size >= 6 && header.frame == 0 {
+                header.frame = marker as Int
+                header.precision = data[body] as Int
+                header.height = (data[body + 1] as Int) << 8 | (data[body + 2] as Int)
+                header.width = (data[body + 3] as Int) << 8 | (data[body + 4] as Int)
+                header.components = data[body + 5] as Int
+                if header.components == 3 && size >= 6 + 9 {
+                    header.rgbIdentifiers = data[body + 6] == 0x52 && data[body + 9] == 0x47 && data[body + 12] == 0x42
+                }
+            } else if marker == 0xE0 && size >= 5 && data[body] == 0x4A && data[body + 1] == 0x46 && data[body + 2] == 0x49 && data[body + 3] == 0x46 && data[body + 4] == 0 {
+                header.jfif = true
+            } else if marker == 0xEE && size >= 12 && data[body] == 0x41 && data[body + 1] == 0x64 && data[body + 2] == 0x6F && data[body + 3] == 0x62 && data[body + 4] == 0x65 {
+                header.adobeTransform = data[body + 11] as Int
+            }
+
+            at += 2 + length
+        }
+
+        return header
+    }
+}

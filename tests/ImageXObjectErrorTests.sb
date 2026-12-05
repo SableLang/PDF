@@ -1,0 +1,25 @@
+module ImageXObjectErrorTests
+
+// ImageXObjectError: each case's sentence, and the errors carried through.
+
+import Sable.Testing
+import Sable.Drawing
+import Pdf.Cos
+import Pdf.Images
+
+@test
+fn eachCaseSaysWhatWentWrong() {
+    expect(ImageXObjectError.Invalid(what: "a bad image").description() == "a bad image")
+    expect(ImageXObjectError.TooLarge(what: "an image").description() == "an image is past the limits")
+    expect(ImageXObjectError.Unsupported(what: "a JPEG").description() == "a JPEG")
+}
+
+@test
+fn carriedErrorsKeepTheirSentences() {
+    let filter = FilterError.TooLarge
+    expect(ImageXObjectError.Filter(filter).description() == filter.description())
+    let image = ImageError.UnknownFormat
+    expect(ImageXObjectError.Image(image).description() == image.description())
+    let cos = CosError.Invalid(what: "written twice")
+    expect(ImageXObjectError.Cos(cos).description() == "written twice")
+}

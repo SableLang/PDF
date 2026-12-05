@@ -1,0 +1,43 @@
+module IccProfileHeaderTests
+
+// IccProfileHeader: the colour space and version of an ICC profile's
+// header (ICC.1 7.2), for /ICCBased's /N and /Alternate (ISO 32000-2
+// 8.6.5.5), and the profiles that are not one an image can use.
+
+import Sable.Testing
+import Pdf.Images
+
+fn profile(_ space: String, major: U8 = 2, minor: U8 = 0x40, signature: String = "acsp", count: Int = 128) -> U8[>..] {
+    var data = U8[>..](repeating: 0, count: count)
+    data[8] = major
+    data[9] = minor
+    let name = space.utf8.toArray()
+    let magic = signature.utf8.toArray()
+    for i in 0..<4 {
+        data[16 + i] = name[i]
+        data[36 + i] = magic[i]
+    }
+
+    return data
+}
+
+@test(arguments: [("GRAY", 1), ("RGB ", 3), ("CMYK", 4)])
+fn theSpaceGivesTheComponents(_ space: String, _ components: Int) {
+    let header = IccProfileHeader.read(profile(space))
+    expect(header == IccProfileHeader(components: components, majorVersion: 2, minorVersion: 4))
+    expect(header!.alternate == ImageColorSpace.device(components: components)!)
+}
+
+@test
+fn otherSpacesShortHeadersAndNoSignatureAreNone() {
+    expect(IccProfileHeader.read(profile("Lab ")) == none)
+    expect(IccProfileHeader.read(profile("RGB ", signature: "xxxx")) == none)
+    expect(IccProfileHeader.read(profile("RGB ")[0..<127]) == none)
+    expect(IccProfileHeader.read([]) == none)
+}
+
+@test
+fn theVersionIsRead() {
+    let header = IccProfileHeader.read(profile("RGB ", major: 5, minor: 0x00))!
+    expect(header.majorVersion == 5 && header.minorVersion == 0)
+}

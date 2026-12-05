@@ -1,0 +1,135 @@
+module Pdf.Images
+
+import Pdf.Cos
+import Pdf.Content
+import Sable.Drawing
+import Sable.Math.Geometry
+
+/// An image written to a document by `ImageEmbedder`: its XObject, the
+/// soft mask and ICC profile written with it, the size of its samples, and
+/// the EXIF orientation that drawing it applies (ISO 32000-2 8.9).
+///
+/// A JPEG passed through keeps its pixels as they are stored, so a photo
+/// taken with the camera on its side is drawn turned by the placement
+/// matrix rather than re-encoded upright: `width` and `height` are as
+/// stored, and `displayedWidth` and `displayedHeight` as shown. An image
+/// embedded from pixels is upright already, and its orientation `.Normal`.
+///
+/// The XObject is shared: every draw of the same image, on any page, names
+/// `resource` in that page's resources.
+///
+/// ```sable
+/// let photo = EmbeddedImage(reference: ObjectReference(number: 3), width: 40, height: 30, orientation: .Rotated90)
+/// assert(photo.displayedWidth == 30 && photo.displayedHeight == 40)
+/// let writer = ContentWriter()
+/// try! photo.draw(on: writer, named: CosName("I0"), in: RectF(x: 0, y: 0, width: 30, height: 40))
+/// let text = String.fromUtf8Lossy(try! writer.finish())
+/// assert(text == "q 0 1.3333334 -0.75 0 30 0 cm q 30 0 0 -40 0 40 cm/I0 Do Q\nQ")
+/// ```
+@derive(Equatable, Debug)
+public struct EmbeddedImage: Sendable {
+    /// The image XObject.
+    public let reference: ObjectReference
+
+    /// Its soft mask, an image XObject of its alpha, if it has one.
+    public let softMask: ObjectReference?
+
+    /// Its ICC profile's stream, if it has one.
+    public let profile: ObjectReference?
+
+    /// Its width in samples, as stored.
+    public let width: Int
+
+    /// Its height in samples, as stored.
+    public let height: Int
+
+    /// How it is turned to be shown.
+    public let orientation: ImageOrientation
+
+    /// Whether its data is a JPEG's bytes, passed through as `/DCTDecode`.
+    public let isJpeg: Bool
+
+    /// The image as written.
+    public init(reference: ObjectReference, softMask: ObjectReference? = none, profile: ObjectReference? = none, width: Int, height: Int, orientation: ImageOrientation = .Normal, isJpeg: Bool = false) {
+        self.reference = reference
+        self.softMask = softMask
+        self.profile = profile
+        self.width = width
+        self.height = height
+        self.orientation = orientation
+        self.isJpeg = isJpeg
+    }
+
+    /// Its width as shown, in pixels.
+    public var displayedWidth: Int => orientation.swapsSides ? height : width
+
+    /// Its height as shown, in pixels.
+    public var displayedHeight: Int => orientation.swapsSides ? width : height
+
+    /// What a resource dictionary's `/XObject` names it by.
+    public var resource: CosObject => .Reference(reference)
+
+    /// The matrix that paints it into the rectangle, upright, in the
+    /// canvas's y-down coordinates (#16): the unit square its samples fill
+    /// (8.9.4, its first row at the top) scaled to the rectangle, turned
+    /// and mirrored as its orientation says. This is what `draw` writes
+    /// with `cm`, as one matrix or as two.
+    ///
+    /// ```sable
+    /// let image = EmbeddedImage(reference: ObjectReference(number: 1), width: 4, height: 2)
+    /// let m = image.placement(in: RectF(x: 10, y: 20, width: 40, height: 20))
+    /// // The unit square's top left, (0, 1), is the rectangle's.
+    /// assert(m.transformPosition(Vector2(0, 1)) == Vector2(10, 20))
+    /// assert(m.transformPosition(Vector2(1, 0)) == Vector2(50, 40))
+    /// ```
+    public fn placement(in rect: RectF) -> Matrix3x2 {
+        // The unit square to the stored image's (s, t), y down; then the
+        // orientation; then (s, t) of the shown image to the rectangle.
+        let unit = Matrix3x2(1, 0, 0, -1, 0, 1)
+        return unit * EmbeddedImage.turn(orientation) * EmbeddedImage.frame(rect)
+    }
+
+    /// The image painted into the rectangle by `ContentWriter.image`, under
+    /// the name the caller's resources give `resource`: `q`, the matrix,
+    /// `Do`, `Q`. A turned or mirrored image is drawn inside a `q` with the
+    /// orientation about the rectangle concatenated first. An empty or
+    /// non-finite rectangle draws nothing.
+    public fn draw(on writer: ContentWriter, named name: CosName, in rect: RectF, alpha: F32 = 1) throws(ContentError) {
+        if !(rect.width > 0 && rect.height > 0) || !rect.x.isFinite || !rect.y.isFinite || !rect.width.isFinite || !rect.height.isFinite {
+            return
+        }
+
+        if orientation == .Normal {
+            try writer.image(name, in: rect, alpha: alpha)
+            return
+        }
+
+        // The orientation in the rectangle's own coordinates: from the
+        // canvas to (s, t), turned, and back.
+        let frame = EmbeddedImage.frame(rect)
+        let back = Matrix3x2(1 / rect.width, 0, 0, 1 / rect.height, -rect.x / rect.width, -rect.y / rect.height)
+        try writer.save()
+        try writer.concat(back * EmbeddedImage.turn(orientation) * frame)
+        try writer.image(name, in: rect, alpha: alpha)
+        try writer.restore()
+    }
+
+    // (s, t) in [0, 1]², y down, to the rectangle.
+    static fn frame(_ rect: RectF) -> Matrix3x2 => Matrix3x2(rect.width, 0, 0, rect.height, rect.x, rect.y)
+
+    // A stored image's (s, t) to the shown image's, as EXIF's orientation
+    // says (`ImageOrientation`): Rotated90, a quarter turn clockwise, takes
+    // the stored top row to the shown right column, (s, t) to (1 − t, s).
+    static fn turn(_ orientation: ImageOrientation) -> Matrix3x2 {
+        return match orientation {
+            case .Normal              => Matrix3x2.identity
+            case .FlippedHorizontally => Matrix3x2(-1, 0, 0, 1, 1, 0)
+            case .Rotated180          => Matrix3x2(-1, 0, 0, -1, 1, 1)
+            case .FlippedVertically   => Matrix3x2(1, 0, 0, -1, 0, 1)
+            case .Transposed          => Matrix3x2(0, 1, 1, 0, 0, 0)
+            case .Rotated90           => Matrix3x2(0, 1, -1, 0, 1, 0)
+            case .Transversed         => Matrix3x2(0, -1, -1, 0, 1, 1)
+            case .Rotated270          => Matrix3x2(0, -1, 1, 0, 0, 1)
+        }
+    }
+}

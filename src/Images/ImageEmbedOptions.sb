@@ -1,0 +1,50 @@
+module Pdf.Images
+
+import Sable.Drawing
+
+/// How `ImageEmbedder` writes images: the Flate predictor and level of
+/// their samples, what the document's conformance allows of their colour
+/// (set by PDF/A, #25), and the limits an untrusted image is read under.
+///
+/// Sample data is always Flate-compressed, whatever the document's
+/// `compress` says (#3's proposal, row 43): uncompressed pixels would
+/// multiply a file's size, and that setting is for reading content streams.
+///
+/// ```sable
+/// let options = ImageEmbedOptions(predictor: true, deviceCmyk: false, maximumIccVersion: 4)
+/// assert(options.compressionLevel == 3)
+/// assert(ImageEmbedOptions().predictor == false)
+/// ```
+@derive(Equatable, Debug)
+public struct ImageEmbedOptions: Sendable {
+    /// Whether samples go through PNG's predictors (ISO 32000-2 7.4.4.4,
+    /// `/Predictor 15`, each row's type chosen) before Flate: smaller for
+    /// photographs and gradients, and slower. Off by default (#58 measures).
+    public var predictor: Bool
+
+    /// The Flate level of samples, soft masks and ICC profiles: 3 by
+    /// default, QuestPDF's.
+    public var compressionLevel: Int
+
+    /// Whether `/DeviceCMYK` may be written. ISO 19005-2 6.2.4.3 allows it
+    /// only under a CMYK output intent: without one, a CMYK JPEG without
+    /// an ICC profile is decoded and its samples embedded as RGB.
+    public var deviceCmyk: Bool
+
+    /// The latest major version of ICC profile kept, none for any: 4 under
+    /// PDF/A-2 and -3 (ISO 19005-2 6.2.4.2). A later one is dropped, with a
+    /// warning, and the device space used.
+    public var maximumIccVersion: Int?
+
+    /// The limits an image is read under: its width, height and bytes.
+    public var limits: ImageLimits
+
+    /// The options as given.
+    public init(predictor: Bool = false, compressionLevel: Int = 3, deviceCmyk: Bool = true, maximumIccVersion: Int? = none, limits: ImageLimits = ImageLimits()) {
+        self.predictor = predictor
+        self.compressionLevel = compressionLevel
+        self.deviceCmyk = deviceCmyk
+        self.maximumIccVersion = maximumIccVersion
+        self.limits = limits
+    }
+}

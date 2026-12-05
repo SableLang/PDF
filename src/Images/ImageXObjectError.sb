@@ -1,0 +1,48 @@
+module Pdf.Images
+
+import Pdf.Cos
+import Sable.Drawing
+
+/// Why an image could not be embedded, or an image XObject read back: a
+/// dictionary or data that breaks ISO 32000-2 8.9.5, an image past the
+/// limits it is read under, a kind of image this library does not embed,
+/// or what the filters, Sable's codecs or the writer threw, carried
+/// unchanged.
+///
+/// ```sable
+/// let error = ImageXObjectError.TooLarge(what: "an image of 70000 by 1 pixels")
+/// assert(error.description() == "an image of 70000 by 1 pixels is past the limits")
+/// ```
+public union ImageXObjectError: Error {
+    /// A dictionary or data that breaks 8.9.5: a missing or wrong entry, or
+    /// samples fewer than the dimensions need.
+    Invalid(what: String)
+
+    /// An image past the limits: its width, its height or its samples.
+    TooLarge(what: String)
+
+    /// An image of a kind not embedded here: a 12-bit, arithmetic-coded,
+    /// lossless or hierarchical JPEG, which Sable cannot decode either (#8).
+    Unsupported(what: String)
+
+    /// What a filter threw decoding an image's data.
+    Filter(FilterError)
+
+    /// What Sable's image codecs threw reading or decoding a file.
+    Image(ImageError)
+
+    /// What the writer threw writing an image's objects.
+    Cos(CosError)
+
+    /// What went wrong, in a sentence.
+    public fn description() -> String {
+        return match self {
+            case .Invalid(let what)     => what
+            case .TooLarge(let what)    => "\(what) is past the limits"
+            case .Unsupported(let what) => what
+            case .Filter(let error)     => error.description()
+            case .Image(let error)      => error.description()
+            case .Cos(let error)        => error.description()
+        }
+    }
+}

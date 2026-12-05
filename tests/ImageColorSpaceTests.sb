@@ -1,0 +1,98 @@
+module ImageColorSpaceTests
+
+// ImageColorSpace: the spaces an image dictionary names (ISO 32000-2 8.6,
+// 8.9.5), read and written, and the ones refused.
+
+import Sable.Testing
+import Pdf.Cos
+import Pdf.Images
+
+struct Objects: CosResolver {
+    var objects: [ObjectReference: CosObject]
+
+    fn resolve(_ reference: ObjectReference) -> CosObject? => objects[reference]
+}
+
+fn array(_ elements: CosObject[>..]) -> CosObject => .Array(CosArray(elements))
+
+fn profile(_ n: Int) -> CosObject {
+    var dictionary = CosDictionary()
+    dictionary.set(CosName("N"), .Integer(n as I64))
+    return .Stream(CosStream(dictionary: dictionary, data: []))
+}
+
+@test(arguments: [
+    ("DeviceGray", 1), ("G", 1), ("DeviceRGB", 3), ("RGB", 3), ("DeviceCMYK", 4), ("CMYK", 4),
+])
+fn deviceSpacesAreReadByNameOrAbbreviation(_ name: String, _ components: Int) throws {
+    let space = try ImageColorSpace.read(.name(name))
+    expect(space.components == components)
+    expect(space == ImageColorSpace.device(components: components)!)
+    expect(try ImageColorSpace.read(array([.name(name)])) == space)
+}
+
+@test
+fn deviceSpacesAreWrittenByName() {
+    var encoder = CosEncoder()
+    for space in [ImageColorSpace.DeviceGray, .DeviceRgb, .DeviceCmyk] {
+        try! encoder.object(space.object)
+    }
+
+    expect(encoder.text == "/DeviceGray/DeviceRGB/DeviceCMYK")
+    expect(ImageColorSpace.device(components: 2) == none)
+}
+
+@test
+fn anIccProfileIsReadThroughItsReference() throws {
+    let reference = ObjectReference(number: 9)
+    let resolver = Objects(objects: [reference: profile(4), ObjectReference(number: 10): profile(2)])
+    let space = try ImageColorSpace.read(array([.name("ICCBased"), .Reference(reference)]), resolver: resolver)
+    expect(space == .IccBased(reference, components: 4) && space.components == 4)
+    let wrong = expectThrows(ImageXObjectError.self) {
+        _ = try ImageColorSpace.read(array([.name("ICCBased"), .Reference(ObjectReference(number: 10))]), resolver: resolver)
+    }
+
+    expect(wrong?.description() == "an ICC profile whose /N is 2, not 1, 3 or 4")
+    let missing = expectThrows(ImageXObjectError.self) {
+        _ = try ImageColorSpace.read(array([.name("ICCBased")]), resolver: resolver)
+    }
+
+    expect(missing?.description() == "an /ICCBased colour space without its profile stream")
+}
+
+@test
+fn otherFamiliesAreKeptWithTheirComponents() throws {
+    let cases: (CosObject, Int)[>..] = [
+        (array([.name("CalGray"), .Dictionary(CosDictionary())]), 1),
+        (array([.name("CalRGB"), .Dictionary(CosDictionary())]), 3),
+        (array([.name("Lab"), .Dictionary(CosDictionary())]), 3),
+        (array([.name("Indexed"), .name("DeviceRGB"), .Integer(1), .String(CosString.binary([0, 0, 0, 255, 255, 255]))]), 1),
+        (array([.name("Separation"), .name("Spot"), .name("DeviceCMYK"), .Null]), 1),
+        (array([.name("DeviceN"), array([.name("A"), .name("B")]), .name("DeviceCMYK"), .Null]), 2),
+    ]
+
+    for (object, components) in cases {
+        let space = try ImageColorSpace.read(object)
+        expect(space == .Other(object, components: components))
+        expect(space.object == object && space.components == components)
+    }
+}
+
+@test
+fn whatIsNoColourSpaceIsRefused() {
+    let cases: (CosObject, String)[>..] = [
+        (.name("Pattern"), "/Pattern is not an image's colour space"),
+        (.Integer(3), "a /ColorSpace that is neither a name nor an array starting with one"),
+        (array([]), "a /ColorSpace that is neither a name nor an array starting with one"),
+        (array([.name("DeviceN")]), "a /DeviceN colour space without its names"),
+        (array([.name("Nonsense")]), "/Nonsense is not an image's colour space"),
+    ]
+
+    for (object, message) in cases {
+        let error = expectThrows(ImageXObjectError.self) {
+            _ = try ImageColorSpace.read(object)
+        }
+
+        expect(error?.description() == message)
+    }
+}
