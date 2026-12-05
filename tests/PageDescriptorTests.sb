@@ -1,0 +1,162 @@
+module PageDescriptorTests
+
+// PageDescriptor: each size and margin method and what it sets, the last
+// call winning; the validation of sizes (a side of zero or less, #3 row
+// 37); each slot asked for twice recording QuestPDF's message, which
+// generation throws as `DocumentError.Compose`, with a second slot that
+// goes nowhere; the content direction and the page colour.
+
+import Sable.Testing
+import Sable.Drawing.{ Color }
+import Pdf
+import Pdf.Layout
+
+fn described(_ build: (PageDescriptor) -> Void) -> Page {
+    let container = DocumentContainer()
+    container.page(build)
+    return container.pages[0]
+}
+
+fn messages(_ build: (PageDescriptor) -> Void) -> String[>..] {
+    let container = DocumentContainer()
+    container.page(build)
+    return container.composeErrors.messages
+}
+
+@test
+fn sizeSetsBothBoundsAndTheLastCallWins() {
+    let page = described { page in
+        page.size(100, 200)
+        page.size(PageSizes.a5)
+    }
+
+    expect(page.minSize == PageSizes.a5 && page.maxSize == PageSizes.a5)
+}
+
+@test
+fn continuousSizeIsTheWidthAndUpTo14400PointsTall() {
+    let page = described { page in
+        page.continuousSize(300)
+    }
+
+    expect(page.minSize == PageSize(300, 0) && page.maxSize == PageSize(300, 14_400))
+}
+
+@test
+fn minAndMaxSizeSetOneBoundEach() {
+    let page = described { page in
+        page.minSize(PageSize(10, 20))
+        page.maxSize(PageSize(30, 40))
+    }
+
+    expect(page.minSize == PageSize(10, 20) && page.maxSize == PageSize(30, 40))
+}
+
+@test(arguments: [(F32(0), F32(10)), (F32(-1), F32(10)), (F32(10), F32(0)), (F32(10), F32(-5)), (F32(0), F32(0))])
+fn aSideOfZeroOrLessIsRejected(_ width: F32, _ height: F32) {
+    var wanted: String[>..] = []
+    if width <= 0 {
+        wanted.append("Page width must be greater than 0.")
+    }
+
+    if height <= 0 {
+        wanted.append("Page height must be greater than 0.")
+    }
+
+    expect(messages { page in page.size(width, height) } == wanted)
+    let page = described { page in page.size(width, height) }
+    expect(page.minSize == none && page.maxSize == none)
+}
+
+@test
+fn aContinuousWidthOfZeroIsRejected() {
+    expect(messages { page in page.continuousSize(0) } == ["Page width must be greater than 0."])
+    expect(messages { page in page.size(PageSize(0, 5)) } == ["Page width must be greater than 0."])
+}
+
+@test
+fn marginsAreReplacedNotAdded() {
+    let page = described { page in
+        page.margin(10)
+        page.marginLeft(1)
+        page.marginRight(2)
+        page.marginTop(3)
+        page.marginBottom(-4)
+    }
+
+    expect(page.marginLeft == 1 && page.marginRight == 2 && page.marginTop == 3 && page.marginBottom == -4)
+    let both = described { page in
+        page.marginHorizontal(5)
+        page.marginVertical(6)
+        page.marginVertical(7)
+    }
+
+    expect(both.marginLeft == 5 && both.marginRight == 5 && both.marginTop == 7 && both.marginBottom == 7)
+}
+
+@test
+fn directionAndColour() {
+    let page = described { page in
+        page.contentFromRightToLeft()
+        page.pageColor(Color.red)
+    }
+
+    expect(page.contentDirection == .RightToLeft && page.pageColor == Color.red)
+    let other = described { page in
+        page.contentFromRightToLeft()
+        page.contentFromLeftToRight()
+    }
+
+    expect(other.contentDirection == .LeftToRight)
+    expect(described { _ in }.contentDirection == none)
+}
+
+@test
+fn eachSlotIsItsPagesSlot() {
+    var slots: Container[>..] = []
+    let page = described { page in
+        slots = [page.background(), page.foreground(), page.header(), page.content(), page.footer()]
+    }
+
+    expect(slots[0] === page.background && slots[1] === page.foreground && slots[2] === page.header)
+    expect(slots[3] === page.content && slots[4] === page.footer)
+}
+
+fn slot(_ page: PageDescriptor, _ name: String) -> Container {
+    return match name {
+        case "Background" => page.background()
+        case "Foreground" => page.foreground()
+        case "Header"     => page.header()
+        case "Content"    => page.content()
+        default           => page.footer()
+    }
+}
+
+@test(arguments: ["Background", "Foreground", "Header", "Content", "Footer"])
+fn aSlotDefinedTwiceRecordsItsMessage(_ name: String) {
+    let wanted = "The 'Page.\(name)' layer has already been defined. Please call this method only once."
+    let document = Document.create { container in
+        container.page { page in
+            let first = slot(page, name)
+            let second = slot(page, name)
+            expect(first !== second)
+            _ = second.container()
+            _ = second.container()
+        }
+    }
+
+    let container = DocumentContainer()
+    document.compose(container)
+    expect(container.composeErrors.messages == [wanted, Container.multipleChildrenMessage])
+    do {
+        _ = try document.generatePdf()
+        expect(false)
+    } catch {
+        guard case .Compose(let message) = error else {
+            expect(false, "\(error.description())")
+            return
+        }
+
+        expect(message == wanted)
+    }
+}

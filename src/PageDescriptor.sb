@@ -1,0 +1,243 @@
+module Pdf
+
+import Pdf.Layout
+
+/// What configures a page set, given to the closure of
+/// `DocumentContainer.page(_:)` (QuestPDF `PageDescriptor`): its size, its
+/// margins, its colour and content direction, and its five slots.
+///
+/// Sizes and margins are replaced by each call, not added to. A bad
+/// argument, or a slot asked for twice, records a compose error with
+/// QuestPDF's message and changes nothing; generation throws the first as
+/// `DocumentError.Compose`.
+///
+/// | Method | Effect |
+/// |---|---|
+/// | `size(_:_:)`, `size(_:)` | the page is exactly that size; a side of zero or less is an error (#3 row 37: QuestPDF takes zero) |
+/// | `continuousSize(_:)` | that width, and as tall as its content, up to 14 400 points a page |
+/// | `minSize(_:)`, `maxSize(_:)` | one bound; the page is laid out between them |
+/// | `margin…(_:)` | inside the page, around header, content and footer; negative margins are taken |
+/// | `pageColor(_:)` | the colour under everything; transparent by default |
+/// | `contentFromLeftToRight()`, `contentFromRightToLeft()` | the page's direction; the document's by default |
+/// | `background()`, `foreground()`, `header()`, `content()`, `footer()` | the slots, once each |
+///
+/// A page with neither bound set is A4. See `Page` for how a page is laid
+/// out. QuestPDF's overloads taking a `Unit` are not kept (`Length` and
+/// `mm()` convert instead), nor its obsolete `Background(Color)`. The
+/// default text style waits for `TextStyle` (#38).
+///
+/// ```sable
+/// let document = Document.create { container in
+///     container.page { page in
+///         page.size(PageSizes.a5)
+///         page.margin(1.cm())
+///         page.pageColor(Colors.Grey.lighten4)
+///         _ = page.header().container()
+///         _ = page.content().container()
+///         _ = page.footer().container()
+///     }
+/// }
+/// assert(try! document.generatePdf().count > 0)
+/// ```
+public final class PageDescriptor {
+    let page: Page
+    var defined: String[>..] = []
+
+    /// A descriptor of the page set: made only by the container.
+    package init(_ page: Page) {
+        self.page = page
+    }
+
+    // ---- Size -------------------------------------------------------------
+
+    /// The page is `width` by `height` points.
+    ///
+    /// ```sable
+    /// let document = Document.create { container in
+    ///     container.page { page in
+    ///         page.size(0, 100)
+    ///     }
+    /// }
+    /// do {
+    ///     _ = try document.generatePdf()
+    ///     assert(false)
+    /// } catch {
+    ///     assert(error.description() == "Page width must be greater than 0.")
+    /// }
+    /// ```
+    public fn size(_ width: F32, _ height: F32) {
+        if !valid(width, height) {
+            return
+        }
+
+        let size = PageSize(width, height)
+        page.minSize = size
+        page.maxSize = size
+    }
+
+    /// The page is of the size.
+    public fn size(_ size: PageSize) {
+        self.size(size.width, size.height)
+    }
+
+    /// The page is `width` points wide and as tall as its content, up to
+    /// 14 400 points; content longer than that goes on to a new page.
+    ///
+    /// ```sable
+    /// let document = Document.create { container in
+    ///     container.page { page in
+    ///         page.continuousSize(300)
+    ///     }
+    /// }
+    /// assert(try! document.generatePdf().count > 0)
+    /// ```
+    public fn continuousSize(_ width: F32) {
+        if !valid(width, 1) {
+            return
+        }
+
+        page.minSize = PageSize(width, 0)
+        page.maxSize = PageSize(width, Page.maximumSide)
+    }
+
+    /// The page is at least this size.
+    public fn minSize(_ size: PageSize) {
+        page.minSize = size
+    }
+
+    /// The page is at most this size.
+    public fn maxSize(_ size: PageSize) {
+        page.maxSize = size
+    }
+
+    // Whether the sides are above zero; each that is not records its error.
+    fn valid(_ width: F32, _ height: F32) -> Bool {
+        var valid = true
+        if !(width > 0) {
+            page.composeErrors.record("Page width must be greater than 0.")
+            valid = false
+        }
+
+        if !(height > 0) {
+            page.composeErrors.record("Page height must be greater than 0.")
+            valid = false
+        }
+
+        return valid
+    }
+
+    // ---- Margins ----------------------------------------------------------
+
+    /// The left margin, in points.
+    public fn marginLeft(_ value: F32) {
+        page.marginLeft = value
+    }
+
+    /// The right margin, in points.
+    public fn marginRight(_ value: F32) {
+        page.marginRight = value
+    }
+
+    /// The top margin, in points.
+    public fn marginTop(_ value: F32) {
+        page.marginTop = value
+    }
+
+    /// The bottom margin, in points.
+    public fn marginBottom(_ value: F32) {
+        page.marginBottom = value
+    }
+
+    /// The top and bottom margins, in points.
+    public fn marginVertical(_ value: F32) {
+        page.marginTop = value
+        page.marginBottom = value
+    }
+
+    /// The left and right margins, in points.
+    public fn marginHorizontal(_ value: F32) {
+        page.marginLeft = value
+        page.marginRight = value
+    }
+
+    /// Every margin, in points.
+    public fn margin(_ value: F32) {
+        marginVertical(value)
+        marginHorizontal(value)
+    }
+
+    // ---- Appearance -------------------------------------------------------
+
+    /// The page's content flows from left to right.
+    public fn contentFromLeftToRight() {
+        page.contentDirection = ContentDirection.LeftToRight
+    }
+
+    /// The page's content flows from right to left.
+    public fn contentFromRightToLeft() {
+        page.contentDirection = ContentDirection.RightToLeft
+    }
+
+    /// The colour under everything on the page.
+    public fn pageColor(_ color: Color) {
+        page.pageColor = color
+    }
+
+    // ---- Slots ------------------------------------------------------------
+
+    /// The slot drawn under everything, the size of the page, on every page.
+    public fn background() -> Container {
+        return slot("Background", page.background)
+    }
+
+    /// The slot drawn over everything, the size of the page, on every page:
+    /// a watermark.
+    public fn foreground() -> Container {
+        return slot("Foreground", page.foreground)
+    }
+
+    /// The slot repeated at the top of every page, inside the margins.
+    public fn header() -> Container {
+        return slot("Header", page.header)
+    }
+
+    /// The slot whose content flows from page to page.
+    public fn content() -> Container {
+        return slot("Content", page.content)
+    }
+
+    /// The slot repeated below the content on every page.
+    ///
+    /// ```sable
+    /// let document = Document.create { container in
+    ///     container.page { page in
+    ///         _ = page.footer()
+    ///         _ = page.footer()
+    ///     }
+    /// }
+    /// do {
+    ///     _ = try document.generatePdf()
+    ///     assert(false)
+    /// } catch {
+    ///     assert(error.description() == "The 'Page.Footer' layer has already been defined. Please call this method only once.")
+    /// }
+    /// ```
+    public fn footer() -> Container {
+        return slot("Footer", page.footer)
+    }
+
+    // The slot's container the first time; after that, the error recorded
+    // and a container that goes nowhere.
+    fn slot(_ name: String, _ element: Element) -> Container {
+        let container = element as! Container
+        if defined.contains(name) {
+            container.composeErrors.record("The 'Page.\(name)' layer has already been defined. Please call this method only once.")
+            let nowhere = Container.detached()
+            nowhere.composeErrors.handOver(to: container.composeErrors)
+            return nowhere
+        }
+
+        defined.append(name)
+        return container
+    }
+}

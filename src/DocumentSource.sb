@@ -1,0 +1,45 @@
+module Pdf
+
+/// A document: what gives its metadata and settings and composes its
+/// pages (QuestPDF's `IDocument`). `Document.create` makes one from a
+/// closure; a type of the program's own conforms to make a report class,
+/// and `Document.merge` joins several into one.
+///
+/// `compose(_:)` is called once each time the document is generated, never
+/// before; so what it composes wrongly fails from `generatePdf`, as a
+/// `DocumentError.Compose`. `metadata` and `settings` are read once as
+/// generation starts; by default each is a new object with every default.
+///
+/// The ways to generate a document are its extension
+/// (`DocumentSource+Generation.sb`).
+///
+/// ```sable
+/// struct Invoice: DocumentSource {
+///     fn compose(_ document: DocumentContainer) {
+///         document.page { page in
+///             page.size(PageSizes.a6)
+///         }
+///     }
+/// }
+/// let invoice = Invoice()
+/// assert(invoice.settings.compressDocument && invoice.metadata.title == none)
+/// assert(try! invoice.generatePdf().count > 0)
+/// ```
+public protocol DocumentSource {
+    /// What the document says about itself.
+    var metadata: DocumentMetadata { get }
+
+    /// How the document is generated.
+    var settings: DocumentSettings { get }
+
+    /// Composes the document's pages into `document`.
+    fn compose(_ document: DocumentContainer)
+}
+
+extension DocumentSource {
+    /// Metadata with every default, made afresh on each read.
+    public var metadata: DocumentMetadata => DocumentMetadata()
+
+    /// Settings with every default, made afresh on each read.
+    public var settings: DocumentSettings => DocumentSettings()
+}

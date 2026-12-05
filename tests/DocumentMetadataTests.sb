@@ -1,0 +1,36 @@
+module DocumentMetadataTests
+
+// DocumentMetadata: no text by default, every property set and read, the
+// dates fixed by the caller, a new object each time.
+
+import Sable.Testing
+import Sable.Time.{ OffsetDateTime, UtcOffset }
+import Pdf
+
+@test
+fn noTextByDefault() {
+    let metadata = DocumentMetadata()
+    expect(metadata.title == none && metadata.author == none && metadata.subject == none && metadata.keywords == none)
+    expect(metadata.creator == none && metadata.producer == none && metadata.language == none)
+    expect(metadata.creationDate == metadata.modifiedDate)
+    expect(DocumentMetadata() !== DocumentMetadata())
+}
+
+@test
+fn everyPropertyIsKept() {
+    let made = OffsetDateTime.of(year: 2026, month: 1, day: 2, hour: 3, offset: UtcOffset.utc)!
+    let changed = OffsetDateTime.of(year: 2026, month: 2, day: 3, offset: UtcOffset.utc)!
+    let metadata = DocumentMetadata()
+    metadata.title = "Title"
+    metadata.author = "Author"
+    metadata.subject = "Subject"
+    metadata.keywords = "a, b"
+    metadata.creator = "Creator"
+    metadata.producer = "Producer"
+    metadata.language = "en-US"
+    metadata.creationDate = made
+    metadata.modifiedDate = changed
+    expect(metadata.title == "Title" && metadata.author == "Author" && metadata.subject == "Subject")
+    expect(metadata.keywords == "a, b" && metadata.creator == "Creator" && metadata.producer == "Producer")
+    expect(metadata.language == "en-US" && metadata.creationDate == made && metadata.modifiedDate == changed)
+}

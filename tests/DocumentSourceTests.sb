@@ -1,0 +1,47 @@
+module DocumentSourceTests
+
+// DocumentSource: a type of the program's own composes a document, with
+// metadata and settings by default made afresh on each read, or its own.
+
+import Sable.Testing
+import Pdf
+
+struct Report: DocumentSource {
+    fn compose(_ document: DocumentContainer) {
+        document.page { page in
+            page.size(PageSizes.a5)
+        }
+    }
+}
+
+final class Configured: DocumentSource {
+    let own = DocumentSettings()
+
+    init() {
+        own.compressDocument = false
+    }
+
+    var settings: DocumentSettings => own
+
+    fn compose(_ document: DocumentContainer) {
+        document.page { page in page.size(100, 100) }
+    }
+}
+
+@test
+fn theDefaultsAreNewOnEachRead() {
+    let report = Report()
+    expect(report.metadata !== report.metadata && report.settings !== report.settings)
+    expect(report.settings.compressDocument && report.metadata.title == none)
+}
+
+@test
+fn aReportClassGeneratesWithItsOwnSettings() {
+    expect(try! CosDocumentPageCount(Report().generatePdf()) == 1)
+    let file = String.fromUtf8Lossy(try! Configured().generatePdf())
+    expect(file.contains("/MediaBox[0 0 100 100]"))
+}
+
+fn CosDocumentPageCount(_ bytes: U8[>..]) throws -> Int {
+    return try Pdf.Cos.CosDocument.parse(bytes).pages.count
+}

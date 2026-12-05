@@ -1,0 +1,57 @@
+module DocumentContentTests
+
+// DocumentContent: page sets one after another, a partial render until
+// the last; a page set with nothing to draw passed over; a wrap forwarded;
+// the state reset, saved and restored; proxies put over every page set.
+
+import Sable.Testing
+import Pdf
+import Pdf.Layout
+
+final class Finished: Element {
+    override fn measure(_ available: Size) -> SpacePlan => SpacePlan.empty()
+
+    override fn draw(_ available: Size) { }
+}
+
+final class TooBig: Element {
+    override fn measure(_ available: Size) -> SpacePlan => SpacePlan.wrap("Too big.")
+
+    override fn draw(_ available: Size) { }
+}
+
+fn page() -> Page => Page(composeErrors: ComposeErrors())
+
+@test
+fn pageSetsFollowOneAnother() {
+    let content = DocumentContent([page(), Finished(), page()])
+    expect(content.measure(Size.max).type == .PartialRender)
+    content.draw(Size.max)
+    let plan = content.measure(Size.max)
+    expect(plan.type == .FullRender && plan.width == 595)
+    content.draw(Size.max)
+    expect(content.measure(Size.max).type == .Empty)
+    content.draw(Size.max)
+}
+
+@test
+fn stateIsResetSavedAndRestored() {
+    let content = DocumentContent([page(), page()])
+    let saved = content.saveState()
+    content.draw(Size.max)
+    expect(content.measure(Size.max).type == .FullRender)
+    content.restoreState(saved)
+    expect(content.measure(Size.max).type == .PartialRender)
+    content.draw(Size.max)
+    content.resetState(hard: false)
+    expect(content.measure(Size.max).type == .PartialRender)
+}
+
+@test
+fn aWrapIsForwardedAndProxiesWrapEveryPageSet() {
+    let content = DocumentContent([TooBig(), page()])
+    let plan = content.measure(Size.max)
+    expect(plan.type == .Wrap && plan.wrapReason == "Too big." && plan.wrapPath.contains("TooBig"))
+    content.createProxy { child in ElementProxy(child) }
+    expect(content.children()[0] is ElementProxy && content.children()[1] is ElementProxy)
+}

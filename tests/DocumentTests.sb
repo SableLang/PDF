@@ -1,0 +1,58 @@
+module DocumentTests
+
+// Document: the closure runs at each generation and not at `create`;
+// metadata and settings by default, replaced by `withMetadata` and
+// `withSettings`, which chain; `merge` from an array and from arguments.
+
+import Sable.Testing
+import Sable.Time.{ OffsetDateTime, UtcOffset }
+import Pdf
+
+final class Count {
+    var value = 0
+}
+
+@test
+fn theClosureRunsAtEachGenerationNotAtCreate() {
+    let count = Count()
+    let document = Document.create { container in
+        count.value += 1
+        container.page { page in page.size(PageSizes.a6) }
+    }
+
+    expect(count.value == 0)
+    _ = try! document.generatePdf()
+    _ = try! document.generatePdf()
+    expect(count.value == 2)
+}
+
+@test
+fn metadataAndSettingsByDefaultAndReplaced() {
+    let document = Document.create { _ in }
+    expect(document.metadata.title == none && document.settings.compressDocument)
+    expect(document.metadata === document.metadata && document.settings === document.settings)
+
+    let metadata = DocumentMetadata()
+    metadata.author = "A. Writer"
+    metadata.creationDate = OffsetDateTime.of(year: 2026, month: 12, day: 5, offset: UtcOffset.utc)!
+    let settings = DocumentSettings()
+    settings.imageRasterDpi = 144
+    let chained = document.withMetadata(metadata).withSettings(settings)
+    expect(chained === document)
+    expect(document.metadata === metadata && document.settings === settings)
+}
+
+@test
+fn mergeFromAnArrayAndFromArguments() {
+    let part = Document.create { container in
+        container.page { page in page.size(PageSizes.a6) }
+    }
+
+    let fromArray = Document.merge([part, part, part])
+    let fromArguments = Document.merge(part, part, part)
+    expect(try! fromArray.generatePdf() == try! fromArguments.generatePdf())
+    let settings = DocumentSettings()
+    settings.compressDocument = false
+    let file = String.fromUtf8Lossy(try! fromArguments.withSettings(settings).generatePdf())
+    expect(file.contains("/Count 3"))
+}

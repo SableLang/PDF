@@ -1,0 +1,485 @@
+module PageTests
+
+// Page: QuestPDF.LayoutTests' PageTests (the smallest page PDF allows, a
+// flexible page around empty content, generation with no content, and the
+// header and footer around empty content; a size of zero is rejected, #3
+// row 37); a page with no size is A4; the footer of a page of constant size
+// sits at its bottom; a continuous page is as tall as its content and
+// breaks at 14 400 points; and the page colour, background, header,
+// content, footer and foreground are drawn on every page of a three-page
+// document, in that order, inside the margins where they belong.
+
+import Sable.Testing
+import Sable.Drawing.{ Color, Paint, PointF, RectF, SizeF }
+import Pdf
+import Pdf.Canvas
+import Pdf.Layout
+
+// ---- A back end that keeps its pages ------------------------------------------
+
+final class PagesCanvas: DocumentCanvas {
+    let proxy = ProxyCanvas(target: TrackingCanvas(kind: .Discard))
+    var recorder: RecordingCanvas? = none
+    var sizes: SizeF[>..] = []
+    var pages: PageSnapshot[>..] = []
+
+    var drawingCanvas: any DrawingCanvas => proxy
+
+    fn beginDocument() { }
+
+    fn endDocument() throws { }
+
+    fn beginPage(size: SizeF) {
+        let page = RecordingCanvas(width: size.width, height: size.height)
+        page.zIndex = 0
+        recorder = page
+        proxy.target = page
+        sizes.append(size)
+    }
+
+    fn endPage() throws {
+        pages.append(recorder!.snapshot())
+        proxy.target = TrackingCanvas(kind: .Discard)
+    }
+}
+
+@derive(Equatable, Debug)
+struct Drawn {
+    let color: Color
+    let bounds: RectF
+}
+
+fn drawn(_ page: PageSnapshot) -> Drawn[>..] {
+    let list = page.list
+    var all: Drawn[>..] = []
+    for index in 0..<list.count {
+        if case .FillPath(_, let paint, _) = list.command(at: index) {
+            if case .Solid(let color) = list.paint(at: paint) {
+                // The list's bounds take in a point of antialiasing on
+                // each side.
+                let bounds = list.bounds(at: index)
+                all.append(Drawn(color: color, bounds: RectF(x: bounds.x + 1, y: bounds.y + 1, width: bounds.width - 2, height: bounds.height - 2)))
+            }
+        }
+    }
+
+    return all
+}
+
+fn generated(_ build: @escaping (DocumentContainer) -> Void) -> PagesCanvas {
+    let canvas = PagesCanvas()
+    try! Document.create(build).render(to: canvas, settings: DocumentSettings(), container: DocumentContainer())
+    return canvas
+}
+
+fn composeError(_ build: @escaping (DocumentContainer) -> Void) -> String? {
+    do {
+        try Document.create(build).render(to: PagesCanvas(), settings: DocumentSettings(), container: DocumentContainer())
+        return none
+    } catch {
+        return match error {
+            case .Compose(let message) => message
+            default                    => "not a compose error: \(error.description())"
+        }
+    }
+}
+
+// ---- Elements -----------------------------------------------------------------
+
+// A rectangle of a fixed size, drawn on every page it is laid out on.
+final class Box: Element {
+    let width: F32
+    let height: F32
+    let color: Color
+
+    init(_ width: F32, _ height: F32, _ color: Color) {
+        self.width = width
+        self.height = height
+        self.color = color
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        if width > available.width + Size.epsilon || height > available.height + Size.epsilon {
+            return SpacePlan.wrap("The box does not fit.")
+        }
+
+        return SpacePlan.fullRender(width: width, height: height)
+    }
+
+    override fn draw(_ available: Size) {
+        var target = canvas!
+        target.drawRectangle(at: PointF.zero, size: SizeF(width: width, height: height), paint: CanvasPaint(color: color))
+    }
+}
+
+// Lines of a height, as many on a page as fit, each a rectangle.
+final class Lines: Element, Stateful {
+    let count: Int
+    let lineHeight: F32
+    let color: Color
+    var next = 0
+
+    init(_ count: Int, lineHeight: F32 = 10, color: Color = Color.blue) {
+        self.count = count
+        self.lineHeight = lineHeight
+        self.color = color
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        let left = count - next
+        if left == 0 {
+            return SpacePlan.empty()
+        }
+
+        let fits = (available.height / lineHeight + Size.epsilon).floor() as Int
+        if fits <= 0 {
+            return SpacePlan.wrap("No line fits.")
+        }
+
+        if fits < left {
+            return SpacePlan.partialRender(width: 50, height: (fits as F32) * lineHeight)
+        }
+
+        return SpacePlan.fullRender(width: 50, height: (left as F32) * lineHeight)
+    }
+
+    override fn draw(_ available: Size) {
+        var target = canvas!
+        var y: F32 = 0
+        while next < count && y + lineHeight <= available.height + Size.epsilon {
+            target.drawRectangle(at: PointF(x: 0, y: y), size: SizeF(width: 50, height: lineHeight), paint: CanvasPaint(color: color))
+            y += lineHeight
+            next += 1
+        }
+    }
+
+    fn resetState(hard: Bool) {
+        next = 0
+    }
+
+    fn saveState() -> any Any => next
+
+    fn restoreState(_ state: any Any) {
+        next = state as! Int
+    }
+}
+
+// ---- QuestPDF.LayoutTests PageTests -------------------------------------------
+
+@test
+fn whenContentSizeIsEmptyAppliesMinimalPageSizePerPdfSpecification() {
+    let canvas = generated { container in
+        container.page { page in
+            page.minSize(PageSize(0, 0))
+            page.maxSize(PageSize(100, 100))
+        }
+    }
+
+    expect(canvas.sizes == [SizeF(width: 3, height: 3)])
+}
+
+@test
+fn whenContentSizeIsEmptyAppliesMinimalPageSizePerPdfSpecification2() {
+    let canvas = generated { container in
+        container.page { page in
+            page.minSize(PageSize(1, 2))
+            page.maxSize(PageSize(100, 100))
+        }
+    }
+
+    expect(canvas.sizes == [SizeF(width: 3, height: 3)])
+}
+
+@test
+fn whenContentIsEmptyAppliesMinimumFlexiblePageSize() {
+    let canvas = generated { container in
+        container.page { page in
+            page.minSize(PageSize(200, 300))
+            page.maxSize(PageSize(400, 500))
+        }
+    }
+
+    expect(canvas.sizes == [SizeF(width: 200, height: 300)])
+}
+
+@test
+fn generationRejectsAPageSizeOfZero() {
+    // QuestPDF's `GenerationWorks_WhenPageSizeIsEmpty_AndUsesSizePerPdfSpecification`
+    // takes `Size(0, 0)` and makes a 3 x 3 page; #3 row 37 rejects it.
+    let message = composeError { container in
+        container.page { page in
+            page.size(0, 0)
+        }
+    }
+
+    expect(message == "Page width must be greater than 0.")
+}
+
+@test
+fn generationWorksWhenContentIsEmpty() {
+    let canvas = generated { container in
+        container.page { page in
+            page.size(PageSizes.a4)
+        }
+    }
+
+    expect(canvas.sizes == [SizeF(width: 595, height: 842)])
+}
+
+@test
+fn headerWhenContentIsEmpty() {
+    let canvas = generated { container in
+        container.page { page in
+            page.minSize(PageSize(0, 0))
+            page.maxSize(PageSize(500, 500))
+            _ = page.header().attach(Box(100, 20, Color.red))
+        }
+    }
+
+    expect(canvas.sizes == [SizeF(width: 100, height: 20)])
+    expect(drawn(canvas.pages[0]) == [Drawn(color: Color.red, bounds: RectF(x: 0, y: 0, width: 100, height: 20))])
+}
+
+@test
+fn footerWhenContentIsEmpty() {
+    let canvas = generated { container in
+        container.page { page in
+            page.minSize(PageSize(0, 0))
+            page.maxSize(PageSize(500, 500))
+            _ = page.footer().attach(Box(100, 20, Color.red))
+        }
+    }
+
+    expect(canvas.sizes == [SizeF(width: 100, height: 20)])
+    expect(drawn(canvas.pages[0]) == [Drawn(color: Color.red, bounds: RectF(x: 0, y: 0, width: 100, height: 20))])
+}
+
+@test
+fn footerWhenContentIsEmpty2() {
+    let canvas = generated { container in
+        container.page { page in
+            page.size(200, 300)
+            _ = page.header().attach(Box(100, 20, Color.green))
+            _ = page.footer().attach(Box(100, 20, Color.red))
+        }
+    }
+
+    expect(canvas.sizes == [SizeF(width: 200, height: 300)])
+    expect(drawn(canvas.pages[0]) == [
+        Drawn(color: Color.green, bounds: RectF(x: 0, y: 0, width: 100, height: 20)),
+        Drawn(color: Color.red, bounds: RectF(x: 0, y: 280, width: 100, height: 20)),
+    ])
+}
+
+// ---- Sizes --------------------------------------------------------------------
+
+@test
+fn aPageWithNoSizeIsA4() {
+    let canvas = generated { container in
+        container.page { page in
+            _ = page.content().attach(Lines(3))
+        }
+    }
+
+    expect(canvas.sizes == [SizeF(width: 595, height: 842)])
+}
+
+@test
+fn aPageWithOneBoundIsLaidOutUpToTheOther() {
+    let canvas = generated { container in
+        container.page { page in
+            page.maxSize(PageSize(300, 200))
+            _ = page.content().attach(Lines(3))
+        }
+    }
+
+    expect(canvas.sizes == [SizeF(width: 50, height: 30)])
+    let lower = generated { container in
+        container.page { page in
+            page.minSize(PageSize(300, 200))
+            _ = page.content().attach(Lines(3))
+        }
+    }
+
+    expect(lower.sizes == [SizeF(width: 300, height: 200)])
+}
+
+@test
+fn theFooterOfAPageOfConstantSizeSitsAtItsBottom() {
+    let canvas = generated { container in
+        container.page { page in
+            page.size(200, 100)
+            page.margin(10)
+            _ = page.content().attach(Lines(2))
+            _ = page.footer().attach(Box(30, 10, Color.red))
+        }
+    }
+
+    expect(canvas.sizes == [SizeF(width: 200, height: 100)])
+    let shapes = drawn(canvas.pages[0])
+    expect(shapes.count == 3)
+    expect(shapes[2] == Drawn(color: Color.red, bounds: RectF(x: 10, y: 80, width: 30, height: 10)))
+}
+
+@test
+fn theFooterFollowsTheContentOfAFlexiblePage() {
+    let canvas = generated { container in
+        container.page { page in
+            page.continuousSize(200)
+            _ = page.content().attach(Lines(2))
+            _ = page.footer().attach(Box(30, 10, Color.red))
+        }
+    }
+
+    expect(canvas.sizes == [SizeF(width: 200, height: 30)])
+    expect(drawn(canvas.pages[0])[2] == Drawn(color: Color.red, bounds: RectF(x: 0, y: 20, width: 30, height: 10)))
+}
+
+@test
+fn aContinuousPageIsAsTallAsItsContentAndBreaksAt14400Points() {
+    let canvas = generated { container in
+        container.page { page in
+            page.continuousSize(300)
+            _ = page.content().attach(Lines(1_500))
+        }
+    }
+
+    expect(canvas.sizes == [SizeF(width: 300, height: 14_400), SizeF(width: 300, height: 600)])
+}
+
+@test
+fn theLimitsOfAPageAreKeptWhateverItsBounds() {
+    let canvas = generated { container in
+        container.page { page in
+            page.minSize(PageSize(1, 1))
+            page.maxSize(PageSize(20_000, 20_000))
+            _ = page.content().attach(Box(14_400, 2, Color.red))
+        }
+    }
+
+    expect(canvas.sizes == [SizeF(width: 14_400, height: 3)])
+}
+
+@test
+fn contentLargerThanThePageIsALayoutError() {
+    do {
+        let document = Document.create { container in
+            container.page { page in
+                page.size(100, 100)
+                _ = page.content().attach(Box(200, 10, Color.red))
+            }
+        }
+
+        try document.render(to: PagesCanvas(), settings: DocumentSettings(), container: DocumentContainer())
+        expect(false)
+    } catch {
+        expect(error.description().hasPrefix(DocumentGenerator.layoutErrorIntroduction))
+    }
+}
+
+@test
+fn aPageWrapsWhenTheSpaceIsSmallerThanItsMinimumOrItsSlotsDoNotFit() {
+    let errors = ComposeErrors()
+    let page = Page(composeErrors: errors)
+    page.minSize = PageSize(100, 100)
+    page.maxSize = PageSize(100, 100)
+    expect(page.measure(Size(width: 50, height: 500)).type == .Wrap)
+    (page.header as! Container).child = Box(200, 10, Color.red)
+    expect(page.measure(Size.max).wrapPath.contains("Header"))
+    (page.header as! Container).child = Empty.shared
+    (page.footer as! Container).child = Lines(30)
+    expect(page.measure(Size.max).wrapReason == "The footer does not fit on the page in full.")
+    (page.footer as! Container).child = Empty.shared
+    (page.content as! Container).child = Box(10, 200, Color.red)
+    expect(page.measure(Size.max).type == .Wrap)
+    page.draw(Size.max)
+}
+
+// ---- Slots ----------------------------------------------------------------------
+
+@test
+fn everySlotIsDrawnOnEveryPageInItsOrder() {
+    let canvas = generated { container in
+        container.page { page in
+            page.size(100, 100)
+            page.marginHorizontal(5)
+            page.marginVertical(10)
+            page.pageColor(Color.yellow)
+            _ = page.background().attach(Box(100, 100, Color.gray))
+            _ = page.header().attach(Box(90, 10, Color.green))
+            _ = page.content().attach(Lines(14))
+            _ = page.footer().attach(Box(90, 10, Color.red))
+            _ = page.foreground().attach(Box(20, 20, Color.black))
+        }
+    }
+
+    expect(canvas.sizes.count == 3)
+    for index in 0..<canvas.pages.count {
+        let shapes = drawn(canvas.pages[index])
+        let lines = index < 2 ? 6 : 2
+        require(shapes.count == 5 + lines, "page \(index): \(shapes)")
+        expect(shapes[0] == Drawn(color: Color.yellow, bounds: RectF(x: 0, y: 0, width: 100, height: 100)))
+        expect(shapes[1] == Drawn(color: Color.gray, bounds: RectF(x: 0, y: 0, width: 100, height: 100)))
+        expect(shapes[2] == Drawn(color: Color.green, bounds: RectF(x: 5, y: 10, width: 90, height: 10)))
+        expect(shapes[3] == Drawn(color: Color.blue, bounds: RectF(x: 5, y: 20, width: 50, height: 10)))
+        expect(shapes[3 + lines] == Drawn(color: Color.red, bounds: RectF(x: 5, y: 80, width: 90, height: 10)))
+        expect(shapes[4 + lines] == Drawn(color: Color.black, bounds: RectF(x: 0, y: 0, width: 20, height: 20)))
+    }
+}
+
+@test
+fn thePageColourIsUnderContentOnAnyLayer() {
+    let canvas = generated { container in
+        container.page { page in
+            page.size(50, 50)
+            page.pageColor(Color.yellow)
+            _ = page.content().attach(Box(10, 10, Color.red))
+        }
+    }
+
+    let layers = canvas.pages[0].layers
+    expect(layers.count == 2 && layers[0].zIndex == Int.min && layers[1].zIndex == 0)
+}
+
+@test
+fn aTransparentPageColourDrawsNothing() {
+    let canvas = generated { container in
+        container.page { page in
+            page.size(50, 50)
+        }
+    }
+
+    expect(drawn(canvas.pages[0]).isEmpty)
+}
+
+@test
+fn eachPageSetStartsOnANewPageWithItsOwnSize() {
+    let canvas = generated { container in
+        container.page { page in
+            page.size(100, 50)
+            _ = page.content().attach(Lines(8))
+        }
+
+        container.page { page in
+            page.size(200, 300)
+        }
+    }
+
+    expect(canvas.sizes == [SizeF(width: 100, height: 50), SizeF(width: 100, height: 50), SizeF(width: 200, height: 300)])
+}
+
+@test
+fn thePageNamesItsSlotsAsChildrenAndWrapsThem() {
+    let page = Page(composeErrors: ComposeErrors())
+    expect(page.children().count == 5)
+    page.createProxy { child in ElementProxy(child) }
+    for child in page.children() {
+        expect(child is ElementProxy)
+    }
+
+    expect(page.bounds.min == PageSizes.a4.size && page.bounds.max == PageSizes.a4.size)
+    page.minSize = PageSize(0, 20_000)
+    expect(page.bounds.min == Size(width: 3, height: 14_400) && page.bounds.max == Size.max)
+}

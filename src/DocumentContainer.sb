@@ -1,0 +1,95 @@
+module Pdf
+
+import Anbu.Draw.{ ImageTable }
+import Pdf.Layout
+
+/// What a document is composed into: its page sets, in order (QuestPDF's
+/// `IDocumentContainer`). `DocumentSource.compose(_:)` is given one each
+/// time the document is generated; it cannot be made otherwise.
+///
+/// Every page set added with `page(_:)` starts on a new page and has its
+/// own size, margins and slots.
+///
+/// ```sable
+/// let document = Document.create { container in
+///     container.page { page in
+///         page.size(PageSizes.a5)
+///         _ = page.content().container()
+///     }
+///     container.page { page in
+///         page.size(PageSizes.a5.landscape())
+///     }
+/// }
+/// assert(try! document.generatePdf().count > 0)
+/// ```
+public final class DocumentContainer {
+    /// The compose errors every container of the document records into.
+    package let composeErrors = ComposeErrors()
+
+    /// The images the document's elements draw, by handle: what the back
+    /// end resolves them through (#49 adds to it).
+    package let images = ImageTable()
+
+    /// The page sets, in order.
+    package private(set) var pages: Page[>..] = []
+
+    // The index of the first page set of each part of a merged document.
+    var partStarts: Int[>..] = []
+
+    /// An empty container: made only by generation.
+    package init() { }
+
+    /// Adds a page set, configured by `build`, and returns this container.
+    ///
+    /// ```sable
+    /// let document = Document.create { container in
+    ///     container.page { page in
+    ///         page.margin(20)
+    ///     }
+    /// }
+    /// assert(try! document.generatePdf().count > 0)
+    /// ```
+    @discardable
+    public fn page(_ build: (PageDescriptor) -> Void) -> DocumentContainer {
+        let page = Page(composeErrors: composeErrors)
+        build(PageDescriptor(page))
+        pages.append(page)
+        return self
+    }
+
+    /// Starts the next part of a merged document: the page sets added from
+    /// now on are its own.
+    package fn beginPart() {
+        partStarts.append(pages.count)
+    }
+
+    /// The whole document as one element.
+    package var content: DocumentContent => DocumentContent(elements(0, pages.count))
+
+    /// The parts of a merged document, each as one element; the whole
+    /// document as the one part when no part was begun.
+    package var parts: DocumentContent[>..] {
+        get {
+            if partStarts.isEmpty {
+                return [content]
+            }
+
+            var found: DocumentContent[>..] = []
+            for index in 0..<partStarts.count {
+                let end = index + 1 < partStarts.count ? partStarts[index + 1] : pages.count
+                found.append(DocumentContent(elements(partStarts[index], end)))
+            }
+
+            return found
+        }
+    }
+
+    fn elements(_ start: Int, _ end: Int) -> Element[>..] {
+        var found: Element[>..] = []
+        for index in start..<end {
+            found.append(pages[index])
+        }
+
+        return found
+    }
+}

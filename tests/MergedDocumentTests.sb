@@ -1,0 +1,93 @@
+module MergedDocumentTests
+
+// MergedDocument: original page numbers by default, each part from 1 with
+// its own total; continuous numbers across the whole; its own metadata and
+// settings, the parts' not read; each part on pages of its own.
+
+import Sable.Testing
+import Pdf
+import Pdf.Layout
+
+// Records the page number and total it is drawn on, in the second pass.
+final class Numbers {
+    var seen: String[>..] = []
+}
+
+final class PageNumber: Element, PageContextAware {
+    let numbers: Numbers
+    var pageContext = PageContext()
+
+    init(_ numbers: Numbers) {
+        self.numbers = numbers
+        super.init()
+    }
+
+    override fn applyCaching() -> Bool => false
+
+    override fn measure(_ available: Size) -> SpacePlan => SpacePlan.fullRender(width: 10, height: 10)
+
+    override fn draw(_ available: Size) {
+        if !pageContext.isInitialRenderingPhase {
+            numbers.seen.append("\(pageContext.currentPage)/\(pageContext.documentLength)")
+        }
+    }
+}
+
+fn part(_ numbers: Numbers, pages: Int) -> Document {
+    return Document.create { container in
+        for _ in 0..<pages {
+            container.page { page in
+                page.size(PageSizes.a6)
+                _ = page.footer().attach(PageNumber(numbers))
+            }
+        }
+    }
+}
+
+@test
+fn eachPartIsNumberedFromOneByDefault() {
+    let numbers = Numbers()
+    let merged = Document.merge(part(numbers, pages: 2), part(numbers, pages: 3))
+    expect(!merged.continuousPageNumbers)
+    _ = try! merged.generatePdf()
+    expect(numbers.seen == ["1/2", "2/2", "1/3", "2/3", "3/3"])
+
+    numbers.seen = []
+    _ = try! merged.useContinuousPageNumbers().useOriginalPageNumbers().generatePdf()
+    expect(numbers.seen == ["1/2", "2/2", "1/3", "2/3", "3/3"])
+}
+
+@test
+fn continuousNumbersRunAcrossTheWhole() {
+    let numbers = Numbers()
+    let merged = Document.merge(part(numbers, pages: 2), part(numbers, pages: 1)).useContinuousPageNumbers()
+    expect(merged.continuousPageNumbers)
+    _ = try! merged.generatePdf()
+    expect(numbers.seen == ["1/3", "2/3", "3/3"])
+}
+
+@test
+fn theMergedDocumentsMetadataAndSettingsAreItsOwn() {
+    let plain = DocumentSettings()
+    plain.compressDocument = false
+    let numbers = Numbers()
+    let first = part(numbers, pages: 1).withSettings(plain)
+    let merged = Document.merge(first, first)
+    expect(merged.settings.compressDocument && merged.metadata !== first.metadata)
+    expect(String.fromUtf8Lossy(try! merged.generatePdf()).contains("/ObjStm"))
+
+    let metadata = DocumentMetadata()
+    metadata.title = "Merged"
+    let same = merged.withMetadata(metadata).withSettings(plain)
+    expect(same === merged && merged.metadata === metadata && merged.settings === plain)
+    expect(!String.fromUtf8Lossy(try! merged.generatePdf()).contains("/ObjStm"))
+}
+
+@test
+fn composeAddsEveryPartAsAPartOfItsOwn() {
+    let numbers = Numbers()
+    let merged = Document.merge(part(numbers, pages: 2), part(numbers, pages: 1))
+    let container = DocumentContainer()
+    merged.compose(container)
+    expect(container.pages.count == 3 && container.parts.count == 2)
+}

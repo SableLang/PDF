@@ -1,0 +1,31 @@
+module SettingsTests
+
+// Settings: QuestPDF's defaults, and what the generator is told of them.
+// A test that changes a setting puts it back, in the "settings" collection
+// so that no other test sees it changed.
+
+import Sable.Testing
+import Pdf
+
+@test(collection: "settings")
+fn theDefaultsAreQuestPdfs() {
+    expect(Settings.enableCaching && !Settings.enableDetailedLayoutErrors && Settings.pageLimit == 100_000)
+    expect(Settings.throwOnMissingTextGlyphs && Settings.throwOnMissingFontFamilies && !Settings.useSystemFonts)
+    expect(Settings.fontDiscoveryPath == none && Settings.temporaryStoragePath == none)
+}
+
+@test(collection: "settings")
+fn theGeneratorIsToldTheSettings() {
+    let caching = Settings.enableCaching
+    let detailed = Settings.enableDetailedLayoutErrors
+    let limit = Settings.pageLimit
+    Settings.enableCaching = false
+    Settings.enableDetailedLayoutErrors = true
+    Settings.pageLimit = 7
+    let options = Settings.generationOptions()
+    Settings.enableCaching = caching
+    Settings.enableDetailedLayoutErrors = detailed
+    Settings.pageLimit = limit
+    expect(!options.enableCaching && options.enableDetailedLayoutErrors && options.pageLimit == 7)
+    expect(options.contentDirection == none)
+}

@@ -1,0 +1,71 @@
+module Pdf
+
+import Pdf.Layout.{ GenerationOptions }
+
+/// The library's global settings (QuestPDF `Settings`): read when a
+/// generation starts, never by the modules below `Pdf`. They are global
+/// and mutable; set them once, before generating, as a program starts.
+///
+/// | Setting | Default | What it does |
+/// |---|---|---|
+/// | `enableCaching` | true | the layout cache (#43) |
+/// | `enableDetailedLayoutErrors` | false | a layout error names where the content does not fit (#43, #53) |
+/// | `pageLimit` | 100 000 | the most pages a document may have before generation stops (#3 row 13) |
+/// | `throwOnMissingTextGlyphs` | true | text with a glyph no font has fails (#37, #41) |
+/// | `throwOnMissingFontFamilies` | true | a font family that is not registered fails (#37) |
+/// | `useSystemFonts` | false | the system's fonts are looked through (#37) |
+/// | `fontDiscoveryPath` | none: the application's own directory | where fonts are looked for (#37) |
+/// | `temporaryStoragePath` | none | where `generatePdfAndShow` writes, before the system's temporary directory |
+///
+/// QuestPDF's `License` and licence check are not kept, nor its obsolete
+/// settings.
+///
+/// ```sable
+/// assert(Settings.enableCaching && !Settings.enableDetailedLayoutErrors)
+/// assert(Settings.pageLimit == 100_000 && Settings.temporaryStoragePath == none)
+/// ```
+public struct Settings {
+    /// Whether the layout cache is used; true by default.
+    public static var enableCaching: Bool = true
+
+    /// Whether a layout error describes where the content does not fit;
+    /// false by default.
+    public static var enableDetailedLayoutErrors: Bool = false
+
+    /// The most pages a document may have; 100 000 by default.
+    public static var pageLimit: Int = GenerationOptions.defaultPageLimit
+
+    /// Whether text with a glyph no font has fails; true by default.
+    public static var throwOnMissingTextGlyphs: Bool = true
+
+    /// Whether a font family that is not registered fails; true by default.
+    public static var throwOnMissingFontFamilies: Bool = true
+
+    /// Whether the system's fonts are looked through; false by default.
+    public static var useSystemFonts: Bool = false
+
+    /// Where fonts are looked for; none for the application's own
+    /// directory.
+    public static var fontDiscoveryPath: String? = none
+
+    /// The directory `generatePdfAndShow` writes its preview to, if it can;
+    /// none for the system's temporary directory.
+    public static var temporaryStoragePath: String? = none
+
+    /// What the generator is told, from these settings and the document's:
+    /// the cache, detailed errors and the page limit from here; the content
+    /// direction is given to each page beforehand, so none is passed on.
+    ///
+    /// ```sable
+    /// let options = Settings.generationOptions()
+    /// assert(options.enableCaching && options.contentDirection == none)
+    /// ```
+    package static fn generationOptions() -> GenerationOptions {
+        var options = GenerationOptions()
+        options.enableCaching = Settings.enableCaching
+        options.enableDetailedLayoutErrors = Settings.enableDetailedLayoutErrors
+        options.pageLimit = Settings.pageLimit
+        options.contentDirection = none
+        return options
+    }
+}

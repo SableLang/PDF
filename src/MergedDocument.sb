@@ -1,0 +1,83 @@
+module Pdf
+
+/// Documents joined into one file, one after another (QuestPDF
+/// `MergedDocument`): what `Document.merge` makes.
+///
+/// Each part is laid out on its own: its sections are its own, so a link
+/// to "intro" in the second part goes to the second part's "intro"
+/// (#43, #51). By default each part numbers its pages from 1, with its own
+/// total (`useOriginalPageNumbers`); `useContinuousPageNumbers` numbers
+/// them across the whole. The merged document's metadata and settings are
+/// its own: the parts' are not read.
+///
+/// ```sable
+/// let part = Document.create { container in
+///     container.page { page in page.size(PageSizes.a6) }
+/// }
+/// let settings = DocumentSettings()
+/// settings.compressDocument = false
+/// let merged = Document.merge(part, part).useContinuousPageNumbers().withSettings(settings)
+/// let file = String.fromUtf8Lossy(try! merged.generatePdf())
+/// assert(file.contains("/Count 2"))
+/// ```
+public final class MergedDocument: DocumentSource {
+    let documents: (any DocumentSource)[>..]
+    var ownMetadata = DocumentMetadata()
+    var ownSettings = DocumentSettings()
+
+    /// Whether pages are numbered across the whole; false by default.
+    public private(set) var continuousPageNumbers = false
+
+    /// The documents, in order.
+    package init(_ documents: (any DocumentSource)[:]) {
+        var parts: (any DocumentSource)[>..] = []
+        for document in documents {
+            parts.append(document)
+        }
+
+        self.documents = parts
+    }
+
+    /// The merged document's metadata.
+    public var metadata: DocumentMetadata => ownMetadata
+
+    /// The merged document's settings.
+    public var settings: DocumentSettings => ownSettings
+
+    /// Each part numbers its pages from 1, with its own total: the default.
+    @discardable
+    public fn useOriginalPageNumbers() -> MergedDocument {
+        continuousPageNumbers = false
+        return self
+    }
+
+    /// The pages are numbered from 1 across the whole, with one total.
+    @discardable
+    public fn useContinuousPageNumbers() -> MergedDocument {
+        continuousPageNumbers = true
+        return self
+    }
+
+    /// The merged document, with `metadata` as its own.
+    @discardable
+    public fn withMetadata(_ metadata: DocumentMetadata) -> MergedDocument {
+        ownMetadata = metadata
+        return self
+    }
+
+    /// The merged document, with `settings` as its own.
+    @discardable
+    public fn withSettings(_ settings: DocumentSettings) -> MergedDocument {
+        ownSettings = settings
+        return self
+    }
+
+    /// Composes every part into the container, in order, each as a part
+    /// of its own.
+    public fn compose(_ document: DocumentContainer) {
+        for part in documents {
+            document.beginPart()
+            part.compose(document)
+        }
+    }
+}

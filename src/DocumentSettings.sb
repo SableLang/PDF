@@ -1,0 +1,89 @@
+module Pdf
+
+import Pdf.Layout.{ ContentDirection }
+
+/// How a document is generated (QuestPDF `DocumentSettings`): the
+/// conformance it is written to, whether its streams are compressed, how
+/// images are compressed and rasterised, and its content direction.
+///
+/// A document gives its settings through `DocumentSource.settings`;
+/// `Document.withSettings(_:)` sets them on a document made with
+/// `Document.create`. Each generation reads them once, as it starts.
+///
+/// | Property | Default |
+/// |---|---|
+/// | `pdfAConformance` | `.None` (#25) |
+/// | `pdfUaConformance` | `.None` (#26) |
+/// | `compressDocument` | true: streams Flate-compressed, objects in object streams |
+/// | `imageCompressionQuality` | `.High` (#20) |
+/// | `imageRasterDpi` | 288, `defaultRasterDpi` × 4 |
+/// | `contentDirection` | `.LeftToRight` |
+///
+/// QuestPDF's obsolete `PdfA` flag is not kept.
+///
+/// ```sable
+/// let settings = DocumentSettings()
+/// assert(settings.compressDocument && settings.imageRasterDpi == 288)
+/// settings.compressDocument = false
+/// assert(DocumentSettings().compressDocument)
+/// ```
+public final class DocumentSettings {
+    /// 72: the resolution of a point, one dot per point.
+    public static let defaultRasterDpi = 72
+
+    /// The PDF/A conformance; none by default.
+    public var pdfAConformance: PdfAConformance = PdfAConformance.None
+
+    /// The PDF/UA conformance; none by default.
+    public var pdfUaConformance: PdfUaConformance = PdfUaConformance.None
+
+    /// Whether streams are compressed; true by default. Off, the file is
+    /// written as it is, which is what tests read back as text.
+    public var compressDocument: Bool = true
+
+    /// How opaque images are compressed; `.High` by default.
+    public var imageCompressionQuality: ImageCompressionQuality = ImageCompressionQuality.High
+
+    /// The resolution, in dots per inch on the page, of what is rasterised:
+    /// images re-sampled down to it and effects PDF cannot draw as
+    /// vectors (a blurred shadow). 288 by default.
+    public var imageRasterDpi: Int = DocumentSettings.defaultRasterDpi * 4
+
+    /// The direction content flows in where a page does not set one; left
+    /// to right by default.
+    public var contentDirection: ContentDirection = ContentDirection.LeftToRight
+
+    /// The settings by default: QuestPDF's `DocumentSettings.Default` (`default` is
+    /// a keyword in Sable), a fresh object every time.
+    public init() { }
+
+    /// Whether the file is tagged (ISO 32000-2 14.8): when it is to be
+    /// PDF/UA, or PDF/A level A.
+    ///
+    /// ```sable
+    /// let settings = DocumentSettings()
+    /// settings.pdfAConformance = .PdfA2A
+    /// assert(settings.isTagged)
+    /// ```
+    public var isTagged: Bool => pdfUaConformance != PdfUaConformance.None || pdfAConformance.isLevelA
+
+    /// A copy, so that a generation may change one setting without
+    /// touching the caller's object.
+    ///
+    /// ```sable
+    /// let settings = DocumentSettings()
+    /// let copy = settings.copy()
+    /// copy.imageRasterDpi = 72
+    /// assert(settings.imageRasterDpi == 288 && copy !== settings)
+    /// ```
+    public fn copy() -> DocumentSettings {
+        let copy = DocumentSettings()
+        copy.pdfAConformance = pdfAConformance
+        copy.pdfUaConformance = pdfUaConformance
+        copy.compressDocument = compressDocument
+        copy.imageCompressionQuality = imageCompressionQuality
+        copy.imageRasterDpi = imageRasterDpi
+        copy.contentDirection = contentDirection
+        return copy
+    }
+}

@@ -1,0 +1,49 @@
+module Pdf
+
+/// The PDF/A conformance a document is generated to (QuestPDF
+/// `PDFA_Conformance`): none, or a part and level of ISO 19005-2 (PDF/A-2)
+/// or ISO 19005-3 (PDF/A-3). Level A is accessible (tagged), level B is
+/// basic (what is seen is preserved), level U adds Unicode for all text.
+/// PDF/A-1 is not offered, as QuestPDF does not offer it.
+///
+/// Writing the file to the standard is #25's; `DocumentSettings` holds the
+/// choice, and level A turns tagging on (`DocumentSettings.isTagged`).
+///
+/// ```sable
+/// let settings = DocumentSettings()
+/// assert(settings.pdfAConformance == .None)
+/// settings.pdfAConformance = .PdfA3B
+/// assert(settings.pdfAConformance.isLevelA == false)
+/// assert(PdfAConformance.PdfA2A.isLevelA)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public enum PdfAConformance {
+    /// No PDF/A conformance: the default.
+    None
+
+    /// PDF/A-2a (ISO 19005-2, level A).
+    PdfA2A
+
+    /// PDF/A-2b (ISO 19005-2, level B).
+    PdfA2B
+
+    /// PDF/A-2u (ISO 19005-2, level U).
+    PdfA2U
+
+    /// PDF/A-3a (ISO 19005-3, level A).
+    PdfA3A
+
+    /// PDF/A-3b (ISO 19005-3, level B).
+    PdfA3B
+
+    /// PDF/A-3u (ISO 19005-3, level U).
+    PdfA3U
+
+    /// Whether it is level A, which asks for a tagged file (ISO 19005-2
+    /// 6.8).
+    ///
+    /// ```sable
+    /// assert(PdfAConformance.PdfA3A.isLevelA && !PdfAConformance.PdfA2U.isLevelA)
+    /// ```
+    public var isLevelA: Bool => self == .PdfA2A || self == .PdfA3A
+}

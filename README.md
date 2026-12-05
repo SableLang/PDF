@@ -30,7 +30,7 @@ let document = Document.create { container in
         }
     }
 }
-try document.generatePdf("hello.pdf")
+try document.generatePdf(to: "hello.pdf")
 ```
 
 (What it is to look like. None of it is written yet: see Status.)

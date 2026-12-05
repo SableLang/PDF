@@ -1,0 +1,19 @@
+module ImageGenerationSettingsTests
+
+// ImageGenerationSettings: QuestPDF's defaults, a new object each time.
+
+import Sable.Testing
+import Pdf
+
+@test
+fn theDefaultsAreQuestPdfs() {
+    let settings = ImageGenerationSettings()
+    expect(settings.imageFormat == .Png && settings.imageCompressionQuality == .High)
+    expect(settings.rasterDpi == 288 && !settings.useTransparentBackground)
+    settings.imageFormat = .Jpeg
+    settings.imageCompressionQuality = .Best
+    settings.rasterDpi = 72
+    settings.useTransparentBackground = true
+    expect(settings.imageFormat == .Jpeg && settings.imageCompressionQuality == .Best && settings.rasterDpi == 72 && settings.useTransparentBackground)
+    expect(ImageGenerationSettings().imageFormat == .Png)
+}

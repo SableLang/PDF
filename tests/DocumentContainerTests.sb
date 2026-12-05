@@ -1,0 +1,31 @@
+module DocumentContainerTests
+
+// DocumentContainer: page sets in order, sharing its compose errors; the
+// whole as one element and as parts.
+
+import Sable.Testing
+import Pdf
+import Pdf.Layout
+
+@test
+fn pageSetsAreAddedInOrderAndShareTheErrors() {
+    let container = DocumentContainer()
+    let returned = container.page { page in page.size(PageSizes.a5) }.page { page in page.size(PageSizes.a6) }
+    expect(returned === container && container.pages.count == 2)
+    expect(container.pages[0].minSize == PageSizes.a5 && container.pages[1].minSize == PageSizes.a6)
+    expect(container.pages[0].composeErrors === container.composeErrors)
+    expect(container.content.children().count == 2)
+}
+
+@test
+fn partsSplitThePageSets() {
+    let container = DocumentContainer()
+    expect(container.parts.count == 1)
+    container.beginPart()
+    container.page { _ in }
+    container.page { _ in }
+    container.beginPart()
+    container.page { _ in }
+    let parts = container.parts
+    expect(parts.count == 2 && parts[0].children().count == 2 && parts[1].children().count == 1)
+}
