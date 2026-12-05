@@ -1,0 +1,25 @@
+module RepeatContextTypeTests
+
+// RepeatContextType: the three kinds, and which the fluent methods give.
+
+import Sable.Testing
+import Pdf.Layout
+
+@test
+fn theFluentMethodsMarkWhatTheyRepeat() {
+    let root = Container.detached()
+    expect((root.`repeat`() as! RepeatContent).context == RepeatContextType.Other)
+    let header = Container.detached()
+    _ = header.repeatingHeader { _ in }
+    let element = header.child as! RepeatingHeaderFooter
+    expect((element.header.children()[0] as! RepeatContent).context == .PageHeader)
+    let footer = Container.detached()
+    _ = footer.repeatingFooter { _ in }
+    expect(((footer.child as! RepeatingHeaderFooter).footer.children()[0] as! RepeatContent).context == .PageFooter)
+}
+
+@test
+fn theKindsAreDistinct() {
+    expect(RepeatContextType.PageHeader != RepeatContextType.PageFooter)
+    expect("\(RepeatContextType.Other)" == "Other")
+}

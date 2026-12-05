@@ -1,0 +1,46 @@
+module Pdf.Layout
+
+extension Container {
+    /// The content if `condition` holds, and nothing otherwise (QuestPDF
+    /// `ShowIf(bool)`). It adds no element: if `condition` holds, it answers
+    /// this container; if not, a new detached one, so whatever is composed
+    /// into it is dropped (#3, row 8: QuestPDF's behaviour, kept on purpose:
+    /// it is how content is made conditional). A misuse inside the dropped
+    /// content is still recorded on this document.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// assert(root.showIf(true) === root)
+    /// let dropped = root.showIf(false)
+    /// _ = dropped.container()
+    /// assert(dropped !== root && root.child === Empty.shared)
+    /// ```
+    public fn showIf(_ condition: Bool) -> Container {
+        if condition {
+            return self
+        }
+
+        let dropped = Container.detached()
+        dropped.composeErrors.handOver(to: composeErrors)
+        return dropped
+    }
+
+    /// Shows the content only on the pages `predicate` answers yes for
+    /// (QuestPDF `ShowIf(Predicate<IShowIfContext>)`): told the page number
+    /// and the page count (`ShowIfContext`). Elsewhere the content takes no
+    /// room. Returns the container the content goes in.
+    ///
+    /// The predicate is called on every measure and draw: at least twice per
+    /// page, since the document is laid out twice, and in the first pass the
+    /// page count is not known yet (`totalPages` is `none`). It should
+    /// answer from the context alone.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// let content = root.showIf { context in context.pageNumber % 2 == 0 }
+    /// assert(root.child === content && content is ShowIf)
+    /// ```
+    public fn showIf(_ predicate: @escaping (ShowIfContext) -> Bool, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return attach(ShowIf(predicate), file: file, line: line, function: function)
+    }
+}

@@ -1,0 +1,71 @@
+module Pdf.Layout
+
+/// Content shown on the pages a predicate picks (QuestPDF `ShowIf`): what
+/// `showIf(_:)` with a predicate attaches.
+///
+/// The predicate is asked on every measure and every draw, with the page
+/// being laid out (`ShowIfContext`). Where it answers no, the element
+/// measures as `Empty` and draws nothing; where it answers yes, it is its
+/// child. Since the document is laid out twice (#43), the predicate runs at
+/// least twice per page, and in the first pass without the page count.
+///
+/// It is never cached (`applyCaching()`): the predicate may answer
+/// differently in the second pass, once the page count is known. What is
+/// below it may be.
+///
+/// ```sable
+/// let element = ShowIf { context in context.pageNumber % 2 == 0 }
+/// let context = PageContext()
+/// element.pageContext = context
+/// context.incrementPageNumber()
+/// assert(element.measure(Size(width: 100, height: 100)).type == .Empty)
+/// context.incrementPageNumber()
+/// assert(element.measure(Size(width: 100, height: 100)).type == .FullRender)
+/// ```
+package final class ShowIf: Container, PageContextAware {
+    /// The page context of the document being generated.
+    package var pageContext = PageContext()
+
+    /// Whether to show the content where it is.
+    package let predicate: (ShowIfContext) -> Bool
+
+    /// Content shown where `predicate` answers yes.
+    package init(_ predicate: @escaping (ShowIfContext) -> Bool) {
+        self.predicate = predicate
+        super.init()
+    }
+
+    /// Whether the content is shown on the page being laid out.
+    package var isVisible: Bool {
+        get {
+            let total: Int? = pageContext.isInitialRenderingPhase ? none : pageContext.documentLength
+            return predicate(ShowIfContext(pageNumber: pageContext.currentPage, totalPages: total))
+        }
+    }
+
+    /// `Empty` where hidden; the child's plan where shown.
+    package override fn measure(_ available: Size) -> SpacePlan {
+        if !isVisible {
+            return SpacePlan.empty()
+        }
+
+        return super.measure(available)
+    }
+
+    /// The child, where shown.
+    package override fn draw(_ available: Size) {
+        if isVisible {
+            child.draw(available)
+        }
+    }
+
+    /// No: the predicate may answer differently in each pass. The child is
+    /// cached if it may be.
+    package override fn applyCaching() -> Bool {
+        if child.applyCaching() && !(child is Empty) {
+            child = SnapshotCacheRecorderProxy(child)
+        }
+
+        return false
+    }
+}

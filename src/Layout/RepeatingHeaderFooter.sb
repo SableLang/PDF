@@ -1,0 +1,160 @@
+module Pdf.Layout
+
+import Sable.Drawing.{ PointF }
+
+/// A header and a footer around content, repeated on every page the content
+/// is on (QuestPDF `RepeatingHeaderFooter`): what `repeatingHeader(_:)` and
+/// `repeatingFooter(_:)` make. The page uses it (#44).
+///
+/// Repeating is the work of the `RepeatContent` the fluent methods put around
+/// the header and the footer; this element measures and draws the three
+/// parts on each page.
+///
+/// - **Plan**: the header and the footer are measured in the whole space
+///   offered; either counts as not fitting (height 0) unless it fits in
+///   full or is `Empty`. The content is measured in what they leave.
+/// - **Measure**: content with nothing left is `Empty`: the header and
+///   footer are not drawn after it. Otherwise a wrap if the content, the
+///   header or the footer does not fit, or if the three together are wider
+///   or taller than the space; else the widest of the three by the sum of
+///   their heights, a full render once the content fits in full.
+/// - **Draw**: the three, each the block's width (the widest), one under the
+///   other: header, content, footer. The footer follows the content; it is
+///   not pinned to the bottom. Right to left, the block is right-aligned.
+///
+/// The three slots are plain containers until the structure debug pointers
+/// of #53 name them "Header", "Content" and "Footer".
+///
+/// ```sable
+/// let element = RepeatingHeaderFooter()
+/// assert(element.children().count == 3)
+/// assert(element.measure(Size(width: 100, height: 100)) == SpacePlan.fullRender(width: 0, height: 0))
+/// ```
+package final class RepeatingHeaderFooter: Element, ContentDirectionAware {
+    /// The direction content flows in, where the element is.
+    package var contentDirection: ContentDirection = .LeftToRight
+
+    /// What goes above the content.
+    package var header: Element = Container()
+
+    /// The content.
+    package var content: Element = Container()
+
+    /// What goes below the content.
+    package var footer: Element = Container()
+
+    /// The header, the content and the footer.
+    package override fn children() -> Element[>..] {
+        return [header, content, footer]
+    }
+
+    /// Replaces each of the three with `wrap` of it.
+    package override fn createProxy(_ wrap: (Element) -> Element) {
+        header = wrap(header)
+        content = wrap(content)
+        footer = wrap(footer)
+    }
+
+    /// See the type.
+    package override fn measure(_ available: Size) -> SpacePlan {
+        let parts = plan(available)
+        if parts.content.type == .Empty {
+            return SpacePlan.empty()
+        }
+
+        if parts.content.type == .Wrap {
+            return SpacePlan.wrap("The main content does not fit on the page.")
+        }
+
+        if !RepeatingHeaderFooter.fits(parts.header) {
+            return SpacePlan.wrap("The repeating header does not fit fully on the page.")
+        }
+
+        if !RepeatingHeaderFooter.fits(parts.footer) {
+            return SpacePlan.wrap("The repeating footer does not fit fully on the page.")
+        }
+
+        let width = parts.width
+        let height = parts.header.height + parts.content.height + parts.footer.height
+        if width.isGreater(than: available.width) {
+            return SpacePlan.wrap("The header, the content and the footer together require more horizontal space than available.")
+        }
+
+        if height.isGreater(than: available.height) {
+            return SpacePlan.wrap("The header, the content and the footer together require more vertical space than available.")
+        }
+
+        if parts.content.type == .FullRender {
+            return SpacePlan.fullRender(width: width, height: height)
+        }
+
+        return SpacePlan.partialRender(width: width, height: height)
+    }
+
+    /// See the type.
+    package override fn draw(_ available: Size) {
+        let parts = plan(available)
+        let width = parts.width
+        let left: F32 = contentDirection == .RightToLeft ? available.width - width : 0
+        var top: F32 = 0
+        drawPart(header, at: PointF(x: left, y: top), size: Size(width: width, height: parts.header.height))
+        top += parts.header.height
+        drawPart(content, at: PointF(x: left, y: top), size: Size(width: width, height: parts.content.height))
+        top += parts.content.height
+        drawPart(footer, at: PointF(x: left, y: top), size: Size(width: width, height: parts.footer.height))
+    }
+
+    // Draws `part` in `size`, its top left at `offset`.
+    fn drawPart(_ part: Element, at offset: PointF, size: Size) {
+        guard var target = canvas else {
+            part.draw(size)
+            return
+        }
+
+        target.save()
+        target.translate(offset)
+        part.draw(size)
+        target.restore()
+    }
+
+    // The three plans: the header and the footer in the whole space, the
+    // content in what they leave. A part that does not fit counts as
+    // nothing.
+    fn plan(_ available: Size) -> Parts {
+        let top = header.measure(available)
+        let bottom = footer.measure(available)
+        let headerHeight: F32 = RepeatingHeaderFooter.fits(top) ? top.height : 0
+        let footerHeight: F32 = RepeatingHeaderFooter.fits(bottom) ? bottom.height : 0
+        let middle = content.measure(Size(width: available.width, height: available.height - headerHeight - footerHeight))
+        return Parts(header: top, content: middle, footer: bottom)
+    }
+
+    // Whether a header or footer's plan fits: in full, or with nothing to
+    // draw.
+    static fn fits(_ plan: SpacePlan) -> Bool {
+        return plan.type == .FullRender || plan.type == .Empty
+    }
+}
+
+// The plans of the three parts on one page.
+struct Parts {
+    let header: SpacePlan
+    let content: SpacePlan
+    let footer: SpacePlan
+
+    // The block's width: the widest of the three.
+    var width: F32 {
+        get {
+            var widest = header.width
+            if content.width > widest {
+                widest = content.width
+            }
+
+            if footer.width > widest {
+                widest = footer.width
+            }
+
+            return widest
+        }
+    }
+}

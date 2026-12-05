@@ -1,0 +1,18 @@
+module Pdf.Layout
+
+extension Container {
+    /// Draws the content whole on one page or moves it to the next (QuestPDF
+    /// `ShowEntire`). Returns the container the content goes in.
+    ///
+    /// Content that is taller than a page never fits, and is a layout
+    /// error; `keepTogether()` lets it split instead.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// let content = root.showEntire()
+    /// assert(root.child === content && content is ShowEntire)
+    /// ```
+    public fn showEntire(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return attach(ShowEntire(), file: file, line: line, function: function)
+    }
+}

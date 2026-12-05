@@ -1,0 +1,68 @@
+module Pdf.Layout
+
+extension Container {
+    /// Puts a header above the content, drawn again on every page the
+    /// content is on (QuestPDF `RepeatingHeader`). `build` composes the
+    /// header, once, when this is called; the method returns the container
+    /// the content goes in.
+    ///
+    /// The header must fit in full on every page. It is not drawn once the
+    /// content is done. Inside it, `showOnlyFirstOccurrence()` shows on the
+    /// first page only and `skipFirstOccurrence()` from the second on.
+    /// Chained with `repeatingFooter(_:)`, the footer goes around the
+    /// content inside the header's.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// var header: Container? = none
+    /// let content = root.repeatingHeader { slot in
+    ///     header = slot
+    /// }
+    /// let element = root.child as! RepeatingHeaderFooter
+    /// assert(element.content === content && header?.composeErrors.messages.isEmpty == true)
+    /// ```
+    public fn repeatingHeader(_ build: (Container) -> Void, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        let element = RepeatingHeaderFooter()
+        let header = Container()
+        let content = Container()
+        element.header = header
+        element.content = content
+        attachSlots(element, header, content, file: file, line: line, function: function)
+        build(header.attach(RepeatContent(.PageHeader), file: file, line: line, function: function))
+        return content
+    }
+
+    /// Puts a footer below the content, drawn again on every page the
+    /// content is on (QuestPDF `RepeatingFooter`). `build` composes the
+    /// footer, once, when this is called; the method returns the container
+    /// the content goes in.
+    ///
+    /// The footer must fit in full on every page. It follows the content,
+    /// and is not pinned to the bottom of the space; it is not drawn once
+    /// the content is done.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// let content = root.repeatingFooter { _ in }
+    /// let element = root.child as! RepeatingHeaderFooter
+    /// assert(element.content === content && element.footer.children()[0] is RepeatContent)
+    /// ```
+    public fn repeatingFooter(_ build: (Container) -> Void, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        let element = RepeatingHeaderFooter()
+        let footer = Container()
+        let content = Container()
+        element.footer = footer
+        element.content = content
+        attachSlots(element, footer, content, file: file, line: line, function: function)
+        build(footer.attach(RepeatContent(.PageFooter), file: file, line: line, function: function))
+        return content
+    }
+
+    // Attaches the element and gives its two slots this document's compose
+    // errors.
+    fn attachSlots(_ element: RepeatingHeaderFooter, _ repeated: Container, _ content: Container, file: String, line: Int, function: String) {
+        _ = attach(element, file: file, line: line, function: function)
+        repeated.composeErrors.handOver(to: composeErrors)
+        content.composeErrors.handOver(to: composeErrors)
+    }
+}

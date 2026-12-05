@@ -1,0 +1,27 @@
+module Pdf.Layout
+
+extension Container {
+    /// Starts the content on this page only if at least `minHeight` points
+    /// of it fit here, and otherwise on the next page (QuestPDF
+    /// `EnsureSpace`); content that fits in full starts here whatever its
+    /// height. Returns the container the content goes in.
+    ///
+    /// On the next page the content is drawn whatever the room, so it
+    /// moves at most once. A negative `minHeight` records QuestPDF's
+    /// compose error, and the chain goes on in this container.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// let content = root.ensureSpace(100)
+    /// assert(root.child === content && (content as! EnsureSpace).minHeight == 100)
+    /// assert(Container.detached().ensureSpace(-1).composeErrors.messages == ["The EnsureSpace minimum height cannot be negative."])
+    /// ```
+    public fn ensureSpace(_ minHeight: F32 = 150, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        if minHeight < 0 {
+            composeErrors.record(EnsureSpace.negativeMinHeightMessage)
+            return self
+        }
+
+        return attach(EnsureSpace(minHeight: minHeight), file: file, line: line, function: function)
+    }
+}

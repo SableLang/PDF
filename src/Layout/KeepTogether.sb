@@ -1,0 +1,72 @@
+module Pdf.Layout
+
+/// Content kept on one page if it can be (QuestPDF `KeepTogether`): what
+/// `keepTogether()` attaches.
+///
+/// - **Measure**: on its first page, a child that fits in full (or has
+///   nothing to draw) is measured as it is; one that would split or does
+///   not fit at all takes nothing on this page and says there is more to
+///   come (a partial render of no size), to be tried whole on the next.
+///   After its first page, the child's plan as it is.
+/// - **Draw**: on its first page, the child is drawn only if it fits in
+///   full; either way the first page is then over. If the content does not
+///   fit on a fresh page either, it then splits there as it would without
+///   this element: that is what keeps it from moving on forever (#43).
+///
+/// "First page" means the first occurrence: the flag resets only on a hard
+/// reset (`Stateful`), so inside repeated content it keeps its meaning.
+///
+/// ```sable
+/// let element = KeepTogether()
+/// assert(element.measure(Size(width: 100, height: 100)) == SpacePlan.fullRender(width: 0, height: 0))
+/// element.draw(Size(width: 100, height: 100))
+/// assert(element.isFirstPageRendered)
+/// ```
+package final class KeepTogether: Container, Stateful {
+    /// Whether the first page of the content is over.
+    package var isFirstPageRendered = false
+
+    /// See the type.
+    package override fn measure(_ available: Size) -> SpacePlan {
+        let plan = super.measure(available)
+        if isFirstPageRendered || KeepTogether.isWhole(plan) {
+            return plan
+        }
+
+        return SpacePlan.partialRender(width: 0, height: 0)
+    }
+
+    /// See the type.
+    package override fn draw(_ available: Size) {
+        if isFirstPageRendered {
+            child.draw(available)
+            return
+        }
+
+        if KeepTogether.isWhole(child.measure(available)) {
+            child.draw(available)
+        }
+
+        isFirstPageRendered = true
+    }
+
+    // Whether the plan draws all that is left.
+    static fn isWhole(_ plan: SpacePlan) -> Bool {
+        return plan.type == .Empty || plan.type == .FullRender
+    }
+
+    /// Forgets the first page only on a hard reset.
+    package fn resetState(hard: Bool) {
+        if hard {
+            isFirstPageRendered = false
+        }
+    }
+
+    /// `isFirstPageRendered`, a `Bool`.
+    package fn saveState() -> any Any => isFirstPageRendered
+
+    /// Puts back what `saveState()` took.
+    package fn restoreState(_ state: any Any) {
+        isFirstPageRendered = state as! Bool
+    }
+}

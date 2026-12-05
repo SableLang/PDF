@@ -1,0 +1,67 @@
+module Pdf.Layout
+
+/// Content drawn again on every page (QuestPDF `RepeatContent`): what
+/// `repeat()` attaches, and what puts a repeating header or footer on every
+/// page.
+///
+/// It measures as its child. When it draws its child and the child had all
+/// that was left to draw (a full render), it resets the paging state of
+/// everything below it softly (`Element.resetStatefulElements(hard:)`), so
+/// that the content starts again from the top on the next page. A soft
+/// reset keeps first-occurrence state: `showOnlyFirstOccurrence()` inside
+/// stays hidden after the first page, `skipFirstOccurrence()` shown,
+/// `ensureSpace(_:)` and `keepTogether()` do not postpone again. Its own
+/// flag resets only on a hard reset.
+///
+/// Waiting on other issues: text and lazy content inside are told to keep
+/// what they built, since they will be drawn again (#41, #51); and with
+/// tagging, copies after the first are drawn as pagination artifacts of
+/// `context`'s kind (#52).
+///
+/// ```sable
+/// let element = RepeatContent()
+/// element.draw(Size(width: 100, height: 100))
+/// assert(element.isFullyRendered)
+/// element.resetState(hard: false)
+/// assert(element.isFullyRendered)
+/// element.resetState(hard: true)
+/// assert(!element.isFullyRendered)
+/// ```
+package final class RepeatContent: Container, Stateful {
+    /// What is repeated.
+    package let context: RepeatContextType
+
+    /// Whether the content has been drawn in full once.
+    package var isFullyRendered = false
+
+    /// Content repeated as `context`.
+    package init(_ context: RepeatContextType = .Other) {
+        self.context = context
+        super.init()
+    }
+
+    /// Draws the child; once it has been drawn in full, starts it again.
+    package override fn draw(_ available: Size) {
+        let plan = child.measure(available)
+        child.draw(available)
+        if plan.type == .FullRender {
+            child.resetStatefulElements(hard: false)
+            isFullyRendered = true
+        }
+    }
+
+    /// Forgets the content was drawn only on a hard reset.
+    package fn resetState(hard: Bool) {
+        if hard {
+            isFullyRendered = false
+        }
+    }
+
+    /// `isFullyRendered`, a `Bool`.
+    package fn saveState() -> any Any => isFullyRendered
+
+    /// Puts back what `saveState()` took.
+    package fn restoreState(_ state: any Any) {
+        isFullyRendered = state as! Bool
+    }
+}

@@ -1,0 +1,33 @@
+module ShowIfContextTests
+
+// ShowIfContext: what a showIf predicate is told, in both passes.
+
+import Sable.Testing
+import Pdf.Canvas
+import Pdf.Layout
+
+@test
+fn itHoldsThePageAndTheCount() {
+    let context = ShowIfContext(pageNumber: 3, totalPages: 7)
+    expect(context.pageNumber == 3)
+    expect(context.totalPages == 7)
+    expect(ShowIfContext(pageNumber: 1, totalPages: none).totalPages == none)
+}
+
+final class Seen {
+    var all: String[>..] = []
+}
+
+@test
+fn theCountIsKnownInTheSecondPassOnly() {
+    let seen = Seen()
+    let root = Container.detached()
+    _ = root.showIf { context in
+        seen.all.append("\(context.pageNumber)/\(context.totalPages ?? 0)")
+        return true
+    }
+
+    _ = try! DocumentGenerator.renderDocument(root, to: DiscardDocumentCanvas())
+    expect(seen.all.contains("1/0"))
+    expect(seen.all.contains("1/1"))
+}
