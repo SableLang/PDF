@@ -1,0 +1,100 @@
+module Pdf
+
+import Pdf.Layout
+
+/// The pages of a document, one page set after another: what
+/// `DocumentContainer` hands the generator (QuestPDF composes a column of
+/// its pages with a page break between them).
+///
+/// Each page set is laid out until its content ends; the next starts on a
+/// new page, with its own size and slots. A page set whose content has
+/// nothing left to draw from the start is passed over. With no page set at
+/// all the document has no page.
+///
+/// ```sable
+/// let errors = ComposeErrors()
+/// let content = DocumentContent([Page(composeErrors: errors), Page(composeErrors: errors)])
+/// assert(content.measure(Size.max).type == .PartialRender)
+/// content.draw(Size(width: 595, height: 842))
+/// assert(content.measure(Size.max).type == .FullRender)
+/// assert(DocumentContent([]).measure(Size.max).type == .Empty)
+/// ```
+package final class DocumentContent: Element, Stateful {
+    var pages: Element[>..]
+    var current = 0
+
+    /// The page sets, in order.
+    package init(_ pages: Element[>..]) {
+        self.pages = pages
+        super.init()
+    }
+
+    /// The page sets.
+    package override fn children() -> Element[>..] {
+        return pages
+    }
+
+    /// Wraps every page set.
+    package override fn createProxy(_ wrap: (Element) -> Element) {
+        for index in 0..<pages.count {
+            pages[index] = wrap(pages[index])
+        }
+    }
+
+    /// The plan of the current page set, a partial render where another
+    /// follows it; empty when none is left.
+    package override fn measure(_ available: Size) -> SpacePlan {
+        var index = current
+        while index < pages.count {
+            let plan = pages[index].measure(available)
+            if plan.type == .Wrap {
+                return plan.forwarded(through: pages[index].elementName)
+            }
+
+            if plan.type == .Empty {
+                index += 1
+                continue
+            }
+
+            if plan.type == .FullRender && index < pages.count - 1 {
+                return SpacePlan.partialRender(width: plan.width, height: plan.height)
+            }
+
+            return plan
+        }
+
+        return SpacePlan.empty()
+    }
+
+    /// Draws a page of the current page set, and moves to the next once it
+    /// is drawn in full.
+    package override fn draw(_ available: Size) {
+        while current < pages.count {
+            let plan = pages[current].measure(available)
+            if plan.type == .Empty {
+                current += 1
+                continue
+            }
+
+            pages[current].draw(available)
+            if plan.type == .FullRender {
+                current += 1
+            }
+
+            return
+        }
+    }
+
+    /// Starts again from the first page set.
+    package fn resetState(hard: Bool) {
+        current = 0
+    }
+
+    /// The index of the current page set.
+    package fn saveState() -> any Any => current
+
+    /// Puts back an index `saveState()` gave.
+    package fn restoreState(_ state: any Any) {
+        current = state as! Int
+    }
+}

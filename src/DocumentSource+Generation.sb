@@ -1,0 +1,142 @@
+module Pdf
+
+import Sable.IO
+import Pdf.Layout
+import Pdf.Canvas.{ DocumentCanvas, PdfDocumentCanvas, PdfDocumentOptions }
+
+/// The ways to generate a document (QuestPDF `GenerateExtensions`).
+///
+/// Each generation composes the document afresh (`compose(_:)`), throws
+/// the first compose error, gives each page its content direction (its
+/// own, or the document's), reads the global `Settings` into what the
+/// generator is told, and lays the pages out in the generator's two
+/// passes (#43). A merged document is laid out part by part.
+///
+/// The PDF is written by `PdfDocumentCanvas` (#33): streams compressed as
+/// `DocumentSettings.compressDocument` says, effects rasterised at
+/// `imageRasterDpi`, and the file identifier the MD5 of the file. Nothing
+/// depends on the clock, so the same document gives the same bytes on
+/// every run. The metadata and the conformance are written by #24, #25
+/// and #26.
+///
+/// `generateImages` and `generateSvg` are #34's and #35's.
+///
+/// ```sable
+/// let document = Document.create { container in
+///     container.page { page in
+///         page.size(200, 100)
+///         page.pageColor(Colors.Red.medium)
+///     }
+/// }
+/// let bytes = try! document.generatePdf()
+/// assert(String.fromUtf8Lossy(bytes[0..<8]) == "%PDF-1.7")
+/// assert(try! document.generatePdf() == bytes)
+/// ```
+extension DocumentSource {
+    /// The document as a PDF file, in memory.
+    public fn generatePdf() throws(DocumentError) -> U8[>..] {
+        var stream = MemoryStream()
+        try generatePdf(into: &stream)
+        return stream.bytes
+    }
+
+    /// The document written as a PDF file at the path, replacing a file
+    /// already there. The file is written once the whole document is laid
+    /// out, so a failure leaves no half-written file.
+    ///
+    /// ```sable
+    /// let directory = try! Temp.directory()
+    /// let path = directory.path.appending("page.pdf")
+    /// let document = Document.create { container in
+    ///     container.page { page in page.size(PageSizes.a6) }
+    /// }
+    /// try! document.generatePdf(to: path)
+    /// assert(try! File.readBytes(path) == try! document.generatePdf())
+    /// try! directory.remove()
+    /// ```
+    public fn generatePdf(to path: some PathLike) throws(DocumentError) {
+        let bytes = try generatePdf()
+        do {
+            try File.writeBytes(path, bytes)
+        } catch {
+            throw DocumentError.Io(error)
+        }
+    }
+
+    /// The document written as a PDF file to the writer, page by page as
+    /// each is laid out. What the writer throws ends generation, as an
+    /// `Io` error. The writer is left open.
+    ///
+    /// ```sable
+    /// var stream = MemoryStream()
+    /// let document = Document.create { container in
+    ///     container.page { page in page.size(PageSizes.a6) }
+    /// }
+    /// try! document.generatePdf(into: &stream)
+    /// assert(stream.bytes == try! document.generatePdf())
+    /// ```
+    public fn generatePdf<W: Writer>(into writer: inout W) throws(DocumentError) {
+        let settings = self.settings
+        let container = DocumentContainer()
+        let options = PdfDocumentOptions(compress: settings.compressDocument, rasterDpi: F32(settings.imageRasterDpi))
+        let canvas = PdfDocumentCanvas(sink: writer, options: options, images: container.images)
+        var failure: DocumentError? = none
+        do {
+            try render(to: canvas, settings: settings, container: container)
+        } catch {
+            failure = error
+        }
+
+        writer = canvas.sink
+        if let error = failure {
+            throw error
+        }
+    }
+
+    /// The document written to a preview file and opened with the
+    /// system's default program for PDF. The file is
+    /// "Sable PDF Preview <number>.pdf" in `TemporaryStorage`; the first
+    /// time this is used in a run, previews there older than an hour are
+    /// taken away.
+    public fn generatePdfAndShow() throws(DocumentError) {
+        var directory = ""
+        do {
+            directory = try TemporaryStorage.directory()
+        } catch {
+            throw DocumentError.Io(error)
+        }
+
+        TemporaryStorage.removeOldPreviewsOnce(in: directory)
+        let number = U64.random(in: U64.min...U64.max)
+        let path = FilePath(directory).appending("\(TemporaryStorage.previewPrefix)\(number).pdf")
+        try generatePdf(to: path)
+        do {
+            try DefaultProgram.opener(path.string ?? "")
+        } catch {
+            throw DocumentError.Io(error)
+        }
+    }
+
+    /// Composes the document into `container` and lays it out into the
+    /// canvas: the part every way to generate shares.
+    package fn render(to canvas: any DocumentCanvas, settings: DocumentSettings, container: DocumentContainer) throws(DocumentError) {
+        compose(container)
+        try container.composeErrors.check()
+        for page in container.pages {
+            DocumentGenerator.applyContentDirection(page, page.contentDirection ?? settings.contentDirection)
+        }
+
+        let options = Settings.generationOptions()
+        if let merged = self as? MergedDocument {
+            var parts: Element[>..] = []
+            for part in container.parts {
+                parts.append(part)
+            }
+
+            _ = try DocumentGenerator.renderMergedDocument(parts, to: canvas, options: options, continuousPageNumbers: merged.continuousPageNumbers)
+            return
+        }
+
+        _ = try DocumentGenerator.renderDocument(container.content, to: canvas, options: options)
+    }
+}

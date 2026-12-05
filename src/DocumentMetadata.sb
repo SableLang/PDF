@@ -1,0 +1,64 @@
+module Pdf
+
+import Sable.Time.{ OffsetDateTime }
+
+/// What a document says about itself (QuestPDF `DocumentMetadata`): its
+/// title, author, subject, keywords, the program that made it and the one
+/// that wrote it, its language, and when it was made and last changed.
+///
+/// Each text is none until it is given. `language` is a BCP 47 tag, such
+/// as "en-US"; PDF/UA needs it (#26). The two dates are the time the
+/// metadata was made: a document that must give the same bytes on every
+/// run sets them. How each is written, in the Info dictionary and the XMP
+/// packet, is #24's.
+///
+/// QuestPDF's obsolete forwarding properties are not kept.
+///
+/// ```sable
+/// let date = OffsetDateTime.of(year: 2026, month: 1, day: 2, offset: .utc)!
+/// let metadata = DocumentMetadata()
+/// metadata.title = "Invoice 42"
+/// metadata.language = "en-US"
+/// metadata.creationDate = date
+/// metadata.modifiedDate = date
+/// assert(metadata.title == "Invoice 42" && metadata.author == none)
+/// assert(metadata.creationDate == date)
+/// ```
+public final class DocumentMetadata {
+    /// The title; none by default.
+    public var title: String? = none
+
+    /// The author; none by default.
+    public var author: String? = none
+
+    /// The subject; none by default.
+    public var subject: String? = none
+
+    /// The keywords; none by default.
+    public var keywords: String? = none
+
+    /// The program the document was made with; none by default.
+    public var creator: String? = none
+
+    /// The program that wrote the file; none by default.
+    public var producer: String? = none
+
+    /// The language, a BCP 47 tag; none by default.
+    public var language: String? = none
+
+    /// When the document was made; the time the metadata was made by
+    /// default.
+    public var creationDate: OffsetDateTime
+
+    /// When the document was last changed; the time the metadata was made
+    /// by default.
+    public var modifiedDate: OffsetDateTime
+
+    /// Metadata with no text, dated now: QuestPDF's
+    /// `DocumentMetadata.Default` (`default` is a keyword in Sable).
+    public init() {
+        let now = OffsetDateTime.now()
+        self.creationDate = now
+        self.modifiedDate = now
+    }
+}

@@ -1,0 +1,32 @@
+module Pdf
+
+/// How `generateImages` draws each page (QuestPDF
+/// `ImageGenerationSettings`): the format, the compression quality of a
+/// lossy one, the resolution, and whether the page's background is left
+/// transparent. Generating images is #34's; the resolution given here
+/// replaces the document's `imageRasterDpi` on a copy of its settings,
+/// never on the caller's.
+///
+/// ```sable
+/// let settings = ImageGenerationSettings()
+/// assert(settings.imageFormat == .Png && settings.rasterDpi == 288)
+/// assert(settings.imageCompressionQuality == .High && !settings.useTransparentBackground)
+/// ```
+public final class ImageGenerationSettings {
+    /// The format; PNG by default.
+    public var imageFormat: ImageFormat = ImageFormat.Png
+
+    /// The compression quality of a lossy format; `.High` by default.
+    public var imageCompressionQuality: ImageCompressionQuality = ImageCompressionQuality.High
+
+    /// The resolution, in dots per inch; 288 by default.
+    public var rasterDpi: Int = DocumentSettings.defaultRasterDpi * 4
+
+    /// Whether what no element covers is left transparent instead of
+    /// white; false by default.
+    public var useTransparentBackground: Bool = false
+
+    /// The settings by default: QuestPDF's `ImageGenerationSettings.Default` (`default` is
+    /// a keyword in Sable), a fresh object every time.
+    public init() { }
+}

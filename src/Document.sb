@@ -1,0 +1,93 @@
+module Pdf
+
+/// A document made from a closure that composes it (QuestPDF `Document`),
+/// with the metadata and settings it is given.
+///
+/// The closure runs each time the document is generated, not when it is
+/// created, so a compose error surfaces from `generatePdf`. `withMetadata`
+/// and `withSettings` replace the document's own and return it, so they
+/// chain; `merge` joins documents into one (`MergedDocument`).
+///
+/// ```sable
+/// let metadata = DocumentMetadata()
+/// metadata.title = "Hello"
+/// let settings = DocumentSettings()
+/// settings.compressDocument = false
+/// let document = Document.create { container in
+///     container.page { page in
+///         page.size(PageSizes.a4)
+///         page.pageColor(Colors.Blue.lighten4)
+///     }
+/// }.withMetadata(metadata).withSettings(settings)
+/// assert(document.metadata.title == "Hello" && !document.settings.compressDocument)
+/// let file = String.fromUtf8Lossy(try! document.generatePdf())
+/// assert(file.contains("/MediaBox[0 0 595 842]"))
+/// ```
+public final class Document: DocumentSource {
+    let build: (DocumentContainer) -> Void
+    var ownMetadata = DocumentMetadata()
+    var ownSettings = DocumentSettings()
+
+    init(_ build: @escaping (DocumentContainer) -> Void) {
+        self.build = build
+    }
+
+    /// A document `build` composes, with default metadata and settings.
+    public static fn create(_ build: @escaping (DocumentContainer) -> Void) -> Document {
+        return Document(build)
+    }
+
+    /// The document's metadata.
+    public var metadata: DocumentMetadata => ownMetadata
+
+    /// The document's settings.
+    public var settings: DocumentSettings => ownSettings
+
+    /// The document, with `metadata` as its own.
+    @discardable
+    public fn withMetadata(_ metadata: DocumentMetadata) -> Document {
+        ownMetadata = metadata
+        return self
+    }
+
+    /// The document, with `settings` as its own.
+    @discardable
+    public fn withSettings(_ settings: DocumentSettings) -> Document {
+        ownSettings = settings
+        return self
+    }
+
+    /// Runs the closure the document was created with.
+    public fn compose(_ document: DocumentContainer) {
+        build(document)
+    }
+
+    /// The documents, one after another, as one document whose pages are
+    /// numbered per part by default (`MergedDocument`).
+    ///
+    /// ```sable
+    /// let first = Document.create { container in
+    ///     container.page { page in page.size(PageSizes.a5) }
+    /// }
+    /// let second = Document.create { container in
+    ///     container.page { page in page.size(PageSizes.a6) }
+    /// }
+    /// let merged = Document.merge([first, second])
+    /// assert(!merged.continuousPageNumbers && try! merged.generatePdf().count > 0)
+    /// ```
+    public static fn merge(_ documents: (any DocumentSource)[:]) -> MergedDocument {
+        return MergedDocument(documents)
+    }
+
+    /// The documents, one after another, as one document.
+    ///
+    /// ```sable
+    /// let part = Document.create { container in
+    ///     container.page { page in page.size(PageSizes.a5) }
+    /// }
+    /// assert(Document.merge(part, part).useContinuousPageNumbers().continuousPageNumbers)
+    /// ```
+    public static fn merge(_ documents: any DocumentSource...) -> MergedDocument {
+        return MergedDocument(documents)
+    }
+}

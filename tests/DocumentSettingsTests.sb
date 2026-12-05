@@ -1,0 +1,43 @@
+module DocumentSettingsTests
+
+// DocumentSettings: QuestPDF's defaults, a new object each time, tagging
+// for PDF/UA and PDF/A level A, and a copy that leaves the original alone.
+
+import Sable.Testing
+import Pdf
+import Pdf.Layout.{ ContentDirection }
+
+@test
+fn theDefaultsAreQuestPdfs() {
+    let settings = DocumentSettings()
+    expect(settings.pdfAConformance == .None && settings.pdfUaConformance == .None)
+    expect(settings.compressDocument && settings.imageCompressionQuality == .High)
+    expect(settings.imageRasterDpi == 288 && DocumentSettings.defaultRasterDpi == 72)
+    expect(settings.contentDirection == ContentDirection.LeftToRight)
+    expect(DocumentSettings() !== DocumentSettings())
+}
+
+@test(arguments: [PdfAConformance.None, .PdfA2A, .PdfA2B, .PdfA2U, .PdfA3A, .PdfA3B, .PdfA3U])
+fn taggedForLevelA(_ conformance: PdfAConformance) {
+    let settings = DocumentSettings()
+    settings.pdfAConformance = conformance
+    expect(settings.isTagged == (conformance == .PdfA2A || conformance == .PdfA3A))
+    settings.pdfUaConformance = .PdfUa1
+    expect(settings.isTagged)
+}
+
+@test
+fn aCopyIsIndependent() {
+    let settings = DocumentSettings()
+    settings.pdfAConformance = .PdfA3U
+    settings.pdfUaConformance = .PdfUa1
+    settings.compressDocument = false
+    settings.imageCompressionQuality = .Low
+    settings.imageRasterDpi = 100
+    settings.contentDirection = .RightToLeft
+    let copy = settings.copy()
+    expect(copy.pdfAConformance == .PdfA3U && copy.pdfUaConformance == .PdfUa1 && !copy.compressDocument)
+    expect(copy.imageCompressionQuality == .Low && copy.imageRasterDpi == 100 && copy.contentDirection == .RightToLeft)
+    copy.imageRasterDpi = 50
+    expect(settings.imageRasterDpi == 100)
+}

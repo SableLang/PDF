@@ -1,0 +1,29 @@
+module DefaultProgramTests
+
+// DefaultProgram: the command for each system; nothing is launched.
+
+import Sable.Testing
+import Sable.IO.{ IoError }
+import Sable.Process.{ Command }
+import Pdf
+
+@test(arguments: [("macos", "open"), ("windows", "explorer"), ("linux", "xdg-open"), ("freebsd", "xdg-open")])
+fn theCommandForEachSystem(_ system: String, _ program: String) {
+    let command = DefaultProgram.command(for: "/tmp/Sable PDF Preview 1.pdf", on: system)
+    expect(command.program == program && command.argumentList == ["/tmp/Sable PDF Preview 1.pdf"])
+}
+
+@test
+fn aProgramThatCannotBeStartedIsAnError() {
+    do {
+        try DefaultProgram.start(Command("/no/such/program"), "/tmp/a.pdf")
+        expect(false)
+    } catch {
+        guard case .Failed(let path) = error else {
+            expect(false, "\(error.description())")
+            return
+        }
+
+        expect(path == "/tmp/a.pdf")
+    }
+}

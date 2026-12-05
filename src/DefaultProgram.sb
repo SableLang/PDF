@@ -1,0 +1,59 @@
+module Pdf
+
+import Sable.IO.{ IoError }
+import Sable.Process.{ Command }
+
+/// What opens a file with the system's default program for it (QuestPDF
+/// `Helpers.OpenFileUsingDefaultProgram`): `open` on macOS, `xdg-open`
+/// elsewhere on Unix, `explorer` on Windows, started and not waited for.
+///
+/// `opener` is what `generatePdfAndShow` calls; a test puts a fake in its
+/// place, so no test launches anything.
+///
+/// ```sable
+/// let command = DefaultProgram.command(for: "/tmp/a.pdf", on: "linux")
+/// assert(command.program == "xdg-open" && command.argumentList == ["/tmp/a.pdf"])
+/// assert(DefaultProgram.command(for: "a.pdf", on: "macos").program == "open")
+/// assert(DefaultProgram.command(for: "a.pdf", on: "windows").program == "explorer")
+/// ```
+package struct DefaultProgram {
+    /// What opens a file: the system's default program, unless a test has
+    /// put something else here.
+    package static var opener: (String) throws(IoError) -> Void = DefaultProgram.open
+
+    /// The command that opens the file on the system named as
+    /// `Platform.os` names it.
+    package static fn command(for path: String, on system: String) -> Command {
+        let program = match system {
+            case "macos"   => "open"
+            case "windows" => "explorer"
+            default        => "xdg-open"
+        }
+
+        return Command(program).argument(path)
+    }
+
+    /// Starts the system's default program on the file.
+    package static fn open(_ path: String) throws(IoError) {
+        try start(command(for: path, on: Platform.os), path)
+    }
+
+    /// Starts the command and does not wait for it; a command that cannot
+    /// be started is an error about the file.
+    ///
+    /// ```sable
+    /// do {
+    ///     try DefaultProgram.start(Command("/no/such/program"), "a.pdf")
+    ///     assert(false)
+    /// } catch {
+    ///     assert(error.description().contains("a.pdf"))
+    /// }
+    /// ```
+    package static fn start(_ command: Command, _ path: String) throws(IoError) {
+        do {
+            _ = try command.spawn()
+        } catch {
+            throw IoError.Failed(path: path)
+        }
+    }
+}

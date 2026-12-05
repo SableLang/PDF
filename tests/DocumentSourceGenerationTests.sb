@@ -1,0 +1,303 @@
+module DocumentSourceGenerationTests
+
+// DocumentSource's generation: a document of shapes, an image and a
+// gradient written end to end, read back by Pdf.Cos and, where qpdf is
+// installed, passed by `qpdf --check`; the same bytes to memory, to a file
+// (replacing one already there) and to a writer, serially and in parallel;
+// a failing writer an `Io` error (QuestPDF.UnitTests
+// `DocumentGenerationFailureTests.ExceptionThrownByOutputStreamIsPropagated`);
+// a compose error thrown before anything is written; compression as the
+// settings say; and the preview written and handed to a fake opener, with
+// old previews taken away.
+//
+// The document has no date and no metadata in it yet (#24), so its bytes
+// are fixed without fixing them; the file identifier is the MD5 of the file.
+
+import Sable.Testing
+import Sable.Concurrency
+import Sable.Drawing
+import Sable.IO
+import Sable.Time.{ UtcDateTime }
+import Pdf
+import Pdf.Canvas
+import Pdf.Cos
+import Pdf.Content.{ ContentParser }
+import Pdf.Layout.{ DocumentError, Element, Size, SpacePlan, Container }
+import Pdf.Testing
+import Anbu.Draw.{ ImageHandle }
+
+// ---- A document of shapes, an image and a gradient ----------------------------
+
+// Shapes, a gradient and an image, in a block of 200 x 120.
+final class Artwork: Element {
+    let picture: ImageHandle
+
+    init(_ picture: ImageHandle) {
+        self.picture = picture
+        super.init()
+    }
+
+    override fn measure(_ available: Pdf.Layout.Size) -> SpacePlan {
+        if available.width < 200 || available.height < 120 {
+            return SpacePlan.wrap("The artwork does not fit.")
+        }
+
+        return SpacePlan.fullRender(width: 200, height: 120)
+    }
+
+    override fn draw(_ available: Pdf.Layout.Size) {
+        var target = canvas!
+        target.drawRectangle(at: PointF(x: 0, y: 0), size: SizeF(width: 60, height: 40), paint: CanvasPaint(color: Color.blue, strokeWidth: 1))
+        target.drawLine(from: PointF(x: 0, y: 50), to: PointF(x: 200, y: 50), paint: CanvasPaint(color: Color.rgba(1, 0, 0, 0.5), strokeWidth: 2))
+        target.drawRectangle(at: PointF(x: 70, y: 0), size: SizeF(width: 120, height: 40), paint: CanvasPaint(CanvasPaint.linearGradient(from: PointF(x: 70, y: 0), to: PointF(x: 190, y: 0), colors: [Color.red, Color.blue])))
+        target.save()
+        target.translate(PointF(x: 0, y: 60))
+        target.drawImage(picture, size: SizeF(width: 60, height: 60))
+        target.restore()
+    }
+}
+
+fn artwork(_ settings: DocumentSettings) -> Document {
+    let document = Document.create { container in
+        let picture = container.images.add(Image<Rgba8>(width: 4, height: 4) { (x, y) in Rgba8(r: (x * 60) as U8, g: (y * 60) as U8, b: 200) })
+        container.page { page in
+            page.size(PageSizes.a5)
+            page.margin(20)
+            page.pageColor(Colors.Grey.lighten4)
+            _ = page.content().attach(Artwork(picture))
+        }
+
+        container.page { page in
+            page.size(PageSizes.a5.landscape())
+            _ = page.content().attach(Artwork(picture))
+        }
+    }
+
+    return document.withSettings(settings)
+}
+
+fn settings(compress: Bool) -> DocumentSettings {
+    let settings = DocumentSettings()
+    settings.compressDocument = compress
+    return settings
+}
+
+fn contentOf(_ page: PageView, in file: CosDocument) -> String {
+    let stream = file.resolve(page.dictionary.get(CosName.Contents)!.referenceValue!)!.streamValue!
+    return String.fromUtf8Lossy(stream.data)
+}
+
+@test
+fn shapesAnImageAndAGradientGoToPdf() {
+    let bytes = try! artwork(settings(compress: false)).generatePdf()
+    let file = try! CosDocument.parse(bytes)
+    let pages = file.pages
+    require(pages.count == 2)
+    expect(pages[0].mediaBox == CosArray.numbers([0.0, 0, 420, 595]))
+    expect(pages[1].mediaBox == CosArray.numbers([0.0, 0, 595, 420]))
+    let operators = try! ContentParser.operators(contentOf(pages[0], in: file).utf8.toArray())
+    for wanted in ["re", "f", "S", "sh", "Do", "cm"] {
+        expect(operators.contains(wanted), "\(wanted) on the first page")
+    }
+
+    expect(String.fromUtf8Lossy(bytes).contains("/Subtype/Image"))
+}
+
+@test
+fn theFilesPassQpdfCheck() throws {
+    try ExternalValidator.qpdf.require()
+    for compress in [false, true] {
+        let path = try ExternalValidator.file(try! artwork(settings(compress: compress)).generatePdf(), named: "artwork-\(compress).pdf", suite: "document-generation")
+        try ExternalValidator.qpdf.validate(path, ["--check"]).expectPassed()
+    }
+}
+
+@test
+fn compressionFollowsTheSettings() {
+    let plain = try! artwork(settings(compress: false)).generatePdf()
+    let compressed = try! artwork(settings(compress: true)).generatePdf()
+    // Image samples are compressed either way (#3 row 43); content
+    // streams and object streams follow the setting.
+    expect(!String.fromUtf8Lossy(plain).contains("/ObjStm"))
+    expect(String.fromUtf8Lossy(compressed).contains("/ObjStm"))
+    expect(compressed.count < plain.count)
+    expect(try! CosDocument.parse(compressed).pages.count == 2)
+}
+
+// ---- The same bytes -------------------------------------------------------------
+
+@test
+fn memoryFileAndWriterGiveTheSameBytes() {
+    let document = artwork(settings(compress: true))
+    let bytes = try! document.generatePdf()
+    expect(try! document.generatePdf() == bytes)
+
+    var stream = MemoryStream()
+    try! document.generatePdf(into: &stream)
+    expect(stream.bytes == bytes)
+
+    let directory = try! Temp.directory()
+    let path = directory.path.appending("artwork.pdf")
+    try! File.writeBytes(path, "an older, longer file that is replaced whole".utf8.toArray())
+    try! document.generatePdf(to: path)
+    expect(try! File.readBytes(path) == bytes)
+    try! directory.remove()
+}
+
+@test
+fn theSameDocumentIsTheSameBytesInParallel() {
+    let serial = try! artwork(settings(compress: true)).generatePdf()
+    let first = Thread.spawn { () -> U8[>..] in try! artwork(settings(compress: true)).generatePdf() }
+    let second = Thread.spawn { () -> U8[>..] in try! artwork(settings(compress: true)).generatePdf() }
+    let third = Thread.spawn { () -> U8[>..] in try! artwork(settings(compress: true)).generatePdf() }
+    expect(first.join() == serial && second.join() == serial && third.join() == serial)
+}
+
+// ---- Failures ---------------------------------------------------------------------
+
+// A writer that fails once it has taken some bytes.
+struct FailingWriter: Writer {
+    var taken = 0
+
+    mutating fn write(_ bytes: U8[:]) throws(IoError) {
+        if taken > 100 {
+            throw IoError.Failed(path: "the sink")
+        }
+
+        taken += bytes.count
+    }
+
+    mutating fn flush() throws(IoError) { }
+}
+
+@test
+fn exceptionThrownByOutputStreamIsPropagated() {
+    var writer = FailingWriter()
+    do {
+        try artwork(settings(compress: false)).generatePdf(into: &writer)
+        expect(false)
+    } catch {
+        guard case .Io(let io) = error else {
+            expect(false, "\(error.description())")
+            return
+        }
+
+        guard case .Failed(let path) = io else {
+            expect(false, "\(io.description())")
+            return
+        }
+
+        expect(path == "the sink")
+    }
+}
+
+@test
+fn aFileThatCannotBeWrittenIsAnIoError() {
+    let document = Document.create { container in
+        container.page { page in page.size(PageSizes.a6) }
+    }
+
+    do {
+        try document.generatePdf(to: "/dev/null/no/such/directory/file.pdf")
+        expect(false)
+    } catch {
+        guard case .Io(_) = error else {
+            expect(false, "\(error.description())")
+            return
+        }
+    }
+}
+
+@test
+fn aComposeErrorIsThrownBeforeAnythingIsWritten() {
+    let document = Document.create { container in
+        container.page { page in
+            _ = page.content()
+            _ = page.content()
+        }
+    }
+
+    var stream = MemoryStream()
+    do {
+        try document.generatePdf(into: &stream)
+        expect(false)
+    } catch {
+        expect(error.description() == "The 'Page.Content' layer has already been defined. Please call this method only once.")
+    }
+
+    expect(stream.bytes.isEmpty)
+}
+
+@test
+fn aDocumentWithNoPageIsNoBytes() {
+    let document = Document.create { _ in }
+    expect(try! document.generatePdf().isEmpty)
+}
+
+// ---- The preview ----------------------------------------------------------------
+
+final class Opened {
+    var paths: String[>..] = []
+}
+
+@test(collection: "settings")
+fn thePreviewIsWrittenAndOpenedAndOldOnesAreTakenAway() {
+    let directory = try! Temp.directory()
+    let place = directory.path.string!
+    let old = directory.path.appending("\(TemporaryStorage.previewPrefix)1.pdf")
+    try! File.writeBytes(old, [1, 2, 3])
+    try! File.setModified(old, UtcDateTime.fromUnix(946_684_800))
+    let kept = directory.path.appending("notes.pdf")
+    try! File.writeBytes(kept, [1])
+    try! File.setModified(kept, UtcDateTime.fromUnix(946_684_800))
+
+    let setting = Settings.temporaryStoragePath
+    let opener = DefaultProgram.opener
+    let opened = Opened()
+    Settings.temporaryStoragePath = place
+    DefaultProgram.opener = { path in opened.paths.append(path) }
+    TemporaryStorage.cleaned = false
+    let document = Document.create { container in
+        container.page { page in page.size(PageSizes.a6) }
+    }
+
+    try! document.generatePdfAndShow()
+    DefaultProgram.opener = opener
+    Settings.temporaryStoragePath = setting
+
+    require(opened.paths.count == 1)
+    let path = opened.paths[0]
+    expect(path.hasPrefix(place) && path.contains(TemporaryStorage.previewPrefix) && path.hasSuffix(".pdf"))
+    expect(try! File.readBytes(path) == try! document.generatePdf())
+    expect(!File.exists(old) && File.exists(kept))
+    try! directory.remove()
+}
+
+@test(collection: "settings")
+fn anOpenerThatFailsIsAnIoError() {
+    let directory = try! Temp.directory()
+    let setting = Settings.temporaryStoragePath
+    let opener = DefaultProgram.opener
+    Settings.temporaryStoragePath = directory.path.string!
+    DefaultProgram.opener = { path in
+        throw IoError.Failed(path: path)
+    }
+
+    let document = Document.create { container in
+        container.page { page in page.size(PageSizes.a6) }
+    }
+
+    var failed = false
+    do {
+        try document.generatePdfAndShow()
+    } catch {
+        if case .Io(_) = error {
+            failed = true
+        }
+    }
+
+    DefaultProgram.opener = opener
+    Settings.temporaryStoragePath = setting
+    expect(failed)
+    try! directory.remove()
+}

@@ -1,0 +1,56 @@
+module TemporaryStorageTests
+
+// TemporaryStorage: the places tried and the first writable one, kept for
+// the setting it was found with; old previews taken away and nothing else.
+
+import Sable.Testing
+import Sable.IO
+import Sable.Time.{ UtcDateTime }
+import Pdf
+
+@test(collection: "settings")
+fn theSettingIsTriedFirstThenTheSystemsDirectory() {
+    let setting = Settings.temporaryStoragePath
+    let directory = try! Temp.directory()
+    let place = directory.path.string!
+    Settings.temporaryStoragePath = place
+    let candidates = TemporaryStorage.candidates()
+    let found = try! TemporaryStorage.directory()
+    let again = try! TemporaryStorage.directory()
+    Settings.temporaryStoragePath = "/dev/null/unwritable"
+    let fallback = try! TemporaryStorage.directory()
+    Settings.temporaryStoragePath = setting
+    expect(candidates[0] == place && candidates.count >= 2)
+    expect(found == place && again == place)
+    expect(fallback != "/dev/null/unwritable" && fallback.contains("SablePdf"))
+    try! directory.remove()
+}
+
+@test
+fn onlyOldPreviewsAreTakenAway() {
+    let directory = try! Temp.directory()
+    let place = directory.path.string!
+    let now = 2_000_000_000
+    let old = directory.path.appending("\(TemporaryStorage.previewPrefix)old.pdf")
+    let recent = directory.path.appending("\(TemporaryStorage.previewPrefix)recent.pdf")
+    let other = directory.path.appending("other.pdf")
+    for path in [old, recent, other] {
+        try! File.writeBytes(path, [0])
+    }
+
+    try! File.setModified(old, UtcDateTime.fromUnix(now - 3_601))
+    try! File.setModified(recent, UtcDateTime.fromUnix(now - 60))
+    try! File.setModified(other, UtcDateTime.fromUnix(now - 10_000))
+    TemporaryStorage.removeOldPreviews(in: place, now: now)
+    expect(!File.exists(old) && File.exists(recent) && File.exists(other))
+    TemporaryStorage.removeOldPreviews(in: "/dev/null/nothing", now: now)
+    try! directory.remove()
+}
+
+@test
+fn aDirectoryThatCannotBeMadeIsNotWritable() {
+    expect(!TemporaryStorage.isWritable("/dev/null/SablePdf"))
+    let directory = try! Temp.directory()
+    expect(TemporaryStorage.isWritable(directory.path.appending("made").string!))
+    try! directory.remove()
+}

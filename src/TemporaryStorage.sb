@@ -1,0 +1,117 @@
+module Pdf
+
+import Sable.IO
+import Sable.Time.{ UtcDateTime }
+
+/// Where `generatePdfAndShow` writes its preview (QuestPDF
+/// `TemporaryStorage`): the first directory of these that can be written
+/// to, found once and then kept:
+///
+/// 1. `Settings.temporaryStoragePath`, if it is set;
+/// 2. `SablePdf/temp` in the system's temporary directory;
+/// 3. `SablePdf/temp` in the user's application data directory.
+///
+/// A directory is tried by making it and then a file in it, and taking the
+/// file away. QuestPDF's last place, the machine's shared application
+/// data, has no counterpart in `KnownFolder` and is not tried.
+///
+/// ```sable
+/// let directory = try! TemporaryStorage.directory()
+/// assert(Directory.exists(directory))
+/// ```
+package struct TemporaryStorage {
+    /// The start of every preview's file name.
+    package static let previewPrefix = "Sable PDF Preview "
+
+    // The setting the directory was found for, and the directory.
+    static var found: (setting: String?, directory: String)? = none
+
+    /// Whether old previews were taken away in this run of the program.
+    package static var cleaned = false
+
+    /// The places tried, in order.
+    package static fn candidates() -> String[>..] {
+        var places: String[>..] = []
+        if let given = Settings.temporaryStoragePath {
+            places.append(given)
+        }
+
+        if let temporary = Environment.temporaryDirectory.appending("SablePdf").appending("temp").string {
+            places.append(temporary)
+        }
+
+        if let data = Environment.knownFolder(.Data)?.appending("SablePdf").appending("temp").string {
+            places.append(data)
+        }
+
+        return places
+    }
+
+    /// The first place that can be written to; an error if none can.
+    package static fn directory() throws(IoError) -> String {
+        if let known = found {
+            if known.setting == Settings.temporaryStoragePath {
+                return known.directory
+            }
+        }
+
+        for place in candidates() {
+            if isWritable(place) {
+                found = (setting: Settings.temporaryStoragePath, directory: place)
+                return place
+            }
+        }
+
+        throw IoError.PermissionDenied(path: "SablePdf/temp")
+    }
+
+    /// Whether a file can be made in the directory, made if it is not
+    /// there.
+    ///
+    /// ```sable
+    /// assert(!TemporaryStorage.isWritable("/dev/null/SablePdf"))
+    /// ```
+    package static fn isWritable(_ directory: String) -> Bool {
+        do {
+            try Directory.create(directory, recursive: true)
+            let probe = try Temp.file(startingWith: "probe-", in: FilePath(directory))
+            try File.remove(probe.path)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Takes away the previews in the directory last changed more than an
+    /// hour before `now`, in seconds since 1970; what cannot be taken away
+    /// is left.
+    package static fn removeOldPreviews(in directory: String, now: Int) {
+        guard let names = try? Directory.list(directory) else {
+            return
+        }
+
+        for name in names {
+            if !name.hasPrefix(TemporaryStorage.previewPrefix) || !name.hasSuffix(".pdf") {
+                continue
+            }
+
+            let path = FilePath(directory).appending(name)
+            if let metadata = try? File.metadata(path) {
+                if now - metadata.modified.secondsSinceEpoch > 3600 {
+                    _ = try? File.remove(path)
+                }
+            }
+        }
+    }
+
+    /// The old previews taken away, the first time it is asked in a run of
+    /// the program.
+    package static fn removeOldPreviewsOnce(in directory: String) {
+        if cleaned {
+            return
+        }
+
+        cleaned = true
+        removeOldPreviews(in: directory, now: UtcDateTime.now().secondsSinceEpoch)
+    }
+}

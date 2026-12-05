@@ -1,0 +1,47 @@
+module Pdf
+
+/// How much an opaque image is compressed when it is re-encoded as JPEG
+/// (QuestPDF `ImageCompressionQuality`): the JPEG quality each level
+/// stands for, from `Best` (100) to `VeryLow` (10). `High` (75) by
+/// default in `DocumentSettings` and `ImageGenerationSettings`.
+///
+/// Re-encoding images is #20's; this is the setting it reads.
+///
+/// ```sable
+/// assert(ImageCompressionQuality.High.jpegQuality == 75)
+/// assert(ImageCompressionQuality.Best.jpegQuality == 100 && ImageCompressionQuality.VeryLow.jpegQuality == 10)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public enum ImageCompressionQuality {
+    /// JPEG quality 100.
+    Best
+
+    /// JPEG quality 90.
+    VeryHigh
+
+    /// JPEG quality 75: the default.
+    High
+
+    /// JPEG quality 50.
+    Medium
+
+    /// JPEG quality 25.
+    Low
+
+    /// JPEG quality 10.
+    VeryLow
+
+    /// The JPEG quality, from 1 to 100.
+    public var jpegQuality: Int {
+        get {
+            return match self {
+                case .Best     => 100
+                case .VeryHigh => 90
+                case .High     => 75
+                case .Medium   => 50
+                case .Low      => 25
+                case .VeryLow  => 10
+            }
+        }
+    }
+}
