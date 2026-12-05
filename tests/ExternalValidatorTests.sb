@@ -1,0 +1,130 @@
+module ExternalValidatorTests
+
+// ExternalValidator: the validators the conformance workflow installs, where
+// a test looks for them, where the files they judge go, and what a test
+// that needs one does without it. The programs `true` and `false` stand in
+// for a validator that passes everything and one that passes nothing.
+
+import Sable.Testing
+import Sable.IO
+import Pdf.Testing
+
+let passes = ExternalValidator(name: "passes", program: "true", probe: [], script: "none")
+let rejects = ExternalValidator(name: "rejects", program: "false", probe: [], script: "none")
+let missing = ExternalValidator(name: "missing", program: "pdf-no-such-validator", probe: ["--version"], script: "tools/conformance/validators/missing.sh")
+
+@test
+fn eachValidatorHasItsInstallScript() {
+    let all = ExternalValidator.all
+    expect(all.count == 4)
+    for validator in all {
+        expect(File.exists("\(ExternalValidator.root)\(validator.script)"), "\(validator.name): \(validator.script)")
+        expect(!validator.probe.isEmpty)
+    }
+
+    expect(ExternalValidator.mustang.program == "mustang")
+    expect(ExternalValidator.mutool.program == "mutool")
+}
+
+@test
+fn theInstallScriptsPinTheVersionsTheDocumentationNames() throws {
+    // The version a doc comment names is the one its script installs.
+    let pins: (ExternalValidator, String)[>..] = [
+        (ExternalValidator.qpdf, "version=12.4.2"),
+        (ExternalValidator.veraPdf, "version=1.30.4"),
+        (ExternalValidator.mustang, "version=2.26.0"),
+        (ExternalValidator.mutool, "version=1.28.7"),
+    ]
+    for (validator, pin) in pins {
+        let script = try File.read("\(ExternalValidator.root)\(validator.script)")
+        expect(script.contains(pin), "\(validator.script) pins \(pin)")
+    }
+}
+
+@test(arguments: [("/work/pdf", "/work/pdf/"), ("/work/pdf/", "/work/pdf/"), ("", "")])
+fn theRootEndsWithASlash(given: String, root: String) {
+    expect(ExternalValidator.root(given: given) == root)
+}
+
+@test
+fn noRootIsTheDirectoryTheTestRunsIn() {
+    expect(ExternalValidator.root(given: none) == "")
+}
+
+@test
+fn pdfValidatorsNamesWhereTheValidatorsAre() {
+    expect(ExternalValidator.home(given: "/opt/validators") == "/opt/validators")
+    expect(ExternalValidator.home(given: none) == "\(ExternalValidator.root)target/validators")
+    expect(ExternalValidator.home(given: "") == "\(ExternalValidator.root)target/validators")
+}
+
+@test
+fn theValidatorsAreUnderTargetUnlessPdfValidatorsSaysWhere() {
+    let expected = Runtime.environment("PDF_VALIDATORS") ?? "\(ExternalValidator.root)target/validators"
+    expect(ExternalValidator.home == expected)
+}
+
+@test
+fn aValidatorIsLookedForAmongTheInstalledWrappersFirst() {
+    // Nothing installs this one, so it is looked for on the PATH.
+    expect(missing.command == "pdf-no-such-validator")
+    for validator in ExternalValidator.all {
+        let wrapper = "\(ExternalValidator.home)/bin/\(validator.program)"
+        expect(validator.command == (File.exists(wrapper) ? wrapper : validator.program))
+    }
+}
+
+@test
+fn aProgramThatIsNotThereIsNotInstalled() {
+    expect(!missing.isInstalled)
+    expect(passes.isInstalled)
+}
+
+@test
+fn aMissingValidatorSkipsSayingWhyAndWhatInstallsIt() throws {
+    try skip(if: ExternalValidator.areRequired, "with PDF_REQUIRE_VALIDATORS=1 a missing validator fails the test instead")
+    var reason = ""
+    do {
+        try missing.require()
+    } catch {
+        reason = error.reason
+    }
+
+    expect(reason == "missing is not installed: tools/conformance/validators/missing.sh installs it, and the conformance workflow runs this check")
+}
+
+@test
+fn anInstalledValidatorIsRequiredWithoutSkipping() throws {
+    try passes.require()
+}
+
+@test
+fn aSuitesFilesAreWrittenUnderTargetConformance() throws {
+    let path = try ExternalValidator.file([0x25, 0x50, 0x44, 0x46], named: "four.pdf", suite: "external-validator")
+    expect(path == "\(ExternalValidator.root)target/conformance/external-validator/four.pdf")
+    expect(try File.readBytes(path) == [0x25, 0x50, 0x44, 0x46])
+}
+
+@test
+fn aFileWrittenAgainLosesTheReportOfItsLastFailure() throws {
+    let path = try ExternalValidator.file([1], named: "again.pdf", suite: "external-validator")
+    try File.write(ValidatorReport.reportPath(of: path), "an earlier run's")
+    _ = try ExternalValidator.file([2], named: "again.pdf", suite: "external-validator")
+    expect(!File.exists(ValidatorReport.reportPath(of: path)))
+}
+
+@test
+fn theVerdictIsTheExitStatus() throws {
+    let path = try ExternalValidator.file([0], named: "verdict.pdf", suite: "external-validator")
+    let good = try passes.validate(path, ["--check"])
+    expect(good.passed)
+    expect(good.validator == "passes" && good.path == path && good.arguments == ["--check"])
+    expect(!(try rejects.validate(path)).passed)
+}
+
+@test
+fn aRunReturnsWhatTheProgramWrote() throws {
+    let echo = ExternalValidator(name: "echo", program: "echo", probe: [], script: "none")
+    let completed = try echo.run(["a", "b"])
+    expect(completed.succeeded && completed.output == "a b\n")
+}

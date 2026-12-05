@@ -12,6 +12,9 @@
 | `src/<Module>/<Type>.sb` | one file per type, named after it |
 | `tests/<Type>Tests.sb` | one per type, its module `<Type>Tests` |
 | `tools/conformance/` | the scripts that fetch and run the external validators and corpora (#4) |
+| `tools/fuzz/` | the nightly fuzzing of the `@fuzz` targets, and what turns a crash into a test (#4) |
+| `tools/coverage/` | the coverage summary of CI (#4) |
+| `fuzz/<Module.function>/` | inputs `sable test` runs once through that `@fuzz` target: a crash the nightly fuzzing found, committed, is a test |
 | `benches/` | `@bench` programs, where `sable bench` finds them (#58) |
 | `examples/` | programs built on the library (#57) |
 
@@ -48,6 +51,20 @@ The three modes every module is run in:
 
 ```bash
 sable test && SABLE_GENERICS=unspecialised sable test && SABLE_CHECK_SHARED=1 sable test
+```
+
+The external validators (#4), each at the version its script pins, into
+`target/validators/`; without them the tests that need them skip, saying
+so ([tools/conformance/README.md](tools/conformance/README.md)):
+
+```bash
+tools/conformance/validators/all.sh
+```
+
+A fuzz target for a bounded time, as the nightly job runs it:
+
+```bash
+tools/fuzz/run.sh CosParserTests.parseAnyBytes 10m
 ```
 
 ## Adding a module

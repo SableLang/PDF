@@ -5,10 +5,12 @@
 # There is no Windows job: the toolchain's GitHub Action installs a released
 # archive, and there is no Windows release yet (Rikarin/Sable#399).
 #
-# Of the external validators (#4), qpdf is installed, for the test that runs
-# `qpdf --check` on the files Pdf.Cos writes; without it that test is skipped,
-# saying so. veraPDF (PDF/A, PDF/UA) and Mustang (ZUGFeRD) come with the
-# modules whose files they judge.
+# Of the external validators (#4), qpdf is installed here, at the version
+# tools/conformance/validators/qpdf.sh pins, for the tests that run
+# `qpdf --check` on what Pdf.Cos and Pdf.Content write; the rest, and the
+# job that fails when one is missing, are conformance.yml's. The coverage
+# job reports `sable test --coverage` against the 85% of lines and 70% of
+# branches each type is held to.
 name: CI
 
 on:
@@ -45,14 +47,9 @@ jobs:
       - name: format
         run: sable fmt --check
 
+      # The release's own build, pinned by its SHA-256.
       - name: install qpdf
-        run: |
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            sudo apt-get update && sudo apt-get install -y qpdf
-          else
-            brew install qpdf
-          fi
-          qpdf --version
+        run: tools/conformance/validators/qpdf.sh
 
       - name: check
         run: sable check
@@ -90,4 +87,34 @@ jobs:
         with:
           name: test-attachments-${{ matrix.os }}
           path: target/test-attachments
+          if-no-files-found: ignore
+
+  coverage:
+    name: coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The version comes from the sable-toolchain pin at the root.
+      - uses: Rikarin/Sable@v0.7.0
+
+      - name: install qpdf
+        run: tools/conformance/validators/qpdf.sh
+
+      # The tests pass or fail in the test job; this one is for the numbers.
+      - name: test, counting
+        run: sable test --coverage
+
+      # This package's src/ only, each file against 85% of lines and 70% of
+      # branches. It reports; it does not fail the job.
+      - name: the summary
+        if: always()
+        run: python3 -I tools/coverage/summary.py target/coverage/lcov.info >>"$GITHUB_STEP_SUMMARY"
+
+      - name: the LCOV
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: target/coverage/lcov.info
           if-no-files-found: ignore

@@ -1,0 +1,186 @@
+module QpdfConformanceTests
+
+// `qpdf --check` (#4) on what Pdf.Cos and Pdf.Content write: a document in
+// every combination of CosWriteOptions — the classic cross-reference table
+// and the cross-reference stream (ISO 32000-2 7.5.4, 7.5.8), with and
+// without object streams (7.5.7), compressed and not — and the same
+// document parsed by CosDocument and written again. Its pages are drawn by
+// ContentWriter, so the content streams are judged too.
+//
+// Each file is written under target/conformance/qpdf/ and kept there, and
+// one qpdf rejects leaves its report beside it. qpdf says a file is clean by
+// exiting with 0; a warning (exit 3) is a failure here. Without qpdf the
+// tests skip, saying so, and with PDF_REQUIRE_VALIDATORS=1 they fail.
+
+import Sable.Testing
+import Sable.Drawing
+import Sable.Math.Geometry
+import Sable.IO
+import Sable.Time
+import Pdf.Cos
+import Pdf.Content
+import Pdf.Testing
+
+let suite = "qpdf"
+
+// A page's drawing, through ContentWriter: state saved and restored, a
+// transformation, every line attribute, colours, a path, a rectangle filled
+// and stroked, a clip, and marked content with its properties.
+fn drawing(page: Int) -> U8[>..] {
+    let writer = ContentWriter(pageHeight: 842)
+    try! writer.save()
+    try! writer.concat(Matrix3x2(1, 0, 0, 1, 40, 40 + (page as F32)))
+    writer.setLineWidth(1.5)
+    writer.setLineCap(.Round)
+    writer.setLineJoin(.Bevel)
+    writer.setMiterLimit(4)
+    writer.setDash([3.0, 1.5], phase: 0.5)
+    writer.setStrokeColor(Color.rgba(0, 0.5, 1))
+    var path = Path2D()
+    path.moveTo(PointF(x: 0, y: 0))
+    path.lineTo(PointF(x: 100, y: 0))
+    path.cubicTo(PointF(x: 100, y: 50), PointF(x: 50, y: 100), PointF(x: 0, y: 100))
+    path.close()
+    writer.path(path)
+    try! writer.stroke()
+    try! writer.save()
+    writer.rect(RectF(x: 10, y: 10, width: 80, height: 80))
+    try! writer.clip(.EvenOdd)
+    writer.setFillColor(Color.rgba(0.25, 0.25, 0.25))
+    writer.rect(RectF(x: 0, y: 0, width: 50, height: 50))
+    try! writer.fillAndStroke(.NonZero)
+    try! writer.restore()
+    var properties = CosDictionary()
+    properties.set(CosName("MCID"), .Integer(page as I64))
+    try! writer.beginMarkedContent(CosName("P"), properties: properties)
+    writer.setFillColor(Color.rgba(1, 0.75, 0))
+    writer.rect(RectF(x: 120, y: 0, width: 30, height: 30))
+    try! writer.fill(.NonZero)
+    try! writer.endMarkedContent()
+    try! writer.restore()
+    return try! writer.finish()
+}
+
+// A line of text in the standard Helvetica, written as a second stream of
+// the page's contents, so that /Contents is an array (7.7.3.3, Table 31).
+fn text(page: Int) -> U8[>..] {
+    return "BT /F1 12 Tf 72 720 Td (Page \(page + 1): \\(qpdf\\) \\\\ caf\\351) Tj ET\n".utf8.toArray()
+}
+
+// A document of the given pages, its dates and its file identifier fixed.
+fn document(pages: Int, options: CosWriteOptions) throws -> U8[>..] {
+    var fixed = options
+    fixed.fileIdentifier = [0x50, 0x44, 0x46, 0x2D, 0x71, 0x70, 0x64, 0x66, 0, 1, 2, 3, 4, 5, 6, 7]
+    let writer = CosWriter(sink: MemoryStream(), options: fixed)
+    let catalog = try writer.reserve()
+    let tree = try writer.reserve()
+    let font = try writer.reserve()
+    var kids = CosArray()
+    for page in 0..<pages {
+        let drawn = try writer.reserve()
+        try writer.writeStream(CosStream(data: drawing(page: page)), as: drawn)
+        let written = try writer.reserve()
+        try writer.writeStream(CosStream(data: text(page: page)), as: written)
+        var fonts = CosDictionary()
+        fonts.set(CosName("F1"), .Reference(font))
+        var resources = CosDictionary()
+        resources.set(CosName.Font, .Dictionary(fonts))
+        var leaf = CosDictionary()
+        leaf.set(CosName.Type, .Name(CosName.Page))
+        leaf.set(CosName.Parent, .Reference(tree))
+        leaf.set(CosName.MediaBox, .Array(CosArray.numbers([0.0, 0, 595.28, 841.89])))
+        leaf.set(CosName.Resources, .Dictionary(resources))
+        leaf.set(CosName.Contents, .Array(CosArray([.Reference(drawn), .Reference(written)])))
+        let reference = try writer.reserve()
+        try writer.write(.Dictionary(leaf), as: reference)
+        kids.append(.Reference(reference))
+    }
+
+    var helvetica = CosDictionary()
+    helvetica.set(CosName.Type, .Name(CosName.Font))
+    helvetica.set(CosName.Subtype, .name("Type1"))
+    helvetica.set(CosName("BaseFont"), .name("Helvetica"))
+    helvetica.set(CosName("Encoding"), .name("WinAnsiEncoding"))
+    try writer.write(.Dictionary(helvetica), as: font)
+    var pagesDictionary = CosDictionary()
+    pagesDictionary.set(CosName.Type, .Name(CosName.Pages))
+    pagesDictionary.set(CosName.Kids, .Array(kids))
+    pagesDictionary.set(CosName.Count, .Integer(pages as I64))
+    try writer.write(.Dictionary(pagesDictionary), as: tree)
+    var root = CosDictionary()
+    root.set(CosName.Type, .Name(CosName.Catalog))
+    root.set(CosName.Pages, .Reference(tree))
+    try writer.write(.Dictionary(root), as: catalog)
+    let created = OffsetDateTime.of(year: 2026, month: 12, day: 5, hour: 10, minute: 0, second: 0, offset: UtcOffset.utc)!
+    var information = CosDictionary()
+    information.set(CosName.Title, .text("qpdf — “every option”"))
+    information.set(CosName.Producer, .text("PDF"))
+    information.set(CosName.CreationDate, .String(CosString.date(created)))
+    let info = try writer.reserve()
+    try writer.write(.Dictionary(information), as: info)
+    try writer.finish(root: catalog, info: info)
+    return writer.sink.bytes
+}
+
+// Every combination CosWriter accepts, by the name its file is given: a
+// table or a stream, object streams or not (they need the stream), and
+// compressed or not; and the oldest and newest versions it writes.
+fn combinations() -> (String, CosWriteOptions)[>..] {
+    return [
+        ("table", CosWriteOptions(compress: false, crossReference: .Table, objectStreams: false)),
+        ("table-compressed", CosWriteOptions(compress: true, crossReference: .Table, objectStreams: false)),
+        ("stream", CosWriteOptions(compress: false, crossReference: .Stream, objectStreams: false)),
+        ("stream-compressed", CosWriteOptions(compress: true, crossReference: .Stream, objectStreams: false)),
+        ("object-streams", CosWriteOptions(compress: false, crossReference: .Stream, objectStreams: true)),
+        ("object-streams-compressed", CosWriteOptions(compress: true, crossReference: .Stream, objectStreams: true)),
+        ("version-1.4", CosWriteOptions(version: .V1_4)),
+        ("version-2.0", CosWriteOptions(version: .V2_0)),
+    ]
+}
+
+// What qpdf says of the bytes, written as the file of that name.
+fn check(_ bytes: U8[>..], named name: String) throws -> ValidatorReport {
+    let path = try ExternalValidator.file(bytes, named: name, suite: suite)
+    return try ExternalValidator.qpdf.validate(path, ["--check"])
+}
+
+@test
+fn everyCombinationOfTheWritersOptionsPassesQpdfCheck() throws {
+    try ExternalValidator.qpdf.require()
+    for (name, options) in combinations() {
+        let report = try check(try document(pages: 3, options: options), named: "writer-\(name).pdf")
+        report.expectPassed()
+        // qpdf --check prints its warnings and exits with 3; neither is clean.
+        expect(!report.output.contains("WARNING"), "\(name): \(report.output)")
+    }
+}
+
+@test
+fn whatTheParserReadsIsWrittenAgainAsAFileQpdfPasses() throws {
+    try ExternalValidator.qpdf.require()
+    for (name, options) in combinations() {
+        let parsed = try CosDocument.parse(try document(pages: 3, options: options))
+        expect(parsed.warnings.isEmpty, "\(name): the parser warns of \(parsed.warnings.count) things in the writer's own file")
+        var sink = MemoryStream()
+        try parsed.write(to: &sink, options: options)
+        let report = try check(sink.bytes, named: "rewritten-\(name).pdf")
+        report.expectPassed()
+        expect(!report.output.contains("WARNING"), "\(name): \(report.output)")
+    }
+}
+
+@test
+fn aLongDocumentInObjectStreamsPassesQpdfCheck() throws {
+    try ExternalValidator.qpdf.require()
+    // Enough objects for several object streams, and offsets past 2^16.
+    let report = try check(try document(pages: 400, options: CosWriteOptions()), named: "writer-400-pages.pdf")
+    report.expectPassed()
+}
+
+@test
+fn theDocumentIsTheSameEveryTime() throws {
+    // What qpdf judged is what every run writes.
+    for (name, options) in combinations() {
+        expect(try document(pages: 2, options: options) == try document(pages: 2, options: options), "\(name)")
+    }
+}

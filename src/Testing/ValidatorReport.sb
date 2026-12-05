@@ -1,0 +1,104 @@
+module Pdf.Testing
+
+import Sable.IO
+import Sable.Testing
+
+/// What an `ExternalValidator` said of a file: whether it passed, and its
+/// output.
+///
+/// A verdict a test does not accept is a failure of the test and a report
+/// beside the file, `<file>.failed.txt`, which the conformance workflow
+/// collects into its summary of every failed rule.
+///
+/// ```sable
+/// let report = ValidatorReport(validator: "qpdf", path: "target/conformance/a/b.pdf", arguments: ["--check"], passed: false, output: "WARNING: b.pdf: file is damaged\n", errors: "")
+/// assert(!report.passed)
+/// assert(report.command == "qpdf --check target/conformance/a/b.pdf")
+/// assert(report.problems == ["WARNING: b.pdf: file is damaged"])
+/// assert(ValidatorReport.reportPath(of: "a.pdf") == "a.pdf.failed.txt")
+/// ```
+public struct ValidatorReport {
+    /// The validator's name.
+    public let validator: String
+
+    /// The file it read.
+    public let path: String
+
+    /// What it was asked, before the file.
+    public let arguments: String[>..]
+
+    /// Whether it exited with 0.
+    public let passed: Bool
+
+    /// What it wrote to its standard output.
+    public let output: String
+
+    /// What it wrote to its standard error.
+    public let errors: String
+
+    /// A verdict.
+    public init(validator: String, path: String, arguments: String[>..], passed: Bool, output: String, errors: String) {
+        self.validator = validator
+        self.path = path
+        self.arguments = arguments
+        self.passed = passed
+        self.output = output
+        self.errors = errors
+    }
+
+    /// The command as a person would type it.
+    public var command: String {
+        get {
+            var words: String[>..] = [validator]
+            words.append(contentsOf: arguments)
+            words.append(path)
+            return words.joined(separator: " ")
+        }
+    }
+
+    /// The lines of its output and its errors that are not empty: for qpdf,
+    /// its warnings and errors.
+    public var problems: String[>..] {
+        get {
+            var lines: String[>..] = []
+            for text in [output, errors] {
+                for line in text.split(separator: '\n') {
+                    let trimmed = line.trimmed().toString()
+                    if !trimmed.isEmpty {
+                        lines.append(trimmed)
+                    }
+                }
+            }
+
+            return lines
+        }
+    }
+
+    /// Where the report of a file's failure is written.
+    public static fn reportPath(of path: String) -> String {
+        return "\(path).failed.txt"
+    }
+
+    /// Fails the test unless the file passed, saying what the validator
+    /// said, and leaves the report.
+    public fn expectPassed(file: String = #file, line: Int = #line) {
+        if !passed {
+            reject("\(validator) rejects \(path)", file: file, line: line)
+        }
+    }
+
+    /// Fails the test, for the reason, with what the validator said, and
+    /// leaves the report beside the file (`leaveReport`).
+    public fn reject(_ reason: String, file: String = #file, line: Int = #line) {
+        recordFailure(leaveReport(reason), file: file, line: line)
+    }
+
+    /// Writes the report of the file's failure beside it, for the reason,
+    /// and gives its text: the reason, the command, and what the validator
+    /// said. A report that cannot be written is still given.
+    public fn leaveReport(_ reason: String) -> String {
+        let text = "\(reason)\n$ \(command)\n\(output)\(errors)"
+        _ = try? File.write(ValidatorReport.reportPath(of: path), text)
+        return text
+    }
+}

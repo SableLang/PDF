@@ -12,8 +12,8 @@ module CosParserTests
 
 import Sable.Testing
 import Sable.IO
-import Sable.Process
 import Pdf.Cos
+import Pdf.Testing
 
 fn bytes(_ text: String) -> U8[>..] => text.utf8.toArray()
 
@@ -1217,14 +1217,6 @@ fn aDocumentWrittenReadAndWrittenAgainIsTheSameFile(_ compress: Bool) throws {
 
 // MARK: qpdf (#4)
 
-fn qpdfIsInstalled() -> Bool {
-    if let completed = try? Process.run("qpdf", ["--version"]) {
-        return completed.succeeded
-    }
-
-    return false
-}
-
 // A file whose cross-reference table's offsets are all three bytes off.
 fn brokenTable() -> U8[>..] {
     var builder = Builder()
@@ -1242,11 +1234,36 @@ fn brokenTable() -> U8[>..] {
     return builder.data
 }
 
+// A file whose offsets count from its header, after 7 bytes before it.
+fn shiftedByGarbage() -> U8[>..] {
+    var shifted: U8[>..] = bytes("GARBAGE")
+    shifted.append(contentsOf: plain().data)
+    return shifted
+}
+
+// A file with a comment after its %%EOF.
+fn afterEof() -> U8[>..] {
+    var builder = plain()
+    builder.raw("\n\n% trailing junk a tool appended\n")
+    return builder.data
+}
+
+// A file whose first section's /Prev points at its update, which points back.
+fn prevLoop() -> U8[>..] {
+    var builder = Builder()
+    builder.object(1, catalog)
+    builder.object(2, pages)
+    builder.object(3, page)
+    builder.stream(4, "", bytes("q Q"))
+    builder.fullTable(trailer: "/Size 5/Root 1 0 R/Prev 00000000")
+    builder.object(3, "<</Type/Page/Parent 2 0 R/MediaBox[0 0 5 5]>>")
+    builder.table([(3, builder.offsets[3])], trailer: "/Size 5/Root 1 0 R")
+    return replaced(builder.data, "/Prev 00000000", "/Prev \(builder.lastSection:08)")
+}
+
 @test
 fn qpdfAgreesWithTheWarnings() throws {
-    try skip(if: !qpdfIsInstalled(), "qpdf is not installed; CI installs it and runs this check")
-    let directory = "target/cos-parser-tests"
-    try Directory.create(directory, recursive: true)
+    try ExternalValidator.qpdf.require()
     let fixtures: (String, U8[>..])[>..] = [
         ("plain.pdf", plain().data),
         ("updated.pdf", updated().data),
@@ -1255,14 +1272,30 @@ fn qpdfAgreesWithTheWarnings() throws {
         ("broken-table.pdf", brokenTable()),
         ("wrong-length.pdf", replaced(plain().data, "/Length 17", "/Length 12")),
         ("no-endobj.pdf", replaced(plain().data, ">>\nendobj\n2 0 obj", ">>\n     \n2 0 obj")),
+        ("bytes-before-header.pdf", shiftedByGarbage()),
+        ("no-header.pdf", plain(header: "% no header\n").data),
+        ("entries-of-19-bytes.pdf", plain(entryEnd: "\n").data),
+        ("entries-of-21-bytes.pdf", plain(entryEnd: " \r\n").data),
+        ("bytes-after-eof.pdf", afterEof()),
+        ("prev-loop.pdf", prevLoop()),
     ]
 
+    // Where qpdf is silent and the parser warns, on purpose until #66
+    // decides: the test fails if they come to agree, so that this list is
+    // taken down with them.
+    let differences = ["bytes-before-header.pdf", "entries-of-19-bytes.pdf"]
     for (name, data) in fixtures {
-        let path = "\(directory)/\(name)"
-        try File.writeBytes(path, data)
+        let path = try ExternalValidator.file(data, named: name, suite: "cos-parser")
         let document = try CosDocument.parse(data)
-        let completed = try Process.run("qpdf", ["--check", path])
-        expect(completed.succeeded == document.warnings.isEmpty, "\(name): qpdf says \(completed.output) \(completed.errors); the parser \(messages(document))")
+        let report = try ExternalValidator.qpdf.validate(path, ["--check"])
+        let agree = report.passed == document.warnings.isEmpty
+        if differences.contains(name) {
+            if agree || !report.passed {
+                report.reject("\(name): listed as a difference (#66), but qpdf passes it: \(report.passed), and the parser \(messages(document))")
+            }
+        } else if !agree {
+            report.reject("\(name): qpdf and the parser disagree; the parser \(messages(document))")
+        }
     }
 }
 

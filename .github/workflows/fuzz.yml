@@ -1,0 +1,135 @@
+# Fuzzes every @fuzz target for a bounded time, nightly and on demand (#4):
+# the parser (#14) and the filters (#13) now, and the font, image and SVG
+# readers (#18, #20, #36) as their targets arrive — the list is what
+# `sable fuzz --list` finds, so a new target is fuzzed without a change here.
+#
+# One job per target, each for FUZZ_DURATION, in two processes. The corpus
+# each target builds is kept in the cache from one night to the next, so the
+# fuzzing goes on where it stopped. A target that fails fails its job, and
+# what failed is uploaded as an artifact laid out as the repository holds it:
+# fuzz/<target>/crash-<name>, minimised, with the fuzzer's report of each
+# beside it under reports/. Committed under fuzz/<target>/, the input is a
+# test: `sable test` runs every input there as the target's corpus test, and
+# it fails until the bug is fixed (tools/fuzz/run.sh, CONTRIBUTING.md).
+name: fuzz
+
+on:
+  schedule:
+    # 02:40 UTC, before the conformance job.
+    - cron: "40 2 * * *"
+  workflow_dispatch:
+    inputs:
+      duration:
+        description: How long to fuzz each target (sable fuzz --duration)
+        default: 10m
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  targets:
+    name: the fuzz targets
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.list.outputs.targets }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # The version comes from the sable-toolchain pin at the root.
+      - uses: Rikarin/Sable@v0.7.0
+
+      - id: list
+        run: |
+          sable fuzz --list | tee targets.txt
+          targets="$(sed -n 's/^\([A-Za-z0-9_.]*\): fuzz .*/\1/p' targets.txt | jq -R . | jq -cs .)"
+          [ "$targets" != "[]" ] || { echo "no fuzz target was found"; exit 1; }
+          echo "targets=$targets" >>"$GITHUB_OUTPUT"
+
+  fuzz:
+    name: fuzz ${{ matrix.target }}
+    needs: targets
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.targets.outputs.targets) }}
+    env:
+      FUZZ_DURATION: ${{ inputs.duration || '10m' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # The version comes from the sable-toolchain pin at the root.
+      - uses: Rikarin/Sable@v0.7.0
+
+      # sable fuzz needs a clang with libFuzzer's runtime. The runner's
+      # clang has it; where it does not, its compiler-rt is installed.
+      - name: a clang with libFuzzer
+        run: |
+          printf 'int LLVMFuzzerTestOneInput(const char *d, unsigned long n) { return 0; }\n' >probe.c
+          if ! clang -fsanitize=fuzzer probe.c -o probe 2>/dev/null; then
+            major="$(clang -dumpversion | cut -d. -f1)"
+            sudo apt-get update && sudo apt-get install -y "libclang-rt-$major-dev"
+            clang -fsanitize=fuzzer probe.c -o probe
+          fi
+          clang --version | head -n 1
+          rm -f probe probe.c
+
+      - name: the corpus of the last run
+        uses: actions/cache/restore@v4
+        with:
+          path: target/fuzz/${{ matrix.target }}/corpus
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+
+      - name: fuzz for ${{ env.FUZZ_DURATION }}
+        run: tools/fuzz/run.sh "${{ matrix.target }}" "$FUZZ_DURATION" -j 2
+
+      - name: keep the corpus for the next run
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: target/fuzz/${{ matrix.target }}/corpus
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+
+      - name: what failed, as tests to commit
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: target/fuzz-findings
+          if-no-files-found: ignore
+
+      - name: the summary
+        if: always()
+        run: |
+          {
+            echo "## sable fuzz ${{ matrix.target }} for $FUZZ_DURATION"
+            echo
+            if [ -d "target/fuzz-findings/fuzz/${{ matrix.target }}" ]; then
+              echo "Failing inputs, in the artifact \`fuzz-${{ matrix.target }}\`. Unpack it at the root and commit \`fuzz/${{ matrix.target }}/\`: \`sable test\` then runs each as a test."
+              echo
+              for report in target/fuzz-findings/reports/${{ matrix.target }}/*.txt; do
+                [ -f "$report" ] || continue
+                echo "### $(basename "$report" .txt)"
+                echo '```'
+                head -n 40 "$report"
+                echo '```'
+              done
+            elif [ -f "target/fuzz/${{ matrix.target }}/summary.txt" ]; then
+              echo '```'
+              cat "target/fuzz/${{ matrix.target }}/summary.txt"
+              echo '```'
+              echo "$(find "target/fuzz/${{ matrix.target }}/corpus" -type f 2>/dev/null | wc -l) inputs in the corpus."
+            else
+              echo "The fuzzer did not run: see the log."
+            fi
+          } >>"$GITHUB_STEP_SUMMARY"

@@ -14,9 +14,9 @@ import Sable.IO
 import Sable.IO.Compression
 import Sable.Concurrency
 import Sable.Crypto
-import Sable.Process
 import Sable.Time
 import Pdf.Cos
+import Pdf.Testing
 
 /// A sink that takes so many bytes and then throws, counting what it is
 /// asked to do after it has.
@@ -596,19 +596,9 @@ fn everyType() -> U8[>..] {
     return writer.sink.bytes
 }
 
-fn qpdfIsInstalled() -> Bool {
-    if let completed = try? Process.run("qpdf", ["--version"]) {
-        return completed.succeeded
-    }
-
-    return false
-}
-
 @test
 fn qpdfFindsNothingWrongWithTheFiles() throws {
-    try skip(if: !qpdfIsInstalled(), "qpdf is not installed; CI installs it and runs this check")
-    let directory = "target/cos-writer-tests"
-    try Directory.create(directory, recursive: true)
+    try ExternalValidator.qpdf.require()
     let files: (String, U8[>..])[>..] = [
         ("compressed.pdf", rendered(pages: 3, compress: true)),
         ("uncompressed.pdf", rendered(pages: 3, compress: false)),
@@ -616,10 +606,8 @@ fn qpdfFindsNothingWrongWithTheFiles() throws {
     ]
 
     for (name, bytes) in files {
-        let path = "\(directory)/\(name)"
-        try File.writeBytes(path, bytes)
-        let completed = try Process.run("qpdf", ["--check", path])
-        expect(completed.succeeded, "qpdf --check \(name): \(completed.output) \(completed.errors)")
+        let path = try ExternalValidator.file(bytes, named: name, suite: "cos-writer")
+        try ExternalValidator.qpdf.validate(path, ["--check"]).expectPassed()
     }
 }
 
@@ -1110,9 +1098,7 @@ fn aDocumentWithObjectStreamsIsTheSameEveryTime() {
 
 @test
 fn qpdfFindsNothingWrongWithObjectAndCrossReferenceStreams() throws {
-    try skip(if: !qpdfIsInstalled(), "qpdf is not installed; CI installs it and runs this check")
-    let directory = "target/cos-writer-tests"
-    try Directory.create(directory, recursive: true)
+    try ExternalValidator.qpdf.require()
     let files: (String, U8[>..])[>..] = [
         ("tagged-object-streams.pdf", renderedTagged(pages: 12, options: CosWriteOptions())),
         ("tagged-stream-only.pdf", renderedTagged(pages: 12, options: CosWriteOptions(objectStreams: false))),
@@ -1120,10 +1106,9 @@ fn qpdfFindsNothingWrongWithObjectAndCrossReferenceStreams() throws {
     ]
 
     for (name, bytes) in files {
-        let path = "\(directory)/\(name)"
-        try File.writeBytes(path, bytes)
-        let completed = try Process.run("qpdf", ["--check", path])
-        expect(completed.succeeded, "qpdf --check \(name): \(completed.output) \(completed.errors)")
-        expect(!completed.output.contains("WARNING"), "qpdf --check \(name): \(completed.output)")
+        let path = try ExternalValidator.file(bytes, named: name, suite: "cos-writer")
+        let report = try ExternalValidator.qpdf.validate(path, ["--check"])
+        report.expectPassed()
+        expect(!report.output.contains("WARNING"), "qpdf --check \(name): \(report.output)")
     }
 }

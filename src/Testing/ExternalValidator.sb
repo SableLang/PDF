@@ -1,0 +1,184 @@
+module Pdf.Testing
+
+import Sable.IO
+import Sable.Process
+import Sable.Testing
+
+/// A program that is not this library and judges the files it writes:
+/// qpdf, veraPDF, Mustang, or a second renderer (#4).
+///
+/// A file this library writes and then reads back proves only that its
+/// writer and its reader agree; a validator is the judge that is not
+/// itself. A validator is never a dependency: a test that needs one asks
+/// for it with `require()`, which skips the test, saying why, when the
+/// validator is not installed — or, with `PDF_REQUIRE_VALIDATORS=1` set
+/// (the conformance workflow's job), fails it.
+///
+/// A validator is looked for first among the wrappers the install scripts
+/// write, in `$PDF_VALIDATORS/bin` (`target/validators/bin` by default),
+/// and then on the `PATH`. What a test writes to be validated goes under
+/// `target/conformance/<suite>/` (`file(_:suite:)`), and each verdict that
+/// fails leaves a report beside the file, which the workflow's summary
+/// collects (`ValidatorReport`).
+///
+/// ```sable
+/// let qpdf = ExternalValidator.qpdf
+/// assert(qpdf.name == "qpdf" && qpdf.program == "qpdf")
+/// assert(qpdf.script == "tools/conformance/validators/qpdf.sh")
+/// assert(ExternalValidator.veraPdf.program == "verapdf")
+/// assert(ExternalValidator.conformanceDirectory(suite: "cos-writer").hasSuffix("target/conformance/cos-writer"))
+/// ```
+public struct ExternalValidator {
+    /// What it is called in a message.
+    public let name: String
+
+    /// The program run, by its name on the `PATH` or among the installed
+    /// wrappers.
+    public let program: String
+
+    /// The arguments that make it say its version and exit with 0: how it
+    /// is known to be installed and to run.
+    public let probe: String[>..]
+
+    /// The script, from the repository's root, that installs it at its
+    /// pinned version.
+    public let script: String
+
+    /// A validator of the given program.
+    public init(name: String, program: String, probe: String[>..], script: String) {
+        self.name = name
+        self.program = program
+        self.probe = probe
+        self.script = script
+    }
+
+    /// qpdf 12.4.2: `qpdf --check` reads the cross-reference sections, every
+    /// object and every stream (structure, ISO 32000-2 7.5).
+    public static var qpdf: ExternalValidator => ExternalValidator(name: "qpdf", program: "qpdf", probe: ["--version"], script: "tools/conformance/validators/qpdf.sh")
+
+    /// veraPDF 1.30.4: PDF/A (ISO 19005-2, -3) and PDF/UA (ISO 14289-1),
+    /// `--flavour 2b` ... `--flavour ua1`.
+    public static var veraPdf: ExternalValidator => ExternalValidator(name: "veraPDF", program: "verapdf", probe: ["--version"], script: "tools/conformance/validators/verapdf.sh")
+
+    /// Mustang 2.26.0: ZUGFeRD and Factur-X invoices, `--action validate`.
+    public static var mustang: ExternalValidator => ExternalValidator(name: "Mustang", program: "mustang", probe: ["--help"], script: "tools/conformance/validators/mustang.sh")
+
+    /// MuPDF 1.28.7's `mutool draw`: the second renderer, whose pages are
+    /// compared with what our own raster back end drew.
+    public static var mutool: ExternalValidator => ExternalValidator(name: "mutool", program: "mutool", probe: ["-v"], script: "tools/conformance/validators/mutool.sh")
+
+    /// Every validator the conformance workflow installs.
+    public static var all: ExternalValidator[>..] => [qpdf, veraPdf, mustang, mutool]
+
+    /// Whether a validator that is not installed fails a test rather than
+    /// skipping it: `PDF_REQUIRE_VALIDATORS=1`, as the conformance workflow
+    /// sets.
+    public static var areRequired: Bool => Runtime.environment("PDF_REQUIRE_VALIDATORS") == "1"
+
+    /// The repository's root, ending with `/`, or empty for the directory
+    /// the test runs in: `sable test` names it (`SABLE_TEST_ROOT`).
+    public static var root: String => root(given: Runtime.environment("SABLE_TEST_ROOT"))
+
+    /// The root a directory names, ending with `/`; empty for none.
+    ///
+    /// ```sable
+    /// assert(ExternalValidator.root(given: "/work/pdf") == "/work/pdf/")
+    /// assert(ExternalValidator.root(given: "/work/pdf/") == "/work/pdf/")
+    /// assert(ExternalValidator.root(given: none) == "")
+    /// ```
+    public static fn root(given: String?) -> String {
+        let directory = given ?? ""
+        return directory.isEmpty || directory.hasSuffix("/") ? directory : "\(directory)/"
+    }
+
+    /// Where the install scripts put the validators: `PDF_VALIDATORS`, or
+    /// `target/validators` at the root.
+    public static var home: String => home(given: Runtime.environment("PDF_VALIDATORS"))
+
+    /// The validators' directory `PDF_VALIDATORS` names, or
+    /// `target/validators` at the root when it names none.
+    ///
+    /// ```sable
+    /// assert(ExternalValidator.home(given: "/opt/validators") == "/opt/validators")
+    /// assert(ExternalValidator.home(given: "").hasSuffix("target/validators"))
+    /// ```
+    public static fn home(given: String?) -> String {
+        let directory = given ?? ""
+        return directory.isEmpty ? "\(root)target/validators" : directory
+    }
+
+    /// Where the files a suite writes to be validated go:
+    /// `target/conformance/<suite>` at the root.
+    public static fn conformanceDirectory(suite: String) -> String {
+        precondition(!suite.isEmpty && !suite.contains("/"), "a suite is one directory's name")
+        return "\(root)target/conformance/\(suite)"
+    }
+
+    /// Writes a file of a suite to be validated, making its directory, and
+    /// gives its path.
+    public static fn file(_ bytes: U8[:], named name: String, suite: String) throws -> String {
+        precondition(!name.isEmpty && !name.contains("/"), "a file is named within its suite")
+        let directory = conformanceDirectory(suite: suite)
+        try Directory.create(directory, recursive: true)
+        let path = "\(directory)/\(name)"
+        try File.writeBytes(path, bytes)
+        // A report of an earlier run is not this one's.
+        let report = ValidatorReport.reportPath(of: path)
+        if File.exists(report) {
+            try File.remove(report)
+        }
+
+        return path
+    }
+
+    /// What is run: the installed wrapper where there is one, else the
+    /// program's name, found on the `PATH`.
+    public var command: String {
+        get {
+            let installed = "\(ExternalValidator.home)/bin/\(program)"
+            return File.exists(installed) ? installed : program
+        }
+    }
+
+    /// Whether it runs here: its probe exits with 0.
+    public var isInstalled: Bool {
+        get {
+            if let completed = try? Process.run(command, probe) {
+                return completed.succeeded
+            }
+
+            return false
+        }
+    }
+
+    /// Why a test that needs it cannot run here.
+    public var absence: String => "\(name) is not installed: \(script) installs it, and the conformance workflow runs this check"
+
+    /// Ends the test unless the validator is installed: skipped, saying
+    /// why, or failed when validators are required (`areRequired`).
+    public fn require() throws(TestSkip) {
+        if isInstalled {
+            return
+        }
+
+        if ExternalValidator.areRequired {
+            fail("PDF_REQUIRE_VALIDATORS=1 and \(absence)")
+        }
+
+        try skip(absence)
+    }
+
+    /// Runs it with the arguments.
+    public fn run(_ arguments: String[>..]) throws(ProcessError) -> Completed {
+        return try Process.run(command, arguments)
+    }
+
+    /// Runs it over a file, the arguments first and the file's path last,
+    /// and gives its verdict: passed when it exits with 0.
+    public fn validate(_ path: String, _ arguments: String[>..] = []) throws(ProcessError) -> ValidatorReport {
+        var all = arguments
+        all.append(path)
+        let completed = try run(all)
+        return ValidatorReport(validator: name, path: path, arguments: arguments, passed: completed.succeeded, output: completed.output, errors: completed.errors)
+    }
+}

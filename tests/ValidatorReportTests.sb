@@ -1,0 +1,58 @@
+module ValidatorReportTests
+
+// ValidatorReport: a validator's verdict, its lines, and the report a
+// rejected file leaves beside it for the conformance workflow's summary.
+
+import Sable.Testing
+import Sable.IO
+import Pdf.Testing
+
+fn report(passed: Bool, output: String = "", errors: String = "") -> ValidatorReport {
+    return ValidatorReport(validator: "qpdf", path: "target/conformance/validator-report/a.pdf", arguments: ["--check"], passed: passed, output: output, errors: errors)
+}
+
+@test
+fn theCommandIsAsAPersonWouldTypeIt() {
+    expect(report(passed: true).command == "qpdf --check target/conformance/validator-report/a.pdf")
+    let bare = ValidatorReport(validator: "mutool", path: "b.pdf", arguments: [], passed: true, output: "", errors: "")
+    expect(bare.command == "mutool b.pdf")
+}
+
+@test
+fn theProblemsAreTheLinesThatAreNotEmpty() {
+    let damaged = report(passed: false, output: "checking a.pdf\n\n  WARNING: a.pdf: file is damaged  \n", errors: "qpdf: a.pdf: unable to find trailer\n")
+    expect(damaged.problems == ["checking a.pdf", "WARNING: a.pdf: file is damaged", "qpdf: a.pdf: unable to find trailer"])
+    expect(report(passed: true).problems.isEmpty)
+}
+
+@test
+fn theReportOfAFileIsBesideIt() {
+    expect(ValidatorReport.reportPath(of: "target/conformance/x/y.pdf") == "target/conformance/x/y.pdf.failed.txt")
+}
+
+@test
+fn aFilePassedLeavesNoReport() throws {
+    let path = try ExternalValidator.file([0], named: "passed.pdf", suite: "validator-report")
+    let passed = ValidatorReport(validator: "qpdf", path: path, arguments: [], passed: true, output: "", errors: "")
+    passed.expectPassed()
+    expect(!File.exists(ValidatorReport.reportPath(of: path)))
+}
+
+@test
+fn aRejectedFileLeavesItsReportBesideIt() throws {
+    let path = try ExternalValidator.file([0], named: "rejected.pdf", suite: "validator-report")
+    let rejected = ValidatorReport(validator: "qpdf", path: path, arguments: ["--check"], passed: false, output: "WARNING: damaged\n", errors: "")
+    let text = rejected.leaveReport("qpdf rejects it")
+    expect(text == "qpdf rejects it\n$ qpdf --check \(path)\nWARNING: damaged\n")
+    expect(try File.read(ValidatorReport.reportPath(of: path)) == text)
+    // Not a failure for the conformance workflow's summary to collect.
+    try File.remove(ValidatorReport.reportPath(of: path))
+}
+
+@test
+fn aReportThatCannotBeWrittenIsStillGiven() {
+    let nowhere = ValidatorReport(validator: "qpdf", path: "target/conformance/validator-report/no/such/directory/a.pdf", arguments: [], passed: false, output: "", errors: "qpdf: no file\n")
+    let text = nowhere.leaveReport("qpdf cannot read it")
+    expect(text == "qpdf cannot read it\n$ qpdf target/conformance/validator-report/no/such/directory/a.pdf\nqpdf: no file\n")
+    expect(!File.exists(ValidatorReport.reportPath(of: nowhere.path)))
+}
