@@ -1,0 +1,19 @@
+module Pdf.Layout
+
+extension Container {
+    /// Keeps the content on one page: if it would split here, it moves to
+    /// the next page whole (QuestPDF `KeepTogether`). Returns the container
+    /// the content goes in.
+    ///
+    /// Content that does not fit on a page of its own splits on the next
+    /// page as usual, so it moves at most once.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// let content = root.keepTogether()
+    /// assert(root.child === content && content is KeepTogether)
+    /// ```
+    public fn keepTogether(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return attach(KeepTogether(), file: file, line: line, function: function)
+    }
+}

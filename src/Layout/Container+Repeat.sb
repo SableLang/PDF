@@ -1,0 +1,20 @@
+module Pdf.Layout
+
+extension Container {
+    /// Draws the content again on every page its parent draws it on: once
+    /// drawn in full, it starts again from the top (QuestPDF `Repeat`).
+    /// Returns the container the content goes in.
+    ///
+    /// First-occurrence elements inside keep their meaning:
+    /// `showOnlyFirstOccurrence()` shows on the first page only,
+    /// `skipFirstOccurrence()` from the second on.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// let content = root.`repeat`()
+    /// assert(root.child === content && content is RepeatContent)
+    /// ```
+    public fn `repeat`(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return attach(RepeatContent(), file: file, line: line, function: function)
+    }
+}

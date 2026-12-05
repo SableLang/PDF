@@ -1,0 +1,35 @@
+module Pdf.Layout
+
+/// Content cut off after its first page (QuestPDF `StopPaging`): what
+/// `stopPaging()` attaches.
+///
+/// - **Measure**: a child that does not fit is a full render of no size; one
+///   that fits in part is a full render of that part's size; anything else
+///   as it is. It never asks for another page.
+/// - **Draw**: the child, unless it does not fit. Only the first page's
+///   worth is drawn; the rest is dropped.
+///
+/// ```sable
+/// let element = StopPaging()
+/// assert(element.measure(Size(width: -1, height: 100)) == SpacePlan.fullRender(width: 0, height: 0))
+/// ```
+package final class StopPaging: Container {
+    /// See the type.
+    package override fn measure(_ available: Size) -> SpacePlan {
+        let plan = child.measure(available)
+        return match plan.type {
+            case .Wrap          => SpacePlan.fullRender(width: 0, height: 0)
+            case .PartialRender => SpacePlan.fullRender(plan.size)
+            default             => plan
+        }
+    }
+
+    /// See the type.
+    package override fn draw(_ available: Size) {
+        if child.measure(available).type == .Wrap {
+            return
+        }
+
+        child.draw(available)
+    }
+}

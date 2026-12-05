@@ -1,0 +1,99 @@
+module Pdf.Layout
+
+/// Content that starts on a page only if at least `minHeight` of it fits
+/// there, and otherwise starts on the next (QuestPDF `EnsureSpace`): what
+/// `ensureSpace(_:)` attaches.
+///
+/// - **Measure**: on its first page, a child that fits in full (or has
+///   nothing to draw) or that fits in part at least `minHeight` tall is
+///   measured as it is; otherwise, a wrap or a shorter part, it takes
+///   nothing on this page and says there is more to come: a partial render
+///   of no size, so it does not propagate as a failure. After its first
+///   page, the child's plan as it is.
+/// - **Draw**: on its first page, the child is drawn only if it measures as
+///   above; either way the first page is then over. On the next page the
+///   content is drawn whatever the room, so content taller than any page
+///   still splits there instead of moving on forever (the generator's
+///   once-only postponement, #43).
+///
+/// "First page" means the first occurrence: the flag resets only on a hard
+/// reset (`Stateful`), so inside repeated content it keeps its meaning.
+///
+/// ```sable
+/// let element = EnsureSpace(minHeight: 50)
+/// assert(element.measure(Size(width: 100, height: 100)) == SpacePlan.fullRender(width: 0, height: 0))
+/// assert(element.companionHint() == "at least 50.0")
+/// ```
+package final class EnsureSpace: Container, Stateful {
+    /// The default minimum height, QuestPDF's: 150 points.
+    package static let defaultMinHeight: F32 = 150
+
+    /// QuestPDF's message for a negative minimum height.
+    package static let negativeMinHeightMessage = "The EnsureSpace minimum height cannot be negative."
+
+    /// The least height of the child's first part that may start on a page.
+    package var minHeight: F32
+
+    /// Whether the first page of the content is over.
+    package var isFirstPageRendered = false
+
+    /// An element that needs `minHeight` points to start.
+    package init(minHeight: F32 = EnsureSpace.defaultMinHeight) {
+        self.minHeight = minHeight
+        super.init()
+    }
+
+    /// See the type.
+    package override fn measure(_ available: Size) -> SpacePlan {
+        let plan = super.measure(available)
+        if isFirstPageRendered || fits(plan) {
+            return plan
+        }
+
+        return SpacePlan.partialRender(width: 0, height: 0)
+    }
+
+    /// See the type.
+    package override fn draw(_ available: Size) {
+        if isFirstPageRendered {
+            child.draw(available)
+            return
+        }
+
+        if fits(child.measure(available)) {
+            child.draw(available)
+        }
+
+        isFirstPageRendered = true
+    }
+
+    /// `at least <minHeight>`.
+    package override fn companionHint() -> String? {
+        return "at least \(minHeight)"
+    }
+
+    // Whether the plan may start on this page.
+    fn fits(_ plan: SpacePlan) -> Bool {
+        return match plan.type {
+            case .Empty         => true
+            case .FullRender    => true
+            case .PartialRender => plan.height >= minHeight
+            case .Wrap          => false
+        }
+    }
+
+    /// Forgets the first page only on a hard reset.
+    package fn resetState(hard: Bool) {
+        if hard {
+            isFirstPageRendered = false
+        }
+    }
+
+    /// `isFirstPageRendered`, a `Bool`.
+    package fn saveState() -> any Any => isFirstPageRendered
+
+    /// Puts back what `saveState()` took.
+    package fn restoreState(_ state: any Any) {
+        isFirstPageRendered = state as! Bool
+    }
+}

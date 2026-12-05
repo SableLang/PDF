@@ -1,0 +1,65 @@
+module Pdf.Layout
+
+/// Content shown at its first occurrence only (QuestPDF
+/// `ShowOnlyFirstOccurrence`): what `showOnlyFirstOccurrence()` attaches.
+///
+/// - **Measure**: `Empty` once its content has been drawn in full; the
+///   child's plan before.
+/// - **Draw**: nothing once drawn in full; else, if what is left fits here
+///   (or has nothing to draw), it is marked as drawn before the child is
+///   drawn.
+///
+/// Inside repeated content (a header, `RepeatContent`) it shows on the first
+/// page only, while the rest starts again on every page: its flag resets
+/// only on a hard reset (`Stateful`). Content of its own that spans pages
+/// carries on until drawn in full.
+///
+/// ```sable
+/// let element = ShowOnlyFirstOccurrence()
+/// element.draw(Size(width: 100, height: 100))
+/// assert(element.measure(Size(width: 100, height: 100)).type == .Empty)
+/// element.resetState(hard: false)
+/// assert(element.isRendered)
+/// ```
+package final class ShowOnlyFirstOccurrence: Container, Stateful {
+    /// Whether the content has been drawn in full.
+    package var isRendered = false
+
+    /// See the type.
+    package override fn measure(_ available: Size) -> SpacePlan {
+        if isRendered {
+            return SpacePlan.empty()
+        }
+
+        return super.measure(available)
+    }
+
+    /// See the type.
+    package override fn draw(_ available: Size) {
+        if isRendered {
+            return
+        }
+
+        let plan = child.measure(available)
+        if plan.type == .Empty || plan.type == .FullRender {
+            isRendered = true
+        }
+
+        child.draw(available)
+    }
+
+    /// Forgets the content was drawn only on a hard reset.
+    package fn resetState(hard: Bool) {
+        if hard {
+            isRendered = false
+        }
+    }
+
+    /// `isRendered`, a `Bool`.
+    package fn saveState() -> any Any => isRendered
+
+    /// Puts back what `saveState()` took.
+    package fn restoreState(_ state: any Any) {
+        isRendered = state as! Bool
+    }
+}

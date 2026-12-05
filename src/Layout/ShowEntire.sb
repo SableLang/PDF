@@ -1,0 +1,26 @@
+module Pdf.Layout
+
+/// Content drawn whole or not at all (QuestPDF `ShowEntire`): what
+/// `showEntire()` attaches. A child that would split, or does not fit at
+/// all, wraps, so the content moves to the next page; anything else is
+/// measured as it is. It keeps no state.
+///
+/// Unlike `KeepTogether`, it never splits: content taller than any page
+/// ends in the generator's layout error (#43).
+///
+/// ```sable
+/// let element = ShowEntire()
+/// assert(element.measure(Size(width: 100, height: 100)) == SpacePlan.fullRender(width: 0, height: 0))
+/// assert(element.measure(Size(width: -1, height: 100)).wrapReason == "Child element does not fit (even partially) on the page.")
+/// ```
+package final class ShowEntire: Container {
+    /// See the type.
+    package override fn measure(_ available: Size) -> SpacePlan {
+        let plan = child.measure(available)
+        return match plan.type {
+            case .Wrap          => SpacePlan.wrap("Child element does not fit (even partially) on the page.")
+            case .PartialRender => SpacePlan.wrap("Child element fits only partially on the page.")
+            default             => plan
+        }
+    }
+}

@@ -1,0 +1,28 @@
+module Pdf.Layout
+
+/// What a `showIf` predicate is told about where it is (QuestPDF
+/// `ShowIfContext`): the page being laid out and, once it is known, the
+/// document's page count.
+///
+/// The document is laid out twice (#43): in the first pass the page count
+/// is not known yet, and `totalPages` is `none`.
+///
+/// ```sable
+/// let lastPage = { (context: ShowIfContext) -> Bool in (context.totalPages ?? 0) == context.pageNumber }
+/// assert(lastPage(ShowIfContext(pageNumber: 3, totalPages: 3)))
+/// assert(!lastPage(ShowIfContext(pageNumber: 3, totalPages: none)))
+/// ```
+public final class ShowIfContext {
+    /// The page being laid out, from 1.
+    public let pageNumber: Int
+
+    /// The document's page count; `none` during the first pass, which counts
+    /// the pages.
+    public let totalPages: Int?
+
+    /// A context for page `pageNumber` of `totalPages`.
+    package init(pageNumber: Int, totalPages: Int?) {
+        self.pageNumber = pageNumber
+        self.totalPages = totalPages
+    }
+}
