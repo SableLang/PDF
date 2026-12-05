@@ -1,0 +1,53 @@
+module ParseOptionsTests
+
+// ParseOptions: repair, and the limits untrusted input is read within.
+
+import Sable.Testing
+import Pdf.Cos
+
+@test
+fn theDefaultsRepairAndHoldToAnnexC() {
+    let options = ParseOptions()
+    expect(options.repair)
+    expect(options.maximumDepth == 500)
+    expect(options.maximumObjects == 8388607)
+    expect(options.filterLimits == FilterLimits())
+}
+
+@test
+fn eachOptionIsTheCallersOwn() {
+    let limits = FilterLimits(maximumLength: 1024)
+    let options = ParseOptions(repair: false, maximumDepth: 8, maximumObjects: 10, filterLimits: limits)
+    expect(!options.repair)
+    expect(options.maximumDepth == 8)
+    expect(options.maximumObjects == 10)
+    expect(options.filterLimits.maximumLength == 1024)
+    expect(options != ParseOptions())
+}
+
+@test
+fn theFilterLimitsBoundObjectStreams() throws {
+    // An object stream of 2 KiB of Flate that decodes past the limit: its
+    // objects are not read, and the file is repaired around it.
+    var stream: U8[>..] = []
+    stream.append(utf8: "1 0 ")
+    var i = 0
+    while i < 4096 {
+        stream.append(0x20)
+        i += 1
+    }
+
+    stream.append(utf8: "<</Type/Catalog/Pages 2 0 R>>")
+    let encoded = try FilterChain([.Flate]).encode(stream)
+    var file: U8[>..] = []
+    file.append(utf8: "%PDF-1.5\n2 0 obj\n<</Type/Pages/Kids[]/Count 0>>\nendobj\n3 0 obj\n<</Type/ObjStm/N 1/First 4/Filter/FlateDecode/Length \(encoded.count)>>\nstream\n")
+    file.append(contentsOf: encoded)
+    file.append(utf8: "\nendstream\nendobj\n")
+    let small = ParseOptions(filterLimits: FilterLimits(maximumLength: 1000))
+    expectThrows(saying: "the file has no document catalog") {
+        _ = try CosDocument.parse(file, options: small)
+    }
+
+    let document = try CosDocument.parse(file)
+    expect(document.catalog != none)
+}

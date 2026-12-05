@@ -1,0 +1,60 @@
+module Pdf.Cos
+
+import Sable.IO
+
+/// Why a file could not be read at all. What the parser can read past is
+/// a `ParseWarning` instead, and the file is read.
+///
+/// ```sable
+/// do {
+///     _ = try CosDocument.parse("Hello, world".utf8.toArray())
+///     assert(false)
+/// } catch {
+///     assert(error.description() == "the data is not a PDF file: it has no %PDF- header and no objects")
+/// }
+/// ```
+@derive(Debug)
+public union CosParseError: Error {
+    /// No `%PDF-` header (ISO 32000-2 7.5.2) and no objects found.
+    NotPdf
+
+    /// No document catalog (7.7.2): the trailer has no `/Root`, and repair
+    /// found no dictionary of `/Type /Catalog`.
+    NoCatalog
+
+    /// The password was accepted neither as the user password nor as the
+    /// owner password (7.6.4).
+    InvalidPassword
+
+    /// The file is encrypted (7.6) with a handler other than `/Standard`:
+    /// public-key handlers are not supported.
+    UnsupportedSecurityHandler(name: String)
+
+    /// The file is encrypted with the standard security handler, which is
+    /// not read yet: decryption is #15.
+    Encrypted
+
+    /// Repair was turned off (`ParseOptions.repair`) and the file's
+    /// structure is damaged where the offset says.
+    Damaged(what: String, offset: Int)
+
+    /// The file reading failed, as the file system said.
+    Io(IoError)
+
+    /// The file is past a limit of `ParseOptions`.
+    TooLarge(what: String)
+
+    /// What went wrong, in a sentence.
+    public fn description() -> String {
+        return match self {
+            case .NotPdf                               => "the data is not a PDF file: it has no %PDF- header and no objects"
+            case .NoCatalog                            => "the file has no document catalog"
+            case .InvalidPassword                      => "the password was not accepted as the user or the owner password"
+            case .UnsupportedSecurityHandler(let name) => "the file is encrypted with the security handler /\(name), which is not supported"
+            case .Encrypted                            => "the file is encrypted, and decrypting it is not supported yet (#15)"
+            case .Damaged(let what, let offset)        => "the file is damaged at offset \(offset): \(what)"
+            case .Io(let error)                        => error.description()
+            case .TooLarge(let what)                   => "the file is too large: \(what)"
+        }
+    }
+}

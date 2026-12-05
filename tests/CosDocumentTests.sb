@@ -79,37 +79,41 @@ fn theCatalogAndTheInfoAreFoundThroughTheTrailer() {
 }
 
 @test
-fn leavesInheritWhatTheyDoNotHave() throws {
-    let pages = try tree().pages()
+fn leavesInheritWhatTheyDoNotHave() {
+    let pages = tree().pages
     expect(pages.count == 3)
 
-    expect(pages[0].int(CosName.Rotate) == 0)
-    expect(pages[0].array(CosName.MediaBox)?[2] == .Integer(612))
-    expect(pages[0].dictionary(CosName.Resources)?.contains(CosName.ProcSet) == true)
-    expect(!pages[0].contains(CosName.CropBox))
+    expect(pages[0].reference == ObjectReference(number: 3))
+    expect(pages[0].rotate == 0)
+    expect(pages[0].mediaBox[2] == .Integer(612))
+    expect(pages[0].resources?.contains(CosName.ProcSet) == true)
+    expect(pages[0].cropBox == none)
+    expect(!pages[0].dictionary.contains(CosName.MediaBox))
 
-    expect(pages[1].int(CosName.Rotate) == 90)
-    expect(pages[1].array(CosName.CropBox)?[0] == .Integer(10))
-    expect(pages[2].array(CosName.MediaBox)?[2] == .Integer(100))
-    expect(pages[2].array(CosName.CropBox)?[0] == .Integer(10))
+    expect(pages[1].rotate == 90)
+    expect(pages[1].cropBox?[0] == .Integer(10))
+    expect(pages[2].mediaBox[2] == .Integer(100))
+    expect(pages[2].cropBox?[0] == .Integer(10))
 }
 
 @test
-fn aDocumentWithoutAPageTreeHasNoPages() throws {
-    expect(try CosDocument().pages().isEmpty)
+fn aDocumentWithoutAPageTreeHasNoPages() {
+    expect(CosDocument().pages.isEmpty)
 }
 
 @test
-fn aPageTreeThatLoopsIsRefused() {
+fn aPageTreeThatLoopsIsWalkedOnce() {
     var document = tree()
     document.set(dictionary([("Type", .name("Pages")), ("Kids", .Array(CosArray([reference(2)])))]), at: ObjectReference(number: 5))
-    expectThrows(saying: "the page tree reaches object 2 twice") {
-        _ = try document.pages()
-    }
+    // Page 3, then node 4: page 5, now a node back to the root, which is
+    // skipped; and page 6.
+    let pages = document.pages
+    expect(pages.count == 2)
+    expect(pages[1].reference == ObjectReference(number: 6))
 }
 
 @test
-fn aPageTreeTooDeepIsRefused() {
+fn aPageTreeTooDeepIsCutShort() {
     var document = CosDocument()
     document.set(dictionary([("Type", .name("Catalog")), ("Pages", reference(1000))]), at: ObjectReference(number: 1))
     var number = 1000
@@ -118,10 +122,9 @@ fn aPageTreeTooDeepIsRefused() {
         number += 1
     }
 
+    document.set(dictionary([("Type", .name("Page"))]), at: ObjectReference(number: 1300))
     document.trailer.set(CosName.Root, reference(1))
-    expectThrows(saying: "the page tree is deeper than 256") {
-        _ = try document.pages()
-    }
+    expect(document.pages.isEmpty)
 }
 
 @test

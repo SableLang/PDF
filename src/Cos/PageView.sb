@@ -1,0 +1,63 @@
+module Pdf.Cos
+
+/// A page of a document as its page tree gives it (ISO 32000-2 7.7.3): the
+/// page dictionary as the file has it, its reference, and the attributes
+/// it has in effect, its own or inherited from the nodes above it
+/// (`/Resources`, `/MediaBox`, `/CropBox`, `/Rotate`, 7.7.3.4), each
+/// followed through references. A page with no `/MediaBox` anywhere is US
+/// Letter, as qpdf takes it; the parser warns of it.
+///
+/// ```sable
+/// var document = CosDocument()
+/// var page = CosDictionary()
+/// page.set(CosName.Type, .name("Page"))
+/// let pageReference = document.add(.Dictionary(page))
+/// var pages = CosDictionary()
+/// pages.set(CosName.Type, .name("Pages"))
+/// pages.set(CosName.Kids, .Array(CosArray([.Reference(pageReference)])))
+/// pages.set(CosName.Count, .Integer(1))
+/// pages.set(CosName.Rotate, .Integer(90))
+/// var catalog = CosDictionary()
+/// catalog.set(CosName.Type, .name("Catalog"))
+/// catalog.set(CosName.Pages, .Reference(document.add(.Dictionary(pages))))
+/// document.trailer.set(CosName.Root, .Reference(document.add(.Dictionary(catalog))))
+///
+/// let view = document.pages[0]
+/// assert(view.reference == pageReference)
+/// assert(view.rotate == 90)
+/// assert(view.mediaBox == CosArray.numbers([0.0, 0, 612, 792]))
+/// assert(view.dictionary.get(CosName.Rotate) == none)
+/// ```
+@derive(Equatable, Debug)
+public struct PageView: Sendable {
+    /// The page's reference, or none for a page that is a direct object.
+    public let reference: ObjectReference?
+
+    /// The page dictionary, as it is: without what it inherits.
+    public let dictionary: CosDictionary
+
+    /// Its resources (7.8.3), or none.
+    public let resources: CosDictionary?
+
+    /// Its media box (7.7.3.3), or US Letter where it has none.
+    public let mediaBox: CosArray
+
+    /// Its crop box, or none, which is the media box.
+    public let cropBox: CosArray?
+
+    /// Its rotation, in degrees clockwise: 0 where none is given.
+    public let rotate: Int
+
+    /// The page of these attributes.
+    public init(reference: ObjectReference?, dictionary: CosDictionary, resources: CosDictionary?, mediaBox: CosArray, cropBox: CosArray?, rotate: Int) {
+        self.reference = reference
+        self.dictionary = dictionary
+        self.resources = resources
+        self.mediaBox = mediaBox
+        self.cropBox = cropBox
+        self.rotate = rotate
+    }
+
+    /// US Letter, 612 by 792 points: the media box of a page that has none.
+    public static var letter: CosArray => CosArray.numbers([0.0, 0, 612, 792])
+}

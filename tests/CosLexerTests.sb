@@ -1,0 +1,197 @@
+module CosLexerTests
+
+// CosLexer: the tokens of ISO 32000-2 7.2 and the objects of 7.3, read as
+// leniently as qpdf reads them, each tolerance with its warning. Each case
+// is object 3 of a small file, read through CosDocument.parse.
+
+import Sable.Testing
+import Pdf.Cos
+
+fn bytes(_ text: String) -> U8[>..] => text.utf8.toArray()
+
+// A file whose object 3 is the text, with a correct table.
+fn file(third: String) -> U8[>..] {
+    let bodies: String[>..] = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[]/Count 0>>", third]
+    var data = bytes("%PDF-1.7\n")
+    var offsets: Int[>..] = []
+    var number = 1
+    for body in bodies {
+        offsets.append(data.count)
+        data.append(utf8: "\(number) 0 obj\n\(body)\nendobj\n")
+        number += 1
+    }
+
+    let table = data.count
+    data.append(utf8: "xref\n0 4\n0000000000 65535 f\r\n")
+    for offset in offsets {
+        data.append(utf8: "\(offset:010) 00000 n\r\n")
+    }
+
+    data.append(utf8: "trailer\n<</Size 4/Root 1 0 R>>\nstartxref\n\(table)\n%%EOF\n")
+    return data
+}
+
+// Object 3 as read, and the warnings.
+fn read(_ text: String) -> (CosObject, String[>..]) {
+    let document = try! CosDocument.parse(file(third: text))
+    var messages: String[>..] = []
+    for warning in document.warnings {
+        messages.append(warning.message)
+    }
+
+    return (document.resolve(ObjectReference(number: 3)) ?? .Null, messages)
+}
+
+@test(arguments: [
+    ("0", CosObject.Integer(0)),
+    ("+17", CosObject.Integer(17)),
+    ("-98", CosObject.Integer(-98)),
+    ("34.5", CosObject.Real(34.5)),
+    ("-3.62", CosObject.Real(-3.62)),
+    ("+123.6", CosObject.Real(123.6)),
+    ("4.", CosObject.Real(4)),
+    ("-.002", CosObject.Real(-0.002)),
+    ("0.0", CosObject.Real(0)),
+    ("007", CosObject.Integer(7)),
+    ("9223372036854775807", CosObject.Integer(9223372036854775807)),
+])
+fn numbersAreReadAsSection7_3_3SpellsThem(_ text: String, _ value: CosObject) {
+    let (object, warnings) = read(text)
+    expect(object == value, "\(text) is read \(object)")
+    expect(warnings.isEmpty)
+}
+
+@test(arguments: [
+    ("-", CosObject.Integer(0), "'-' has no digits; read as 0"),
+    (".", CosObject.Real(0), "'.' has no digits; read as 0"),
+    ("--5", CosObject.Integer(-5), "'--5' has more than one sign; read as negative"),
+    ("99999999999999999999", CosObject.Integer(I64.max), "the integer 99999999999999999999 is past what 64 bits hold; read as the largest"),
+    ("-99999999999999999999", CosObject.Integer(I64.min), "the integer -99999999999999999999 is past what 64 bits hold; read as the largest"),
+    ("1000000000000000000000000000000000000000000.5", CosObject.Real(3.403e38), "the real 1000000000000000000000000000000000000000000.5 is past what PDF's reals hold; read as the largest"),
+    ("-500000000000000000000000000000000000000.0", CosObject.Real(-3.403e38), "the real -500000000000000000000000000000000000000.0 is past what PDF's reals hold; read as the largest"),
+])
+fn numbersOutsideTheSyntaxAreReadAsQpdfReadsThem(_ text: String, _ value: CosObject, _ warning: String) {
+    let (object, warnings) = read(text)
+    expect(object == value, "\(text) is read \(object)")
+    expect(warnings == [warning])
+}
+
+@test
+fn aRealKeepsItsDigits() {
+    let (object, _) = read("3.14159265358979323846264338327950288")
+    expect(object == .Real(3.141592653589793))
+}
+
+@test
+fn namesDecodeTheirEscapes() {
+    let (object, warnings) = read("[/Name1 /A;Name_With-Various***Characters? /1.2 /$$ /@pattern /.notdef /Lime#20Green /paired#28#29parentheses /The_Key_of_F#23_Minor /A#42 / /a#e9]")
+    expect(warnings.isEmpty)
+    let names = object.arrayValue!.elements
+    expect(names[0] == .name("Name1"))
+    expect(names[1] == .name("A;Name_With-Various***Characters?"))
+    expect(names[6] == .name("Lime Green"))
+    expect(names[7] == .name("paired()parentheses"))
+    expect(names[8] == .name("The_Key_of_F#_Minor"))
+    expect(names[9] == .name("AB"))
+    expect(names[10] == .Name(CosName(bytes: [])))
+    expect(names[11] == .Name(CosName(bytes: [0x61, 0xE9])))
+}
+
+@test
+fn aNameWithABadEscapeKeepsIt() {
+    let (object, warnings) = read("[/A#4 /B#zz /C#00]")
+    expect(object == .Array(CosArray([.name("A#4"), .name("B#zz"), .name("C#00")])))
+    expect(warnings.count == 3)
+    expect(warnings[0] == "a name has '#' with no two hexadecimal digits (or #00) after it; kept as it is")
+}
+
+@test
+fn literalStringsKeepTheirEscapesNestingAndLines() {
+    let (object, warnings) = read("(a(b)c\\n\\r\\t\\b\\f\\(\\)\\\\\\101\\7\\0123\\\nd\r\ne\rf\\q)")
+    expect(warnings.isEmpty)
+    expect(object.stringValue!.bytes == bytes("a(b)c\n\r\t\u{8}\u{C}()\\A\u{7}\n3d\ne\nfq"))
+    expect(object.stringValue!.form == .Literal)
+}
+
+@test
+fn aBackslashBeforeCrLfContinuesTheLine() {
+    let (object, _) = read("(one\\\r\ntwo)")
+    expect(object.stringValue!.bytes == bytes("onetwo"))
+}
+
+@test
+fn hexadecimalStringsSkipSpaceAndPadAnOddDigit() {
+    let (object, warnings) = read("[<4E6F762073686D6F7A206B6120706F702E> <90 1f a> <>]")
+    expect(warnings.isEmpty)
+    let strings = object.arrayValue!.elements
+    expect(strings[0].stringValue!.bytes == bytes("Nov shmoz ka pop."))
+    expect(strings[1].stringValue!.bytes == [0x90, 0x1F, 0xA0])
+    expect(strings[1].stringValue!.form == .Hexadecimal)
+    expect(strings[2].stringValue!.bytes.isEmpty)
+}
+
+@test
+fn aHexadecimalStringWithANonDigitSkipsIt() {
+    let (object, warnings) = read("<41zz42>")
+    expect(object.stringValue!.bytes == bytes("AB"))
+    expect(warnings == ["a hexadecimal string holds a byte that is no digit; skipped"])
+}
+
+@test
+fn commentsAreSkipped() {
+    let (object, warnings) = read("[1 % a comment ]\r2%another\n3]")
+    expect(warnings.isEmpty)
+    expect(object == .Array(CosArray([.Integer(1), .Integer(2), .Integer(3)])))
+}
+
+@test
+fn keywordsAreBooleansAndNull() {
+    let (object, _) = read("[true false null]")
+    expect(object == .Array(CosArray([.Boolean(true), .Boolean(false), .Null])))
+}
+
+@test
+fn referencesAreSeenByLookingAhead() {
+    let (object, warnings) = read("[1 0 R 2 3 4 0 R 5 6 7 -1 0 R 1 -1 R]")
+    expect(warnings.count == 2)
+    expect(object.arrayValue!.elements == [
+        .Reference(ObjectReference(number: 1)),
+        .Integer(2),
+        .Integer(3),
+        .Reference(ObjectReference(number: 4)),
+        .Integer(5),
+        .Integer(6),
+        .Integer(7),
+        // `-1 0 R` and `1 -1 R` are no references: their R is dropped.
+        .Integer(-1),
+        .Integer(0),
+        .Integer(1),
+        .Integer(-1),
+    ])
+}
+
+@test
+fn whiteSpaceIsEverySixBytes() {
+    let (object, warnings) = read("[1\u{0}2\t3\n4\u{C}5\r6 7]")
+    expect(warnings.isEmpty)
+    expect(object.arrayValue!.count == 7)
+}
+
+@test
+fn bracesAndStrayDelimitersAreNoObjects() {
+    let (object, warnings) = read("[1 { 2 } ) > 3]")
+    expect(object == .Array(CosArray([.Integer(1), .Integer(2), .Integer(3)])))
+    expect(warnings == ["'{' in an array is no object; dropped", "'}' in an array is no object; dropped", "')' in an array is no object; dropped", "'>' in an array is no object; dropped"])
+}
+
+@test
+fn aLongRunOfRegularBytesIsNoKeyword() {
+    var long = "true"
+    while long.utf8.count < 100 {
+        long += "x"
+    }
+
+    let (object, warnings) = read("[\(long)]")
+    expect(object == .Array(CosArray()))
+    expect(warnings.count == 1)
+}

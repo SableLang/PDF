@@ -1,0 +1,40 @@
+module Pdf.Cos
+
+/// How the parser reads a file: whether it repairs one whose
+/// cross-reference data is damaged, and the limits it holds untrusted input
+/// to.
+///
+/// ```sable
+/// let options = ParseOptions()
+/// assert(options.repair)
+/// assert(options.maximumDepth == 500)
+/// assert(ParseOptions(repair: false).repair == false)
+/// ```
+@derive(Equatable, Debug)
+public struct ParseOptions: Sendable {
+    /// Whether a file whose cross-reference data is missing, unreadable or
+    /// wrong is rebuilt from its objects, as qpdf does (with a warning), or
+    /// refused with `CosParseError.Damaged`. On by default; tests that must
+    /// see a file's own structure turn it off.
+    public var repair: Bool
+
+    /// How deep arrays and dictionaries may nest in one object: 500. An
+    /// object nested deeper is read as `null`, with a warning.
+    public var maximumDepth: Int
+
+    /// The most indirect objects a file may have: 8,388,607, ISO 32000-1
+    /// Annex C's limit. Past it, `CosParseError.TooLarge`.
+    public var maximumObjects: Int
+
+    /// The limits cross-reference streams, object streams and the streams
+    /// whose `/Length` must be found are decoded within.
+    public var filterLimits: FilterLimits
+
+    /// The options, each given or its default.
+    public init(repair: Bool = true, maximumDepth: Int = 500, maximumObjects: Int = 8388607, filterLimits: FilterLimits = FilterLimits()) {
+        self.repair = repair
+        self.maximumDepth = maximumDepth
+        self.maximumObjects = maximumObjects
+        self.filterLimits = filterLimits
+    }
+}

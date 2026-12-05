@@ -1,0 +1,48 @@
+module CosParseErrorTests
+
+// CosParseError: why a file could not be read at all, in a sentence.
+
+import Sable.Testing
+import Sable.IO
+import Pdf.Cos
+
+@test
+fn eachErrorSaysWhatWentWrong() {
+    expect(CosParseError.NotPdf.description() == "the data is not a PDF file: it has no %PDF- header and no objects")
+    expect(CosParseError.NoCatalog.description() == "the file has no document catalog")
+    expect(CosParseError.InvalidPassword.description() == "the password was not accepted as the user or the owner password")
+    expect(CosParseError.UnsupportedSecurityHandler(name: "Adobe.PubSec").description() == "the file is encrypted with the security handler /Adobe.PubSec, which is not supported")
+    expect(CosParseError.Encrypted.description() == "the file is encrypted, and decrypting it is not supported yet (#15)")
+    expect(CosParseError.Damaged(what: "there is no startxref", offset: 12).description() == "the file is damaged at offset 12: there is no startxref")
+    expect(CosParseError.TooLarge(what: "more than 2 objects").description() == "the file is too large: more than 2 objects")
+}
+
+@test
+fn anIoErrorIsCarriedUnchanged() {
+    var said = ""
+    do {
+        _ = try CosDocument.open("target/cos-parse-error-tests/no-such-file.pdf")
+    } catch {
+        said = error.description()
+        if case .Io(let inner) = error {
+            expect(said == inner.description())
+        } else {
+            expect(false, "\(said)")
+        }
+    }
+
+    expect(!said.isEmpty)
+}
+
+@test
+fn aDamagedFileIsReportedWhereRepairIsOff() {
+    expectThrows(saying: "the file is damaged at offset 9: there is no startxref") {
+        _ = try CosDocument.parse("%PDF-1.7\n".utf8.toArray(), options: ParseOptions(repair: false))
+    }
+}
+
+@test
+fn anErrorIsDebugPrintedByItsCase() {
+    expect("\(CosParseError.NoCatalog)".contains("NoCatalog"))
+    expect("\(CosParseError.Damaged(what: "x", offset: 3))".contains("Damaged"))
+}
