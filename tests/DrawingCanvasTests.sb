@@ -4,9 +4,10 @@ module DrawingCanvasTests
 // canvas as it should: recorded, tracked, or forwarded.
 
 import Sable.Testing
-import Sable.Drawing
+import Sable.Drawing.{ Color, PointF, SizeF, RectF }
 import Sable.Math.Geometry
 import Pdf.Canvas
+import Pdf.Layout
 
 // An element's draw: a child placed and clipped, in a node of its own.
 fn element(_ canvas: any DrawingCanvas) {
@@ -35,4 +36,32 @@ fn anElementDrawsThroughTheProtocol() {
     expect(page.list.count == 7 && page.list.bounds(at: 3) == RectF(x: 4, y: 4, width: 12, height: 12))
     expect(tracking.matrix == Matrix3x2.identity && tracking.snapshot().isEmpty)
     expect(proxied.snapshot() == page)
+}
+
+// An element that moves the origin and back, as a forwarding element does,
+// converting its Position at the call.
+final class Shifted: Element {
+    override fn measure(_ available: Size) -> SpacePlan {
+        return SpacePlan.fullRender(available)
+    }
+
+    override fn draw(_ available: Size) {
+        let offset = Position(x: 5, y: 7)
+        canvas?.translate(PointF(x: offset.x, y: offset.y))
+        canvas?.translate(PointF(x: -offset.x, y: -offset.y))
+    }
+}
+
+@test
+fn anElementDrawsThroughTheCanvasItIsGiven() {
+    let canvas = TrackingCanvas(kind: .Discard)
+    let element = Shifted()
+    element.draw(Size.max)
+    expect(canvas.matrix == Matrix3x2.identity)
+    element.canvas = canvas
+    canvas.save()
+    element.draw(Size.max)
+    canvas.translate(PointF(x: 1, y: 2))
+    expect(canvas.matrix == Matrix3x2(translation: Vector2(1, 2)))
+    canvas.restore()
 }
