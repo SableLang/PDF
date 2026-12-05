@@ -1,0 +1,101 @@
+module Pdf.Security
+
+import Pdf.Cos
+
+/// A crypt filter of an encryption dictionary's `/CF` (ISO 32000-2 7.6.5,
+/// Table 25): its method, its key length in bytes, and when a reader asks
+/// for the password.
+///
+/// What the library writes is `/StdCF`: AES-128 for revision 4 and
+/// AES-256 for revision 6, opened with the document.
+///
+/// ```sable
+/// let filter = CryptFilter(method: .AesV2)
+/// assert(filter.length == 16 && filter.authEvent == CosName("DocOpen"))
+///
+/// var encoder = CosEncoder()
+/// try! encoder.dictionary(filter.dictionary)
+/// assert(String.fromUtf8Lossy(encoder.bytes) == "<</AuthEvent/DocOpen/CFM/AESV2/Length 16>>")
+///
+/// // /Length is in bytes, but some writers give bits; either is read.
+/// var read = CosDictionary()
+/// read.set(CosName("CFM"), .name("V2"))
+/// read.set(CosName.Length, .Integer(128))
+/// assert(try! CryptFilter.read(read).length == 16)
+/// ```
+@derive(Equatable, Debug)
+public struct CryptFilter: Sendable {
+    /// How it encrypts, `/CFM`.
+    public let method: CryptMethod
+
+    /// The key's length in bytes, `/Length`: 5 to 16 for RC4, 16 for
+    /// AES-128, 32 for AES-256, 0 for none.
+    public let length: Int
+
+    /// When a reader asks for the password, `/AuthEvent`: `/DocOpen` when
+    /// the document is opened, `/EFOpen` when an embedded file is.
+    public let authEvent: CosName
+
+    /// The filter of the method, its length the method's own unless one
+    /// is given for RC4.
+    public init(method: CryptMethod, length: Int? = none, authEvent: CosName = CosName("DocOpen")) {
+        self.method = method
+        self.length = match method {
+            case .None  => 0
+            case .Rc4   => length ?? 16
+            case .AesV2 => 16
+            case .AesV3 => 32
+        }
+
+        self.authEvent = authEvent
+    }
+
+    /// The filter as `/CF` holds it.
+    public var dictionary: CosDictionary {
+        get {
+            var dictionary = CosDictionary()
+            dictionary.set(CosName("AuthEvent"), .Name(authEvent))
+            dictionary.set(CosName("CFM"), .Name(method.name))
+            if method != .None {
+                dictionary.set(CosName.Length, .Integer(length as I64))
+            }
+
+            return dictionary
+        }
+    }
+
+    /// The filter a `/CF` entry describes. `/CFM` is `/None` when it is
+    /// missing; `/Length`, read as bits when it is more than 32 (as
+    /// readers do, since some writers give bits), is `defaultLength` when
+    /// it is missing; `/AuthEvent` is `/DocOpen` when it is.
+    public static fn read(_ dictionary: CosDictionary, defaultLength: Int = 16) throws(SecurityError) -> CryptFilter {
+        var method = CryptMethod.None
+        if let value = dictionary.get(CosName("CFM")) {
+            guard let name = value.nameValue else {
+                throw SecurityError.Corrupt("a crypt filter's /CFM is not a name")
+            }
+
+            guard let named = CryptMethod.named(name) else {
+                throw SecurityError.Unsupported("the crypt filter method /\(name.text)")
+            }
+
+            method = named
+        }
+
+        var length = defaultLength
+        if let value = dictionary.get(CosName.Length) {
+            guard let stated = value.intValue else {
+                throw SecurityError.Corrupt("a crypt filter's /Length is not an integer")
+            }
+
+            length = stated > 32 ? stated / 8 : stated
+        }
+
+        if method == .Rc4 && (length < 5 || length > 16) {
+            throw SecurityError.Corrupt("an RC4 crypt filter's key is \(length) bytes, not 5 to 16")
+        }
+
+        let authEvent = dictionary.name(CosName("AuthEvent")) ?? CosName("DocOpen")
+        return CryptFilter(method: method, length: length, authEvent: authEvent)
+    }
+}

@@ -1,0 +1,47 @@
+module PermissionsTests
+
+// Permissions: /P's bits (ISO 32000-2 Table 22) each way, the reserved
+// bits, revision 2's four, and QuestPDF's options as qpdf wrote them.
+
+import Sable.Testing
+import Pdf.Security
+
+@test
+fn everythingAllowedIsMinusFour() {
+    expect(Permissions().value(revision: .R2) == -4)
+    expect(Permissions().value(revision: .R4) == -4)
+    expect(Permissions().value(revision: .R6) == -4)
+}
+
+// QuestPDF's AllowPrinting = false clears bits 3 and 12 (qpdf's print
+// none); the other options clear one bit each; bit 10 stays.
+@test(arguments: [
+    (Permissions(printing: false, highQualityPrinting: false), -2056),
+    (Permissions(modification: false), -12),
+    (Permissions(contentExtraction: false), -20),
+    (Permissions(annotation: false), -36),
+    (Permissions(fillingForms: false), -260),
+    (Permissions(assembly: false), -1028),
+])
+fn questPdfOptions(_ permissions: Permissions, _ value: Int) {
+    expect(permissions.value(revision: .R4) == value as I32, "\(permissions.value(revision: .R4))")
+    expect(Permissions.read(permissions.value(revision: .R6), revision: .R6) == permissions)
+}
+
+@test
+fn revision2HasFourBits() {
+    let permissions = Permissions(printing: false, fillingForms: false, assembly: false)
+    // Bits 9 to 12 are reserved, and set, at revision 2.
+    expect(permissions.value(revision: .R2) == -8)
+    let read = Permissions.read(-8, revision: .R2)
+    expect(!read.printing && !read.highQualityPrinting && read.modification && read.assembly && read.fillingForms && read.accessibility)
+}
+
+@test
+fn bitsAreReadUnsigned() {
+    // 4294967292 is -4 as 32 bits.
+    let read = Permissions.read(I32.truncating(4294967292 as I64), revision: .R4)
+    expect(read == Permissions())
+    let nothing = Permissions.read(0, revision: .R3)
+    expect(!nothing.printing && !nothing.modification && !nothing.contentExtraction && !nothing.annotation && !nothing.fillingForms && !nothing.accessibility && !nothing.assembly && !nothing.highQualityPrinting)
+}

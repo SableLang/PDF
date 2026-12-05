@@ -1,0 +1,60 @@
+module SaslPrepTests
+
+// SaslPrep (RFC 4013): its examples (section 3), the mappings of table B.1
+// and C.1.2, NFKC, prohibited and unassigned characters, and the
+// bidirectional rule of RFC 3454 section 6.
+
+import Sable.Testing
+import Pdf.Security
+
+// RFC 4013 section 3.
+@test(arguments: [
+    ("I\u{AD}X", "IX"),
+    ("user", "user"),
+    ("USER", "USER"),
+    ("\u{AA}", "a"),
+    ("\u{2168}", "IX"),
+])
+fn rfc4013Examples(_ input: String, _ output: String) {
+    expect(SaslPrep.prepare(input) == output)
+}
+
+@test(arguments: ["\u{7}", "\u{627}1"])
+fn rfc4013Errors(_ input: String) {
+    expect(SaslPrep.prepare(input) == none)
+}
+
+@test
+fn spacesMapToSpaceAndSomeCharactersToNothing() {
+    expect(SaslPrep.prepare("a\u{A0}b") == "a b")
+    expect(SaslPrep.prepare("a\u{3000}b") == "a b")
+    expect(SaslPrep.prepare("a\u{200D}b\u{FEFF}c") == "abc")
+    expect(SaslPrep.prepare("\u{FB01}") == "fi")
+    expect(SaslPrep.prepare("") == "")
+}
+
+@test
+fn prohibitedAndUnassignedCharactersFail() {
+    // Private use, a non-character, a tag, a display property, a control.
+    for text in ["a\u{E000}", "a\u{FFFF}", "a\u{E0041}", "a\u{200E}", "a\u{85}", "a\u{2FF0}", "a\u{10FFFE}", "a\u{F0000}"] {
+        expect(SaslPrep.prepare(text) == none, "\(text) was prepared")
+    }
+
+    // U+0378 is not assigned.
+    expect(SaslPrep.prepare("a\u{378}") == none)
+}
+
+@test
+fn rightToLeftTextMustBeginAndEndRightToLeft() {
+    expect(SaslPrep.prepare("\u{5D0}\u{5D1}") == "\u{5D0}\u{5D1}")
+    expect(SaslPrep.prepare("\u{627}1\u{628}") == "\u{627}1\u{628}")
+    expect(SaslPrep.prepare("1\u{627}") == none)
+    expect(SaslPrep.prepare("\u{5D0}a\u{5D1}") == none)
+}
+
+@test
+fn theTables() {
+    expect(SaslPrep.mapsToNothing(0x180B) && !SaslPrep.mapsToNothing(0x41))
+    expect(SaslPrep.isNonAsciiSpace(0x2000) && !SaslPrep.isNonAsciiSpace(0x20))
+    expect(SaslPrep.isProhibited(0x7F) && SaslPrep.isProhibited(0x1D175) && !SaslPrep.isProhibited(0x41))
+}

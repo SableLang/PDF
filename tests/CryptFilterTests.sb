@@ -1,0 +1,65 @@
+module CryptFilterTests
+
+// CryptFilter: lengths by method, /Length in bytes or bits, defaults, and
+// what is refused.
+
+import Sable.Testing
+import Pdf.Cos
+import Pdf.Security
+
+fn filter(_ cfm: String?, _ length: Int?) -> CosDictionary {
+    var dictionary = CosDictionary()
+    if let cfm = cfm {
+        dictionary.set(CosName("CFM"), .name(cfm))
+    }
+
+    if let length = length {
+        dictionary.set(CosName.Length, .Integer(length as I64))
+    }
+
+    return dictionary
+}
+
+@test
+fn lengthsFollowTheMethod() {
+    expect(CryptFilter(method: .None).length == 0)
+    expect(CryptFilter(method: .Rc4).length == 16 && CryptFilter(method: .Rc4, length: 5).length == 5)
+    expect(CryptFilter(method: .AesV2, length: 5).length == 16)
+    expect(CryptFilter(method: .AesV3).length == 32)
+    expect(!CryptFilter(method: .None).dictionary.contains(CosName.Length))
+}
+
+@test
+fn readingIsLenient() throws {
+    expect(try CryptFilter.read(filter("AESV3", 32)) == CryptFilter(method: .AesV3))
+    expect(try CryptFilter.read(filter("AESV3", 256)) == CryptFilter(method: .AesV3))
+    expect(try CryptFilter.read(filter("V2", 40)).length == 5)
+    expect(try CryptFilter.read(filter("V2", none), defaultLength: 7).length == 7)
+    expect(try CryptFilter.read(filter(none, none)).method == .None)
+    var dictionary = filter("AESV2", none)
+    dictionary.set(CosName("AuthEvent"), .name("EFOpen"))
+    expect(try CryptFilter.read(dictionary).authEvent == CosName("EFOpen"))
+}
+
+@test
+fn readingRefuses() {
+    expectThrows(SecurityError.Unsupported("the crypt filter method /AESV9")) {
+        _ = try CryptFilter.read(filter("AESV9", none))
+    }
+
+    expectThrows(SecurityError.Corrupt("an RC4 crypt filter's key is 4 bytes, not 5 to 16")) {
+        _ = try CryptFilter.read(filter("V2", 4))
+    }
+
+    var dictionary = CosDictionary()
+    dictionary.set(CosName("CFM"), .Integer(2))
+    expectThrows(SecurityError.Corrupt("a crypt filter's /CFM is not a name")) {
+        _ = try CryptFilter.read(dictionary)
+    }
+
+    dictionary = filter("V2", none)
+    dictionary.set(CosName.Length, .name("Long"))
+    expectThrows(SecurityError.Corrupt("a crypt filter's /Length is not an integer")) {
+        _ = try CryptFilter.read(dictionary)
+    }
+}

@@ -51,8 +51,14 @@ public struct CosWriteOptions: Sendable {
     /// always compressed.
     public var objectStreams: Bool
 
+    /// The security handler the file is encrypted with (7.6), or none:
+    /// `Pdf.Security`'s `StandardSecurityHandler`. Its file identifier is
+    /// the first string of `/ID`, and its required version raises the
+    /// header's.
+    public var security: (any DocumentSecurity)?
+
     /// The options, each given or its default.
-    public init(version: PdfVersion = .V1_7, compress: Bool = true, compressionLevel: Int = 3, fileIdentifier: U8[>..]? = none, limits: CosLimits = CosLimits.Pdf, crossReference: CrossReferenceForm? = none, objectStreams: Bool? = none) {
+    public init(version: PdfVersion = .V1_7, compress: Bool = true, compressionLevel: Int = 3, fileIdentifier: U8[>..]? = none, limits: CosLimits = CosLimits.Pdf, crossReference: CrossReferenceForm? = none, objectStreams: Bool? = none, security: (any DocumentSecurity)? = none) {
         self.version = version
         self.compress = compress
         self.compressionLevel = compressionLevel
@@ -61,5 +67,6 @@ public struct CosWriteOptions: Sendable {
         let form = crossReference ?? (compress && version >= .V1_5 ? CrossReferenceForm.Stream : CrossReferenceForm.Table)
         self.crossReference = form
         self.objectStreams = objectStreams ?? (compress && form == .Stream)
+        self.security = security
     }
 }

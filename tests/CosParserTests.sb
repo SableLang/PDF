@@ -906,11 +906,11 @@ fn aFileWithNoCatalogHasNoCatalog() {
 }
 
 @test
-fn anEncryptedFileIsRefusedUntilDecryptionIsThere() {
+fn anEncryptedFileNeedsPdfSecurity() {
     var builder = plain()
     builder.object(5, "<</Filter/Standard/V 2/R 3/O<00>/U<00>/P -4>>")
     builder.table([(5, builder.offsets[5])], trailer: "/Size 6/Root 1 0 R/Encrypt 5 0 R/ID[<01><01>]")
-    expectThrows(saying: "the file is encrypted, and decrypting it is not supported yet (#15)") {
+    expectThrows(saying: "the file is encrypted: it is read with a password, through Pdf.Security") {
         _ = try CosDocument.parse(builder.data)
     }
 

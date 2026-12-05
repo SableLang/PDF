@@ -27,13 +27,27 @@ extension CosDocument {
     /// assert(document.warnings.count == 1)
     /// assert((try? CosDocument.parse(file.utf8.toArray(), options: ParseOptions(repair: false))) == none)
     /// ```
+    ///
+    /// An encrypted file (7.6) is `CosParseError.Encrypted`: it is read
+    /// with `Pdf.Security`'s `CosDocument.parse(_:password:options:)`.
     public static fn parse(_ bytes: U8[>..], options: ParseOptions = ParseOptions()) throws(CosParseError) -> CosDocument {
-        let parser = CosParser(bytes, options: options)
+        return try CosDocument.parse(bytes, options: options, opener: none)
+    }
+
+    // The document, an encrypted file's handler opened by the opener
+    // (Pdf.Security's, with the password).
+    package static fn parse(_ bytes: U8[>..], options: ParseOptions, opener: (any SecurityOpener)?) throws(CosParseError) -> CosDocument {
+        let parser = CosParser(bytes, options: options, opener: opener)
         return try parser.run()
     }
 
     /// The document of the file at the path, mapped rather than read.
     public static fn open(_ path: some PathLike, options: ParseOptions = ParseOptions()) throws(CosParseError) -> CosDocument {
+        return try CosDocument.open(path, options: options, opener: none)
+    }
+
+    // The document of the file at the path, as `parse(_:options:opener:)`.
+    package static fn open(_ path: some PathLike, options: ParseOptions, opener: (any SecurityOpener)?) throws(CosParseError) -> CosDocument {
         var mapped: MappedFile? = none
         do {
             mapped = try MappedFile.open(path)
@@ -43,7 +57,7 @@ extension CosDocument {
 
         let file = mapped!
         do {
-            let document = try CosDocument.parse(file.bytes, options: options)
+            let document = try CosDocument.parse(file.bytes, options: options, opener: opener)
             file.close()
             return document
         } catch {
@@ -68,8 +82,9 @@ extension CosDocument {
         }
     }
 
-    /// Whether the trailer has `/Encrypt` (7.6).
-    public var isEncrypted: Bool => trailer.contains(CosName.Encrypt)
+    /// Whether the file was encrypted (7.6): it was decrypted with
+    /// `security`, or its trailer has `/Encrypt`.
+    public var isEncrypted: Bool => security != none || trailer.contains(CosName.Encrypt)
 
     /// The Adobe extension level the catalog's `/Extensions` states for
     /// `/ADBE` (7.12), or none.

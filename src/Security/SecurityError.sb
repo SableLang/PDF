@@ -1,0 +1,37 @@
+module Pdf.Security
+
+/// Why a document could not be encrypted, or an encrypted one opened, by
+/// the standard security handler (ISO 32000-2 7.6.4).
+///
+/// ```sable
+/// let error = SecurityError.InvalidPassword
+/// assert(error.description() == "the password was not accepted as the user or the owner password")
+/// assert(SecurityError.Unsupported("revision 7").description() == "unsupported encryption: revision 7")
+/// ```
+@derive(Equatable, Debug)
+public union SecurityError: Error {
+    /// The password is neither the user password nor the owner password
+    /// (Algorithms 6, 7, 11 and 12).
+    InvalidPassword
+
+    /// A password for revisions 2 to 4 has a character PDFDocEncoding
+    /// lacks, or one for revisions 5 and 6 is refused by SASLprep: no
+    /// reader could make its bytes again.
+    PasswordNotEncodable
+
+    /// An encryption the handler does not support: what.
+    Unsupported(String)
+
+    /// The encryption dictionary is malformed: what is wrong.
+    Corrupt(String)
+
+    /// What went wrong, in a sentence.
+    public fn description() -> String {
+        return match self {
+            case .InvalidPassword       => "the password was not accepted as the user or the owner password"
+            case .PasswordNotEncodable  => "the password has a character that cannot be encoded for this revision"
+            case .Unsupported(let what) => "unsupported encryption: \(what)"
+            case .Corrupt(let what)     => "the encryption dictionary is corrupt: \(what)"
+        }
+    }
+}

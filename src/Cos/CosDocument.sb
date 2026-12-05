@@ -54,6 +54,13 @@ public struct CosDocument: CosResolver, Sendable {
     /// first object is a linearization dictionary (Annex F).
     public var isLinearized: Bool
 
+    /// The security handler the file the document was read from was
+    /// decrypted with (7.6): its revision, its permissions, whether the
+    /// owner password was given. The objects are held decrypted, and the
+    /// trailer has no `/Encrypt`; `write(to:options:)` encrypts only as
+    /// its options say, with this handler or another.
+    public var security: (any DocumentSecurity)?
+
     // The highest object number in use.
     var highest: Int
 
@@ -64,6 +71,7 @@ public struct CosDocument: CosResolver, Sendable {
         self.version = version
         self.warnings = []
         self.isLinearized = false
+        self.security = none
         self.highest = 0
     }
 
@@ -203,6 +211,13 @@ public struct CosDocument: CosResolver, Sendable {
     /// The trailer's `/Root` and `/Info` are written; the first string of
     /// its `/ID` is kept as the permanent identifier unless the options give
     /// one (14.4). `/Root` must name a dictionary.
+    ///
+    /// With a security handler in the options, the file is encrypted with
+    /// it (7.6), and `/ID`'s first string is the handler's; one whose
+    /// encryption needs an Adobe extension level (revision 6 at 1.7) has
+    /// it stated in the catalog's `/Extensions`. A document read from an
+    /// encrypted file is written encrypted again only so: with
+    /// `security: document.security`, or a new handler.
     public fn write<W: Writer>(to sink: inout W, options: CosWriteOptions = CosWriteOptions()) throws(CosError) {
         guard let root = trailer.get(CosName.Root)?.referenceValue, objects[root] != none else {
             throw CosError.Invalid(what: "the trailer has no /Root")
@@ -222,8 +237,24 @@ public struct CosDocument: CosResolver, Sendable {
         }
 
         var settings = options
-        if settings.fileIdentifier == none, let identifier = trailer.array(CosName.ID, resolver: self), identifier.count == 2 {
+        if settings.fileIdentifier == none && settings.security == none, let identifier = trailer.array(CosName.ID, resolver: self), identifier.count == 2 {
             settings.fileIdentifier = identifier[0].stringValue?.bytes
+        }
+
+        // An encryption that needs an Adobe extension level states it in the
+        // catalog's /Extensions (7.12) when the file is not PDF 2.0.
+        var catalogObject = objects[root]!
+        if let security = settings.security, let level = security.extensionLevel, settings.version < .V2_0, var dictionary = catalogObject.dictionaryValue {
+            var extensions = dictionary.dictionary(CosName.Extensions, resolver: self) ?? CosDictionary()
+            let adobe = extensions.dictionary(CosName("ADBE"), resolver: self)
+            if (adobe?.int(CosName("ExtensionLevel"), resolver: self) ?? 0) < level {
+                var stated = CosDictionary()
+                stated.set(CosName("BaseVersion"), .name("1.7"))
+                stated.set(CosName("ExtensionLevel"), .Integer(level as I64))
+                extensions.set(CosName("ADBE"), .Dictionary(stated))
+                dictionary.set(CosName.Extensions, .Dictionary(extensions))
+                catalogObject = .Dictionary(dictionary)
+            }
         }
 
         let writer = CosWriter(sink: sink, options: settings)
@@ -233,7 +264,7 @@ public struct CosDocument: CosResolver, Sendable {
 
         var i = 0
         while i < order.count {
-            let object = try CosDocument.renumbered(objects[order[i]]!, depth: 0, numbers: numbers)
+            let object = try CosDocument.renumbered(order[i] == root ? catalogObject : objects[order[i]]!, depth: 0, numbers: numbers)
             try writer.write(object, as: ObjectReference(number: i + 1))
             i += 1
         }

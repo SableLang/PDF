@@ -1,0 +1,535 @@
+module Pdf.Security
+
+import Pdf.Cos
+import Sable.Crypto
+
+/// The standard security handler (ISO 32000-2 7.6.4): a file key from the
+/// user or the owner password, the encryption dictionary that lets a
+/// reader find it again, and the permissions; what encrypts each string
+/// and stream as `CosWriter` writes them, and decrypts them as the parser
+/// reads them.
+///
+/// `standard(revision:...)` makes one to write a file with, at revision 2
+/// (RC4, 40-bit), 4 (AES-128) or 6 (AES-256): QuestPDF's 40-, 128- and
+/// 256-bit encryptions. `open(dictionary:fileIdentifier:password:)` makes
+/// one from a file's encryption dictionary, of revision 2 to 6.
+///
+/// The output is deterministic unless `random` is asked for: the file key
+/// of revision 6, its salts and the initialisation vectors of AES are
+/// derived from the passwords, the file identifier and the data, so the
+/// same document gives the same bytes. With `random`, they come from
+/// `SecureRandom`, as other writers do; a file of either kind opens the
+/// same way. Revisions 2 and 4 take their file key from the password
+/// alone (Algorithm 2).
+///
+/// ```sable
+/// let identifier: U8[>..] = [0x5D, 0x1A, 0x9E, 0x37, 0x60, 0x2B, 0xC4, 0x81, 0x0F, 0xE2, 0x73, 0x48, 0xB5, 0x16, 0xDA, 0x29]
+/// let written = try! StandardSecurityHandler.standard(revision: .R4, userPassword: "user", ownerPassword: "owner", permissions: Permissions(printing: false), fileIdentifier: identifier)
+/// assert(written.dictionary.int(CosName("V")) == 4 && written.dictionary.int(CosName("R")) == 4)
+/// assert(written.requiredVersion == .V1_6)
+///
+/// // The dictionary opens with either password, and with no other.
+/// let reader = try! StandardSecurityHandler.open(dictionary: written.dictionary, fileIdentifier: identifier, password: "user")
+/// assert(!reader.isOwner && !reader.permissions.printing)
+/// assert(try! StandardSecurityHandler.open(dictionary: written.dictionary, fileIdentifier: identifier, password: "owner").isOwner)
+/// assert((try? StandardSecurityHandler.open(dictionary: written.dictionary, fileIdentifier: identifier, password: "guess")) == none)
+///
+/// // A string of object 7, encrypted as the writer would and read back.
+/// let encryption = written.securityHandler(for: ObjectReference(number: 7))
+/// let secret = try! encryption.encrypt("Hello".utf8.toArray(), cryptFilter: written.stringFilter)
+/// assert(secret.count == 32)
+/// let opened = reader.securityHandler(for: ObjectReference(number: 7))
+/// assert(try! opened.decrypt(secret, cryptFilter: reader.stringFilter) == "Hello".utf8.toArray())
+/// ```
+public struct StandardSecurityHandler: DocumentSecurity {
+    /// The revision, `/R`.
+    public let revision: SecurityRevision
+
+    /// The file key's length in bytes: 5 for revision 2, 5 to 16 for 3, 16
+    /// for 4, 32 for 5 and 6.
+    public let keyLength: Int
+
+    /// The permissions `/P` gives.
+    public let permissions: Permissions
+
+    /// `/P` itself, its unused bits as they are.
+    public let permissionBits: I32
+
+    /// Whether the metadata stream is encrypted, `/EncryptMetadata`.
+    public let encryptsMetadata: Bool
+
+    /// The first string of `/ID` the keys are made with.
+    public let fileIdentifier: U8[>..]
+
+    /// Whether the file was opened with the owner password, or the handler
+    /// made to write one: a document operation that would lift the
+    /// restrictions may ask.
+    public let isOwner: Bool
+
+    /// The crypt filters, `/CF`, by name, in the dictionary's order: for
+    /// revisions 2 and 3, which have none, `/StdCF` with RC4.
+    public let cryptFilters: (CosName, CryptFilter)[>..]
+
+    /// The crypt filter of strings, `/StrF`.
+    public let stringFilter: CosName
+
+    /// The crypt filter of streams, `/StmF`.
+    public let streamFilter: CosName
+
+    /// The crypt filter of embedded files, `/EFF`: `/StmF`'s unless the
+    /// dictionary names another.
+    public let embeddedFileFilter: CosName
+
+    /// What opening the file read past: a `/Perms` that disagrees with
+    /// `/P` (Algorithm 13).
+    public let warnings: String[>..]
+
+    // /V, and the dictionary's strings.
+    let algorithm: Int
+    let owner: U8[>..]
+    let user: U8[>..]
+    let ownerEncrypted: U8[>..]
+    let userEncrypted: U8[>..]
+    let perms: U8[>..]
+
+    let fileKey: U8[>..]
+    let random: Bool
+
+    // MARK: Writing
+
+    /// A handler to write a file with, at revision 2, 4 or 6 (7.6.4.4).
+    ///
+    /// Revision 2 is RC4 with a 40-bit key (`/V 1`), revision 4 AES-128
+    /// through the crypt filter `/StdCF` (`/V 4`), revision 6 AES-256
+    /// (`/V 5`). Passwords of revisions 2 and 4 are encoded in
+    /// PDFDocEncoding, and a character it lacks is
+    /// `SecurityError.PasswordNotEncodable`; those of revision 6 are
+    /// prepared with SASLprep and encoded in UTF-8, and one SASLprep
+    /// refuses is too. An empty owner password is allowed, as in QuestPDF:
+    /// the user password then opens the file as the owner's would, and
+    /// anyone who can open it can lift its restrictions.
+    ///
+    /// `encryptMetadata: false` leaves the metadata stream readable, from
+    /// revision 4. `fileKey` gives revision 6's file key, 32 bytes; without
+    /// it, it is derived, or random with `random`.
+    ///
+    /// ```sable
+    /// let encryption = try! StandardSecurityHandler.standard(revision: .R6, userPassword: "", ownerPassword: "secret", fileIdentifier: [1, 2, 3, 4])
+    /// assert(encryption.requiredVersion == .V1_7 && encryption.extensionLevel == 8)
+    /// assert(encryption.dictionary.string(CosName("Perms"))?.bytes.count == 16)
+    /// // The empty user password opens it.
+    /// assert(!(try! StandardSecurityHandler.open(dictionary: encryption.dictionary, fileIdentifier: [1, 2, 3, 4])).isOwner)
+    /// ```
+    public static fn standard(revision: SecurityRevision, userPassword: String = "", ownerPassword: String = "", permissions: Permissions = Permissions(), encryptMetadata: Bool = true, fileIdentifier: U8[>..], fileKey: U8[>..]? = none, random: Bool = false) throws(SecurityError) -> StandardSecurityHandler {
+        if !revision.isWritten {
+            throw SecurityError.Unsupported("revision \(revision.number) is read, not written; write revision 2, 4 or 6")
+        }
+
+        if revision == .R2 && !encryptMetadata {
+            throw SecurityError.Unsupported("revision 2 always encrypts the metadata; leaving it unencrypted needs revision 4 or 6")
+        }
+
+        let bits = permissions.value(revision: revision)
+        if revision == .R6 {
+            return try StandardSecurityHandler.revision6(userPassword, ownerPassword, bits, encryptMetadata, fileIdentifier, fileKey, random)
+        }
+
+        if fileKey != none {
+            throw SecurityError.Unsupported("the file key of revisions 2 and 4 is made from the password, not given")
+        }
+
+        guard let user = PdfDocEncoding.encode(userPassword), let owner = PdfDocEncoding.encode(ownerPassword) else {
+            throw SecurityError.PasswordNotEncodable
+        }
+
+        let length = revision == .R2 ? 5 : 16
+        let ownerValue = StandardAlgorithms.ownerValue(ownerPassword: owner, userPassword: user, revision: revision, length: length)
+        let key = StandardAlgorithms.fileKey(password: user, owner: ownerValue, permissions: bits, fileIdentifier: fileIdentifier, revision: revision, length: length, encryptMetadata: encryptMetadata)
+        let userValue = StandardAlgorithms.userValue(fileKey: key, revision: revision, fileIdentifier: fileIdentifier)
+        let filter = revision == .R2 ? CryptFilter(method: .Rc4, length: 5) : CryptFilter(method: .AesV2)
+        let name = CosName("StdCF")
+        return StandardSecurityHandler { revision: revision, keyLength: length, permissions: Permissions.read(bits, revision: revision), permissionBits: bits, encryptsMetadata: encryptMetadata, fileIdentifier: fileIdentifier, isOwner: true, cryptFilters: [(name, filter)], stringFilter: name, streamFilter: name, embeddedFileFilter: name, warnings: [], algorithm: revision == .R2 ? 1 : 4, owner: ownerValue, user: userValue, ownerEncrypted: [], userEncrypted: [], perms: [], fileKey: key, random: random }
+    }
+
+    // Revision 6 (Algorithms 8, 9 and 10). Without `random`, the key, the
+    // salts and the filler of /Perms are derived from a seed: Algorithm
+    // 2.B's hash of both passwords with the file identifier for salt, so
+    // that learning the file key (from the user password) makes guessing
+    // the owner password no cheaper than /O does.
+    static fn revision6(_ userPassword: String, _ ownerPassword: String, _ bits: I32, _ encryptMetadata: Bool, _ fileIdentifier: U8[>..], _ givenKey: U8[>..]?, _ random: Bool) throws(SecurityError) -> StandardSecurityHandler {
+        guard let user = StandardSecurityHandler.prepared(userPassword), let owner = StandardSecurityHandler.prepared(ownerPassword) else {
+            throw SecurityError.PasswordNotEncodable
+        }
+
+        if let key = givenKey, key.count != 32 {
+            throw SecurityError.Unsupported("a file key of revision 6 is 32 bytes, not \(key.count)")
+        }
+
+        var key: U8[>..] = []
+        var salts: U8[>..] = []
+        var filler: U8[>..] = []
+        if random {
+            key = givenKey ?? SecureRandom.bytes(32)
+            salts = SecureRandom.bytes(32)
+            filler = SecureRandom.bytes(4)
+        } else {
+            var material = owner
+            material.append(0)
+            material.append(contentsOf: user)
+            let seed = StandardAlgorithms.hash(password: material, salt: fileIdentifier, userData: [], revision: .R6)
+            key = givenKey ?? StandardSecurityHandler.derive("file key", seed)
+            salts = StandardSecurityHandler.derive("salts", seed)
+            filler = StandardSecurityHandler.derive("perms", seed)
+        }
+
+        let (userValue, userEncrypted) = StandardAlgorithms.userValues(password: user, fileKey: key, validationSalt: salts[0..<8], keySalt: salts[8..<16])
+        let (ownerValue, ownerEncrypted) = StandardAlgorithms.ownerValues(password: owner.isEmpty ? user : owner, fileKey: key, validationSalt: salts[16..<24], keySalt: salts[24..<32], user: userValue)
+        let perms = StandardAlgorithms.perms(permissions: bits, encryptMetadata: encryptMetadata, fileKey: key, filler: filler)
+        let name = CosName("StdCF")
+        return StandardSecurityHandler { revision: .R6, keyLength: 32, permissions: Permissions.read(bits, revision: .R6), permissionBits: bits, encryptsMetadata: encryptMetadata, fileIdentifier: fileIdentifier, isOwner: true, cryptFilters: [(name, CryptFilter(method: .AesV3))], stringFilter: name, streamFilter: name, embeddedFileFilter: name, warnings: [], algorithm: 5, owner: ownerValue, user: userValue, ownerEncrypted: ownerEncrypted, userEncrypted: userEncrypted, perms: perms, fileKey: key, random: random }
+    }
+
+    // SHA-256 of a label and the seed.
+    static fn derive(_ label: String, _ seed: U8[:]) -> U8[>..] {
+        var sha = Sha256()
+        sha.update(utf8: "Pdf.Security revision 6 \(label)")
+        sha.update(seed)
+        return sha.finalize().bytes
+    }
+
+    // A password of revisions 5 and 6 (7.6.4.3.3): SASLprep, UTF-8, at
+    // most 127 bytes; none if SASLprep refuses it.
+    static fn prepared(_ password: String) -> U8[>..]? {
+        guard let text = SaslPrep.prepare(password) else {
+            return none
+        }
+
+        let bytes = text.utf8.toArray()
+        return bytes.count > 127 ? bytes[0..<127].toArray() : bytes
+    }
+
+    // MARK: Reading
+
+    /// The handler of a file's encryption dictionary (7.6.2, 7.6.4), opened
+    /// with the password: tried as the owner password, then as the user
+    /// password, the empty password when none is given. The dictionary's
+    /// values must be resolved, as the parser gives them.
+    ///
+    /// For revisions 2 to 4 the password is tried in PDFDocEncoding, then
+    /// UTF-8, then Latin-1, for passwords typed in another encoding than
+    /// the writer's; for 5 and 6, prepared with SASLprep, then as it is.
+    /// A wrong password is `SecurityError.InvalidPassword`; a handler other
+    /// than `/Standard`, a `/V` or `/R` not published, or a crypt filter
+    /// method not known is `Unsupported`; a dictionary that lacks what its
+    /// revision needs is `Corrupt`. A `/Perms` that disagrees with `/P` is
+    /// a warning: the file opens, with `/P`'s permissions, as Acrobat and
+    /// qpdf open it.
+    ///
+    /// ```sable
+    /// var dictionary = CosDictionary()
+    /// dictionary.set(CosName.Filter, .name("PubSec"))
+    /// do {
+    ///     _ = try StandardSecurityHandler.open(dictionary: dictionary, fileIdentifier: [])
+    ///     assert(false)
+    /// } catch {
+    ///     assert(error == .Unsupported("the security handler /PubSec"))
+    /// }
+    /// ```
+    public static fn open(dictionary: CosDictionary, fileIdentifier: U8[>..], password: String? = none) throws(SecurityError) -> StandardSecurityHandler {
+        let filterName = dictionary.name(CosName.Filter) ?? CosName("Standard")
+        if filterName != CosName("Standard") {
+            throw SecurityError.Unsupported("the security handler /\(filterName.text)")
+        }
+
+        guard let algorithm = dictionary.int(CosName("V")) else {
+            throw SecurityError.Corrupt("/V is missing")
+        }
+
+        guard let number = dictionary.int(CosName("R")) else {
+            throw SecurityError.Corrupt("/R is missing")
+        }
+
+        guard let revision = SecurityRevision.of(number) else {
+            throw SecurityError.Unsupported("revision \(number)")
+        }
+
+        let expected = match revision {
+            case .R2      => [1, 2]
+            case .R3      => [1, 2]
+            case .R4      => [4]
+            case .R5, .R6 => [5]
+        }
+
+        if algorithm == 0 || algorithm == 3 || algorithm > 5 {
+            throw SecurityError.Unsupported("/V \(algorithm), which is not published")
+        }
+
+        if !expected.contains(algorithm) {
+            throw SecurityError.Corrupt("/V \(algorithm) does not go with /R \(number)")
+        }
+
+        guard let pValue = dictionary.int(CosName("P")) else {
+            throw SecurityError.Corrupt("/P is missing")
+        }
+
+        let bits = I32.truncating(pValue)
+        let owner = try StandardSecurityHandler.string(dictionary, "O", at: revision >= .R5 ? 48 : 32)
+        let user = try StandardSecurityHandler.string(dictionary, "U", at: revision >= .R5 ? 48 : 32)
+        let encryptMetadata = algorithm >= 4 ? dictionary.bool(CosName("EncryptMetadata")) ?? true : true
+
+        var length = 5
+        if algorithm == 2 {
+            let stated = dictionary.int(CosName.Length) ?? 40
+            if stated < 40 || stated > 128 || stated % 8 != 0 {
+                throw SecurityError.Corrupt("/Length \(stated) is not 40 to 128 bits in steps of 8")
+            }
+
+            length = stated / 8
+        } else if algorithm == 4 {
+            length = 16
+        } else if algorithm == 5 {
+            length = 32
+        }
+
+        // The crypt filters: /CF, /StmF, /StrF and /EFF for /V 4 and 5;
+        // RC4 for everything before.
+        let standardName = CosName("StdCF")
+        var filters: (CosName, CryptFilter)[>..] = []
+        var stringFilter = standardName
+        var streamFilter = standardName
+        var embeddedFileFilter = standardName
+        if algorithm >= 4 {
+            if let table = dictionary.dictionary(CosName("CF")) {
+                for i in 0..<table.count {
+                    guard let entry = table.value(at: i).dictionaryValue else {
+                        throw SecurityError.Corrupt("the crypt filter /\(table.key(at: i).text) is not a dictionary")
+                    }
+
+                    filters.append((table.key(at: i), try CryptFilter.read(entry, defaultLength: length)))
+                }
+            }
+
+            stringFilter = dictionary.name(CosName("StrF")) ?? CosName("Identity")
+            streamFilter = dictionary.name(CosName("StmF")) ?? CosName("Identity")
+            embeddedFileFilter = dictionary.name(CosName("EFF")) ?? streamFilter
+            for name in [stringFilter, streamFilter, embeddedFileFilter] {
+                if name != CosName("Identity") && !StandardSecurityHandler.has(filters, name) {
+                    throw SecurityError.Corrupt("the crypt filter /\(name.text) is not in /CF")
+                }
+            }
+        } else {
+            filters.append((standardName, CryptFilter(method: .Rc4, length: length)))
+        }
+
+        var ownerEncrypted: U8[>..] = []
+        var userEncrypted: U8[>..] = []
+        var perms: U8[>..] = []
+        var found: (U8[>..], Bool)? = none
+        let text = password ?? ""
+        if revision >= .R5 {
+            ownerEncrypted = try StandardSecurityHandler.string(dictionary, "OE", at: 32)
+            userEncrypted = try StandardSecurityHandler.string(dictionary, "UE", at: 32)
+            perms = (dictionary.string(CosName("Perms"))?.bytes) ?? []
+            for candidate in StandardSecurityHandler.candidates(unicode: text) {
+                found = StandardAlgorithms.fileKey(password: candidate, owner: owner, user: user, ownerEncrypted: ownerEncrypted, userEncrypted: userEncrypted, revision: revision)
+                if found != none {
+                    break
+                }
+            }
+        } else {
+            for candidate in StandardSecurityHandler.candidates(bytes: text) {
+                let recovered = StandardAlgorithms.userPassword(fromOwner: candidate, owner: owner, revision: revision, length: length)
+                if let key = StandardAlgorithms.authenticateUser(password: recovered, owner: owner, user: user, permissions: bits, fileIdentifier: fileIdentifier, revision: revision, length: length, encryptMetadata: encryptMetadata) {
+                    found = (key, true)
+                    break
+                }
+
+                if let key = StandardAlgorithms.authenticateUser(password: candidate, owner: owner, user: user, permissions: bits, fileIdentifier: fileIdentifier, revision: revision, length: length, encryptMetadata: encryptMetadata) {
+                    found = (key, false)
+                    break
+                }
+            }
+        }
+
+        guard let (key, isOwner) = found else {
+            throw SecurityError.InvalidPassword
+        }
+
+        var warnings: String[>..] = []
+        if revision >= .R5 && !StandardAlgorithms.permsAgree(perms, fileKey: key, permissions: bits, encryptMetadata: encryptMetadata) {
+            warnings.append("the encryption dictionary's /Perms does not agree with /P and /EncryptMetadata; /P is used")
+        }
+
+        return StandardSecurityHandler { revision: revision, keyLength: length, permissions: Permissions.read(bits, revision: revision), permissionBits: bits, encryptsMetadata: encryptMetadata, fileIdentifier: fileIdentifier, isOwner: isOwner, cryptFilters: filters, stringFilter: stringFilter, streamFilter: streamFilter, embeddedFileFilter: embeddedFileFilter, warnings: warnings, algorithm: algorithm, owner: owner, user: user, ownerEncrypted: ownerEncrypted, userEncrypted: userEncrypted, perms: perms, fileKey: key, random: false }
+    }
+
+    // A string of the dictionary, cut to its length; one shorter is
+    // corrupt. Revisions 5 and 6 may have longer /O and /U, which Acrobat
+    // cuts to 48 bytes.
+    static fn string(_ dictionary: CosDictionary, _ key: String, at length: Int) throws(SecurityError) -> U8[>..] {
+        guard let value = dictionary.string(CosName(key)) else {
+            throw SecurityError.Corrupt("/\(key) is missing")
+        }
+
+        if value.bytes.count < length {
+            throw SecurityError.Corrupt("/\(key) is \(value.bytes.count) bytes, not \(length)")
+        }
+
+        return value.bytes[0..<length].toArray()
+    }
+
+    static fn has(_ filters: (CosName, CryptFilter)[>..], _ name: CosName) -> Bool {
+        for (filterName, _) in filters {
+            if filterName == name {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    // The bytes a password of revisions 2 to 4 may have been: in
+    // PDFDocEncoding, in UTF-8, in Latin-1; each once.
+    static fn candidates(bytes text: String) -> U8[>..][>..] {
+        var result: U8[>..][>..] = []
+        if let encoded = PdfDocEncoding.encode(text) {
+            result.append(encoded)
+        }
+
+        StandardSecurityHandler.add(text.utf8.toArray(), to: &result)
+        var latin: U8[>..] = []
+        for character in text {
+            if character.codePoint > 0xFF {
+                return result
+            }
+
+            latin.append(character.codePoint as U8)
+        }
+
+        StandardSecurityHandler.add(latin, to: &result)
+        return result
+    }
+
+    // The bytes a password of revisions 5 and 6 may have been: prepared
+    // with SASLprep, then as it is; each in UTF-8, at most 127 bytes.
+    static fn candidates(unicode text: String) -> U8[>..][>..] {
+        var result: U8[>..][>..] = []
+        if let prepared = StandardSecurityHandler.prepared(text) {
+            result.append(prepared)
+        }
+
+        let raw = text.utf8.toArray()
+        StandardSecurityHandler.add(raw.count > 127 ? raw[0..<127].toArray() : raw, to: &result)
+        return result
+    }
+
+    static fn add(_ candidate: U8[>..], to list: inout U8[>..][>..]) {
+        for existing in list {
+            if existing == candidate {
+                return
+            }
+        }
+
+        list.append(candidate)
+    }
+
+    // MARK: DocumentSecurity
+
+    /// The encryption dictionary (7.6.2, Table 20; 7.6.4.2, Table 21): for
+    /// revision 2 `/V 1 /R 2 /Length 40`, for 4 `/V 4 /R 4 /Length 128`
+    /// with `/CF`, `/StmF` and `/StrF`, for 6 `/V 5 /R 6 /Length 256` with
+    /// them and `/OE`, `/UE` and `/Perms`; `/EncryptMetadata` only when
+    /// false.
+    public var dictionary: CosDictionary {
+        get {
+            var dictionary = CosDictionary()
+            dictionary.set(CosName.Filter, .name("Standard"))
+            dictionary.set(CosName("V"), .Integer(algorithm as I64))
+            dictionary.set(CosName.Length, .Integer((keyLength * 8) as I64))
+            dictionary.set(CosName("R"), .Integer(revision.number as I64))
+            dictionary.set(CosName("O"), .String(CosString.binary(owner)))
+            dictionary.set(CosName("U"), .String(CosString.binary(user)))
+            if revision >= .R5 {
+                dictionary.set(CosName("OE"), .String(CosString.binary(ownerEncrypted)))
+                dictionary.set(CosName("UE"), .String(CosString.binary(userEncrypted)))
+            }
+
+            dictionary.set(CosName("P"), .Integer(permissionBits as I64))
+            if revision >= .R5 {
+                dictionary.set(CosName("Perms"), .String(CosString.binary(perms)))
+            }
+
+            if algorithm >= 4 {
+                if !encryptsMetadata {
+                    dictionary.set(CosName("EncryptMetadata"), .Boolean(false))
+                }
+
+                var table = CosDictionary()
+                for (name, filter) in cryptFilters {
+                    table.set(name, .Dictionary(filter.dictionary))
+                }
+
+                dictionary.set(CosName("CF"), .Dictionary(table))
+                dictionary.set(CosName("StmF"), .Name(streamFilter))
+                dictionary.set(CosName("StrF"), .Name(stringFilter))
+                if embeddedFileFilter != streamFilter {
+                    dictionary.set(CosName("EFF"), .Name(embeddedFileFilter))
+                }
+            }
+
+            return dictionary
+        }
+    }
+
+    /// The earliest version a file so encrypted may have: 1.1 for
+    /// revision 2, 1.4 for 3, 1.5 for 4 (1.6 with AES), 1.7 for 5 and 6
+    /// (with Adobe's extension levels 3 and 8; 2.0 has revision 6 itself).
+    public var requiredVersion: PdfVersion {
+        get {
+            return match revision {
+                case .R2      => .V1_1
+                case .R3      => .V1_4
+                case .R4      => StandardSecurityHandler.usesAes(cryptFilters) ? .V1_6 : .V1_5
+                case .R5, .R6 => .V1_7
+            }
+        }
+    }
+
+    /// The Adobe extension level a file of version 1.7 states (7.12): 3 for
+    /// revision 5, 8 for revision 6, none before.
+    public var extensionLevel: Int? {
+        get {
+            return match revision {
+                case .R5 => 3
+                case .R6 => 8
+                case _   => none
+            }
+        }
+    }
+
+    /// The handler of one object's strings and streams (Algorithms 1 and
+    /// 1.A).
+    public fn securityHandler(for object: ObjectReference) -> any SecurityHandler {
+        return ObjectCipher { fileKey: fileKey, object: object, filters: cryptFilters, random: random }
+    }
+
+    /// The revision and the method, never the key.
+    public fn debugDescription() -> String {
+        var methods = ""
+        for (name, filter) in cryptFilters {
+            methods += (" /\(name.text) \(filter.method.name.text)")
+        }
+
+        return "StandardSecurityHandler(R\(revision.number),\(methods), \(keyLength * 8)-bit)"
+    }
+
+    static fn usesAes(_ filters: (CosName, CryptFilter)[>..]) -> Bool {
+        for (_, filter) in filters {
+            if filter.method == .AesV2 || filter.method == .AesV3 {
+                return true
+            }
+        }
+
+        return false
+    }
+}

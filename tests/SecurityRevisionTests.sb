@@ -1,0 +1,20 @@
+module SecurityRevisionTests
+
+import Sable.Testing
+import Pdf.Security
+
+@test
+fn numbersBothWays() {
+    for revision in [SecurityRevision.R2, .R3, .R4, .R5, .R6] {
+        expect(SecurityRevision.of(revision.number) == revision)
+    }
+
+    expect(SecurityRevision.of(1) == none && SecurityRevision.of(7) == none)
+    expect(SecurityRevision.R2 < .R6)
+}
+
+@test
+fn twoFourAndSixAreWritten() {
+    expect(SecurityRevision.R2.isWritten && SecurityRevision.R4.isWritten && SecurityRevision.R6.isWritten)
+    expect(!SecurityRevision.R3.isWritten && !SecurityRevision.R5.isWritten)
+}

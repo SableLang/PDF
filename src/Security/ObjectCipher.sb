@@ -1,0 +1,106 @@
+module Pdf.Security
+
+import Pdf.Cos
+import Sable.Crypto
+
+// The standard security handler bound to one object (ISO 32000-2 7.6.3):
+// what encrypts and decrypts its strings and its stream with a named crypt
+// filter. RC4 and AES-128 use the object's own key (Algorithm 1), AES-256
+// the file key (Algorithm 1.A).
+//
+// AES data is the 16-byte initialisation vector, then the data encrypted
+// in CBC mode with PKCS#5 padding (7.6.3.2). The vector is random when
+// the handler was made so; otherwise it is the first 16 bytes of the
+// HMAC-SHA-256, under the key, of the object's number and generation and
+// the data, so that the same document gives the same bytes and different
+// data under one key never share a vector.
+struct ObjectCipher: SecurityHandler {
+    let fileKey: U8[>..]
+    let object: ObjectReference
+    let filters: (CosName, CryptFilter)[>..]
+    let random: Bool
+
+    fn decrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[>..] {
+        return match try method(cryptFilter) {
+            case .None  => data.toArray()
+            case .Rc4   => Rc4.apply(key: StandardAlgorithms.objectKey(fileKey: fileKey, object: object, aes: false), data)
+            case .AesV2 => try ObjectCipher.aesDecrypt(data, key: StandardAlgorithms.objectKey(fileKey: fileKey, object: object, aes: true))
+            case .AesV3 => try ObjectCipher.aesDecrypt(data, key: fileKey)
+        }
+    }
+
+    fn encrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[>..] {
+        return match try method(cryptFilter) {
+            case .None  => data.toArray()
+            case .Rc4   => Rc4.apply(key: StandardAlgorithms.objectKey(fileKey: fileKey, object: object, aes: false), data)
+            case .AesV2 => aesEncrypt(data, key: StandardAlgorithms.objectKey(fileKey: fileKey, object: object, aes: true))
+            case .AesV3 => aesEncrypt(data, key: fileKey)
+        }
+    }
+
+    // The method of the named filter; `/Identity` is none (7.6.5).
+    fn method(_ name: CosName) throws(FilterError) -> CryptMethod {
+        if name == CosName("Identity") {
+            return .None
+        }
+
+        for (filterName, filter) in filters {
+            if filterName == name {
+                return filter.method
+            }
+        }
+
+        throw FilterError.Unsupported("the encryption dictionary has no crypt filter /\(name.text)")
+    }
+
+    fn aesEncrypt(_ data: U8[:], key: U8[:]) -> U8[>..] {
+        var iv: U8[>..] = []
+        if random {
+            iv = SecureRandom.bytes(16)
+        } else {
+            var message = StandardAlgorithms.littleEndian(object.number as I32)
+            message.append(contentsOf: StandardAlgorithms.littleEndian(object.generation as I32))
+            message.append(contentsOf: data)
+            iv = Hmac<Sha256>.authenticationCode(for: message, using: SymmetricKey(key)).bytes[0..<16].toArray()
+        }
+
+        let cipher = try! Hazmat.AesCbc(key: SymmetricKey(key))
+        var result = iv
+        result.append(contentsOf: try! cipher.encrypt(data, iv: iv, padding: .Pkcs7))
+        return result
+    }
+
+    // The vector and the blocks after it decrypted. No data at all, or the
+    // vector alone, is empty; a final block whose padding is wrong is kept
+    // whole, as readers keep it.
+    static fn aesDecrypt(_ data: U8[:], key: U8[:]) throws(FilterError) -> U8[>..] {
+        if data.count <= 16 {
+            if data.count == 0 || data.count == 16 {
+                return []
+            }
+
+            throw FilterError.Corrupt(.Crypt, "AES data of \(data.count) bytes is shorter than its 16-byte initialisation vector")
+        }
+
+        if data.count % 16 != 0 {
+            throw FilterError.Corrupt(.Crypt, "AES data of \(data.count) bytes is not a whole number of 16-byte blocks")
+        }
+
+        let cipher = try! Hazmat.AesCbc(key: SymmetricKey(key))
+        var blocks = data[16..<data.count].toArray()
+        try! cipher.decrypt(inPlace: &blocks, iv: data[0..<16])
+        let pad = blocks[blocks.count - 1] as Int
+        if pad < 1 || pad > 16 {
+            return blocks
+        }
+
+        for i in blocks.count - pad..<blocks.count {
+            if blocks[i] as Int != pad {
+                return blocks
+            }
+        }
+
+        blocks.removeLast(pad)
+        return blocks
+    }
+}

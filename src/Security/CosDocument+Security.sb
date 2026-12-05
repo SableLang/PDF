@@ -1,0 +1,69 @@
+module Pdf.Security
+
+import Pdf.Cos
+import Sable.IO
+
+/// Encrypted files read (ISO 32000-2 7.6): the parser opens the standard
+/// security handler with the password and decrypts every object as it
+/// loads it, so the document holds what the file holds unencrypted.
+extension CosDocument {
+    /// The document the bytes hold, an encrypted file opened with the
+    /// password as the owner's or the user's (the empty string for a file
+    /// whose user password is empty; `StandardSecurityHandler.open`
+    /// says how it is tried). A file that is not encrypted is read as
+    /// `parse(_:options:)` reads it.
+    ///
+    /// A wrong password is `CosParseError.InvalidPassword`; an encryption
+    /// the handler cannot read, `CosParseError.Encryption`. The handler is
+    /// `security`, and the trailer keeps no `/Encrypt`.
+    ///
+    /// ```sable
+    /// var document = CosDocument()
+    /// var catalog = CosDictionary()
+    /// catalog.set(CosName.Type, .name("Catalog"))
+    /// catalog.set(CosName.Title, .text("Secret"))
+    /// document.trailer.set(CosName.Root, .Reference(document.add(.Dictionary(catalog))))
+    ///
+    /// let identifier: U8[>..] = [9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6]
+    /// let encryption = try! StandardSecurityHandler.standard(revision: .R4, userPassword: "open", fileIdentifier: identifier)
+    /// var file = MemoryStream()
+    /// try! document.write(to: &file, options: CosWriteOptions(compress: false, security: encryption))
+    /// assert(!String.fromUtf8Lossy(file.bytes).contains("Secret"))
+    ///
+    /// let read = try! CosDocument.parse(file.bytes, password: "open")
+    /// assert(read.catalog?.string(CosName.Title)?.textValue == "Secret")
+    /// assert(read.isEncrypted && !read.trailer.contains(CosName.Encrypt))
+    /// assert((try? CosDocument.parse(file.bytes, password: "shut")) == none)
+    /// ```
+    public static fn parse(_ bytes: U8[>..], password: String, options: ParseOptions = ParseOptions()) throws(CosParseError) -> CosDocument {
+        return try CosDocument.parse(bytes, options: options, opener: PasswordOpener { password: password })
+    }
+
+    /// The document of the file at the path, mapped rather than read, an
+    /// encrypted file opened with the password.
+    public static fn open(_ path: some PathLike, password: String, options: ParseOptions = ParseOptions()) throws(CosParseError) -> CosDocument {
+        return try CosDocument.open(path, options: options, opener: PasswordOpener { password: password })
+    }
+}
+
+// The standard security handler opened with a password, its errors as the
+// parser's (#14 §6).
+struct PasswordOpener: SecurityOpener {
+    let password: String
+
+    fn open(_ dictionary: CosDictionary, fileIdentifier: U8[>..]) throws(CosParseError) -> any DocumentSecurity {
+        do {
+            return try StandardSecurityHandler.open(dictionary: dictionary, fileIdentifier: fileIdentifier, password: password)
+        } catch {
+            if error == .InvalidPassword {
+                throw CosParseError.InvalidPassword
+            }
+
+            if case .Unsupported(let what) = error, what.hasPrefix("the security handler /") {
+                throw CosParseError.UnsupportedSecurityHandler(name: String(what.dropFirst(22)))
+            }
+
+            throw CosParseError.Encryption(what: error.description())
+        }
+    }
+}
