@@ -1,0 +1,17 @@
+module ExpectedPageLayoutDescriptorTests
+
+// ExpectedPageLayoutDescriptor: no area and no mocks until described; mocks
+// in order, the default id.
+
+import Sable.Testing
+import Pdf.Layout
+import Pdf.Testing
+
+@test
+fn mocksInOrder() {
+    let page = ExpectedPageLayoutDescriptor()
+    expect(page.layout.requiredArea == Size.zero && page.layout.mocks.isEmpty)
+    page.mock("a")
+    page.mock().size(width: 1, height: 1)
+    expect(page.layout.mocks.count == 2 && page.layout.mocks[0].mockId == "a" && page.layout.mocks[1].mockId == "$mock")
+}

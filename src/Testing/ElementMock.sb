@@ -1,0 +1,77 @@
+module Pdf.Testing
+
+import Sable.Math.Geometry.{ Matrix3x2 }
+import Pdf.Canvas
+import Pdf.Layout
+
+/// An element whose measure and draw are the test's (QuestPDF's
+/// `ElementMock`): for a child that answers what the test says rather than
+/// what a script expects. It keeps every space it is measured in and drawn
+/// in, and the canvas matrix of each draw where it has a canvas.
+///
+/// ```sable
+/// let mock = ElementMock(plan: SpacePlan.fullRender(width: 10, height: 20))
+/// assert(mock.measure(Size(width: 100, height: 100)) == SpacePlan.fullRender(width: 10, height: 20))
+/// mock.draw(Size(width: 100, height: 20))
+/// assert(mock.measured == [Size(width: 100, height: 100)] && mock.drawn == [Size(width: 100, height: 20)])
+/// mock.plan = SpacePlan.empty()
+/// assert(mock.measure(Size.zero) == SpacePlan.empty())
+/// ```
+package final class ElementMock: Element {
+    /// What it is called in a message.
+    package let id: String
+
+    /// Its measure: what it answers for a space.
+    package var measureFunc: (Size) -> SpacePlan
+
+    /// Its draw, after the draw is kept.
+    package var drawFunc: (Size) -> Void
+
+    /// The spaces it was measured in, in order.
+    package private(set) var measured: Size[>..] = []
+
+    /// The spaces it was drawn in, in order.
+    package private(set) var drawn: Size[>..] = []
+
+    /// The canvas matrix of each draw that had a canvas, in order.
+    package private(set) var drawnAt: Matrix3x2[>..] = []
+
+    /// A mock that measures with `measure` and draws with `draw`.
+    package init(id: String = "mock", measure: @escaping (Size) -> SpacePlan, draw: @escaping (Size) -> Void = { _ in }) {
+        self.id = id
+        measureFunc = measure
+        drawFunc = draw
+        super.init()
+    }
+
+    /// A mock that always answers `plan` and draws nothing.
+    package convenience init(id: String = "mock", plan: SpacePlan) {
+        self.init(id: id, measure: { _ in plan })
+    }
+
+    /// The answer it gives every space from now on.
+    package var plan: SpacePlan {
+        get => measureFunc(Size.zero)
+        set {
+            measureFunc = { _ in newValue }
+        }
+    }
+
+    package override var elementName: String => "ElementMock"
+
+    package override fn companionHint() -> String? => id
+
+    package override fn measure(_ available: Size) -> SpacePlan {
+        measured.append(available)
+        return measureFunc(available)
+    }
+
+    package override fn draw(_ available: Size) {
+        drawn.append(available)
+        if let target = canvas {
+            drawnAt.append(target.matrix)
+        }
+
+        drawFunc(available)
+    }
+}

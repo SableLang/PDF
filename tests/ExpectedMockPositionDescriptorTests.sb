@@ -1,0 +1,17 @@
+module ExpectedMockPositionDescriptorTests
+
+// ExpectedMockPositionDescriptor: at the origin with no size and no state
+// until told; each call keeps what the others set.
+
+import Sable.Testing
+import Pdf.Layout
+import Pdf.Testing
+
+@test
+fn eachCallKeepsTheOthers() {
+    let mock = ExpectedMockPositionDescriptor("a")
+    expect(mock.row.position == Position.zero && mock.row.size == Size.zero && !mock.row.description.contains("state"))
+    mock.state(true).size(width: 3, height: 4).position(x: 1, y: 2)
+    expect(mock.row.position == Position(x: 1, y: 2) && mock.row.size == Size(width: 3, height: 4))
+    expect(mock.row.description.hasSuffix("state true"))
+}

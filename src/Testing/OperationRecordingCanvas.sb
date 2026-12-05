@@ -1,0 +1,161 @@
+module Pdf.Testing
+
+import Sable.Drawing
+import Sable.Math.Geometry
+import Anbu.Draw.{ ImageHandle }
+import Pdf.Canvas
+import Pdf.Content.{ BoxShadow }
+
+/// A drawing canvas that records every command given to it as a
+/// `CanvasOperation`, in order, for a test to compare as a list (QuestPDF's
+/// `OperationRecordingCanvas`). It keeps the matrix and the z-index as a
+/// canvas must, so what reads them back sees what it set.
+///
+/// ```sable
+/// let canvas = OperationRecordingCanvas()
+/// canvas.save()
+/// canvas.translate(PointF(x: 5, y: 0))
+/// canvas.restore()
+/// assert(canvas.descriptions == ["Save", "Translate (5.000, 0.000)", "Restore"])
+/// assert(canvas.matrix == Matrix3x2.identity)
+/// ```
+public final class OperationRecordingCanvas: DrawingCanvas {
+    /// The commands given, in order.
+    public private(set) var operations: CanvasOperation[>..] = []
+
+    let tracking: TrackingCanvas
+    var node = 0
+
+    /// A canvas of `kind` that has recorded nothing.
+    public init(kind: CanvasKind = .Semantic) {
+        tracking = TrackingCanvas(kind: kind)
+    }
+
+    /// The commands' descriptions, in order.
+    public var descriptions: String[>..] {
+        get {
+            var all: String[>..] = []
+            for operation in operations {
+                all.append(operation.description)
+            }
+
+            return all
+        }
+    }
+
+    public var kind: CanvasKind => tracking.kind
+
+    public fn snapshot() -> PageSnapshot {
+        operations.append(.Snapshot)
+        return PageSnapshot.empty
+    }
+
+    public fn draw(snapshot: PageSnapshot) {
+        operations.append(.DrawSnapshot(snapshot))
+    }
+
+    public fn save() {
+        operations.append(.Save)
+        tracking.save()
+    }
+
+    public fn restore() {
+        operations.append(.Restore)
+        tracking.restore()
+    }
+
+    public var zIndex: Int {
+        get => tracking.zIndex
+        set {
+            operations.append(.SetZIndex(newValue))
+            tracking.zIndex = newValue
+        }
+    }
+
+    public var matrix: Matrix3x2 {
+        get => tracking.matrix
+        set {
+            operations.append(.SetMatrix(newValue))
+            tracking.matrix = newValue
+        }
+    }
+
+    public fn translate(_ offset: PointF) {
+        operations.append(.Translate(offset))
+        tracking.translate(offset)
+    }
+
+    public fn scale(x: F32, y: F32) {
+        operations.append(.Scale(x: x, y: y))
+        tracking.scale(x: x, y: y)
+    }
+
+    public fn rotate(degrees: F32) {
+        operations.append(.Rotate(degrees))
+        tracking.rotate(degrees: degrees)
+    }
+
+    public fn drawLine(from: PointF, to: PointF, paint: CanvasPaint) {
+        operations.append(.DrawLine(from: from, to: to, paint: paint))
+    }
+
+    public fn drawRectangle(at position: PointF, size: SizeF, paint: CanvasPaint) {
+        operations.append(.DrawRectangle(position: position, size: size, paint: paint))
+    }
+
+    public fn drawComplexBorder(inner: RoundedRect, outer: RoundedRect, paint: CanvasPaint) {
+        operations.append(.DrawComplexBorder(inner: inner, outer: outer, paint: paint))
+    }
+
+    public fn drawShadow(_ shadow: BoxShadow) {
+        operations.append(.DrawShadow(shadow))
+    }
+
+    public fn drawGlyphRun(_ run: CanvasGlyphRun) {
+        operations.append(.DrawGlyphRun(run))
+    }
+
+    public fn drawImage(_ image: ImageHandle, size: SizeF) {
+        operations.append(.DrawImage(image, size: size))
+    }
+
+    public fn drawSvgPath(_ data: String, color: Color) {
+        operations.append(.DrawSvgPath(data, color: color))
+    }
+
+    public fn drawOverflowArea(_ rect: RectF) {
+        operations.append(.DrawOverflowArea(rect))
+    }
+
+    public fn clipOverflowArea(availableSpace: RectF, requiredSpace: RectF) {
+        operations.append(.ClipOverflowArea(available: availableSpace, required: requiredSpace))
+    }
+
+    public fn clipRectangle(_ rect: RectF) {
+        operations.append(.ClipRectangle(rect))
+    }
+
+    public fn clipRoundedRectangle(_ rect: RoundedRect) {
+        operations.append(.ClipRoundedRectangle(rect))
+    }
+
+    public fn drawHyperlink(size: SizeF, url: String, description: String?) {
+        operations.append(.DrawHyperlink(size: size, url: url, description: description))
+    }
+
+    public fn drawSectionLink(size: SizeF, name: String, description: String?) {
+        operations.append(.DrawSectionLink(size: size, name: name, description: description))
+    }
+
+    public fn drawSection(_ name: String) {
+        operations.append(.DrawSection(name))
+    }
+
+    public var semanticNodeId: Int {
+        get => node
+        set {
+            operations.append(.SetSemanticNodeId(newValue))
+            node = newValue
+        }
+    }
+}

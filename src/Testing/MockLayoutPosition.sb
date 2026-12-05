@@ -1,0 +1,111 @@
+module Pdf.Testing
+
+import Pdf.Layout
+
+/// Where a mock was drawn on a page of a layout test, and how big: QuestPDF's
+/// `MockLayoutPosition`, one row of a `PageLayout`.
+///
+/// The position is the canvas's translation when the mock was drawn, from
+/// the top left corner of the page's content; the size is the space it was
+/// drawn in. `state` is the paging state of the first element under the
+/// mock that has one, read after it was drawn (a `ContinuousBlock`'s height
+/// drawn so far), or `none`.
+///
+/// ```sable
+/// let row = MockLayoutPosition(mockId: "a", position: Position(x: 0, y: 20), size: Size(width: 100, height: 50))
+/// assert(row.description == "a  (Left: 0.000, Top: 20.000)  (Width: 100.000, Height: 50.000)")
+/// assert(row.matches(MockLayoutPosition(mockId: "a", position: Position(x: 0.001, y: 20), size: Size(width: 100, height: 50))))
+/// ```
+package struct MockLayoutPosition {
+    /// The mock's id.
+    package let mockId: String
+
+    /// Where it was drawn.
+    package let position: Position
+
+    /// The space it was drawn in.
+    package let size: Size
+
+    /// The paging state below it after it was drawn, if there is one.
+    package var state: (any Any)?
+
+    /// A row for `mockId`.
+    package init(mockId: String, position: Position, size: Size, state: (any Any)? = none) {
+        self.mockId = mockId
+        self.position = position
+        self.size = size
+        self.state = state
+    }
+
+    /// Whether `actual` is this row: the same id, position and size within
+    /// `Size.epsilon`, and, where this row gives a state, the same state.
+    package fn matches(_ actual: MockLayoutPosition) -> Bool {
+        if mockId != actual.mockId || position != actual.position || !Size.equal(size, actual.size) {
+            return false
+        }
+
+        guard let expected = state else {
+            return true
+        }
+
+        guard let found = actual.state else {
+            return false
+        }
+
+        return MockLayoutPosition.describe(expected) == MockLayoutPosition.describe(found)
+    }
+
+    /// The row as the mismatch report writes it: id, position and size,
+    /// and the state where there is one.
+    package var description: String {
+        get {
+            var text = "\(mockId)  \(position.description)  \(size.description)"
+            if let value = state {
+                text += "  state \(MockLayoutPosition.describe(value))"
+            }
+
+            return text
+        }
+    }
+
+    /// A state as text, for comparing and for the report: numbers, flags,
+    /// text and lists of flags or whole numbers, and anything else by its
+    /// type.
+    package static fn describe(_ value: any Any) -> String {
+        if let number = value as? F32 {
+            return "\(number:,.3f)"
+        }
+
+        if let number = value as? Int {
+            return "\(number)"
+        }
+
+        if let flag = value as? Bool {
+            return flag ? "true" : "false"
+        }
+
+        if let text = value as? String {
+            return text
+        }
+
+        if let flags = value as? Bool[>..] {
+            var parts: String[>..] = []
+            for flag in flags {
+                parts.append(flag ? "true" : "false")
+            }
+
+            return "[" + parts.joined(separator: ", ") + "]"
+        }
+
+        if let numbers = value as? Int[>..] {
+            var parts: String[>..] = []
+            for number in numbers {
+                parts.append("\(number)")
+            }
+
+            return "[" + parts.joined(separator: ", ") + "]"
+        }
+
+        return "a \(type(of: value).name)"
+    }
+}

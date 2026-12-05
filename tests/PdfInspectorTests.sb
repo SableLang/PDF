@@ -1,0 +1,55 @@
+module PdfInspectorTests
+
+// PdfInspector: a generated document's pages, boxes and operators read
+// back; the information dictionary; a file with two pages of their own
+// sizes. A file that does not parse is a test failure, so it is not tested
+// here.
+
+import Sable.Testing
+import Pdf
+import Pdf.Layout
+import Pdf.Testing
+
+@test
+fn readsTheGeneratedPages() throws {
+    let bytes = try Document.create { container in
+        container.page { page in
+            page.size(PageSizes.a4)
+            page.content().solidBlock(width: 100, height: 50)
+        }
+
+        container.page { page in
+            page.size(PageSizes.a5)
+        }
+    }.generatePdf()
+
+    let inspector = PdfInspector(bytes: bytes)
+    expect(inspector.pageCount == 2 && !inspector.isEncrypted)
+    expect((inspector.page(0).width - 595.4).abs() < 1 && (inspector.page(0).height - 842).abs() < 1)
+    expect((inspector.page(1).width - 420).abs() < 1)
+    expect(inspector.page(0).fontNames.isEmpty && inspector.page(0).operators.contains("re"))
+    expect(inspector.info("NoSuchKey") == none)
+}
+
+@test
+fn theOperatorsOfAPage() {
+    let page = InspectedPage(mediaBox: [], fontNames: [], imageNames: ["Im0"], operations: [])
+    expect(page.width == 0 && page.height == 0 && page.operators.isEmpty && page.imageNames == ["Im0"])
+}
+
+// A file written by hand: a page whose box is inherited, whose content is
+// two streams and whose resources name a font and two forms; a page with a
+// box of its own, one stream and no resources; a title.
+let handWritten = "%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R 9 0 R] /Count 2 /MediaBox [0 0 200 100] >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << /Font << /F0 6 0 R >> /XObject << /Im0 7 0 R /Fm1 7 0 R >> >> /Contents [4 0 R 5 0 R] >>\nendobj\n4 0 obj\n<< /Length 2 >>\nstream\nq\nendstream\nendobj\n5 0 obj\n<< /Length 2 >>\nstream\nQ\nendstream\nendobj\n6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n7 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 0 >>\nstream\n\nendstream\nendobj\n8 0 obj\n<< /Title (Inspected) >>\nendobj\n9 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 50 60] /Contents 4 0 R >>\nendobj\nxref\n0 10\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000145 00000 n \n0000000292 00000 n \n0000000342 00000 n \n0000000392 00000 n \n0000000462 00000 n \n0000000557 00000 n \n0000000597 00000 n \ntrailer\n<< /Size 10 /Root 1 0 R /Info 8 0 R >>\nstartxref\n682\n%%EOF\n"
+
+@test
+fn readsAHandWrittenFile() {
+    let inspector = PdfInspector(bytes: handWritten.utf8.toArray())
+    expect(inspector.pageCount == 2 && inspector.info("Title") == "Inspected" && inspector.info("Author") == none)
+    let page = inspector.page(0)
+    expect(page.mediaBox == [0, 0, 200, 100] && page.width == 200 && page.height == 100)
+    expect(page.fontNames == ["F0"] && page.imageNames == ["Im0", "Fm1"])
+    expect(page.operators == ["q", "Q"])
+    let second = inspector.page(1)
+    expect(second.width == 50 && second.height == 60 && second.fontNames.isEmpty && second.imageNames.isEmpty && second.operators == ["q"])
+}

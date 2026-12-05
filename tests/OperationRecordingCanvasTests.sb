@@ -1,0 +1,79 @@
+module OperationRecordingCanvasTests
+
+// OperationRecordingCanvas: every command of the protocol recorded in
+// order, with the matrix, z-index and node id kept as a canvas keeps them.
+
+import Sable.Testing
+import Sable.Drawing.{ Color, PointF, RectF, SizeF }
+import Sable.Math.Geometry.{ Matrix3x2 }
+import Anbu.Draw.{ ImageHandle }
+import Pdf.Canvas
+import Pdf.Content.{ BoxShadow }
+import Pdf.Testing
+
+@test
+fn recordsEveryCommandInOrder() {
+    let canvas = OperationRecordingCanvas()
+    let paint = CanvasPaint(color: Color.black)
+    let rect = RectF(x: 0, y: 0, width: 4, height: 2)
+    _ = canvas.snapshot()
+    canvas.draw(snapshot: PageSnapshot.empty)
+    canvas.save()
+    canvas.zIndex = 3
+    canvas.translate(PointF(x: 1, y: 2))
+    canvas.scale(x: 2, y: 3)
+    canvas.rotate(degrees: 90)
+    canvas.restore()
+    canvas.matrix = Matrix3x2.identity
+    canvas.drawLine(from: PointF(x: 0, y: 0), to: PointF(x: 1, y: 1), paint: paint)
+    canvas.drawRectangle(at: PointF(x: 0, y: 0), size: SizeF(width: 4, height: 2), paint: paint)
+    canvas.drawComplexBorder(inner: RoundedRect(rect), outer: RoundedRect(rect), paint: paint)
+    canvas.drawShadow(BoxShadow(box: rect, color: Color.black))
+    canvas.drawImage(ImageHandle(3, width: 1, height: 1), size: SizeF(width: 4, height: 2))
+    canvas.drawSvgPath("M0 0", color: Color.black)
+    canvas.drawOverflowArea(rect)
+    canvas.clipOverflowArea(availableSpace: rect, requiredSpace: rect)
+    canvas.clipRectangle(rect)
+    canvas.clipRoundedRectangle(RoundedRect(rect))
+    canvas.drawHyperlink(size: SizeF(width: 4, height: 2), url: "https://example.com", description: none)
+    canvas.drawSectionLink(size: SizeF(width: 4, height: 2), name: "s", description: none)
+    canvas.drawSection("s")
+    canvas.semanticNodeId = 5
+    expect(canvas.zIndex == 3 && canvas.semanticNodeId == 5 && canvas.kind == .Semantic)
+    expect(canvas.descriptions == [
+        "Snapshot",
+        "DrawSnapshot 0 layer(s)",
+        "Save",
+        "SetZIndex 3",
+        "Translate (1.000, 2.000)",
+        "Scale (2.000, 3.000)",
+        "Rotate 90.000",
+        "Restore",
+        "SetMatrix [1.000 0.000 0.000 1.000 0.000 0.000]",
+        "DrawLine (0.000, 0.000) (1.000, 1.000) \(Color.black.description)",
+        "DrawRectangle (0.000, 0.000) 4.000 × 2.000 \(Color.black.description)",
+        "DrawComplexBorder (0.000, 0.000, 4.000 × 2.000) (0.000, 0.000, 4.000 × 2.000) \(Color.black.description)",
+        "DrawShadow",
+        "DrawImage 3 4.000 × 2.000",
+        "DrawSvgPath M0 0 \(Color.black.description)",
+        "DrawOverflowArea (0.000, 0.000, 4.000 × 2.000)",
+        "ClipOverflowArea (0.000, 0.000, 4.000 × 2.000) (0.000, 0.000, 4.000 × 2.000)",
+        "ClipRectangle (0.000, 0.000, 4.000 × 2.000)",
+        "ClipRoundedRectangle (0.000, 0.000, 4.000 × 2.000)",
+        "DrawHyperlink 4.000 × 2.000 https://example.com",
+        "DrawSectionLink 4.000 × 2.000 s",
+        "DrawSection s",
+        "SetSemanticNodeId 5",
+    ])
+    expect(canvas.operations.count == 23)
+}
+
+@test
+fn keepsTheMatrix() {
+    let canvas = OperationRecordingCanvas(kind: .Discard)
+    canvas.save()
+    canvas.translate(PointF(x: 5, y: 6))
+    expect(canvas.matrix.m31 == 5 && canvas.matrix.m32 == 6)
+    canvas.restore()
+    expect(canvas.matrix == Matrix3x2.identity && canvas.kind == .Discard)
+}

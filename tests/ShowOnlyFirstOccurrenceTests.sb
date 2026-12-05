@@ -4,37 +4,33 @@ module ShowOnlyFirstOccurrenceTests
 // fluent method, and pages: inside a repeating header over three pages it
 // shows on the first only; content of its own that spans pages carries on
 // until drawn in full.
-//
-// The stand-in elements below are #55's until it lands.
 
 import Sable.Testing
-import Sable.Drawing.{ PointF }
-import Sable.Math.Geometry.{ Matrix3x2, Vector2 }
-import Pdf.Canvas
 import Pdf.Layout
+import Pdf.Testing
 
 @test
 fn beforeItIsDrawnItIsItsChild() {
     let element = ShowOnlyFirstOccurrence()
-    let probe = Probe(SpacePlan.partialRender(width: 10, height: 10))
-    element.child = probe
+    let mock = ElementMock(plan: SpacePlan.partialRender(width: 10, height: 10))
+    element.child = mock
     expect(element.measure(Size(width: 100, height: 100)) == SpacePlan.partialRender(width: 10, height: 10))
     element.draw(Size(width: 100, height: 100))
     // Only a part was drawn: it carries on.
     expect(!element.isRendered)
-    expect(probe.drawn.count == 1)
+    expect(mock.drawn.count == 1)
 }
 
 @test
 fn onceDrawnInFullItIsEmptyAndDrawsNothing() {
     let element = ShowOnlyFirstOccurrence()
-    let probe = Probe(SpacePlan.fullRender(width: 10, height: 10))
-    element.child = probe
+    let mock = ElementMock(plan: SpacePlan.fullRender(width: 10, height: 10))
+    element.child = mock
     element.draw(Size(width: 100, height: 100))
     expect(element.isRendered)
     expect(element.measure(Size(width: 100, height: 100)) == SpacePlan.empty())
     element.draw(Size(width: 100, height: 100))
-    expect(probe.drawn.count == 1)
+    expect(mock.drawn.count == 1)
 }
 
 @test
@@ -60,173 +56,55 @@ fn showOnlyFirstOccurrenceAttachesTheElement() {
 
 @test
 fn insideARepeatingHeaderItShowsOnTheFirstPageOnly() {
-    let first = Lines(1)
-    let content = Lines(25)
-    let context = render(underHeader({ header in _ = header.showOnlyFirstOccurrence().attach(first) }, content))
-    expect(context.documentLength == 3)
-    expect(first.log == ["1:1"])
-    expect(content.log == ["1:9", "2:10", "3:6"])
-    expect(content.drawnAt == [at(0, 10), at(0, 0), at(0, 0)])
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        let body = content.repeatingHeader { header in
+            header.showOnlyFirstOccurrence().mock("first").continuousBlock(width: 50, height: 10)
+        }
+
+        body.mock("content").continuousBlock(width: 50, height: 250)
+    }
+
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 50, height: 100)
+            page.mock("first").position(x: 0, y: 0).size(width: 50, height: 10)
+            page.mock("content").position(x: 0, y: 10).size(width: 50, height: 90)
+        }
+
+        document.page { page in
+            page.requiredArea(width: 50, height: 100)
+            page.mock("content").position(x: 0, y: 0).size(width: 50, height: 100)
+        }
+
+        document.page { page in
+            page.requiredArea(width: 50, height: 60)
+            page.mock("content").position(x: 0, y: 0).size(width: 50, height: 60)
+        }
+    }
 }
 
 @test
 fn contentThatSpansPagesCarriesOn() {
-    let content = Lines(25)
-    let context = render(Page(width: 100, height: 100, composed { slot in _ = slot.showOnlyFirstOccurrence().attach(content) }))
-    expect(context.documentLength == 3)
-    expect(content.log == ["1:10", "2:10", "3:5"])
-}
-
-// ---- Stand-ins until #55's engines land ---------------------------------------
-
-// Measures as it is told; records the sizes it is offered and drawn in, and
-// the matrix it is drawn under when it has a canvas.
-final class Probe: Element {
-    var plan: SpacePlan
-    var offered: Size[>..] = []
-    var drawn: Size[>..] = []
-    var drawnAt: Matrix3x2[>..] = []
-
-    init(_ plan: SpacePlan) {
-        self.plan = plan
-        super.init()
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.shrink().showOnlyFirstOccurrence().mock("content").continuousBlock(width: 50, height: 250)
     }
 
-    override fn measure(_ available: Size) -> SpacePlan {
-        offered.append(available)
-        return plan
-    }
-
-    override fn draw(_ available: Size) {
-        drawn.append(available)
-        if let target = canvas {
-            drawnAt.append(target.matrix)
-        }
-    }
-}
-
-// Lines of a height, as many on a page as fit. In the second pass, it logs
-// "page:lines" for each draw and the matrix it was drawn under.
-final class Lines: Element, Stateful, PageContextAware {
-    var pageContext = PageContext()
-    let count: Int
-    let lineHeight: F32
-    let width: F32
-    var next = 0
-    var log: String[>..] = []
-    var drawnAt: Matrix3x2[>..] = []
-
-    init(_ count: Int, lineHeight: F32 = 10, width: F32 = 50) {
-        self.count = count
-        self.lineHeight = lineHeight
-        self.width = width
-        super.init()
-    }
-
-    override fn measure(_ available: Size) -> SpacePlan {
-        let left = count - next
-        if left == 0 {
-            return SpacePlan.empty()
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 50, height: 100)
+            page.mock("content").position(x: 0, y: 0).size(width: 50, height: 100)
         }
 
-        let fits = (available.height / lineHeight + Size.epsilon).floor() as Int
-        if fits <= 0 {
-            return SpacePlan.wrap("No line fits.")
+        document.page { page in
+            page.requiredArea(width: 50, height: 100)
+            page.mock("content").position(x: 0, y: 0).size(width: 50, height: 100)
         }
 
-        if fits < left {
-            return SpacePlan.partialRender(width: width, height: (fits as F32) * lineHeight)
-        }
-
-        return SpacePlan.fullRender(width: width, height: (left as F32) * lineHeight)
-    }
-
-    override fn draw(_ available: Size) {
-        var drawnHere = 0
-        var y: F32 = 0
-        while next < count && y + lineHeight <= available.height + Size.epsilon {
-            y += lineHeight
-            next += 1
-            drawnHere += 1
-        }
-
-        if !pageContext.isInitialRenderingPhase {
-            log.append("\(pageContext.currentPage):\(drawnHere)")
-            if let target = canvas {
-                drawnAt.append(target.matrix)
-            }
+        document.page { page in
+            page.requiredArea(width: 50, height: 50)
+            page.mock("content").position(x: 0, y: 0).size(width: 50, height: 50)
         }
     }
-
-    fn resetState(hard: Bool) {
-        next = 0
-    }
-
-    fn saveState() -> any Any => next
-
-    fn restoreState(_ state: any Any) {
-        next = state as! Int
-    }
-}
-
-// A page of a fixed size around its content, as #44's page does.
-final class Page: Element {
-    let size: Size
-    var child: Element
-
-    init(width: F32, height: F32, _ content: Element) {
-        size = Size(width: width, height: height)
-        child = content
-        super.init()
-    }
-
-    override fn children() -> Element[>..] => [child]
-
-    override fn createProxy(_ wrap: (Element) -> Element) {
-        child = wrap(child)
-    }
-
-    override fn measure(_ available: Size) -> SpacePlan {
-        let plan = child.measure(size)
-        return match plan.type {
-            case .Wrap          => plan
-            case .Empty         => plan
-            case .PartialRender => SpacePlan.partialRender(size)
-            case .FullRender    => SpacePlan.fullRender(size)
-        }
-    }
-
-    override fn draw(_ available: Size) {
-        child.draw(size)
-    }
-}
-
-fn at(_ x: F32, _ y: F32) -> Matrix3x2 {
-    return Matrix3x2(translation: Vector2(x, y))
-}
-
-fn uncached() -> GenerationOptions {
-    var options = GenerationOptions()
-    options.enableCaching = false
-    options.pageLimit = 20
-    return options
-}
-
-fn render(_ root: Element, options: GenerationOptions = uncached()) -> PageContext {
-    return try! DocumentGenerator.renderDocument(root, to: DiscardDocumentCanvas(), options: options)
-}
-
-// A page 100 by 100 around `content`, under a repeating header `build`
-// composes.
-fn underHeader(_ build: (Container) -> Void, _ content: Element) -> Element {
-    let root = Container.detached()
-    _ = root.repeatingHeader(build).attach(content)
-    return Page(width: 100, height: 100, root)
-}
-
-// What `build` composes into a detached container.
-fn composed(_ build: (Container) -> Void) -> Element {
-    let slot = Container.detached()
-    build(slot)
-    return slot
 }

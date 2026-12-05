@@ -1,0 +1,107 @@
+module TestPlanTests
+
+// TestPlan: QuestPDF's SimpleContainerTests for a plain container, written
+// with the plan; steps taken in order; what is not the next step, or past
+// the last, recorded; a child's answer; the element's state.
+
+import Sable.Testing
+import Pdf.Layout
+import Pdf.Testing
+
+// Whether a step was answered.
+fn answered(_ step: TestPlanOperation?) -> Bool {
+    if let _ = step {
+        return true
+    }
+
+    return false
+}
+
+fn container(_ plan: TestPlan) -> Element {
+    let slot = Container.detached()
+    _ = slot.attach(plan.child())
+    return slot
+}
+
+@test
+fn measureForwardsTheChildsWrap() {
+    TestPlan.of(container)
+        .measureElement(Size(width: 400, height: 300))
+        .expectChildMeasure(expectedInput: Size(width: 400, height: 300), returns: SpacePlan.wrap("Mock"))
+        .checkMeasureResult(SpacePlan.wrap("Mock"))
+}
+
+@test(arguments: [SpacePlan.partialRender(width: 200, height: 100), SpacePlan.fullRender(width: 250, height: 150)])
+fn measureAnswersTheChildsPlan(_ answer: SpacePlan) {
+    TestPlan.of(container)
+        .measureElement(Size(width: 400, height: 300))
+        .expectChildMeasure(expectedInput: Size(width: 400, height: 300), returns: answer)
+        .checkMeasureResult(answer)
+}
+
+@test
+fn drawDrawsTheChild() {
+    let plan = TestPlan.of(container)
+        .drawElement(Size(width: 400, height: 300))
+        .expectChildDraw(expectedInput: Size(width: 400, height: 300))
+        .checkDrawResult()
+        .checkState { element in element is Container }
+    expect(plan.isComplete)
+}
+
+@test
+fn aStepOutOfOrderIsRecorded() {
+    let plan = TestPlan.of(container)
+    plan.expectChildDraw(expectedInput: Size(width: 1, height: 1))
+    expect(!answered(plan.take(.ChildDraw(id: "child", input: Size(width: 2, height: 2)))))
+    expect(!plan.isComplete)
+}
+
+@test
+fn aStepPastTheLastIsRecorded() {
+    let plan = TestPlan.of(container)
+    expect(!answered(plan.take(.Canvas(.Save))) && !plan.isComplete)
+}
+
+@test
+fn aChildAnswersItsStep() {
+    let plan = TestPlan.of(container)
+    plan.expectChildMeasure("child", expectedInput: Size.zero, returns: SpacePlan.fullRender(width: 3, height: 4))
+    let child = plan.child()
+    expect(child.measure(Size.zero) == SpacePlan.fullRender(width: 3, height: 4))
+    expect(child.measure(Size.zero).wrapReason == "The test plan did not expect this measure.")
+}
+
+@test
+fn aMeasureThatDiffersIsRecorded() {
+    let plan = TestPlan.of(container)
+    plan.measureElement(Size(width: 10, height: 10))
+        .expectChildMeasure(expectedInput: Size(width: 10, height: 10), returns: SpacePlan.fullRender(width: 5, height: 5))
+    plan.measureAndCompare(SpacePlan.wrap("Mock"))
+    expect(plan.failures == ["Expected: Wrap \"Mock\", got FullRender (Width: 5.000, Height: 5.000)"])
+}
+
+@test
+fn aCheckWithNoElementStepIsRecorded() {
+    let plan = TestPlan.of(container)
+    plan.measureAndCompare(SpacePlan.empty())
+    plan.drawAndCompare()
+    expect(plan.failures == ["Expected: nothing, got ElementMeasure", "Expected: nothing, got ElementDraw"])
+}
+
+@test
+fn aCheckOfTheWrongKindIsRecorded() {
+    let plan = TestPlan.of(container)
+    plan.drawElement(Size.zero).measureElement(Size.zero)
+    plan.measureAndCompare(SpacePlan.empty())
+    plan.drawAndCompare()
+    expect(plan.failures == ["Expected: ElementDraw (Width: 0.000, Height: 0.000), got ElementMeasure", "Expected: ElementMeasure (Width: 0.000, Height: 0.000), got ElementDraw"])
+}
+
+@test
+fn stepsLeftAfterADrawAreRecorded() {
+    let plan = TestPlan.of { _ in Container.detached() }
+    plan.drawElement(Size.zero).expectCanvasSave()
+    plan.drawAndCompare()
+    expect(plan.failures == ["Expected: Canvas Save, got nothing"])
+}

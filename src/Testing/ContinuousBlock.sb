@@ -1,0 +1,80 @@
+module Pdf.Testing
+
+import Sable.Drawing.{ PointF, SizeF }
+import Pdf.Canvas
+import Pdf.Layout
+
+/// A block that splits over as many pages as it needs: QuestPDF's
+/// `ContinuousBlock`, from its layout test engine.
+///
+/// It is `width` wide, or wraps where the space is narrower; it fills the
+/// height it is given and goes on, on the next page, until `height` has
+/// been drawn. It wraps where no height at all is left. Its state is the
+/// height drawn so far; once all of it is drawn it starts again, so a
+/// repeated block draws in full each time. It draws a fill of what it takes.
+/// Made with `Container.continuousBlock(width:height:)`.
+///
+/// ```sable
+/// let block = ContinuousBlock(width: 50, height: 150)
+/// assert(block.measure(Size(width: 100, height: 100)) == SpacePlan.partialRender(width: 50, height: 100))
+/// block.draw(Size(width: 50, height: 100))
+/// assert(block.saveState() as! F32 == 100)
+/// assert(block.measure(Size(width: 100, height: 100)) == SpacePlan.fullRender(width: 50, height: 50))
+/// ```
+package final class ContinuousBlock: Element, Stateful {
+    /// The width it takes.
+    package let width: F32
+
+    /// The height it takes over all its pages.
+    package let height: F32
+
+    /// The height drawn so far.
+    package private(set) var drawnHeight: F32 = 0
+
+    /// A block of `width` by `height`.
+    package init(width: F32 = 1, height: F32 = 1) {
+        self.width = width
+        self.height = height
+        super.init()
+    }
+
+    package override fn measure(_ available: Size) -> SpacePlan {
+        if width.isGreater(than: available.width) {
+            return SpacePlan.wrap("The content requires more horizontal space than available.")
+        }
+
+        if available.height < Size.epsilon {
+            return SpacePlan.wrap("The content requires more vertical space than available.")
+        }
+
+        let remaining = height - drawnHeight
+        if remaining < Size.epsilon {
+            return SpacePlan.fullRender(width: 0, height: 0)
+        }
+
+        if remaining > available.height {
+            return SpacePlan.partialRender(width: width, height: available.height)
+        }
+
+        return SpacePlan.fullRender(width: width, height: remaining)
+    }
+
+    package override fn draw(_ available: Size) {
+        let drawn = (height - drawnHeight).min(other: available.height)
+        canvas?.drawRectangle(at: PointF(x: 0, y: 0), size: SizeF(width: width, height: drawn.max(other: 0)), paint: LayoutTest.blockPaint)
+        drawnHeight += drawn
+        if drawnHeight > height - Size.epsilon {
+            drawnHeight = 0
+        }
+    }
+
+    package fn resetState(hard: Bool) {
+        drawnHeight = 0
+    }
+
+    package fn saveState() -> any Any => drawnHeight
+
+    package fn restoreState(_ state: any Any) {
+        drawnHeight = state as! F32
+    }
+}

@@ -1,0 +1,60 @@
+module Pdf.Testing
+
+import Pdf.Layout
+
+// The methods a layout test composes its content with (QuestPDF's fluent
+// extensions of its layout test engine): mocks to watch, and the blocks
+// that fill them.
+
+extension Container {
+    /// A mock called `mockId` around what follows: a layout test records on
+    /// which page, where and how big it is each time it is drawn
+    /// (`ElementObserver`).
+    ///
+    /// ```sable
+    /// let slot = Container.detached()
+    /// let content = slot.mock("a")
+    /// let mock = slot.child as! ElementObserver
+    /// assert(mock.mockId == "a" && mock.content === content)
+    /// ```
+    @discardable
+    public fn mock(_ mockId: String = LayoutTest.defaultMockId, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return attach(ElementObserver(mockId), file: file, line: line, function: function).content
+    }
+
+    /// A block that takes exactly `width` by `height` or wraps
+    /// (`SolidBlock`).
+    ///
+    /// ```sable
+    /// let slot = Container.detached()
+    /// slot.solidBlock(width: 10, height: 20)
+    /// assert(slot.child is SolidBlock)
+    /// ```
+    public fn solidBlock(width: F32 = 1, height: F32 = 1, file: String = #file, line: Int = #line, function: String = #function) {
+        _ = attach(SolidBlock(width: width, height: height), file: file, line: line, function: function)
+    }
+
+    /// A block `width` wide that takes the height available until it has
+    /// drawn `height`, page after page (`ContinuousBlock`).
+    ///
+    /// ```sable
+    /// let slot = Container.detached()
+    /// slot.continuousBlock(width: 10, height: 200)
+    /// assert(slot.child is ContinuousBlock)
+    /// ```
+    public fn continuousBlock(width: F32 = 1, height: F32 = 1, file: String = #file, line: Int = #line, function: String = #function) {
+        _ = attach(ContinuousBlock(width: width, height: height), file: file, line: line, function: function)
+    }
+
+    /// A block that answers `width` by `height` whatever the space
+    /// (`OverflowingBlock`).
+    ///
+    /// ```sable
+    /// let slot = Container.detached()
+    /// slot.overflowingBlock(width: 500, height: 20)
+    /// assert(slot.child is OverflowingBlock)
+    /// ```
+    public fn overflowingBlock(width: F32 = 1, height: F32 = 1, file: String = #file, line: Int = #line, function: String = #function) {
+        _ = attach(OverflowingBlock(width: width, height: height), file: file, line: line, function: function)
+    }
+}

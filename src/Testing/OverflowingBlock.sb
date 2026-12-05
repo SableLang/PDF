@@ -1,0 +1,37 @@
+module Pdf.Testing
+
+import Sable.Drawing.{ PointF, SizeF }
+import Pdf.Canvas
+import Pdf.Layout
+
+/// A block that always answers its full size, whatever space it is offered:
+/// QuestPDF's `OverflowingBlock`, from its layout test engine. No element of
+/// the library does this; it is what overflow, `unconstrained()` and the
+/// checks of a parent against a child that takes more than it was given are
+/// tested with. It draws a fill of its size. Made with
+/// `Container.overflowingBlock(width:height:)`.
+///
+/// ```sable
+/// let block = OverflowingBlock(width: 150, height: 50)
+/// assert(block.measure(Size(width: 100, height: 10)) == SpacePlan.fullRender(width: 150, height: 50))
+/// ```
+package final class OverflowingBlock: Element {
+    /// The width it takes.
+    package let width: F32
+
+    /// The height it takes.
+    package let height: F32
+
+    /// A block of `width` by `height`.
+    package init(width: F32 = 1, height: F32 = 1) {
+        self.width = width
+        self.height = height
+        super.init()
+    }
+
+    package override fn measure(_ available: Size) -> SpacePlan => SpacePlan.fullRender(width: width, height: height)
+
+    package override fn draw(_ available: Size) {
+        canvas?.drawRectangle(at: PointF(x: 0, y: 0), size: SizeF(width: width, height: height), paint: LayoutTest.blockPaint)
+    }
+}

@@ -1,0 +1,70 @@
+module Pdf.Testing
+
+import Pdf.Layout
+
+/// The outermost element of a layout test (QuestPDF's `PageLimitGuard`):
+/// stops a layout that never ends, and gives a page to content with nothing
+/// in it.
+///
+/// Measured on a page after the hundredth, it fails the generation with
+/// "The content has not been fully rendered within 100 pages. The layout is
+/// most likely stuck in an infinite loop." Content that measures as empty
+/// takes a page of no size, as a document's page does (#44), so a test
+/// of empty content has one page with nothing on it.
+///
+/// ```sable
+/// let limit = PageLimitGuard(Container.detached())
+/// assert(limit.measure(Size(width: 100, height: 100)) == SpacePlan.fullRender(width: 0, height: 0))
+/// assert(PageLimitGuard.pageLimit == 100)
+/// ```
+package final class PageLimitGuard: Element, PageContextAware {
+    /// The most pages a layout test may have.
+    package static let pageLimit = 100
+
+    /// The failure past the limit.
+    package static let message = "The content has not been fully rendered within 100 pages. The layout is most likely stuck in an infinite loop."
+
+    /// The page context, for the page number.
+    package var pageContext = PageContext()
+
+    /// What it guards.
+    package var child: Element
+
+    /// A guard around `child`.
+    package init(_ child: Element) {
+        self.child = child
+        super.init()
+    }
+
+    package override fn children() -> Element[>..] => [child]
+
+    package override fn createProxy(_ wrap: (Element) -> Element) {
+        child = wrap(child)
+    }
+
+    package override fn measure(_ available: Size) -> SpacePlan {
+        if pageContext.currentPage > PageLimitGuard.pageLimit {
+            pageContext.fail(DocumentError.Layout(message: PageLimitGuard.message))
+            return SpacePlan.wrap(PageLimitGuard.message)
+        }
+
+        let plan = child.measure(available)
+        if plan.type == .Wrap {
+            return plan.forwarded(through: child.elementName)
+        }
+
+        if plan.type == .Empty {
+            return SpacePlan.fullRender(width: 0, height: 0)
+        }
+
+        return plan
+    }
+
+    package override fn draw(_ available: Size) {
+        if child.measure(available).type == .Empty {
+            return
+        }
+
+        child.draw(available)
+    }
+}

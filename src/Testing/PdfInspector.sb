@@ -1,0 +1,129 @@
+module Pdf.Testing
+
+import Sable.Testing
+import Pdf
+import Pdf.Cos
+import Pdf.Content
+
+/// A written PDF file read back through the parser (#14) and the content
+/// parser, for assertions in tests: its pages with their boxes, resources
+/// and operations, the document information and whether it is encrypted
+/// (QuestPDF's PdfPig-based inspection in its unit tests).
+///
+/// A file that does not parse fails the test where the inspector was made,
+/// and is inspected as a file with no pages. So is a page whose content
+/// does not parse.
+///
+/// ```sable
+/// let bytes = try! Document.create { container in
+///     container.page { page in page.size(PageSizes.a6) }
+/// }.generatePdf()
+/// let inspector = PdfInspector(bytes: bytes)
+/// assert(inspector.pageCount == 1 && !inspector.isEncrypted)
+/// assert(inspector.page(0).width > 297 && inspector.page(0).width < 299)
+/// ```
+public final class PdfInspector {
+    /// The file parsed, if it parsed.
+    public let document: CosDocument?
+
+    /// The pages, in order.
+    public let pages: InspectedPage[>..]
+
+    /// Reads `bytes`; a file that does not parse fails the test.
+    public init(bytes: U8[>..], file: String = #file, line: Int = #line) {
+        var parsed: CosDocument? = none
+        do {
+            parsed = try CosDocument.parse(bytes)
+        } catch {
+            expect(false, "The file does not parse: \(error.description())", file: file, line: line)
+        }
+
+        document = parsed
+        var all: InspectedPage[>..] = []
+        if let read = parsed {
+            for view in read.pages {
+                all.append(PdfInspector.inspect(view, in: read, file: file, line: line))
+            }
+        }
+
+        pages = all
+    }
+
+    /// How many pages the file has.
+    public var pageCount: Int => pages.count
+
+    /// The page at `index`, from 0.
+    public fn page(_ index: Int) -> InspectedPage => pages[index]
+
+    /// Whether the file is encrypted (ISO 32000-2 7.6).
+    public var isEncrypted: Bool => document?.isEncrypted ?? false
+
+    /// The document information dictionary's text entry `key` (14.3.3),
+    /// such as "Title" or "Producer", if it has one.
+    public fn info(_ key: String) -> String? {
+        guard let read = document else {
+            return none
+        }
+
+        guard let entry = read.info?.string(CosName(key), resolver: read) else {
+            return none
+        }
+
+        return entry.textValue
+    }
+
+    static fn inspect(_ view: PageView, in document: CosDocument, file: String, line: Int) -> InspectedPage {
+        var box: F64[>..] = []
+        for element in view.mediaBox.elements {
+            box.append(element.resolved(document).numberValue ?? 0)
+        }
+
+        var fonts: String[>..] = []
+        var images: String[>..] = []
+        if let resources = view.resources {
+            if let entries = resources.dictionary(CosName.Font, resolver: document) {
+                for key in entries.keys {
+                    fonts.append(key.text)
+                }
+            }
+
+            if let entries = resources.dictionary(CosName.XObject, resolver: document) {
+                for key in entries.keys {
+                    images.append(key.text)
+                }
+            }
+        }
+
+        var parts: CosStream[>..] = []
+        if let contents = view.dictionary.resolved(CosName.Contents, resolver: document) {
+            if let one = contents.streamValue {
+                parts.append(one)
+            } else if let many = contents.arrayValue {
+                for element in many.elements {
+                    if let part = element.resolved(document).streamValue {
+                        parts.append(part)
+                    }
+                }
+            }
+        }
+
+        var streams: U8[>..][>..] = []
+        for part in parts {
+            do {
+                streams.append(try part.decodedData(resolver: document))
+            } catch {
+                expect(false, "A page's content cannot be decoded: \(error.description())", file: file, line: line)
+            }
+        }
+
+        var operations: ContentOperation[>..] = []
+        var parser = ContentParser()
+        do {
+            operations = try parser.parse(streams: streams)
+        } catch {
+            expect(false, "A page's content does not parse: \(error.description())", file: file, line: line)
+        }
+
+        return InspectedPage(mediaBox: box, fontNames: fonts, imageNames: images, operations: operations)
+    }
+}

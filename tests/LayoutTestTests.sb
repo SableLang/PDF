@@ -1,0 +1,165 @@
+module LayoutTestTests
+
+// LayoutTest: content laid out in pages of a fixed space and compared page
+// by page; the document's own mock as the required area; a page for empty
+// content; layout errors with the content's wrap reason; the page guard;
+// the comparison within Size.epsilon and its three-table report; writing
+// the document out.
+
+import Sable.Testing
+import Pdf.Layout
+import Pdf.Testing
+
+@test
+fn aColumnOverTwoPages() {
+    let test = LayoutTest.havingSpace(width: 400, height: 300)
+    test.forContent { content in
+        content.shrink().column { column in
+            column.item().mock("a").solidBlock(width: 100, height: 200)
+            column.item().mock("b").continuousBlock(width: 100, height: 300)
+        }
+    }
+
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 100, height: 300)
+            page.mock("a").position(x: 0, y: 0).size(width: 100, height: 200)
+            page.mock("b").position(x: 0, y: 200).size(width: 100, height: 100).state(100 as F32)
+        }
+
+        document.page { page in
+            page.requiredArea(width: 100, height: 200)
+            page.mock("b").position(x: 0, y: 0).size(width: 100, height: 200).state(0 as F32)
+        }
+    }
+}
+
+@test
+fn generateAnswersEveryPage() throws {
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.mock("a").continuousBlock(width: 50, height: 250)
+    }
+
+    let pages = try test.generate()
+    expect(pages.count == 3)
+    expect(pages[2].requiredArea == Size(width: 50, height: 50))
+    expect(pages[0].mocks[0].size == Size(width: 100, height: 100))
+}
+
+@test
+fn emptyContentHasOneEmptyPage() throws {
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.column { _ in }
+    }
+
+    let pages = try test.generate()
+    expect(pages.count == 1 && pages[0].requiredArea == Size.zero && pages[0].mocks.isEmpty)
+}
+
+@test
+fn aLayoutErrorIsFoundByTheContentsWrapReason() {
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.mock("a").solidBlock(width: 50, height: 150)
+    }
+
+    test.expectLayoutError(containing: "The content requires more vertical space than available.")
+    test.expectLayoutError(containing: DocumentGenerator.layoutErrorIntroduction)
+    do {
+        _ = try test.generate()
+        expect(false, "a layout error was expected")
+    } catch {
+        expect(error.isLayout && error.wrapReason == "The content requires more vertical space than available.")
+    }
+}
+
+// Content that never ends: a part of no height on every page.
+final class Stuck: Element {
+    override fn measure(_ available: Size) -> SpacePlan => SpacePlan.partialRender(width: 10, height: 0)
+
+    override fn draw(_ available: Size) { }
+}
+
+@test
+fn thePageGuardStopsAtAHundredPages() {
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        _ = content.attach(Stuck())
+    }
+
+    test.expectLayoutError(containing: PageLimitGuard.message)
+    do {
+        _ = try test.generate()
+    } catch {
+        expect(error.description == PageLimitGuard.message)
+    }
+}
+
+@test
+fn positionsAndSizesMatchWithinTheTolerance() {
+    let expected: PageLayout[>..] = [PageLayout(requiredArea: Size(width: 10, height: 10), mocks: [MockLayoutPosition(mockId: "a", position: Position(x: 1, y: 2), size: Size(width: 3, height: 4))])]
+    let near: PageLayout[>..] = [PageLayout(requiredArea: Size(width: 10.005, height: 10), mocks: [MockLayoutPosition(mockId: "a", position: Position(x: 1.005, y: 2), size: Size(width: 3, height: 4.005))])]
+    let far: PageLayout[>..] = [PageLayout(requiredArea: Size(width: 10, height: 10), mocks: [MockLayoutPosition(mockId: "a", position: Position(x: 1.1, y: 2), size: Size(width: 3, height: 4))])]
+    expect(LayoutTest.matches(expected, near))
+    expect(!LayoutTest.matches(expected, far))
+    let nothing: PageLayout[>..] = []
+    expect(!LayoutTest.matches(expected, nothing))
+}
+
+@test
+fn theReportHasThreeTables() {
+    let a = MockLayoutPosition(mockId: "a", position: Position.zero, size: Size(width: 10, height: 10))
+    let b = MockLayoutPosition(mockId: "b", position: Position(x: 0, y: 10), size: Size(width: 10, height: 10))
+    let moved = MockLayoutPosition(mockId: "b", position: Position(x: 0, y: 20), size: Size(width: 10, height: 10))
+    let expected: PageLayout[>..] = [PageLayout(requiredArea: Size(width: 10, height: 20), mocks: [a, b])]
+    let actual: PageLayout[>..] = [PageLayout(requiredArea: Size(width: 10, height: 20), mocks: [a, moved])]
+    let report = LayoutTest.report(expected: expected, actual: actual)
+    expect(report.hasPrefix("The layout differs from the expected one: 1 page(s) expected, 1 drawn."))
+    expect(report.contains("Identical:\n  page 1  (required area)"))
+    expect(report.contains("Expected only:\n  page 1  b  (Left: 0.000, Top: 10.000)"))
+    expect(report.contains("Actual only:\n  page 1  b  (Left: 0.000, Top: 20.000)"))
+    expect(!report.contains("emoji"))
+}
+
+@test
+fn theReportSaysWhenOnlyTheOrderDiffers() {
+    let a = MockLayoutPosition(mockId: "a", position: Position.zero, size: Size.zero)
+    let b = MockLayoutPosition(mockId: "b", position: Position.zero, size: Size.zero)
+    let report = LayoutTest.report(expected: [PageLayout(requiredArea: Size.zero, mocks: [a, b])], actual: [PageLayout(requiredArea: Size.zero, mocks: [b, a])])
+    expect(report.contains("The same rows, drawn in another order."))
+    expect(report.contains("Expected only:\n  (none)"))
+}
+
+@test
+fn rightToLeftContentStartsAtTheRight() {
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.contentFromRightToLeft().row { row in
+            row.fixedItem(30).mock("a").solidBlock(width: 30, height: 10)
+        }
+    }
+
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 30, height: 10)
+            page.mock("a").position(x: 70, y: 0).size(width: 30, height: 10)
+        }
+    }
+}
+
+@test
+fn visualiseAttachesTheDocument() {
+    LayoutTest.havingSpace(width: 100, height: 100)
+        .forContent { content in
+        content.mock("a").solidBlock(width: 50, height: 50)
+    }
+        .visualise()
+        .expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 50, height: 50)
+            page.mock("a").size(width: 100, height: 100)
+        }
+    }
+}

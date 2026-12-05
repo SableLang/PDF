@@ -1,0 +1,39 @@
+module ElementMockTests
+
+// ElementMock: measured and drawn by the test's functions, keeping every
+// space and matrix; its plan replaced; its name and hint.
+
+import Sable.Testing
+import Sable.Drawing.{ PointF }
+import Pdf.Canvas
+import Pdf.Layout
+import Pdf.Testing
+
+@test
+fn measuresAndDrawsByItsFunctions() {
+    var drawnIn: Size[>..] = []
+    let mock = ElementMock(id: "x", measure: { space in SpacePlan.fullRender(width: space.width / 2, height: 1) }, draw: { space in drawnIn.append(space) })
+    expect(mock.measure(Size(width: 10, height: 10)) == SpacePlan.fullRender(width: 5, height: 1))
+    mock.draw(Size(width: 5, height: 1))
+    expect(drawnIn == [Size(width: 5, height: 1)] && mock.drawnAt.isEmpty)
+    expect(mock.id == "x" && mock.companionHint() == "x" && mock.elementName == "ElementMock")
+}
+
+@test
+fn keepsTheMatrixOfEachDraw() {
+    let mock = ElementMock(plan: SpacePlan.empty())
+    let canvas = TrackingCanvas(kind: .Discard)
+    mock.canvas = canvas
+    canvas.translate(PointF(x: 3, y: 4))
+    mock.draw(Size.zero)
+    expect(mock.drawnAt.count == 1 && mock.drawnAt[0].m31 == 3 && mock.drawnAt[0].m32 == 4)
+    expect(mock.id == "mock")
+}
+
+@test
+fn itsPlanCanBeReplaced() {
+    let mock = ElementMock(plan: SpacePlan.fullRender(width: 1, height: 1))
+    expect(mock.plan == SpacePlan.fullRender(width: 1, height: 1))
+    mock.plan = SpacePlan.wrap("Mock")
+    expect(mock.measure(Size.max).wrapReason == "Mock" && mock.measured == [Size.max])
+}

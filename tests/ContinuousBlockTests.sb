@@ -1,0 +1,55 @@
+module ContinuousBlockTests
+
+// ContinuousBlock: the height available until its height is drawn, page
+// after page; wraps for no height and for too little width; its state, and
+// starting again once drawn in full.
+
+import Sable.Testing
+import Pdf.Canvas
+import Pdf.Layout
+import Pdf.Testing
+
+@test
+fn fillsTheHeightAvailableThenTheRest() {
+    let block = ContinuousBlock(width: 50, height: 250)
+    let space = Size(width: 100, height: 100)
+    expect(block.measure(space) == SpacePlan.partialRender(width: 50, height: 100))
+    block.draw(space)
+    block.draw(space)
+    expect(block.drawnHeight == 200)
+    expect(block.measure(space) == SpacePlan.fullRender(width: 50, height: 50))
+    block.draw(space)
+    expect(block.drawnHeight == 0)
+}
+
+@test
+fn wraps() {
+    let block = ContinuousBlock(width: 50, height: 10)
+    expect(block.measure(Size(width: 49, height: 100)).wrapReason == "The content requires more horizontal space than available.")
+    expect(block.measure(Size(width: 50, height: 0)).wrapReason == "The content requires more vertical space than available.")
+}
+
+@test
+fn aBlockOfNoHeightTakesNothing() {
+    let block = ContinuousBlock(width: 50, height: 0)
+    expect(block.measure(Size(width: 100, height: 100)) == SpacePlan.fullRender(width: 0, height: 0))
+}
+
+@test
+fn itsStateIsTheHeightDrawn() {
+    let block = ContinuousBlock()
+    expect(block.width == 1 && block.height == 1)
+    block.restoreState(0.5 as F32)
+    expect(block.saveState() as! F32 == 0.5)
+    block.resetState(hard: false)
+    expect(block.drawnHeight == 0)
+}
+
+@test
+fn drawsAFillOfWhatItTakes() {
+    let block = ContinuousBlock(width: 50, height: 150)
+    let canvas = OperationRecordingCanvas()
+    block.canvas = canvas
+    block.draw(Size(width: 100, height: 100))
+    expect(canvas.descriptions[0].hasPrefix("DrawRectangle (0.000, 0.000) 50.000 × 100.000"))
+}

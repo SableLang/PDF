@@ -1,0 +1,50 @@
+module Pdf.Testing
+
+import Pdf.Layout
+
+/// Why a layout test's document could not be generated: the error the
+/// generator threw and, where the content did not fit, the reason it gave.
+///
+/// Until the detailed layout error names the element at fault (#53), the
+/// content's own wrap reason is the only place the cause is told, so it is
+/// part of what `LayoutTest.expectLayoutError(containing:)` searches.
+///
+/// ```sable
+/// let failure = LayoutTestFailure(error: DocumentError.Layout(message: "It does not fit."), wrapReason: "Too tall.")
+/// assert(failure.isLayout && failure.description == "It does not fit.\n\nThe content's wrap reason: Too tall.")
+/// ```
+package struct LayoutTestFailure: Error {
+    /// What the generator threw.
+    package let error: DocumentError
+
+    /// The reason the content gave the last time it did not fit, if it did
+    /// not.
+    package let wrapReason: String?
+
+    /// A failure of `error`, the content having wrapped for `wrapReason`.
+    package init(error: DocumentError, wrapReason: String?) {
+        self.error = error
+        self.wrapReason = wrapReason
+    }
+
+    /// Whether it is a layout error.
+    package var isLayout: Bool {
+        get {
+            return match error {
+                case .Layout(_) => true
+                default         => false
+            }
+        }
+    }
+
+    /// The error's message, and the wrap reason where there is one.
+    package var description: String {
+        get {
+            guard let reason = wrapReason else {
+                return error.description()
+            }
+
+            return "\(error.description())\n\nThe content's wrap reason: \(reason)"
+        }
+    }
+}

@@ -1,0 +1,46 @@
+module Pdf.Testing
+
+import Pdf.Layout
+
+/// One mock a page of a layout test expects, described fluently (QuestPDF's
+/// `ExpectedMockPositionDescriptor`): where it is drawn, how big, and,
+/// where it matters, its state after drawing. A mock nothing is said of is
+/// expected at (0, 0) with no size.
+///
+/// ```sable
+/// let page = ExpectedPageLayoutDescriptor()
+/// page.mock("a").position(x: 10, y: 20).size(width: 100, height: 50).state(30 as F32)
+/// let row = page.layout.mocks[0]
+/// assert(row.mockId == "a" && row.position == Position(x: 10, y: 20) && row.size == Size(width: 100, height: 50))
+/// ```
+public final class ExpectedMockPositionDescriptor {
+    /// The row described so far.
+    package private(set) var row: MockLayoutPosition
+
+    /// A mock called `mockId`, at (0, 0) with no size.
+    package init(_ mockId: String) {
+        row = MockLayoutPosition(mockId: mockId, position: Position.zero, size: Size.zero)
+    }
+
+    /// Expects it drawn at `x`, `y`.
+    @discardable
+    public fn position(x: F32, y: F32) -> ExpectedMockPositionDescriptor {
+        row = MockLayoutPosition(mockId: row.mockId, position: Position(x: x, y: y), size: row.size, state: row.state)
+        return self
+    }
+
+    /// Expects it drawn in `width` by `height`.
+    @discardable
+    public fn size(width: F32, height: F32) -> ExpectedMockPositionDescriptor {
+        row = MockLayoutPosition(mockId: row.mockId, position: row.position, size: Size(width: width, height: height), state: row.state)
+        return self
+    }
+
+    /// Expects the element under it to have `state` after it was drawn;
+    /// without it the state is not compared.
+    @discardable
+    public fn state(_ state: any Any) -> ExpectedMockPositionDescriptor {
+        row.state = state
+        return self
+    }
+}

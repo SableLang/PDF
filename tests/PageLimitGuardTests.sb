@@ -1,0 +1,53 @@
+module PageLimitGuardTests
+
+// PageLimitGuard: a page of no size for empty content, nothing drawn for
+// it; the content's plan otherwise, a wrap forwarded; the failure past a
+// hundred pages; proxies go inside.
+
+import Sable.Testing
+import Pdf.Layout
+import Pdf.Testing
+
+@test
+fn emptyContentTakesAPageOfNoSize() {
+    let mock = ElementMock(plan: SpacePlan.empty())
+    let limit = PageLimitGuard(mock)
+    expect(limit.measure(Size(width: 10, height: 10)) == SpacePlan.fullRender(width: 0, height: 0))
+    limit.draw(Size(width: 10, height: 10))
+    expect(mock.drawn.isEmpty)
+}
+
+@test
+fn otherwiseItIsTheContent() {
+    let mock = ElementMock(plan: SpacePlan.partialRender(width: 10, height: 20))
+    let limit = PageLimitGuard(mock)
+    expect(limit.measure(Size(width: 100, height: 100)) == SpacePlan.partialRender(width: 10, height: 20))
+    limit.draw(Size(width: 10, height: 20))
+    expect(mock.drawn == [Size(width: 10, height: 20)])
+    mock.plan = SpacePlan.wrap("Mock")
+    let plan = limit.measure(Size(width: 100, height: 100))
+    expect(plan.wrapReason == "Mock" && plan.wrapPath == ["ElementMock"])
+}
+
+@test
+fn pastAHundredPagesItFails() {
+    let limit = PageLimitGuard(ElementMock(plan: SpacePlan.fullRender(width: 1, height: 1)))
+    let context = PageContext()
+    limit.pageContext = context
+    for _ in 0..<PageLimitGuard.pageLimit {
+        context.incrementPageNumber()
+    }
+
+    expect(limit.measure(Size.max).type == .FullRender && context.failure?.description() == none)
+    context.incrementPageNumber()
+    expect(limit.measure(Size.max).wrapReason == PageLimitGuard.message)
+    expect(context.failure?.description() == PageLimitGuard.message)
+}
+
+@test
+fn proxiesGoInside() {
+    let mock = ElementMock(plan: SpacePlan.empty())
+    let limit = PageLimitGuard(mock)
+    limit.createProxy { child in ElementProxy(child) }
+    expect(limit.children()[0] is ElementProxy && limit.children()[0].children()[0] === mock)
+}
