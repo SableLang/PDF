@@ -1,0 +1,265 @@
+module Pdf.Canvas
+
+import Sable.Drawing
+import Sable.Math.Geometry
+import Anbu.Draw.{ DrawCommand, DrawList, DrawRecorder, ImageHandle, ImageResolver, PositionedGlyph, SoftwareBackEnd }
+
+/// Plays recorded pages onto `Sable.Drawing`'s canvas (#34): the raster
+/// back end behind `generateImages`, what Skia's raster canvas did for
+/// QuestPDF (`ImageDocumentCanvas`).
+///
+/// It is Anbu's `SoftwareBackEnd` (#2) with what QuestPDF draws that CSS
+/// does not. Each command of an `Anbu.Draw.DrawList`:
+///
+/// | Command | On the surface |
+/// |---|---|
+/// | `FillPath` | `Canvas.fill`, non-zero or even-odd |
+/// | `StrokePath` | `Canvas.stroke`; a stroke of width 0 is a **hairline**, one device pixel wide whatever the matrix, as Skia draws a width of 0 |
+/// | `PushClip` / `PopClip` | `Canvas.save`, `clip` / `restore` |
+/// | `PushTransform` / `PopTransform` | `save`, the matrix composed before the canvas's / `restore` |
+/// | `PushLayer` / `PopLayer` | `Canvas.beginLayer(opacity:blend:)` / `endLayer` |
+/// | `DrawImage` | the pixels `images` resolves, filling the destination with bilinear sampling; drawn at less than half its size on either axis, first resized to its size on the device with Lanczos 3, so that it does not alias |
+/// | `DrawShadow` | Anbu's: the shape's coverage blurred by the shadow's sigma (`Pdf.Content.BoxShadow.shadowSigma(blur:)`, #3 row 35) on the device's grid. Anbu cuts an outer shadow to outside its box, as CSS does and QuestPDF does not (SableLang/Anbu#366) |
+/// | `DrawGlyphs` | Anbu's: each glyph's outline, unhinted, in the font `fonts` gives (handle `n` is `fonts[n - 1]`); until fonts come (#18) runs are skipped and counted in `skippedGlyphRuns` |
+/// | `PushMarker` / `PopMarker` | nothing: tags and links do not draw |
+///
+/// The list is drawn after whatever transform the canvas has. The output is
+/// deterministic: the canvas rasterises in F32 and composites in 8-bit
+/// integers in a fixed order, so the same page gives the same pixels on
+/// every machine.
+///
+/// ```sable
+/// let canvas = RecordingCanvas(width: 20, height: 10)
+/// canvas.zIndex = 0
+/// canvas.drawRectangle(at: PointF(x: 0, y: 0), size: SizeF(width: 10, height: 10), paint: CanvasPaint(color: Color.red))
+/// let back = RasterBackEnd()
+/// let image = try! back.render(canvas.snapshot(), size: SizeF(width: 20, height: 10), dpi: 144)
+/// assert(image.width == 40 && image.height == 20)
+/// assert(image[5, 5] == Rgba8(r: 255, g: 0, b: 0) && image[30, 5] == Rgba8(r: 255, g: 255, b: 255))
+/// ```
+public final class RasterBackEnd {
+    /// What image handles are resolved through: a document's `ImageTable`.
+    /// None draws no image.
+    public var images: (any ImageResolver)?
+
+    /// The fonts glyph runs are drawn in: handle `n` names `fonts[n - 1]`
+    /// (Anbu's `SoftwareBackEnd.fonts`). Empty until #18.
+    public var fonts: Font[>..] {
+        get => software.fonts
+        set { software.fonts = newValue }
+    }
+
+    /// How many glyph runs were skipped for want of their font.
+    public var skippedGlyphRuns: Int => software.skippedGlyphRuns
+
+    /// How many images were skipped for want of their pixels.
+    public private(set) var skippedImages: Int
+
+    // Anbu's back end, given glyph runs and shadows one at a time through
+    // `scratch`, a recorder emptied before each.
+    var software: SoftwareBackEnd
+    var scratch: DrawRecorder
+    var glyphs: PositionedGlyph[>..]
+
+    // Images resized to the size they are drawn at on the device, by the
+    // handle, the source rectangle and the size.
+    var resized: [String: Image<Rgba8>]
+
+    /// A back end resolving images through the resolver.
+    public init(images: (any ImageResolver)? = none) {
+        self.images = images
+        self.skippedImages = 0
+        self.software = SoftwareBackEnd()
+        self.scratch = DrawRecorder()
+        self.glyphs = []
+        self.resized = [:]
+    }
+
+    /// The size in pixels of a page of the size at the resolution:
+    /// `size × dpi / 72`, each side truncated toward zero, as QuestPDF casts.
+    ///
+    /// ```sable
+    /// let size = RasterBackEnd.pixelSize(of: SizeF(width: 595, height: 842), dpi: 288)
+    /// assert(size == Size(width: 2380, height: 3368))
+    /// assert(RasterBackEnd.pixelSize(of: SizeF(width: 10.9, height: 1), dpi: 72) == Size(width: 10, height: 1))
+    /// ```
+    public static fn pixelSize(of size: SizeF, dpi: F32) -> Size {
+        let scale = dpi / 72
+        let width = size.width * scale
+        let height = size.height * scale
+        return Size(width: width > 0 ? Int(width) : 0, height: height > 0 ? Int(height) : 0)
+    }
+
+    /// The page drawn on a surface of its size at the resolution
+    /// (`pixelSize(of:dpi:)`), its layers in ascending Z order, over the
+    /// background: white by default, as QuestPDF draws under every page
+    /// (`Color.transparent` leaves what nothing covers transparent).
+    ///
+    /// Throws `ImageError.TooLarge` before anything is made when the
+    /// surface would exceed `ImageLimits()`: 65,535 pixels a side, or a GiB.
+    ///
+    /// ```sable
+    /// let back = RasterBackEnd()
+    /// let page = RecordingCanvas(width: 100, height: 100).snapshot()
+    /// assert(try! back.render(page, size: SizeF(width: 1, height: 1), dpi: 72, background: Color.transparent)[0, 0].a == 0)
+    /// do {
+    ///     _ = try back.render(page, size: SizeF(width: 14400, height: 14400), dpi: 288)
+    ///     assertionFailure("too large")
+    /// } catch {
+    ///     assert(error == .TooLarge(width: 57600, height: 57600))
+    /// }
+    /// ```
+    public fn render(_ page: PageSnapshot, size: SizeF, dpi: F32, background: Color = Color.white) throws(ImageError) -> Image<Rgba8> {
+        precondition(dpi > 0 && dpi.isFinite, "a raster resolution of \(dpi) dpi")
+        let pixels = RasterBackEnd.pixelSize(of: size, dpi: dpi)
+        try ImageLimits().check(width: pixels.width, height: pixels.height, bytesPerPixel: 4)
+        var canvas = Canvas(width: pixels.width, height: pixels.height, background: background)
+        let scale = dpi / 72
+        canvas.transform = Matrix3x2(scale: Vector2(scale, scale))
+        for layer in page.layers {
+            replay(layer.list, into: &canvas)
+        }
+
+        return canvas.image
+    }
+
+    /// Every command of the list played onto the canvas, in order, after
+    /// the canvas's own transform; the list must be balanced.
+    ///
+    /// ```sable
+    /// var recorder = DrawRecorder()
+    /// recorder.stroke(line: PointF(x: 0, y: 2.625), to: PointF(x: 10, y: 2.625), Stroke(width: 0), with: .Solid(Color.black))
+    /// var canvas = Canvas(width: 40, height: 20, background: Color.white)
+    /// canvas.transform = Matrix3x2(scale: Vector2(4, 4))
+    /// RasterBackEnd().replay(recorder.list, into: &canvas)
+    /// // A hairline: one pixel, not four, though the page is scaled by four.
+    /// assert(canvas.image[20, 10].r < 3)
+    /// assert(canvas.image[20, 9].r > 252 && canvas.image[20, 11].r > 252)
+    /// ```
+    public fn replay(_ list: DrawList, into canvas: inout Canvas) {
+        precondition(list.isBalanced, "a list whose pushes and pops do not pair up cannot be played back")
+        for index in 0..<list.count {
+            play(list.command(at: index), list, &canvas)
+        }
+    }
+
+    fn play(_ command: DrawCommand, _ list: DrawList, _ canvas: inout Canvas) {
+        match command {
+            case .FillPath(let path, let paint, let rule) => {
+                canvas.fill(list.geometry.path(path), with: list.paint(at: paint), rule: rule)
+            }
+            case .StrokePath(let path, let paint, let index) => {
+                var stroke = list.stroke(at: index)
+                if stroke.width == 0 {
+                    let scale = RasterBackEnd.averageScale(canvas.transform)
+                    if !(scale > 0) {
+                        return
+                    }
+
+                    stroke.width = 1 / scale
+                }
+
+                canvas.stroke(list.geometry.path(path), stroke, with: list.paint(at: paint))
+            }
+            case .DrawGlyphs(let run, let font, let size, let paint, _) => {
+                glyphs.removeAll(keepingCapacity: true)
+                for offset in 0..<run.count {
+                    glyphs.append(list.glyph(at: run.first + offset))
+                }
+
+                scratch.restart()
+                scratch.drawGlyphs(glyphs, font: font, size: size, with: list.paint(at: paint))
+                software.replay(scratch.list, into: &canvas)
+            }
+            case .DrawImage(let image, let source, let destination, let opacity, _) => {
+                drawImage(list.image(at: image), source, destination, opacity, &canvas)
+            }
+            case .DrawShadow(let shadow) => {
+                scratch.restart()
+                scratch.drawShadow(list.shadow(at: shadow))
+                software.replay(scratch.list, into: &canvas)
+            }
+            case .PushClip(let path, let rule) => {
+                canvas.save()
+                canvas.clip(list.geometry.path(path), rule: rule)
+            }
+            case .PushTransform(let matrix) => {
+                canvas.save()
+                canvas.transform = matrix * canvas.transform
+            }
+            case .PopClip, .PopTransform            => canvas.restore()
+            case .PushLayer(let opacity, let blend) => canvas.beginLayer(opacity: opacity, blend: blend)
+            case .PopLayer                          => canvas.endLayer()
+            case .PushMarker(_), .PopMarker         => { }
+            // A command Anbu adds later is drawn once this back end knows it.
+            default => { }
+        }
+    }
+
+    /// How much the matrix scales an area, as a length: the square root of
+    /// its determinant's size.
+    static fn averageScale(_ m: Matrix3x2) -> F32 => (m.m11 * m.m22 - m.m12 * m.m21).abs().squareRoot()
+
+    // ---- Images -------------------------------------------------------------
+
+    // The source rectangle of the image painted into the destination with
+    // bilinear sampling, as a pattern mapping the one onto the other; first
+    // resized to the device where it is drawn at less than half its size.
+    fn drawImage(_ handle: ImageHandle, _ source: Rect, _ destination: RectF, _ opacity: F32, _ canvas: inout Canvas) {
+        if source.width <= 0 || source.height <= 0 || !(destination.width > 0) || !(destination.height > 0) || !(opacity > 0) {
+            return
+        }
+
+        guard let resolver = images, let whole = resolver.image(for: handle) else {
+            skippedImages += 1
+            return
+        }
+
+        var pixels = whole
+        var from = source
+        let m = canvas.transform
+        // The destination's sides on the device: the matrix's axes' lengths.
+        let deviceWidth = destination.width * (m.m11 * m.m11 + m.m12 * m.m12).squareRoot()
+        let deviceHeight = destination.height * (m.m21 * m.m21 + m.m22 * m.m22).squareRoot()
+        if deviceWidth * 2 < F32(source.width) || deviceHeight * 2 < F32(source.height) {
+            let width = RasterBackEnd.sideOnDevice(deviceWidth, source.width)
+            let height = RasterBackEnd.sideOnDevice(deviceHeight, source.height)
+            pixels = shrunk(whole, handle, source, width, height)
+            from = Rect(x: 0, y: 0, width: width, height: height)
+        }
+
+        let placing = Matrix3x2(translation: Vector2(-F32(from.x), -F32(from.y)))
+            * Matrix3x2(scale: Vector2(destination.width / F32(from.width), destination.height / F32(from.height)))
+            * Matrix3x2(translation: Vector2(destination.x, destination.y))
+        let paint = Paint.Pattern(ImagePattern(pixels, filter: .Bilinear, transform: placing))
+        if opacity >= 1 {
+            canvas.fill(Path2D.rect(destination), with: paint)
+            return
+        }
+
+        canvas.beginLayer(opacity: opacity)
+        canvas.fill(Path2D.rect(destination), with: paint)
+        canvas.endLayer()
+    }
+
+    // A side on the device in whole pixels, at least one and at most the
+    // source's.
+    static fn sideOnDevice(_ device: F32, _ source: Int) -> Int {
+        let rounded = Int(device.ceiling())
+        return rounded < 1 ? 1 : (rounded > source ? source : rounded)
+    }
+
+    // The source rectangle of the image resized to the size, once for each
+    // handle, rectangle and size.
+    fn shrunk(_ image: Image<Rgba8>, _ handle: ImageHandle, _ source: Rect, _ width: Int, _ height: Int) -> Image<Rgba8> {
+        let key = "\(handle.id) \(source.x) \(source.y) \(source.width) \(source.height) \(width) \(height)"
+        if let kept = resized[key] {
+            return kept
+        }
+
+        let cut = source == image.bounds ? image : image.cropped(source)
+        let made = cut.resized(to: Size(width: width, height: height), filter: .Lanczos3)
+        resized[key] = made
+        return made
+    }
+}

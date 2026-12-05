@@ -34,6 +34,15 @@ module Pdf.Canvas
 // shown in the fonts a PdfFontResolver gives, the seam font embedding (#18)
 // fills; until then they are skipped and counted.
 //
+// The raster back end (#34): ImageDocumentCanvas, the document canvas that
+// draws each page through a RasterBackEnd onto Sable.Drawing's Canvas at a
+// resolution and encodes it. RasterBackEnd is Anbu's SoftwareBackEnd with
+// what QuestPDF draws that CSS does not: a stroke of width 0 a hairline of
+// one device pixel, images sampled bilinearly and resized with Lanczos 3
+// where they are drawn at less than half their size. Glyph runs and shadows
+// are Anbu's own; glyph runs wait on the fonts of #18, and Anbu cuts an
+// outer shadow to outside its box, which QuestPDF does not (Anbu#366).
+//
 // As #3 decided: a new layer takes neither
 // the semantic node nor the clip (row 34, LayerInheritance), and a shadow's
 // blur is drawn by BoxShadow.shadowSigma (row 35).

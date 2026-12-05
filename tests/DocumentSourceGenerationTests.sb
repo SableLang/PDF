@@ -301,3 +301,209 @@ fn anOpenerThatFailsIsAnIoError() {
     expect(failed)
     try! directory.remove()
 }
+
+// ---- Images (#34) -----------------------------------------------------------------
+
+fn imageSettings(_ format: Pdf.ImageFormat = .Png, dpi: Int = 72, transparent: Bool = false) -> ImageGenerationSettings {
+    let settings = ImageGenerationSettings()
+    settings.imageFormat = format
+    settings.rasterDpi = dpi
+    settings.useTransparentBackground = transparent
+    return settings
+}
+
+// A page of 100 by 50 points with a red square of 10 at its top left.
+fn squarePage() -> Document {
+    return Document.create { container in
+        container.page { page in
+            page.size(100, 50)
+            _ = page.content().attach(Square())
+        }
+    }
+}
+
+final class Square: Element {
+    override fn measure(_ available: Pdf.Layout.Size) -> SpacePlan => SpacePlan.fullRender(width: 10, height: 10)
+
+    override fn draw(_ available: Pdf.Layout.Size) {
+        var target = canvas!
+        target.drawRectangle(at: PointF.zero, size: SizeF(width: 10, height: 10), paint: CanvasPaint(color: Color.red))
+    }
+}
+
+@test
+fn eachPageIsAnImageInPageOrder() {
+    let images = try! artwork(settings(compress: true)).generateImages(settings: imageSettings(dpi: 144))
+    require(images.count == 2)
+    let first = try! png(images[0])
+    let second = try! png(images[1])
+    // A5 is 420 by 595 points: at 144 DPI, twice that.
+    expect(first.width == 840 && first.height == 1190)
+    expect(second.width == 1190 && second.height == 840)
+    // The artwork's blue frame, inside the 20-point margin of the first page.
+    expect(first[40, 60] == Rgba8(r: 0, g: 0, b: 255))
+}
+
+@test
+fn theSizeIsTruncatedAtTheResolution() {
+    let document = Document.create { container in
+        container.page { page in page.size(10.9, 20.4) }
+    }
+
+    let image = try! png(try! document.generateImages(settings: imageSettings(dpi: 100))[0])
+    // 10.9 × 100 / 72 = 15.1, 20.4 × 100 / 72 = 28.3.
+    expect(image.width == 15 && image.height == 28)
+}
+
+@test
+fn eachFormatIsWritten() {
+    let document = squarePage()
+    let pngBytes = try! document.generateImages(settings: imageSettings(.Png))[0]
+    let jpegBytes = try! document.generateImages(settings: imageSettings(.Jpeg))[0]
+    let webpBytes = try! document.generateImages(settings: imageSettings(.Webp))[0]
+    expect(pngBytes[0..<4] == [0x89, 0x50, 0x4E, 0x47] as U8[>..])
+    expect(jpegBytes[0..<3] == [0xFF, 0xD8, 0xFF] as U8[>..])
+    expect(String.fromUtf8Lossy(webpBytes[0..<4]) == "RIFF" && String.fromUtf8Lossy(webpBytes[8..<12]) == "WEBP")
+    let decoded = try! jpeg(jpegBytes)
+    expect(decoded.width == 100 && decoded.height == 50)
+    let red = decoded[5, 5]
+    expect(red.r > 230 && red.g < 30 && red.b < 30, "\(red)")
+    // WebP is lossless (#8): the same pixels as PNG.
+    expect(try! webp(webpBytes) == try! png(pngBytes))
+}
+
+@test
+fn theQualityChangesJpegOnly() {
+    let document = artwork(settings(compress: true))
+    let best = imageSettings(.Jpeg)
+    best.imageCompressionQuality = .Best
+    let low = imageSettings(.Jpeg)
+    low.imageCompressionQuality = .VeryLow
+    expect(try! document.generateImages(settings: low)[0].count < try! document.generateImages(settings: best)[0].count)
+
+    let pngBest = imageSettings(.Png)
+    pngBest.imageCompressionQuality = .Best
+    expect(try! document.generateImages(settings: pngBest) == try! document.generateImages(settings: imageSettings(.Png)))
+}
+
+@test
+fn theBackgroundIsTransparentOnlyWhenAskedAndPossible() {
+    let document = squarePage()
+    let opaque = try! png(try! document.generateImages(settings: imageSettings(.Png))[0])
+    let clear = try! png(try! document.generateImages(settings: imageSettings(.Png, transparent: true))[0])
+    let clearWebp = try! webp(try! document.generateImages(settings: imageSettings(.Webp, transparent: true))[0])
+    let jpeg = try! jpeg(try! document.generateImages(settings: imageSettings(.Jpeg, transparent: true))[0])
+    expect(opaque[50, 25] == Rgba8(r: 255, g: 255, b: 255))
+    expect(clear[50, 25].a == 0 && clear[5, 5] == Rgba8(r: 255, g: 0, b: 0))
+    expect(clearWebp[50, 25].a == 0)
+    // JPEG has no alpha: on white whatever is asked.
+    expect(jpeg[50, 25].r > 245 && jpeg[50, 25].g > 245)
+}
+
+@test
+fn theDocumentsSettingsAreNotChanged() {
+    let own = settings(compress: true)
+    own.imageRasterDpi = 300
+    let document = artwork(own)
+    _ = try! document.generateImages(settings: imageSettings(dpi: 72))
+    expect(document.settings.imageRasterDpi == 300)
+}
+
+@test
+fn aResolutionOfZeroIsAnError() {
+    for dpi in [0, -72] {
+        do {
+            _ = try squarePage().generateImages(settings: imageSettings(dpi: dpi))
+            expect(false, "\(dpi) DPI")
+        } catch {
+            expect(error.description() == "The raster DPI must be greater than zero.")
+            if case .Initialization(_, _) = error { } else {
+                expect(false, "\(error)")
+            }
+        }
+    }
+}
+
+@test
+fn aPageTooLargeIsADrawingErrorNamingIt() {
+    let document = Document.create { container in
+        container.page { page in page.size(100, 100) }
+        container.page { page in page.size(14400, 14400) }
+    }
+
+    do {
+        _ = try document.generateImages(settings: imageSettings(dpi: 288))
+        expect(false, "a page of 57,600 pixels square")
+    } catch {
+        expect(error.description() == "Page 2 would be an image of 57600 by 57600 pixels at 288 DPI, larger than an image may be.")
+        expect((error.source as? ImageError) == .TooLarge(width: 57600, height: 57600))
+    }
+}
+
+@test
+fn aComposeErrorIsThrownAsItIsFromImages() {
+    let document = Document.create { container in
+        container.page { page in
+            _ = page.content()
+            _ = page.content()
+        }
+    }
+
+    do {
+        _ = try document.generateImages(settings: imageSettings())
+        expect(false, "a compose error")
+    } catch {
+        if case .Compose(_) = error { } else {
+            expect(false, "\(error)")
+        }
+    }
+}
+
+@test
+fn theImagesAreTheSameEveryTime() {
+    let document = artwork(settings(compress: true))
+    let settings = imageSettings(dpi: 96)
+    expect(try! document.generateImages(settings: settings) == try! document.generateImages(settings: settings))
+}
+
+@test
+fn imagesGoToFilesNumberedFromZeroReplacingWhatIsThere() {
+    let directory = try! Temp.directory()
+    let path: (Int) -> String = { index in directory.path.appending("page-\(index).png").string! }
+    try! File.writeBytes(path(1), [1, 2, 3])
+    let document = artwork(settings(compress: true))
+    try! document.generateImages(path: path, settings: imageSettings())
+    let images = try! document.generateImages(settings: imageSettings())
+    expect(try! File.readBytes(path(0)) == images[0])
+    expect(try! File.readBytes(path(1)) == images[1])
+    expect(!File.exists(path(2)))
+    try! directory.remove()
+}
+
+@test
+fn anImageFileThatCannotBeWrittenIsAnIoError() {
+    let directory = try! Temp.directory()
+    var failed = false
+    do {
+        try squarePage().generateImages(path: { _ in directory.path.appending("missing/page.png").string! }, settings: imageSettings())
+    } catch {
+        if case .Io(_) = error {
+            failed = true
+        }
+    }
+
+    expect(failed)
+    try! directory.remove()
+}
+
+fn png(_ bytes: U8[:]) throws(ImageError) -> Image<Rgba8> {
+    return try Png.decode(bytes)
+}
+
+fn jpeg(_ bytes: U8[:]) throws(ImageError) -> Image<Rgba8> {
+    return try Jpeg.decode(bytes)
+}
+
+fn webp(_ bytes: U8[:]) throws(ImageError) -> Image<Rgba8> {
+    return try WebP.decode(bytes)
+}
