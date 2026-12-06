@@ -69,9 +69,6 @@ sable fmt --check
 ```
 
 - Run from the repository root: tests find their data from there.
-- Every module is run in three modes, as CI does: the default,
-  `SABLE_GENERICS=unspecialised`, and `SABLE_CHECK_SHARED=1` for anything that
-  stores a reference.
 - The toolchain is pinned in `sable-toolchain`. Raising it is a change of its
   own, with the reason in the commit message.
 - Before calling a change done, run the whole suite, not a filter, and every
