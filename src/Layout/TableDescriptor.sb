@@ -1,0 +1,177 @@
+module Pdf.Layout
+
+/// What the closure of `Container.table(_:)` builds a table with: QuestPDF's
+/// `TableDescriptor`. Made only by `table(_:)`.
+///
+/// A table has three parts — a header, a body and a footer — sharing one
+/// list of columns. `columns(_:)`, `header(_:)` and `footer(_:)` may each be
+/// called once: a second call records a compose error where it is made and
+/// does not run its closure (#3, row 21; QuestPDF lets a second call through
+/// when the first defined nothing).
+///
+/// ```sable
+/// let root = Container.detached()
+/// root.table { table in
+///     table.columns { columns in
+///         columns.flex()
+///     }
+///     table.columns { columns in
+///         columns.flex()
+///     }
+///     _ = table.cell()
+/// }
+///
+/// assert(root.composeErrors.messages == ["Table columns have already been defined. Please call the 'Table.Columns' method only once."])
+/// ```
+public final class TableDescriptor {
+    /// The header's cells, repeated on every page.
+    package let headerPart = Table()
+
+    /// The body's cells.
+    package let body = Table()
+
+    /// The footer's cells, repeated on every page.
+    package let footerPart = Table()
+
+    /// The columns, once defined.
+    package var columnDefinitions: TableColumnDefinition[>..] = []
+
+    var columnsDefined = false
+    var headerDefined = false
+    var footerDefined = false
+    let errors: ComposeErrors
+
+    /// A descriptor that records its compose errors in `errors`.
+    package init(errors: ComposeErrors) {
+        self.errors = errors
+    }
+
+    /// Defines the columns, from the first to the last (QuestPDF
+    /// `Columns`). A second call records "Table columns have already been
+    /// defined. Please call the 'Table.Columns' method only once.".
+    ///
+    /// ```sable
+    /// let descriptor = TableDescriptor(errors: ComposeErrors())
+    /// descriptor.columns { columns in
+    ///     columns.fixed(50)
+    ///     columns.flex(2)
+    ///     columns.fixed(125)
+    /// }
+    /// assert(descriptor.columnDefinitions.count == 3 && descriptor.columnDefinitions[1].weight == 2)
+    /// ```
+    public fn columns(_ build: (TableColumnsDescriptor) -> Void) {
+        if columnsDefined {
+            errors.record("Table columns have already been defined. Please call the 'Table.Columns' method only once.")
+            return
+        }
+
+        columnsDefined = true
+        let descriptor = TableColumnsDescriptor(errors: errors)
+        build(descriptor)
+        columnDefinitions = descriptor.columns
+    }
+
+    /// Stretches the body's last cell in every column down to the table's
+    /// bottom edge on each page (QuestPDF `ExtendLastCellsToTableBottom`),
+    /// so columns of uneven height end level. The header and the footer
+    /// are not stretched.
+    ///
+    /// ```sable
+    /// let descriptor = TableDescriptor(errors: ComposeErrors())
+    /// descriptor.extendLastCellsToTableBottom()
+    /// assert(descriptor.body.extendLastCellsToTableBottom)
+    /// ```
+    public fn extendLastCellsToTableBottom() {
+        body.extendLastCellsToTableBottom = true
+    }
+
+    /// Adds the header's cells, drawn above the body on every page the
+    /// table is on (QuestPDF `Header`). The header has its own rows: its
+    /// cells are placed apart from the body's. A second call records "The
+    /// 'Table.Header' layer has already been defined. Please call this
+    /// method only once.".
+    ///
+    /// ```sable
+    /// let descriptor = TableDescriptor(errors: ComposeErrors())
+    /// descriptor.header { header in
+    ///     _ = header.cell()
+    /// }
+    /// assert(descriptor.headerPart.cells.count == 1)
+    /// ```
+    public fn header(_ build: (TableCellDescriptor) -> Void) {
+        if headerDefined {
+            errors.record("The 'Table.Header' layer has already been defined. Please call this method only once.")
+            return
+        }
+
+        headerDefined = true
+        build(TableCellDescriptor(part: headerPart, errors: errors))
+    }
+
+    /// Adds the footer's cells, drawn below the body on every page the
+    /// table is on (QuestPDF `Footer`); placed apart from the body's, as
+    /// the header's are. A second call records "The 'Table.Footer' layer
+    /// has already been defined. Please call this method only once.".
+    ///
+    /// ```sable
+    /// let errors = ComposeErrors()
+    /// let descriptor = TableDescriptor(errors: errors)
+    /// descriptor.footer { _ in }
+    /// descriptor.footer { _ in }
+    /// assert(descriptor.footerPart.cells.isEmpty && errors.messages.count == 1)
+    /// ```
+    public fn footer(_ build: (TableCellDescriptor) -> Void) {
+        if footerDefined {
+            errors.record("The 'Table.Footer' layer has already been defined. Please call this method only once.")
+            return
+        }
+
+        footerDefined = true
+        build(TableCellDescriptor(part: footerPart, errors: errors))
+    }
+
+    /// Adds a body cell after the others and returns it.
+    ///
+    /// ```sable
+    /// let descriptor = TableDescriptor(errors: ComposeErrors())
+    /// let cell = descriptor.cell()
+    /// assert(descriptor.body.cells[0] === cell && cell.spannedRows == 1 && cell.spannedColumns == 1)
+    /// ```
+    public fn cell(file: String = #file, line: Int = #line, function: String = #function) -> TableCellContainer {
+        return body.add(errors: errors, file: file, line: line, function: function)
+    }
+
+    /// Gives the three parts the columns, places their cells and checks
+    /// them (QuestPDF's at the end of `Table`): the first problem is
+    /// recorded as a compose error and the answer is false. No column
+    /// records "Table should have at least one column. Please call the
+    /// 'Columns' method to define columns."; see `Table.place()` and
+    /// `Table.validate()` for the rest.
+    ///
+    /// ```sable
+    /// let errors = ComposeErrors()
+    /// let descriptor = TableDescriptor(errors: errors)
+    /// _ = descriptor.cell()
+    /// assert(!descriptor.prepare())
+    /// assert(errors.messages == ["Table should have at least one column. Please call the 'Columns' method to define columns."])
+    /// ```
+    package fn prepare() -> Bool {
+        if columnDefinitions.isEmpty {
+            errors.record("Table should have at least one column. Please call the 'Columns' method to define columns.")
+            return false
+        }
+
+        for part in [headerPart, body, footerPart] {
+            part.columns = columnDefinitions
+            part.place()
+            if let message = part.validate() {
+                errors.record(message)
+                return false
+            }
+
+            part.prepareRows()
+        }
+
+        return true
+    }
+}

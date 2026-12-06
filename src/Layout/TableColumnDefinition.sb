@@ -1,0 +1,53 @@
+module Pdf.Layout
+
+/// One column of a table: a fixed width in points, a weight in the width
+/// the fixed columns leave, or both (QuestPDF `TableColumnDefinition`).
+/// `TableColumnsDescriptor` makes them; the header, the body and the footer
+/// of a table share one list, so the three have the same column widths.
+///
+/// ```sable
+/// let fixed = TableColumnDefinition(fixed: 50, weight: 0)
+/// let flex = TableColumnDefinition(fixed: 0, weight: 2)
+/// assert(TableColumnDefinition.widths(of: [fixed, flex], in: 150) == [50, 100])
+/// ```
+@derive(Equatable, Debug)
+package struct TableColumnDefinition: Sendable {
+    /// The width of the column in points, before any share of the rest.
+    package let fixed: F32
+
+    /// The column's weight in the width the fixed widths leave; 0 for a
+    /// fixed column.
+    package let weight: F32
+
+    /// A column of `fixed` points and `weight` shares.
+    package init(fixed: F32, weight: F32) {
+        self.fixed = fixed
+        self.weight = weight
+    }
+
+    /// The width of each column when the table is `available` points wide:
+    /// its fixed width and its weight times what one share of the width
+    /// left by the fixed widths is (0 with no weights). Fixed widths wider
+    /// than `available` give the flexible columns negative widths.
+    ///
+    /// ```sable
+    /// let columns: TableColumnDefinition[>..] = [TableColumnDefinition(fixed: 100, weight: 0), TableColumnDefinition(fixed: 0, weight: 1)]
+    /// assert(TableColumnDefinition.widths(of: columns, in: 80) == [100, -20])
+    /// ```
+    package static fn widths(of columns: TableColumnDefinition[>..], in available: F32) -> F32[>..] {
+        var fixed: F32 = 0
+        var weights: F32 = 0
+        for column in columns {
+            fixed += column.fixed
+            weights += column.weight
+        }
+
+        let perUnit: F32 = weights > 0 ? (available - fixed) / weights : 0
+        var widths: F32[>..] = []
+        for column in columns {
+            widths.append(column.fixed + column.weight * perUnit)
+        }
+
+        return widths
+    }
+}

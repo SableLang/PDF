@@ -1,0 +1,212 @@
+module Pdf.Layout
+
+// Container.table(_:): cells on a grid of columns, with a header and a
+// footer repeated on every page (Table).
+
+extension Container {
+    /// Places a table here, built by `build` (QuestPDF `Table`): cells on a
+    /// grid of fixed and flexible columns, spanning rows and columns, placed
+    /// by the table or where they are told, with a header and a footer
+    /// drawn again on every page the body is on. The table pages row by row
+    /// (`Table` tells how).
+    ///
+    /// Once `build` has run, the table is checked: no column, or a cell
+    /// placed in or over a column that does not exist, records a compose
+    /// error with QuestPDF's message, and nothing is placed.
+    ///
+    /// **Placement.** In each part — header, body, footer — cells are placed
+    /// in the order they are declared. A cell with no row and no column goes
+    /// in the first place from the last cell placed on, left to right and
+    /// then down, where all its columns are free; only a column, in the row
+    /// of the last cell placed or the first free one below it; only a row,
+    /// in the first column free in that row. The table never goes back to
+    /// fill a hole above a cell already placed. Cells told to go over one
+    /// another are drawn in the order declared.
+    ///
+    /// **Header and footer** come from `repeatingHeader(_:)` and
+    /// `repeatingFooter(_:)`: they must fit whole on every page, and are
+    /// not drawn once the body is done. A table with an empty body is not
+    /// drawn at all, header and footer included.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// root.table { table in
+    ///     table.columns { columns in
+    ///         columns.fixed(50)
+    ///         columns.flex()
+    ///         columns.fixed(125)
+    ///     }
+    ///
+    ///     table.header { header in
+    ///         _ = header.cell().padding(8)
+    ///         _ = header.cell().padding(8)
+    ///         _ = header.cell().padding(8).alignRight()
+    ///     }
+    ///
+    ///     for _ in 0..<3 {
+    ///         _ = table.cell().padding(8)
+    ///         _ = table.cell().padding(8)
+    ///         _ = table.cell().padding(8).alignRight()
+    ///     }
+    /// }
+    ///
+    /// let element = root.child as! RepeatingHeaderFooter
+    /// let body = element.content.children()[0] as! Table
+    /// assert(body.cells.count == 9 && body.cells[8].rowNumber == 3 && body.cells[8].columnNumber == 3)
+    /// ```
+    ///
+    /// The examples below are QuestPDF's documentation examples, with
+    /// fixed heights where they show text. Columns: a fixed column of 150
+    /// points and two flexible ones sharing the rest 2 to 3, under a cell
+    /// spanning all three.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// root.table { table in
+    ///     table.columns { columns in
+    ///         columns.fixed(150)
+    ///         columns.flex(2)
+    ///         columns.flex(3)
+    ///     }
+    ///
+    ///     _ = table.cell().columnSpan(3).height(20)
+    ///     for _ in 0..<6 {
+    ///         _ = table.cell().padding(10).height(20)
+    ///     }
+    /// }
+    ///
+    /// let body = root.child as! Table
+    /// assert(TableColumnDefinition.widths(of: body.columns, in: 450) == [150, 120, 180])
+    /// assert(body.measure(Size(width: 450, height: 1000)) == SpacePlan.fullRender(width: 450, height: 100))
+    /// ```
+    ///
+    /// Manual cell placement: a confusion matrix, its headers spanning rows
+    /// and columns, each cell told where it goes.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// root.table { table in
+    ///     table.columns { columns in
+    ///         columns.fixed(75)
+    ///         columns.fixed(150)
+    ///         columns.fixed(200)
+    ///         columns.fixed(200)
+    ///     }
+    ///
+    ///     _ = table.cell().row(1).column(3).columnSpan(2).padding(10)
+    ///     _ = table.cell().row(3).column(1).rowSpan(2).padding(10).rotateLayoutCounterclockwise()
+    ///     _ = table.cell().row(2).column(3).padding(10)
+    ///     _ = table.cell().row(2).column(4).padding(10)
+    ///     _ = table.cell().row(3).column(2).padding(10)
+    ///     _ = table.cell().row(4).column(2).padding(10)
+    ///     _ = table.cell().row(3).column(3).padding(10)
+    ///     _ = table.cell().row(3).column(4).padding(10)
+    ///     _ = table.cell().row(4).column(3).padding(10)
+    ///     _ = table.cell().row(4).column(4).padding(10)
+    /// }
+    ///
+    /// let body = root.child as! Table
+    /// assert(body.lastRow == 4 && body.overlap == none)
+    /// assert(body.measure(Size(width: 700, height: 1000)) == SpacePlan.fullRender(width: 625, height: 80))
+    /// ```
+    ///
+    /// Overlapping cells: a week's calendar. Each day's column has a
+    /// background cell spanning all its rows, and the hour lines and the
+    /// events are placed over them; declared later, they are drawn on top.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// root.table { table in
+    ///     table.columns { columns in
+    ///         columns.fixed(60)
+    ///         for _ in 0..<5 {
+    ///             columns.flex()
+    ///         }
+    ///     }
+    ///
+    ///     for column in 1..<7 {
+    ///         _ = table.cell().column(column as U32).rowSpan(24)
+    ///     }
+    ///
+    ///     for hour in 6..<16 {
+    ///         _ = table.cell().column(1).row(hour as U32).paddingVertical(5)
+    ///         _ = table.cell().row(hour as U32).columnSpan(6).height(20)
+    ///     }
+    ///
+    ///     for day in 1..<5 {
+    ///         _ = table.cell().column((day + 1) as U32).row(8).padding(5)
+    ///     }
+    ///
+    ///     _ = table.cell().column(3).row(11).rowSpan(2).padding(5)
+    /// }
+    ///
+    /// let body = root.child as! Table
+    /// assert(body.cells[0].rowNumber == 1 && body.cells[5].columnNumber == 6)
+    /// assert(body.cells[7].columnNumber == 1 && body.cells[7].spannedColumns == 6)
+    /// assert(body.overlap != none && body.lastRow == 24)
+    /// ```
+    ///
+    /// Header and footer: a header of two rows — a cell spanning both, and
+    /// two spanning two columns each over the four below them — and a
+    /// footer, both repeated on every page.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// root.table { table in
+    ///     table.columns { columns in
+    ///         columns.flex()
+    ///         columns.fixed(80)
+    ///         columns.fixed(80)
+    ///         columns.fixed(80)
+    ///         columns.fixed(80)
+    ///     }
+    ///
+    ///     table.header { header in
+    ///         _ = header.cell().rowSpan(2).extendHorizontal().alignLeft()
+    ///         _ = header.cell().columnSpan(2).height(20)
+    ///         _ = header.cell().columnSpan(2).height(20)
+    ///         for _ in 0..<4 {
+    ///             _ = header.cell().height(20)
+    ///         }
+    ///     }
+    ///
+    ///     table.footer { footer in
+    ///         _ = footer.cell().columnSpan(5).height(20)
+    ///     }
+    ///
+    ///     for _ in 0..<50 {
+    ///         for _ in 0..<5 {
+    ///             _ = table.cell().height(20)
+    ///         }
+    ///     }
+    /// }
+    ///
+    /// let header = (root.child as! RepeatingHeaderFooter).header.children()[0].children()[0] as! Table
+    /// assert(header.cells[3].rowNumber == 2 && header.cells[3].columnNumber == 2)
+    /// assert(header.cells[6].rowNumber == 2 && header.cells[6].columnNumber == 5)
+    /// ```
+    public fn table(file: String = #file, line: Int = #line, function: String = #function, _ build: (TableDescriptor) -> Void) {
+        let descriptor = TableDescriptor(errors: composeErrors)
+        build(descriptor)
+        if !descriptor.prepare() {
+            return
+        }
+
+        var content = self
+        let header = descriptor.headerPart
+        if !header.cells.isEmpty {
+            content = content.repeatingHeader({ slot in
+                _ = slot.attach(header, file: file, line: line, function: function)
+            }, file: file, line: line, function: function)
+        }
+
+        let footer = descriptor.footerPart
+        if !footer.cells.isEmpty {
+            content = content.repeatingFooter({ slot in
+                _ = slot.attach(footer, file: file, line: line, function: function)
+            }, file: file, line: line, function: function)
+        }
+
+        _ = content.attach(descriptor.body, file: file, line: line, function: function)
+    }
+}

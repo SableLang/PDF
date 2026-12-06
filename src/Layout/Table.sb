@@ -1,0 +1,633 @@
+module Pdf.Layout
+
+import Sable.Drawing.{ PointF }
+import Pdf.Canvas
+
+/// One part of a table — its header, its body or its footer — laying its
+/// cells out on a grid and paging row by row: QuestPDF's `Table` element.
+/// `Container.table(_:)` makes three, sharing one list of columns.
+///
+/// **Columns.** At a width `W`, a column is its fixed width plus its weight
+/// times `(W − Σ fixed) / Σ weights` (`TableColumnDefinition.widths`).
+///
+/// **A page.** From the current row on, rows are taken in order; at each,
+/// the cells that end on it are measured, each as wide as the columns it
+/// spans and with the height left below the row above its first. A row's
+/// bottom is the lowest bottom of the cells that end on it, and never above
+/// the row before it. Cells that end on the same row share a bottom edge,
+/// and a cell spanning rows stretches to its neighbours.
+///
+/// - A cell that fits in part continues on the next page, and no row after
+///   its last is started on this one.
+/// - A cell that does not fit at all moves its first row, and every row
+///   after, to the next page: a row is drawn whole or not at all, unless
+///   one of its cells can be split.
+/// - A cell spanning rows that was drawn in full on an earlier page is
+///   drawn again, empty, beside the rows it still covers. A page with only
+///   such cells on it wraps, so a cell that never fits below one ends in a
+///   layout error rather than in endless pages.
+///
+/// **Overlaps.** Cells placed over one another are drawn in the order they
+/// were declared, the later on top (QuestPDF's `OverlappingCells` example
+/// relies on it). With `Settings.enableDetailedLayoutErrors` an overlap is
+/// reported as a layout error instead (#3, row 11; QuestPDF never reports
+/// one).
+///
+/// **Right to left**, the cells are mirrored within the table's own width:
+/// the first column is at the table's right edge. QuestPDF mirrors them
+/// within the width the table is given, which puts a table narrower than
+/// its space against the space's right edge (#3, row 22); here that is
+/// left to the element the table is in.
+///
+/// ```sable
+/// let root = Container.detached()
+/// root.table { table in
+///     table.columns { columns in
+///         columns.fixed(40)
+///         columns.flex()
+///     }
+///     _ = table.cell().height(10)
+///     _ = table.cell().height(20)
+/// }
+///
+/// let body = root.child as! Table
+/// assert(body.measure(Size(width: 100, height: 100)) == SpacePlan.fullRender(width: 100, height: 20))
+/// ```
+package final class Table: Element, Stateful, ContentDirectionAware, PageContextAware {
+    /// The direction content flows in; right to left mirrors the cells.
+    package var contentDirection: ContentDirection = .LeftToRight
+
+    /// The page context of the document being generated.
+    package var pageContext = PageContext()
+
+    /// The columns, shared with the other parts of the table.
+    package var columns: TableColumnDefinition[>..] = []
+
+    /// The cells, in the order they were declared.
+    package var cells: TableCellContainer[>..] = []
+
+    /// Whether the last cell of every column reaches the bottom of the
+    /// table on each page; the body's only.
+    package var extendLastCellsToTableBottom = false
+
+    /// The first row not drawn in full yet: the paging state, with each
+    /// cell's `isFullyRendered`.
+    package var currentRow = 1
+
+    /// The last row any cell spans; 0 with no cells.
+    package private(set) var lastRow = 0
+
+    // Prepared once the cells are placed (`prepareRows()`).
+    var hasFlexibleColumns = false
+    var largestRowSpan = 1
+    var byLastRow: TableCellContainer[>..] = []
+
+    /// The first two cells found placed over one another, as the message
+    /// detailed layout errors give; `none` if no cells overlap.
+    package private(set) var overlap: String? = none
+
+    /// An empty part.
+    package override init() {
+        super.init()
+    }
+
+    /// The cells.
+    package override fn children() -> Element[>..] {
+        var all: Element[>..] = []
+        for cell in cells {
+            all.append(cell)
+        }
+
+        return all
+    }
+
+    /// Leaves the cells in place: the table reads their positions, so a
+    /// proxy goes below each cell, which the caching pass reaches through
+    /// the cell itself.
+    package override fn createProxy(_ _wrap: (Element) -> Element) { }
+
+    /// Adds a cell after the others, its compose errors going to `errors`,
+    /// and returns it.
+    package fn add(errors: ComposeErrors, file: String, line: Int, function: String) -> TableCellContainer {
+        let cell = TableCellContainer()
+        cell.codeLocation = SourceLocation(file: file, line: line, function: function, name: none)
+        cell.composeErrors.handOver(to: errors)
+        cell.order = cells.count
+        cells.append(cell)
+        return cell
+    }
+
+    // ---- Placement ------------------------------------------------------------
+
+    /// Gives every cell without a row or a column one, in declaration order
+    /// (QuestPDF's planner). For each column, the first row automatic
+    /// placement takes as free starts at 1, and only grows: a cell never
+    /// goes into a hole above a cell already placed. A cursor starts at row
+    /// 1, column 1, and moves to each cell once it is placed.
+    ///
+    /// - Neither set: the first position from the cursor on, in reading
+    ///   order, where the cell's columns are all free; a cell wider than the
+    ///   table goes to column 1 of the cursor's row (and `validate()` then
+    ///   reports it).
+    /// - Only the column: the cursor's row, or the first free row of its
+    ///   columns if later.
+    /// - Only the row: the first column where it fits and is free there;
+    ///   else column 1.
+    ///
+    /// ```sable
+    /// let part = Table()
+    /// part.columns = [TableColumnDefinition(fixed: 0, weight: 1), TableColumnDefinition(fixed: 0, weight: 1)]
+    /// let errors = ComposeErrors()
+    /// let wide = part.add(errors: errors, file: "", line: 0, function: "").columnSpan(2)
+    /// let next = part.add(errors: errors, file: "", line: 0, function: "")
+    /// part.place()
+    /// assert(wide.rowNumber == 1 && next.rowNumber == 2 && next.columnNumber == 1)
+    /// ```
+    package fn place() {
+        let count = columns.count
+        var firstFree = Int[>..](repeating: 1, count: count + 1)
+        var cursorRow = 1
+        var cursorColumn = 1
+        for cell in cells {
+            let span = cell.spannedColumns
+            if cell.rowNumber == 0 && cell.columnNumber == 0 {
+                if span > count {
+                    cell.rowNumber = cursorRow.max(other: 1)
+                    cell.columnNumber = 1
+                } else {
+                    placeAutomatically(cell, firstFree, cursorRow, cursorColumn)
+                }
+            } else if cell.rowNumber == 0 {
+                cell.rowNumber = cursorRow.max(other: Table.firstFreeRow(firstFree, cell.columnNumber, span))
+            } else if cell.columnNumber == 0 {
+                cell.columnNumber = 1
+                if span <= count {
+                    for column in 1..<(count - span + 2) {
+                        if Table.firstFreeRow(firstFree, column, span) <= cell.rowNumber {
+                            cell.columnNumber = column
+                            break
+                        }
+                    }
+                }
+            }
+
+            let end = cell.lastColumn.min(other: count)
+            if cell.columnNumber >= 1 && cell.columnNumber <= end {
+                for column in cell.columnNumber..<(end + 1) {
+                    firstFree[column] = firstFree[column].max(other: cell.rowNumber + cell.spannedRows)
+                }
+            }
+
+            cursorRow = cell.rowNumber
+            cursorColumn = cell.columnNumber
+        }
+    }
+
+    // Puts `cell` at the first position from the cursor on where its
+    // columns are free. A row with no place for it is skipped straight to
+    // the first row where some place is free, so a cell far down does not
+    // make the search walk every row between.
+    fn placeAutomatically(_ cell: TableCellContainer, _ firstFree: Int[>..], _ cursorRow: Int, _ cursorColumn: Int) {
+        let span = cell.spannedColumns
+        let lastStart = columns.count - span + 1
+        var row = cursorRow.max(other: 1)
+        var from = cursorColumn.max(other: 1)
+        while true {
+            if from <= lastStart {
+                for column in from..<(lastStart + 1) {
+                    if Table.firstFreeRow(firstFree, column, span) <= row {
+                        cell.rowNumber = row
+                        cell.columnNumber = column
+                        return
+                    }
+                }
+            }
+
+            var next = Int.max
+            for column in 1..<(lastStart + 1) {
+                next = next.min(other: Table.firstFreeRow(firstFree, column, span))
+            }
+
+            row = (row + 1).max(other: next)
+            from = 1
+        }
+    }
+
+    // The first row free in every column of `column` to `column + span −
+    // 1` that is in the table.
+    static fn firstFreeRow(_ firstFree: Int[>..], _ column: Int, _ span: Int) -> Int {
+        var row = 1
+        let end = (column + span - 1).min(other: firstFree.count - 1)
+        if column >= 1 && column <= end {
+            for index in column..<(end + 1) {
+                row = row.max(other: firstFree[index])
+            }
+        }
+
+        return row
+    }
+
+    /// The first problem with the placed cells, as QuestPDF words it, or
+    /// `none`. Every message starts with "Detected issue in table cells
+    /// configuration.". A position or span below 1 cannot be set through
+    /// the cell's methods, but is checked all the same.
+    ///
+    /// ```sable
+    /// let part = Table()
+    /// part.columns = [TableColumnDefinition(fixed: 10, weight: 0)]
+    /// _ = part.add(errors: ComposeErrors(), file: "", line: 0, function: "").column(2)
+    /// part.place()
+    /// assert(part.validate() == "Detected issue in table cells configuration. Cell starts at column that does not exist. Cell details: Row 1, Column 2, RowSpan 1, ColumnSpan 1.")
+    /// ```
+    package fn validate() -> String? {
+        let lead = "Detected issue in table cells configuration."
+        for cell in cells {
+            if cell.columnNumber < 1 {
+                return "\(lead) A cell column position should be greater or equal to 1. Got \(cell.columnNumber)."
+            }
+
+            if cell.rowNumber < 1 {
+                return "\(lead) A cell row position should be greater or equal to 1. Got \(cell.rowNumber)."
+            }
+
+            if cell.spannedColumns < 1 {
+                return "\(lead) A cell must span at least one column. Got \(cell.spannedColumns)."
+            }
+
+            if cell.spannedRows < 1 {
+                return "\(lead) A cell must span at least one row. Got \(cell.spannedRows)."
+            }
+
+            if cell.columnNumber > columns.count {
+                return "\(lead) Cell starts at column that does not exist. Cell details: \(cell.details)."
+            }
+
+            if cell.lastColumn > columns.count {
+                return "\(lead) Table cell location is incorrect. Cell spans over columns that do not exist. Cell details: \(cell.details)."
+            }
+        }
+
+        return none
+    }
+
+    /// Works out, once the cells are placed and valid, what every page
+    /// reads: whether any column is flexible, the last row, the largest row
+    /// span, the cells in the order of the row they end on, and the first
+    /// overlap, if any.
+    package fn prepareRows() {
+        hasFlexibleColumns = false
+        for column in columns {
+            hasFlexibleColumns = hasFlexibleColumns || column.weight > 0
+        }
+
+        lastRow = 0
+        largestRowSpan = 1
+        for cell in cells {
+            lastRow = lastRow.max(other: cell.lastRow)
+            largestRowSpan = largestRowSpan.max(other: cell.spannedRows)
+        }
+
+        byLastRow = cells
+        byLastRow.sort(by: { (a: TableCellContainer, b: TableCellContainer) -> Bool in Table.before(a, b) })
+        overlap = findOverlap()
+    }
+
+    // Whether `a` comes before `b` in `byLastRow`: by the row it ends on,
+    // then its column, its row and its order.
+    static fn before(_ a: TableCellContainer, _ b: TableCellContainer) -> Bool {
+        if a.lastRow != b.lastRow {
+            return a.lastRow < b.lastRow
+        }
+
+        if a.columnNumber != b.columnNumber {
+            return a.columnNumber < b.columnNumber
+        }
+
+        if a.rowNumber != b.rowNumber {
+            return a.rowNumber < b.rowNumber
+        }
+
+        return a.order < b.order
+    }
+
+    // The message for the first two cells found to overlap: cells taken by
+    // their first row, each checked against those still open above it.
+    fn findOverlap() -> String? {
+        var byRow = cells
+        byRow.sort(by: { (a: TableCellContainer, b: TableCellContainer) -> Bool in a.rowNumber < b.rowNumber || (a.rowNumber == b.rowNumber && a.order < b.order) })
+        var active: TableCellContainer[>..] = []
+        for cell in byRow {
+            var still: TableCellContainer[>..] = []
+            for other in active {
+                if other.lastRow >= cell.rowNumber {
+                    still.append(other)
+                }
+            }
+
+            active = still
+            for other in active {
+                if cell.overlaps(other) {
+                    let later = cell.order > other.order ? cell : other
+                    let earlier = cell.order > other.order ? other : cell
+                    return "Detected issue in table cells configuration. Two cells overlap, and the one declared later is drawn over the other. Cell details: \(later.details). Overlapped cell details: \(earlier.details)."
+                }
+            }
+
+            active.append(cell)
+        }
+
+        return none
+    }
+
+    // ---- Layout ---------------------------------------------------------------
+
+    /// The rows that fit on this page, as the type describes. `Empty` with
+    /// no cells, or once every row is drawn.
+    package override fn measure(_ available: Size) -> SpacePlan {
+        if cells.isEmpty || currentRow > lastRow {
+            return SpacePlan.empty()
+        }
+
+        if let message = overlap {
+            if pageContext.detailedLayoutErrors {
+                pageContext.fail(.Layout(message: message))
+                return SpacePlan.wrap(message)
+            }
+        }
+
+        if hasFlexibleColumns && available.width < Size.epsilon {
+            return SpacePlan.wrap("Insufficient space to render columns of relative size.")
+        }
+
+        let widths = TableColumnDefinition.widths(of: columns, in: available.width)
+        let width = Table.sum(widths)
+        if !width.isFinite {
+            return SpacePlan.wrap("The content requires more horizontal space than available.")
+        }
+
+        let planned = plan(available, widths)
+        var finishedBefore = true
+        var height: F32 = 0
+        for cell in planned {
+            finishedBefore = finishedBefore && cell.cell.isFullyRendered
+            height = height.max(other: cell.y + cell.height)
+        }
+
+        if planned.isEmpty || finishedBefore {
+            return SpacePlan.wrap("Insufficient space to render (even partially) a single row.")
+        }
+
+        if width.isGreater(than: available.width) {
+            return SpacePlan.wrap("The content requires more horizontal space than available.")
+        }
+
+        if nextRow(planned) > lastRow {
+            return SpacePlan.fullRender(width: width, height: height)
+        }
+
+        return SpacePlan.partialRender(width: width, height: height)
+    }
+
+    /// Draws the cells that fit, in declaration order, each at its place
+    /// and in its planned size; marks those drawn in full and moves the
+    /// current row past the rows done.
+    package override fn draw(_ available: Size) {
+        if cells.isEmpty || currentRow > lastRow {
+            return
+        }
+
+        if hasFlexibleColumns && available.width < Size.epsilon {
+            return
+        }
+
+        let widths = TableColumnDefinition.widths(of: columns, in: available.width)
+        let tableWidth = Table.sum(widths)
+        var planned = plan(available, widths)
+        planned.sort(by: { (a: TablePlacement, b: TablePlacement) -> Bool in a.cell.order < b.cell.order })
+        for placement in planned {
+            if placement.plan.type == .Empty || placement.plan.type == .FullRender {
+                placement.cell.isFullyRendered = true
+            }
+
+            let x = contentDirection == .RightToLeft ? tableWidth - placement.x - placement.width : placement.x
+            drawCell(placement.cell, at: PointF(x: x, y: placement.y), size: Size(width: placement.width, height: placement.height))
+        }
+
+        currentRow = nextRow(planned)
+    }
+
+    /// Starts again from the first row, every cell not drawn, on either
+    /// kind of reset.
+    package fn resetState(hard: Bool) {
+        currentRow = 1
+        for cell in cells {
+            cell.isFullyRendered = false
+        }
+    }
+
+    /// The current row and whether each cell was drawn in full, an
+    /// `(Int, Bool[>..])` in declaration order.
+    package fn saveState() -> any Any {
+        var flags: Bool[>..] = []
+        for cell in cells {
+            flags.append(cell.isFullyRendered)
+        }
+
+        return (currentRow, flags)
+    }
+
+    /// Puts back what `saveState()` gave.
+    package fn restoreState(_ state: any Any) {
+        let (row, flags) = state as! (Int, Bool[>..])
+        currentRow = row
+        for index in 0..<cells.count {
+            cells[index].isFullyRendered = flags[index]
+        }
+    }
+
+    // The cells placed on this page, each with its plan, its place and its
+    // size, as the type describes.
+    fn plan(_ available: Size, _ widths: F32[>..]) -> TablePlacement[>..] {
+        var lefts: F32[>..] = [0]
+        for width in widths {
+            lefts.append(lefts[lefts.count - 1] + width)
+        }
+
+        let bottoms = RowBottoms()
+        var placed: TablePlacement[>..] = []
+        var allowed = lastRow
+        var row = currentRow
+        var rowBottom: F32 = 0
+        for cell in byLastRow {
+            if cell.lastRow < currentRow {
+                continue
+            }
+
+            if cell.lastRow > allowed + largestRowSpan {
+                break
+            }
+
+            if cell.lastRow > row {
+                let above = bottoms.bottom(of: row - 1)
+                if above.isGreater(than: available.height) {
+                    break
+                }
+
+                bottoms.close(row, rowBottom.max(other: above))
+                row = cell.lastRow
+                rowBottom = 0
+            }
+
+            let top = bottoms.bottom(of: cell.rowNumber - 1)
+            let left = lefts[cell.columnNumber - 1]
+            let width = lefts[cell.lastColumn] - left
+            let plan = cell.measure(Size(width: width, height: available.height - top))
+            if plan.type == .PartialRender {
+                allowed = allowed.min(other: cell.lastRow)
+            }
+
+            if plan.type == .Wrap {
+                allowed = allowed.min(other: cell.rowNumber - 1)
+                continue
+            }
+
+            rowBottom = rowBottom.max(other: top + plan.height)
+            placed.append(TablePlacement(cell: cell, plan: plan, x: left, y: top, width: width, height: plan.height))
+        }
+
+        if placed.isEmpty {
+            return placed
+        }
+
+        bottoms.close(row, rowBottom.max(other: bottoms.bottom(of: row - 1)))
+        var kept: TablePlacement[>..] = []
+        for placement in placed {
+            if placement.cell.rowNumber > allowed {
+                continue
+            }
+
+            let top = bottoms.bottom(of: placement.cell.rowNumber - 1)
+            let bottom = bottoms.bottom(of: placement.cell.lastRow)
+            kept.append(TablePlacement(cell: placement.cell, plan: placement.plan, x: placement.x, y: top, width: placement.width, height: bottom - top))
+        }
+
+        if extendLastCellsToTableBottom {
+            return extendedToBottom(kept)
+        }
+
+        return kept
+    }
+
+    // The placements with every cell that is the lowest in any of its
+    // columns stretched down to the table's bottom.
+    fn extendedToBottom(_ placed: TablePlacement[>..]) -> TablePlacement[>..] {
+        var tableHeight: F32 = 0
+        var lowest = Int[>..](repeating: 0, count: columns.count + 1)
+        for placement in placed {
+            tableHeight = tableHeight.max(other: placement.y + placement.height)
+            for column in placement.cell.columnNumber..<(placement.cell.lastColumn + 1) {
+                lowest[column] = lowest[column].max(other: placement.cell.lastRow)
+            }
+        }
+
+        var extended: TablePlacement[>..] = []
+        for placement in placed {
+            var isLowest = false
+            for column in placement.cell.columnNumber..<(placement.cell.lastColumn + 1) {
+                isLowest = isLowest || lowest[column] == placement.cell.lastRow
+            }
+
+            let height = isLowest ? tableHeight - placement.y : placement.height
+            extended.append(TablePlacement(cell: placement.cell, plan: placement.plan, x: placement.x, y: placement.y, width: placement.width, height: height))
+        }
+
+        return extended
+    }
+
+    // The row the next page starts on: from the current row, past every
+    // row whose cells (those that end on it) are all drawn in full, before
+    // or on this page.
+    fn nextRow(_ planned: TablePlacement[>..]) -> Int {
+        var finished = Bool[>..](repeating: false, count: cells.count)
+        for placement in planned {
+            let type = placement.plan.type
+            finished[placement.cell.order] = placement.cell.isFullyRendered || type == .Empty || type == .FullRender
+        }
+
+        for cell in byLastRow {
+            if cell.lastRow < currentRow {
+                continue
+            }
+
+            if !cell.isFullyRendered && !finished[cell.order] {
+                return cell.lastRow
+            }
+        }
+
+        return lastRow + 1
+    }
+
+    // Draws `cell` in `size`, its top left at `offset`.
+    fn drawCell(_ cell: Element, at offset: PointF, size: Size) {
+        if var target = canvas {
+            target.translate(offset)
+            cell.draw(size)
+            target.translate(PointF(x: -offset.x, y: -offset.y))
+        } else {
+            cell.draw(size)
+        }
+    }
+
+    // The sum of the widths.
+    static fn sum(_ widths: F32[>..]) -> F32 {
+        var total: F32 = 0
+        for width in widths {
+            total += width
+        }
+
+        return total
+    }
+}
+
+// A cell placed on a page: what it measured, and where and how big it is
+// drawn.
+struct TablePlacement {
+    let cell: TableCellContainer
+    let plan: SpacePlan
+    let x: F32
+    let y: F32
+    let width: F32
+    let height: F32
+}
+
+// The bottom of each row on a page, from the top of the page's part of the
+// table, kept only for the rows the walk closed: a row between two closed
+// ones has the bottom of the one above it, and a row before the first
+// closed has 0. Rows may be numbered in the billions, so none is stored
+// that holds no cell.
+final class RowBottoms {
+    var rows: Int[>..] = []
+    var bottoms: F32[>..] = []
+
+    // Records the bottom of `row`, after every row closed so far.
+    fn close(_ row: Int, _ bottom: F32) {
+        rows.append(row)
+        bottoms.append(bottom)
+    }
+
+    // The bottom of `row`.
+    fn bottom(of row: Int) -> F32 {
+        var low = 0
+        var high = rows.count
+        while low < high {
+            let middle = (low + high) / 2
+            if rows[middle] <= row {
+                low = middle + 1
+            } else {
+                high = middle
+            }
+        }
+
+        return low == 0 ? 0 : bottoms[low - 1]
+    }
+}

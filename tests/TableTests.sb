@@ -1,0 +1,1561 @@
+module TableTests
+
+// Table: QuestPDF.LayoutTests' TableTests and QuestPDF.UnitTests'
+// TableTests, ported, with the behaviour of the issue (#50) its tests do
+// not reach: the descriptors and their compose errors, placement, the
+// validation messages, column widths, extending the last cells, overlaps,
+// right to left, the header and the footer, the wraps and the paging
+// state. Left out: QuestPDF's obsolete `ColumnsDefinition` (not carried
+// over) and `Fixed(2.Inch())` (a length is a number of points here, so
+// `fixed(144)` is the same call), and tagging (#21, #52).
+//
+// Right to left, cells are mirrored within the table's own width (#3, row
+// 22); QuestPDF mirrors them within the space given.
+
+import Sable.Testing
+import Sable.Math.Geometry
+import Pdf
+import Pdf.Canvas
+import Pdf.Layout
+
+// ---- The layout test engine ---------------------------------------------------
+//
+// QuestPDF.LayoutTests' LayoutTest, in brief, until #55's engines land: the
+// content is laid out page by page in a fixed space, and each page is
+// checked by the size the content measured and where and how big each
+// mocked element was drawn. A wrap is the error the page loop would raise.
+
+@derive(Equatable, Debug)
+struct Drawn {
+    let id: String
+    let x: F32
+    let y: F32
+    let width: F32
+    let height: F32
+}
+
+fn at(_ id: String, _ x: F32, _ y: F32, _ width: F32, _ height: F32) -> Drawn {
+    return Drawn(id: id, x: x, y: y, width: width, height: height)
+}
+
+@derive(Equatable, Debug)
+struct Page {
+    let width: F32
+    let height: F32
+    let drawn: Drawn[>..]
+}
+
+fn page(_ width: F32, _ height: F32, _ drawn: Drawn[>..] = []) -> Page {
+    return Page(width: width, height: height, drawn: drawn)
+}
+
+final class Log {
+    var drawn: Drawn[>..] = []
+}
+
+// Records where it is drawn and passes everything to its child: QuestPDF's
+// Mock and ElementObserver.
+final class Mock: Element {
+    let id: String
+    let log: Log
+    var child: Element = Empty()
+
+    init(_ id: String, _ log: Log) {
+        self.id = id
+        self.log = log
+        super.init()
+    }
+
+    override fn children() -> Element[>..] => [child]
+
+    override fn createProxy(_ wrap: (Element) -> Element) {
+        child = wrap(child)
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan => child.measure(available)
+
+    override fn draw(_ available: Size) {
+        // What is drawn to measure (MultiColumn) is not shown: not kept.
+        let matrix = canvas!.matrix
+        if canvas!.kind != .Discard {
+            log.drawn.append(Drawn(id: id, x: matrix.m31, y: matrix.m32, width: available.width, height: available.height))
+        }
+
+        child.draw(available)
+    }
+}
+
+// A block that fits whole or not at all: QuestPDF's SolidBlock.
+final class Solid: Element, Stateful {
+    let width: F32
+    let height: F32
+    var isRendered = false
+
+    init(_ width: F32, _ height: F32) {
+        self.width = width
+        self.height = height
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        if isRendered {
+            return SpacePlan.empty()
+        }
+
+        if width.isGreater(than: available.width) {
+            return SpacePlan.wrap("The content requires more horizontal space than available.")
+        }
+
+        if height.isGreater(than: available.height) {
+            return SpacePlan.wrap("The content requires more vertical space than available.")
+        }
+
+        return SpacePlan.fullRender(width: width, height: height)
+    }
+
+    override fn draw(_ available: Size) {
+        isRendered = true
+    }
+
+    fn resetState(hard: Bool) {
+        isRendered = false
+    }
+
+    fn saveState() -> any Any => isRendered
+
+    fn restoreState(_ state: any Any) {
+        isRendered = state as! Bool
+    }
+}
+
+// A block that splits over as many pages as it needs: QuestPDF's
+// ContinuousBlock.
+final class Continuous: Element, Stateful {
+    let width: F32
+    let height: F32
+    var offset: F32 = 0
+
+    init(_ width: F32, _ height: F32) {
+        self.width = width
+        self.height = height
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        if width.isGreater(than: available.width) {
+            return SpacePlan.wrap("The content requires more horizontal space than available.")
+        }
+
+        if available.height < Size.epsilon {
+            return SpacePlan.wrap("The content requires more vertical space than available.")
+        }
+
+        let remaining = height - offset
+        if remaining < Size.epsilon {
+            return SpacePlan.fullRender(width: 0, height: 0)
+        }
+
+        if remaining > available.height {
+            return SpacePlan.partialRender(width: width, height: available.height)
+        }
+
+        return SpacePlan.fullRender(width: width, height: remaining)
+    }
+
+    override fn draw(_ available: Size) {
+        offset += (height - offset).min(other: available.height)
+        if offset > height - Size.epsilon {
+            offset = 0
+        }
+    }
+
+    fn resetState(hard: Bool) {
+        offset = 0
+    }
+
+    fn saveState() -> any Any => offset
+
+    fn restoreState(_ state: any Any) {
+        offset = state as! F32
+    }
+}
+
+struct Outcome {
+    let pages: Page[>..]
+    let error: String?
+}
+
+// Lays `root` out in pages of `width` by `height`, at most 20.
+fn run(_ root: Element, _ log: Log, _ width: F32, _ height: F32, direction: ContentDirection = .LeftToRight) -> Outcome {
+    return run(root, log, width, height, direction: direction) { _ in }
+}
+
+// The same, calling `after` with the page number once each page is drawn.
+fn run(_ root: Element, _ log: Log, _ width: F32, _ height: F32, direction: ContentDirection = .LeftToRight, after: (Int) -> Void) -> Outcome {
+    DocumentGenerator.applyContentDirection(root, direction)
+    let canvas = TrackingCanvas(kind: .Semantic)
+    root.visitChildren { element in
+        element.canvas = canvas
+    }
+
+    root.resetStatefulElements(hard: true)
+    let space = Size(width: width, height: height)
+    var pages: Page[>..] = []
+    for number in 1..<21 {
+        log.drawn = []
+        let plan = root.measure(space)
+        if plan.type == .Wrap {
+            return Outcome(pages: pages, error: plan.wrapReason)
+        }
+
+        if plan.type == .Empty {
+            if number == 1 {
+                pages.append(page(0, 0))
+            }
+
+            break
+        }
+
+        root.draw(space)
+        expect(canvas.matrix == Matrix3x2.identity, "the canvas is put back after drawing")
+        pages.append(Page(width: plan.width, height: plan.height, drawn: log.drawn))
+        after(number)
+        if plan.type == .FullRender {
+            break
+        }
+    }
+
+    return Outcome(pages: pages, error: none)
+}
+
+// Whether two lengths are the same within Size.epsilon.
+fn near(_ a: F32, _ b: F32) -> Bool => (a - b).abs() <= Size.epsilon
+
+fn same(_ actual: Page[>..], _ expected: Page[>..]) -> Bool {
+    if actual.count != expected.count {
+        return false
+    }
+
+    for index in 0..<actual.count {
+        let a = actual[index]
+        let e = expected[index]
+        if !near(a.width, e.width) || !near(a.height, e.height) || a.drawn.count != e.drawn.count {
+            return false
+        }
+
+        for item in 0..<a.drawn.count {
+            let x = a.drawn[item]
+            let y = e.drawn[item]
+            if x.id != y.id || !near(x.x, y.x) || !near(x.y, y.y) || !near(x.width, y.width) || !near(x.height, y.height) {
+                return false
+            }
+        }
+    }
+
+    return true
+}
+
+// Lays the content out and checks the pages against `expected`.
+fn expectPages(_ outcome: Outcome, _ expected: Page[>..], file: String = #file, line: Int = #line) {
+    expect(outcome.error == none, "no layout error: \(outcome.error ?? "")", file: file, line: line)
+    expect(same(outcome.pages, expected), "pages: \(outcome.pages)\nexpected: \(expected)", file: file, line: line)
+}
+
+// ---- Building ------------------------------------------------------------------
+
+fn mock(_ log: Log, _ container: Container, _ id: String, _ child: Element = Empty()) {
+    let mock = container.attach(Mock(id, log))
+    mock.child = child
+}
+
+// width(_:) and height(_:) over no content, which keep their size all the
+// same.
+fn sized(width: F32? = none, height: F32? = none) -> Element {
+    let root = Container.detached()
+    var box = root
+    if let value = width {
+        box = box.width(value)
+    }
+
+    if let value = height {
+        box = box.height(value)
+    }
+
+    _ = box.enforceSizeWhenEmpty()
+    return root.child
+}
+
+// A table in a new root, built by `build`.
+fn tableRoot(_ build: (TableDescriptor) -> Void) -> Container {
+    let root = Container.detached()
+    root.table(build)
+    return root
+}
+
+// The body of a table without header or footer.
+fn bodyOf(_ root: Container) -> Table {
+    return root.child as! Table
+}
+
+// The cells' places, as (row, column) pairs, in declaration order.
+fn places(_ part: Table) -> (Int, Int)[>..] {
+    var all: (Int, Int)[>..] = []
+    for cell in part.cells {
+        all.append((cell.rowNumber, cell.columnNumber))
+    }
+
+    return all
+}
+
+fn samePlaces(_ actual: (Int, Int)[>..], _ expected: (Int, Int)[>..]) -> Bool {
+    if actual.count != expected.count {
+        return false
+    }
+
+    for index in 0..<actual.count {
+        if actual[index].0 != expected[index].0 || actual[index].1 != expected[index].1 {
+            return false
+        }
+    }
+
+    return true
+}
+
+// ---- QuestPDF.UnitTests TableTests: columns ------------------------------------
+
+@test(arguments: [-10, -F32.leastNonzeroMagnitude])
+fn fixedColumnCannotHaveNegativeWidth(_ width: F32) {
+    let errors = ComposeErrors()
+    let descriptor = TableColumnsDescriptor(errors: errors)
+    descriptor.fixed(width)
+    expect(errors.messages == ["The fixed column width cannot be negative."] && descriptor.columns.isEmpty)
+}
+
+@test(arguments: [0, F32.leastNonzeroMagnitude, 50])
+fn fixedColumnStoresItsWidth(_ width: F32) {
+    let descriptor = TableColumnsDescriptor(errors: ComposeErrors())
+    descriptor.fixed(width)
+    expect(descriptor.columns == [TableColumnDefinition(fixed: width, weight: 0)])
+}
+
+@test(arguments: [F32.nan, F32.infinity, -F32.infinity])
+fn fixedColumnMustBeFinite(_ width: F32) {
+    let errors = ComposeErrors()
+    let descriptor = TableColumnsDescriptor(errors: errors)
+    descriptor.fixed(width)
+    expect(errors.messages == ["The fixed column width must be a finite number."] && descriptor.columns.isEmpty)
+}
+
+@test(arguments: [-10, -F32.leastNonzeroMagnitude, 0])
+fn flexColumnCannotHaveWeightSmallerOrEqualToZero(_ weight: F32) {
+    let errors = ComposeErrors()
+    let descriptor = TableColumnsDescriptor(errors: errors)
+    descriptor.flex(weight)
+    expect(errors.messages == ["Flex column weight must be greater than zero."] && descriptor.columns.isEmpty)
+}
+
+@test(arguments: [F32.nan, F32.infinity])
+fn flexColumnMustBeFinite(_ weight: F32) {
+    let errors = ComposeErrors()
+    let descriptor = TableColumnsDescriptor(errors: errors)
+    descriptor.flex(weight)
+    expect(errors.messages == ["Flex column weight must be a finite number."] && descriptor.columns.isEmpty)
+}
+
+@test(arguments: [F32.leastNonzeroMagnitude, 3])
+fn flexColumnStoresItsWeight(_ weight: F32) {
+    let descriptor = TableColumnsDescriptor(errors: ComposeErrors())
+    descriptor.flex(weight)
+    expect(descriptor.columns == [TableColumnDefinition(fixed: 0, weight: weight)])
+}
+
+@test
+fn flexColumnHasWeightOfOneByDefault() {
+    let descriptor = TableColumnsDescriptor(errors: ComposeErrors())
+    descriptor.flex()
+    expect(descriptor.columns == [TableColumnDefinition(fixed: 0, weight: 1)])
+}
+
+@test
+fn columnsKeepTheOrderOfCalls() {
+    let descriptor = TableColumnsDescriptor(errors: ComposeErrors())
+    descriptor.fixed(50)
+    descriptor.flex(2)
+    descriptor.fixed(125)
+    expect(descriptor.columns == [TableColumnDefinition(fixed: 50, weight: 0), TableColumnDefinition(fixed: 0, weight: 2), TableColumnDefinition(fixed: 125, weight: 0)])
+}
+
+@test
+fn columnsCannotBeDefinedTwice() {
+    var ranSecond = false
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+        }
+
+        table.columns { columns in
+            ranSecond = true
+            columns.flex()
+        }
+
+        _ = table.cell()
+    }
+
+    expect(root.composeErrors.messages == ["Table columns have already been defined. Please call the 'Table.Columns' method only once."])
+    expect(!ranSecond && bodyOf(root).columns.count == 1)
+}
+
+@test
+fn columnsCannotBeDefinedTwiceEvenWhenTheFirstCallDefinedNone() {
+    // #3, row 21: QuestPDF checks for columns, and lets this through.
+    let root = tableRoot { table in
+        table.columns { _ in }
+        table.columns { columns in
+            columns.flex()
+        }
+
+        _ = table.cell()
+    }
+
+    expect(root.composeErrors.messages == ["Table columns have already been defined. Please call the 'Table.Columns' method only once.", "Table should have at least one column. Please call the 'Columns' method to define columns."])
+    expect(root.child is Empty)
+}
+
+@test
+fn tableWithoutColumnsIsAComposeError() {
+    let root = tableRoot { table in
+        _ = table.cell()
+    }
+
+    expect(root.composeErrors.messages == ["Table should have at least one column. Please call the 'Columns' method to define columns."])
+    expect(root.child is Empty)
+}
+
+@test
+fn headerCannotBeDefinedTwice() {
+    var ranSecond = false
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+        }
+
+        table.header { _ in }
+        table.header { header in
+            ranSecond = true
+            _ = header.cell()
+        }
+
+        _ = table.cell()
+    }
+
+    expect(root.composeErrors.messages == ["The 'Table.Header' layer has already been defined. Please call this method only once."])
+    expect(!ranSecond && root.child is Table)
+}
+
+@test
+fn footerCannotBeDefinedTwice() {
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+        }
+
+        table.footer { footer in
+            _ = footer.cell()
+        }
+
+        table.footer { footer in
+            _ = footer.cell()
+        }
+
+        _ = table.cell()
+    }
+
+    expect(root.composeErrors.messages == ["The 'Table.Footer' layer has already been defined. Please call this method only once."])
+    let element = root.child as! RepeatingHeaderFooter
+    let footer = element.footer.children()[0].children()[0] as! Table
+    expect(footer.cells.count == 1)
+}
+
+// ---- QuestPDF.UnitTests TableTests: cells --------------------------------------
+
+@test
+fn cellStoresItsRowAndColumn() {
+    let descriptor = TableCellDescriptor(part: Table(), errors: ComposeErrors())
+    _ = descriptor.cell().row(3).column(2)
+    let cell = descriptor.part.cells[0]
+    expect(cell.rowNumber == 3 && cell.columnNumber == 2)
+}
+
+@test
+fn cellSpansOneRowAndOneColumnByDefault() {
+    let descriptor = TableCellDescriptor(part: Table(), errors: ComposeErrors())
+    let cell = descriptor.cell()
+    expect(cell.spannedRows == 1 && cell.spannedColumns == 1 && cell.rowNumber == 0 && cell.columnNumber == 0 && !cell.isHorizontalHeader)
+}
+
+@test
+fn cellStoresItsRowSpanAndColumnSpan() {
+    let descriptor = TableCellDescriptor(part: Table(), errors: ComposeErrors())
+    let cell = descriptor.cell().rowSpan(3).columnSpan(2)
+    expect(cell.spannedRows == 3 && cell.spannedColumns == 2)
+}
+
+@test
+fn cellRowCannotBeZero() {
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+        }
+
+        _ = table.cell().row(0)
+    }
+
+    expect(root.composeErrors.messages == ["The cell row position cannot be 0. Rows are numbered starting with 1. To let the table choose the row, do not call the Row method."])
+    expect(bodyOf(root).cells[0].rowNumber == 1)
+}
+
+@test
+fn cellColumnCannotBeZero() {
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+        }
+
+        _ = table.cell().column(0)
+    }
+
+    expect(root.composeErrors.messages == ["The cell column position cannot be 0. Columns are numbered starting with 1. To let the table choose the column, do not call the Column method."])
+}
+
+@test
+fn cellRowSpanCannotBeZero() {
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+        }
+
+        _ = table.cell().rowSpan(0).rowSpan(2)
+    }
+
+    expect(root.composeErrors.messages == ["The cell row span cannot be 0. A cell spans at least one row."])
+    expect(bodyOf(root).cells[0].spannedRows == 2)
+}
+
+@test
+fn cellColumnSpanCannotBeZero() {
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+        }
+
+        _ = table.cell().columnSpan(0)
+    }
+
+    expect(root.composeErrors.messages == ["The cell column span cannot be 0. A cell spans at least one column."])
+    expect(bodyOf(root).cells[0].spannedColumns == 1)
+}
+
+@test
+fn semanticHorizontalHeaderMarksTheCell() {
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+            columns.flex()
+        }
+
+        _ = table.cell().semanticHorizontalHeader()
+        _ = table.cell()
+    }
+
+    let body = bodyOf(root)
+    expect(body.cells[0].isHorizontalHeader && !body.cells[1].isHorizontalHeader)
+}
+
+@test
+fn cellIsAContainer() {
+    let log = Log()
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.fixed(50)
+        }
+
+        mock(log, table.cell().padding(5), "a", sized(height: 10))
+    }
+
+    expectPages(run(root, log, 100, 100), [page(50, 20, [at("a", 5, 5, 40, 10)])])
+}
+
+@test
+fn cellHints() {
+    let cell = TableCellContainer()
+    _ = cell.row(2).column(3)
+    expect(cell.companionHint() == "R=2   C=3")
+    _ = cell.rowSpan(4).columnSpan(2)
+    expect(cell.companionHint() == "R=2 (span 4)   C=3 (span 2)")
+}
+
+@test
+fn cellsAreDeclaredInOrder() {
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+        }
+
+        table.header { header in
+            _ = header.cell()
+            _ = header.cell()
+        }
+
+        _ = table.cell()
+        _ = table.cell()
+        _ = table.cell()
+    }
+
+    let element = root.child as! RepeatingHeaderFooter
+    let header = element.header.children()[0].children()[0] as! Table
+    let body = element.content.children()[0] as! Table
+    expect(header.cells[1].order == 1 && body.cells[2].order == 2 && body.children().count == 3)
+}
+
+// ---- Placement -----------------------------------------------------------------
+
+@test
+fn automaticPlacementFillsRowsInReadingOrder() {
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+            columns.flex()
+            columns.flex()
+        }
+
+        _ = table.cell()
+        _ = table.cell().columnSpan(2)
+        _ = table.cell()
+        _ = table.cell()
+        _ = table.cell()
+        _ = table.cell().columnSpan(3)
+        _ = table.cell()
+    }
+
+    expect(samePlaces(places(bodyOf(root)), [(1, 1), (1, 2), (2, 1), (2, 2), (2, 3), (3, 1), (4, 1)]))
+}
+
+@test
+fn automaticPlacementGoesAroundRowSpans() {
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+            columns.flex()
+        }
+
+        _ = table.cell().rowSpan(2)
+        _ = table.cell()
+        _ = table.cell()
+        _ = table.cell()
+    }
+
+    expect(samePlaces(places(bodyOf(root)), [(1, 1), (1, 2), (2, 2), (3, 1)]))
+}
+
+@test
+fn automaticPlacementDoesNotFillHolesAbove() {
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+            columns.flex()
+        }
+
+        _ = table.cell().row(3).column(1)
+        _ = table.cell()
+        _ = table.cell()
+    }
+
+    expect(samePlaces(places(bodyOf(root)), [(3, 1), (3, 2), (4, 1)]))
+}
+
+@test
+fn automaticPlacementSkipsStraightToAFreeRow() {
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+        }
+
+        _ = table.cell().row(4_000_000_000)
+        _ = table.cell()
+    }
+
+    expect(samePlaces(places(bodyOf(root)), [(4_000_000_000, 1), (4_000_000_001, 1)]))
+}
+
+@test
+fn onlyTheColumnTakesTheCursorRowOrTheFirstFreeOne() {
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+            columns.flex()
+        }
+
+        _ = table.cell()
+        _ = table.cell().column(1)
+        _ = table.cell().column(2)
+        _ = table.cell().column(2).columnSpan(3)
+    }
+
+    let body = Table()
+    body.columns = [TableColumnDefinition(fixed: 0, weight: 1), TableColumnDefinition(fixed: 0, weight: 1)]
+    let errors = ComposeErrors()
+    _ = body.add(errors: errors, file: "", line: 0, function: "")
+    _ = body.add(errors: errors, file: "", line: 0, function: "").column(1)
+    _ = body.add(errors: errors, file: "", line: 0, function: "").column(2)
+    _ = body.add(errors: errors, file: "", line: 0, function: "").column(2).columnSpan(3)
+    body.place()
+    expect(samePlaces(places(body), [(1, 1), (2, 1), (2, 2), (3, 2)]))
+    expect(root.composeErrors.messages == ["Detected issue in table cells configuration. Table cell location is incorrect. Cell spans over columns that do not exist. Cell details: Row 3, Column 2, RowSpan 1, ColumnSpan 3."])
+}
+
+@test
+fn onlyTheRowTakesTheFirstFreeColumnOrTheFirst() {
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+            columns.flex()
+            columns.flex()
+        }
+
+        _ = table.cell().row(1).column(2)
+        _ = table.cell().row(1)
+        _ = table.cell().row(1)
+        _ = table.cell().row(1)
+        _ = table.cell().row(2).columnSpan(2)
+        _ = table.cell().row(1).columnSpan(4)
+    }
+
+    let body = Table()
+    body.columns = [TableColumnDefinition(fixed: 10, weight: 0), TableColumnDefinition(fixed: 10, weight: 0), TableColumnDefinition(fixed: 10, weight: 0)]
+    let errors = ComposeErrors()
+    let rows: U32[>..] = [1, 1, 1, 1, 2]
+    for row in rows {
+        _ = body.add(errors: errors, file: "", line: 0, function: "").row(row)
+    }
+
+    body.cells[0].columnNumber = 2
+    body.cells[4].spannedColumns = 2
+    body.place()
+    expect(samePlaces(places(body), [(1, 2), (1, 1), (1, 3), (1, 1), (2, 1)]))
+    expect(root.composeErrors.messages.count == 1)
+}
+
+@test
+fn explicitPlacesAreKept() {
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+            columns.flex()
+        }
+
+        _ = table.cell().row(5).column(2)
+        _ = table.cell().column(1).row(2).rowSpan(2)
+    }
+
+    expect(samePlaces(places(bodyOf(root)), [(5, 2), (2, 1)]))
+    expect(bodyOf(root).lastRow == 5)
+}
+
+@test
+fn cellWiderThanTheTableIsReported() {
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+            columns.flex()
+        }
+
+        _ = table.cell()
+        _ = table.cell().columnSpan(3)
+    }
+
+    expect(root.composeErrors.messages == ["Detected issue in table cells configuration. Table cell location is incorrect. Cell spans over columns that do not exist. Cell details: Row 1, Column 1, RowSpan 1, ColumnSpan 3."])
+    expect(root.child is Empty)
+}
+
+@test
+fn headerAndBodyArePlacedApart() {
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+        }
+
+        table.header { header in
+            _ = header.cell()
+            _ = header.cell()
+        }
+
+        _ = table.cell()
+    }
+
+    let element = root.child as! RepeatingHeaderFooter
+    let header = element.header.children()[0].children()[0] as! Table
+    let body = element.content.children()[0] as! Table
+    expect(samePlaces(places(header), [(1, 1), (2, 1)]) && samePlaces(places(body), [(1, 1)]))
+}
+
+// ---- Validation ----------------------------------------------------------------
+
+// A part of one column 10 points wide, with one cell placed by `place`.
+fn validated(_ place: (TableCellContainer) -> Void) -> String? {
+    let part = Table()
+    part.columns = [TableColumnDefinition(fixed: 10, weight: 0)]
+    let cell = part.add(errors: ComposeErrors(), file: "", line: 0, function: "")
+    cell.rowNumber = 1
+    cell.columnNumber = 1
+    place(cell)
+    return part.validate()
+}
+
+@test
+fn validationReportsAColumnBelowOne() {
+    expect(validated { cell in cell.columnNumber = -1 } == "Detected issue in table cells configuration. A cell column position should be greater or equal to 1. Got -1.")
+}
+
+@test
+fn validationReportsARowBelowOne() {
+    expect(validated { cell in cell.rowNumber = 0 } == "Detected issue in table cells configuration. A cell row position should be greater or equal to 1. Got 0.")
+}
+
+@test
+fn validationReportsAColumnSpanBelowOne() {
+    expect(validated { cell in cell.spannedColumns = 0 } == "Detected issue in table cells configuration. A cell must span at least one column. Got 0.")
+}
+
+@test
+fn validationReportsARowSpanBelowOne() {
+    expect(validated { cell in cell.spannedRows = -3 } == "Detected issue in table cells configuration. A cell must span at least one row. Got -3.")
+}
+
+@test
+fn validationReportsAColumnThatDoesNotExist() {
+    expect(validated { cell in cell.columnNumber = 2 } == "Detected issue in table cells configuration. Cell starts at column that does not exist. Cell details: Row 1, Column 2, RowSpan 1, ColumnSpan 1.")
+}
+
+@test
+fn validationReportsASpanOverColumnsThatDoNotExist() {
+    expect(validated { cell in cell.spannedColumns = 2 } == "Detected issue in table cells configuration. Table cell location is incorrect. Cell spans over columns that do not exist. Cell details: Row 1, Column 1, RowSpan 1, ColumnSpan 2.")
+}
+
+@test
+fn validationPassesAPlacedCell() {
+    expect(validated { _ in } == none)
+}
+
+@test
+fn aHeaderCellOutsideTheColumnsIsReported() {
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+        }
+
+        table.header { header in
+            _ = header.cell().column(2)
+        }
+
+        _ = table.cell()
+    }
+
+    expect(root.composeErrors.messages == ["Detected issue in table cells configuration. Cell starts at column that does not exist. Cell details: Row 1, Column 2, RowSpan 1, ColumnSpan 1."])
+    expect(root.child is Empty)
+}
+
+// ---- Column widths -------------------------------------------------------------
+
+// A one-row table of columns `define` defines, a cell 30 points tall in
+// each, laid out in 400 by 200.
+fn oneRow(_ count: Int, _ define: (TableColumnsDescriptor) -> Void) -> Outcome {
+    let log = Log()
+    let root = tableRoot { table in
+        table.columns(define)
+        for index in 0..<count {
+            mock(log, table.cell(), "\(index)", sized(height: 30))
+        }
+    }
+
+    return run(root, log, 400, 200)
+}
+
+@test
+fn fixedColumnsOnly() {
+    let outcome = oneRow(2) { columns in
+        columns.fixed(50)
+        columns.fixed(70)
+    }
+
+    expectPages(outcome, [page(120, 30, [at("0", 0, 0, 50, 30), at("1", 50, 0, 70, 30)])])
+}
+
+@test
+fn flexColumnsOnly() {
+    let outcome = oneRow(2) { columns in
+        columns.flex()
+        columns.flex(3)
+    }
+
+    expectPages(outcome, [page(400, 30, [at("0", 0, 0, 100, 30), at("1", 100, 0, 300, 30)])])
+}
+
+@test
+fn fixedColumnsWiderThanTheSpaceWrap() {
+    let outcome = oneRow(1) { columns in
+        columns.fixed(300)
+        columns.fixed(150)
+    }
+
+    expect(outcome.error == "The content requires more horizontal space than available.")
+}
+
+@test
+fn fixedColumnsWiderThanTheSpaceLeaveFlexColumnsNegative() {
+    expect(TableColumnDefinition.widths(of: [TableColumnDefinition(fixed: 500, weight: 0), TableColumnDefinition(fixed: 0, weight: 1)], in: 400) == [500, -100])
+    let outcome = oneRow(2) { columns in
+        columns.fixed(500)
+        columns.flex()
+    }
+
+    expect(outcome.error == "Insufficient space to render (even partially) a single row.")
+}
+
+@test
+fn flexColumnsNeedWidth() {
+    let log = Log()
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+        }
+
+        _ = table.cell()
+    }
+
+    expect(run(root, log, 0, 100).error == "Insufficient space to render columns of relative size.")
+    expect(bodyOf(root).measure(Size(width: 0.02, height: 100)).type == .FullRender)
+}
+
+@test
+fn columnsTooWideToAddUpWrap() {
+    let outcome = oneRow(1) { columns in
+        columns.fixed(F32.greatestFiniteMagnitude)
+        columns.fixed(F32.greatestFiniteMagnitude)
+    }
+
+    expect(outcome.error == "The content requires more horizontal space than available.")
+}
+
+@test
+fn flexColumnsWithoutWidthDrawNothing() {
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+        }
+
+        _ = table.cell().attach(Solid(0, 10))
+    }
+
+    let body = bodyOf(root)
+    body.draw(Size(width: 0, height: 100))
+    expect(body.currentRow == 1 && !body.cells[0].isFullyRendered)
+}
+
+@test
+fn fixedColumnsNeedNoWidth() {
+    let log = Log()
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.fixed(0)
+        }
+
+        mock(log, table.cell(), "a", sized(height: 10))
+    }
+
+    expectPages(run(root, log, 0, 100), [page(0, 10, [at("a", 0, 0, 0, 10)])])
+}
+
+// ---- QuestPDF.LayoutTests TableTests -------------------------------------------
+
+@test
+fn cellAfterRowSpanWrapsToNextPage() {
+    let log = Log()
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+        }
+
+        mock(log, table.cell().rowSpan(2), "a", Solid(100, 100))
+        mock(log, table.cell(), "b", Solid(100, 350))
+    }
+
+    expectPages(run(root, log, 200, 400), [
+        page(200, 100, [at("a", 0, 0, 200, 100)]),
+        page(200, 350, [at("b", 0, 0, 200, 350)]),
+    ])
+}
+
+@test
+fn rowSpanStretchesToMatchTallerNeighborAcrossPages() {
+    let log = Log()
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+            columns.flex()
+        }
+
+        mock(log, table.cell().column(1).row(1).rowSpan(3), "a", Solid(100, 100))
+        mock(log, table.cell().column(2).row(2), "b", Continuous(100, 600))
+    }
+
+    expectPages(run(root, log, 200, 400), [
+        page(200, 400, [at("a", 0, 0, 100, 400), at("b", 100, 0, 100, 400)]),
+        page(200, 200, [at("a", 0, 0, 100, 200), at("b", 100, 0, 100, 200)]),
+    ])
+}
+
+@test
+fn emptyRowSpanCoveringEntireTablePaginates() {
+    let log = Log()
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+            columns.flex()
+        }
+
+        mock(log, table.cell().rowSpan(5), "a")
+        for index in 1..<6 {
+            mock(log, table.cell(), "line-\(index)", Solid(100, 100))
+        }
+    }
+
+    expectPages(run(root, log, 200, 200), [
+        page(200, 200, [at("a", 0, 0, 100, 200), at("line-1", 100, 0, 100, 100), at("line-2", 100, 100, 100, 100)]),
+        page(200, 200, [at("a", 0, 0, 100, 200), at("line-3", 100, 0, 100, 100), at("line-4", 100, 100, 100, 100)]),
+        page(200, 100, [at("a", 0, 0, 100, 100), at("line-5", 100, 0, 100, 100)]),
+    ])
+}
+
+@test
+fn emptyRowSpanCoveringPartOfTablePaginates() {
+    let log = Log()
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+            columns.flex()
+        }
+
+        mock(log, table.cell().row(1).column(1).rowSpan(5), "a")
+        for index in 1..<8 {
+            mock(log, table.cell().row(index as U32).column(2), "line-\(index)", Solid(100, 100))
+        }
+    }
+
+    expectPages(run(root, log, 200, 200), [
+        page(200, 200, [at("a", 0, 0, 100, 200), at("line-1", 100, 0, 100, 100), at("line-2", 100, 100, 100, 100)]),
+        page(200, 200, [at("a", 0, 0, 100, 200), at("line-3", 100, 0, 100, 100), at("line-4", 100, 100, 100, 100)]),
+        page(200, 200, [at("a", 0, 0, 100, 100), at("line-5", 100, 0, 100, 100), at("line-6", 100, 100, 100, 100)]),
+        page(200, 100, [at("line-7", 100, 0, 100, 100)]),
+    ])
+}
+
+@test
+fn rowSpanWithPaginatedContentSpansMultiplePages() {
+    let log = Log()
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+        }
+
+        table.cell().column(1).row(1).rowSpan(3).column { column in
+            for index in 1..<6 {
+                mock(log, column.item().width(200).height(200), "\(index)")
+            }
+        }
+    }
+
+    expectPages(run(root, log, 200, 400), [
+        page(200, 400, [at("1", 0, 0, 200, 200), at("2", 0, 200, 200, 200)]),
+        page(200, 400, [at("3", 0, 0, 200, 200), at("4", 0, 200, 200, 200)]),
+        page(200, 200, [at("5", 0, 0, 200, 200)]),
+    ])
+}
+
+@test
+fn cellThatNeverFitsBelowFinishedRowSpanIsALayoutError() {
+    let log = Log()
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+            columns.flex()
+        }
+
+        mock(log, table.cell().row(1).column(1).rowSpan(2), "a", Solid(100, 50))
+        mock(log, table.cell().row(1).column(2), "b", Solid(100, 50))
+        mock(log, table.cell().row(2).column(2), "c", Solid(100, 300))
+    }
+
+    let outcome = run(root, log, 200, 200)
+    expect(outcome.error == "Insufficient space to render (even partially) a single row.")
+    expect(same(outcome.pages, [page(200, 50, [at("a", 0, 0, 100, 50), at("b", 100, 0, 100, 50)])]), "\(outcome.pages)")
+}
+
+@test
+fn finishedRowSpanContinuesNextToPaginatedCell() {
+    let log = Log()
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+            columns.flex()
+        }
+
+        mock(log, table.cell().row(1).column(1).rowSpan(2), "a", Solid(100, 50))
+        mock(log, table.cell().row(1).column(2), "b", Solid(100, 50))
+        mock(log, table.cell().row(2).column(2), "c", Continuous(100, 350))
+    }
+
+    expectPages(run(root, log, 200, 200), [
+        page(200, 200, [at("a", 0, 0, 100, 200), at("b", 100, 0, 100, 50), at("c", 100, 50, 100, 150)]),
+        page(200, 200, [at("a", 0, 0, 100, 200), at("c", 100, 0, 100, 200)]),
+    ])
+}
+
+@test
+fn fixedAndFlexColumnsShareTheAvailableWidth() {
+    let log = Log()
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.fixed(100)
+            columns.flex()
+            columns.flex(2)
+        }
+
+        mock(log, table.cell(), "a", Solid(50, 30))
+        mock(log, table.cell(), "b", Solid(50, 30))
+        mock(log, table.cell(), "c", Solid(50, 30))
+    }
+
+    expectPages(run(root, log, 400, 200), [page(400, 30, [at("a", 0, 0, 100, 30), at("b", 100, 0, 100, 30), at("c", 200, 0, 200, 30)])])
+}
+
+@test
+fn fixedColumnOfZeroWidthTakesNoSpace() {
+    let log = Log()
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.fixed(0)
+            columns.fixed(100)
+            columns.flex()
+        }
+
+        mock(log, table.cell(), "a", Solid(0, 30))
+        mock(log, table.cell(), "b", Solid(50, 30))
+        mock(log, table.cell(), "c", Solid(50, 30))
+    }
+
+    expectPages(run(root, log, 400, 200), [page(400, 30, [at("a", 0, 0, 0, 30), at("b", 0, 0, 100, 30), at("c", 100, 0, 300, 30)])])
+}
+
+// ---- Rows and paging -----------------------------------------------------------
+
+@test
+fn cellsEndingOnARowShareItsBottom() {
+    let log = Log()
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+            columns.flex()
+            columns.flex()
+        }
+
+        mock(log, table.cell(), "a", Solid(10, 20))
+        mock(log, table.cell(), "b", Solid(10, 40))
+        mock(log, table.cell().rowSpan(2), "c", Solid(10, 10))
+        mock(log, table.cell(), "d", Solid(10, 5))
+        mock(log, table.cell(), "e", Solid(10, 15))
+    }
+
+    expectPages(run(root, log, 300, 300), [
+        page(300, 55, [at("a", 0, 0, 100, 40), at("b", 100, 0, 100, 40), at("c", 200, 0, 100, 55), at("d", 0, 40, 100, 15), at("e", 100, 40, 100, 15)]),
+    ])
+}
+
+@test
+fn aWrappedCellMovesItsWholeRow() {
+    let log = Log()
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+            columns.flex()
+        }
+
+        mock(log, table.cell(), "a", Solid(10, 60))
+        mock(log, table.cell(), "b", Solid(10, 60))
+        mock(log, table.cell(), "c", Solid(10, 30))
+        mock(log, table.cell(), "d", Solid(10, 60))
+    }
+
+    expectPages(run(root, log, 200, 100), [
+        page(200, 60, [at("a", 0, 0, 100, 60), at("b", 100, 0, 100, 60)]),
+        page(200, 60, [at("c", 0, 0, 100, 60), at("d", 100, 0, 100, 60)]),
+    ])
+}
+
+@test
+fn aPartialCellHoldsTheRowsAfterIt() {
+    let log = Log()
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+            columns.flex()
+        }
+
+        mock(log, table.cell(), "a", Continuous(10, 150))
+        mock(log, table.cell(), "b", Solid(10, 20))
+        mock(log, table.cell(), "c", Solid(10, 10))
+    }
+
+    expectPages(run(root, log, 200, 100), [
+        page(200, 100, [at("a", 0, 0, 100, 100), at("b", 100, 0, 100, 100)]),
+        page(200, 60, [at("a", 0, 0, 100, 50), at("b", 100, 0, 100, 50), at("c", 0, 50, 100, 10)]),
+    ])
+}
+
+@test
+fn emptyTableIsEmpty() {
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+        }
+    }
+
+    let body = bodyOf(root)
+    expect(body.measure(Size(width: 100, height: 100)).type == .Empty && body.lastRow == 0)
+    body.draw(Size(width: 100, height: 100))
+    expect(body.currentRow == 1)
+}
+
+@test
+fn drawnTableIsEmptyAfterwards() {
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+        }
+
+        _ = table.cell().attach(Solid(10, 10))
+    }
+
+    let body = bodyOf(root)
+    let space = Size(width: 100, height: 100)
+    expect(body.measure(space) == SpacePlan.fullRender(width: 100, height: 10))
+    body.draw(space)
+    expect(body.measure(space).type == .Empty && body.currentRow == 2)
+    body.draw(space)
+    expect(body.currentRow == 2)
+}
+
+@test
+fn pagingStateIsSavedRestoredAndReset() {
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+        }
+
+        _ = table.cell().attach(Solid(10, 60))
+        _ = table.cell().attach(Solid(10, 60))
+    }
+
+    let body = bodyOf(root)
+    let space = Size(width: 100, height: 100)
+    let before = body.saveState()
+    body.draw(space)
+    expect(body.currentRow == 2 && body.cells[0].isFullyRendered && !body.cells[1].isFullyRendered)
+    let after = body.saveState()
+    body.restoreState(before)
+    expect(body.currentRow == 1 && !body.cells[0].isFullyRendered)
+    body.restoreState(after)
+    expect(body.currentRow == 2 && body.cells[0].isFullyRendered)
+    body.resetState(hard: false)
+    expect(body.currentRow == 1 && !body.cells[0].isFullyRendered)
+}
+
+@test
+fn tablePagesInsideAColumn() {
+    let log = Log()
+    let root = Container.detached()
+    root.column { column in
+        mock(log, column.item(), "above", Solid(10, 40))
+        column.item().table { table in
+            table.columns { columns in
+                columns.flex()
+            }
+
+            for index in 1..<4 {
+                mock(log, table.cell(), "\(index)", Solid(10, 40))
+            }
+        }
+    }
+
+    expectPages(run(root, log, 100, 100), [
+        page(100, 80, [at("above", 0, 0, 100, 40), at("1", 0, 40, 100, 40)]),
+        page(100, 80, [at("2", 0, 0, 100, 40), at("3", 0, 40, 100, 40)]),
+    ])
+}
+
+// ---- extendLastCellsToTableBottom ----------------------------------------------
+
+// Columns of uneven height: a, c in the first; b spanning two rows and d in
+// the second.
+fn unevenColumns(_ log: Log, extend: Bool) -> Container {
+    return tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+            columns.flex()
+        }
+
+        if extend {
+            table.extendLastCellsToTableBottom()
+        }
+
+        mock(log, table.cell().row(1).column(1), "a", Solid(10, 20))
+        mock(log, table.cell().row(1).column(2).rowSpan(2), "b", Solid(10, 30))
+        mock(log, table.cell().row(2).column(1), "c", Solid(10, 50))
+        mock(log, table.cell().row(3).column(2), "d", Solid(10, 10))
+    }
+}
+
+@test
+fn lastCellsKeepTheirHeightByDefault() {
+    let log = Log()
+    expectPages(run(unevenColumns(log, extend: false), log, 200, 400), [
+        page(200, 80, [at("a", 0, 0, 100, 20), at("b", 100, 0, 100, 70), at("c", 0, 20, 100, 50), at("d", 100, 70, 100, 10)]),
+    ])
+}
+
+@test
+fn lastCellsExtendToTheTableBottom() {
+    let log = Log()
+    expectPages(run(unevenColumns(log, extend: true), log, 200, 400), [
+        page(200, 80, [at("a", 0, 0, 100, 20), at("b", 100, 0, 100, 70), at("c", 0, 20, 100, 60), at("d", 100, 70, 100, 10)]),
+    ])
+}
+
+@test
+fn lastCellsExtendOnEveryPage() {
+    let log = Log()
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+            columns.flex()
+        }
+
+        table.extendLastCellsToTableBottom()
+        mock(log, table.cell().rowSpan(2), "a", Solid(10, 30))
+        mock(log, table.cell(), "b", Solid(10, 60))
+        mock(log, table.cell(), "c", Solid(10, 60))
+        mock(log, table.cell(), "d", Solid(10, 20))
+    }
+
+    expectPages(run(root, log, 200, 100), [
+        page(200, 60, [at("a", 0, 0, 100, 60), at("b", 100, 0, 100, 60)]),
+        page(200, 80, [at("a", 0, 0, 100, 60), at("c", 100, 0, 100, 80), at("d", 0, 60, 100, 20)]),
+    ])
+}
+
+// ---- Overlaps ------------------------------------------------------------------
+
+@test
+fn overlappingCellsDrawInDeclarationOrder() {
+    for widerFirst in [true, false] {
+        let log = Log()
+        let root = tableRoot { table in
+            table.columns { columns in
+                columns.flex()
+                columns.flex()
+            }
+
+            if widerFirst {
+                mock(log, table.cell().row(1).column(1).columnSpan(2), "wide", Solid(10, 50))
+                mock(log, table.cell().row(1).column(2), "narrow", Solid(10, 20))
+            } else {
+                mock(log, table.cell().row(1).column(2), "narrow", Solid(10, 20))
+                mock(log, table.cell().row(1).column(1).columnSpan(2), "wide", Solid(10, 50))
+            }
+        }
+
+        let wide = at("wide", 0, 0, 200, 50)
+        let narrow = at("narrow", 100, 0, 100, 50)
+        expectPages(run(root, log, 200, 100), [page(200, 50, widerFirst ? [wide, narrow] : [narrow, wide])])
+    }
+}
+
+@test
+fn overlapIsFoundBetweenTheFirstTwoCells() {
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+            columns.flex()
+        }
+
+        _ = table.cell().row(1).column(1).rowSpan(3)
+        _ = table.cell().row(2).column(2)
+        _ = table.cell().row(3).column(1)
+    }
+
+    expect(bodyOf(root).overlap == "Detected issue in table cells configuration. Two cells overlap, and the one declared later is drawn over the other. Cell details: Row 3, Column 1, RowSpan 1, ColumnSpan 1. Overlapped cell details: Row 1, Column 1, RowSpan 3, ColumnSpan 1.")
+}
+
+@test
+fn cellsNextToOneAnotherDoNotOverlap() {
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+            columns.flex()
+        }
+
+        _ = table.cell().rowSpan(2)
+        _ = table.cell()
+        _ = table.cell()
+        _ = table.cell().columnSpan(2)
+    }
+
+    expect(bodyOf(root).overlap == none)
+}
+
+// Two cells over one another, generated with and without detailed layout
+// errors.
+fn generateOverlap(detailed: Bool) -> String? {
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.fixed(50)
+        }
+
+        _ = table.cell().row(1).column(1)
+        _ = table.cell().row(1).column(1)
+    }
+
+    var options = GenerationOptions()
+    options.enableDetailedLayoutErrors = detailed
+    do {
+        _ = try DocumentGenerator.renderDocument(root, to: DiscardDocumentCanvas(), options: options)
+        return none
+    } catch {
+        return error.description()
+    }
+}
+
+@test
+fn overlapIsReportedWithDetailedLayoutErrorsOnly() {
+    expect(generateOverlap(detailed: false) == none)
+    expect(generateOverlap(detailed: true) == "Detected issue in table cells configuration. Two cells overlap, and the one declared later is drawn over the other. Cell details: Row 1, Column 1, RowSpan 1, ColumnSpan 1. Overlapped cell details: Row 1, Column 1, RowSpan 1, ColumnSpan 1.")
+}
+
+// ---- Right to left -------------------------------------------------------------
+
+@test
+fn rightToLeftMirrorsWithinTheTableWidth() {
+    let log = Log()
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.fixed(50)
+            columns.fixed(30)
+        }
+
+        mock(log, table.cell(), "a", sized(height: 10))
+        mock(log, table.cell(), "b", sized(height: 10))
+        mock(log, table.cell().columnSpan(2), "c", sized(height: 10))
+    }
+
+    expectPages(run(root, log, 200, 100, direction: .RightToLeft), [
+        page(80, 20, [at("a", 30, 0, 50, 10), at("b", 0, 0, 30, 10), at("c", 0, 10, 80, 10)]),
+    ])
+}
+
+@test
+fn rightToLeftWithFlexColumns() {
+    let log = Log()
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.fixed(50)
+            columns.flex()
+        }
+
+        mock(log, table.cell(), "a", sized(height: 10))
+        mock(log, table.cell(), "b", sized(height: 10))
+    }
+
+    expectPages(run(root, log, 200, 100, direction: .RightToLeft), [page(200, 10, [at("a", 150, 0, 50, 10), at("b", 0, 0, 150, 10)])])
+}
+
+// ---- Header and footer ---------------------------------------------------------
+
+// A one-column table with a header 20 tall, a footer 10 tall and five body
+// rows 30 tall.
+fn withHeaderAndFooter(_ log: Log, bodyRows: Int = 5, headerHeight: F32 = 20) -> Container {
+    return tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+        }
+
+        table.header { header in
+            mock(log, header.cell(), "h", Solid(10, headerHeight))
+        }
+
+        table.footer { footer in
+            mock(log, footer.cell(), "f", Solid(10, 10))
+        }
+
+        for index in 0..<bodyRows {
+            mock(log, table.cell(), "\(index + 1)", Solid(10, 30))
+        }
+    }
+}
+
+@test
+fn headerAndFooterRepeatOnEveryPage() {
+    let log = Log()
+    expectPages(run(withHeaderAndFooter(log), log, 100, 100), [
+        page(100, 90, [at("h", 0, 0, 100, 20), at("1", 0, 20, 100, 30), at("2", 0, 50, 100, 30), at("f", 0, 80, 100, 10)]),
+        page(100, 90, [at("h", 0, 0, 100, 20), at("3", 0, 20, 100, 30), at("4", 0, 50, 100, 30), at("f", 0, 80, 100, 10)]),
+        page(100, 60, [at("h", 0, 0, 100, 20), at("5", 0, 20, 100, 30), at("f", 0, 50, 100, 10)]),
+    ])
+}
+
+@test
+fn emptyBodyHidesTheTable() {
+    let log = Log()
+    let root = withHeaderAndFooter(log, bodyRows: 0)
+    expect(root.measure(Size(width: 100, height: 100)).type == .Empty)
+    expectPages(run(root, log, 100, 100), [page(0, 0)])
+}
+
+@test
+fn headerTallerThanThePageFails() {
+    let log = Log()
+    let outcome = run(withHeaderAndFooter(log, headerHeight: 150), log, 100, 100)
+    expect(outcome.error == "The repeating header does not fit fully on the page." && outcome.pages.isEmpty)
+}
+
+@test
+fn rightToLeftTableNarrowerThanItsSpace() {
+    // The table mirrors within its own width (#3, row 22); the repeating
+    // header around it puts the whole block at the space's right edge.
+    let log = Log()
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.fixed(40)
+            columns.fixed(20)
+        }
+
+        table.header { header in
+            mock(log, header.cell().columnSpan(2), "h", sized(height: 10))
+        }
+
+        mock(log, table.cell(), "a", sized(height: 10))
+        mock(log, table.cell(), "b", sized(height: 10))
+    }
+
+    expectPages(run(root, log, 100, 100, direction: .RightToLeft), [
+        page(60, 20, [at("h", 40, 0, 60, 10), at("a", 60, 10, 40, 10), at("b", 40, 10, 20, 10)]),
+    ])
+}
