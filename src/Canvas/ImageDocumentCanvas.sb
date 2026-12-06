@@ -1,0 +1,99 @@
+module Pdf.Canvas
+
+import Sable.Drawing
+import Anbu.Draw.{ ImageResolver }
+
+/// The document canvas that draws each page as an image (QuestPDF
+/// `ImageDocumentCanvas`): `generateImages`'s back end (#34, #44).
+///
+/// `beginPage` points `drawingCanvas` at a fresh `RecordingCanvas` of the
+/// page's size at Z index 0; `endPage` draws the page's layers, in
+/// ascending Z order, through a `RasterBackEnd` onto a surface of
+/// `size × rasterDpi / 72` pixels, each side truncated toward zero, over
+/// white unless `transparentBackground` is set, and gives the pixels to
+/// `encode`, whose bytes are added to `images`. `beginDocument` and
+/// `endDocument` do nothing more.
+///
+/// A page whose surface would exceed `ImageLimits()` (65,535 pixels a side,
+/// a GiB) fails its `endPage` with `ImageError.TooLarge`, before the surface
+/// is made. Links, sections and semantic nodes draw nothing.
+///
+/// ```sable
+/// let document = ImageDocumentCanvas(rasterDpi: 144)
+/// document.beginDocument()
+/// document.beginPage(size: SizeF(width: 20, height: 10))
+/// var canvas = document.drawingCanvas
+/// canvas.drawRectangle(at: PointF(x: 0, y: 0), size: SizeF(width: 10, height: 10), paint: CanvasPaint(color: Color.blue))
+/// try! document.endPage()
+/// try! document.endDocument()
+/// let page: Image<Rgba8> = try! Png.decode(document.images[0])
+/// assert(page.width == 40 && page.height == 20 && page[5, 5] == Rgba8(r: 0, g: 0, b: 255))
+/// ```
+public final class ImageDocumentCanvas: DocumentCanvas {
+    /// The resolution, in dots per inch on the page.
+    public let rasterDpi: F32
+
+    /// Whether what nothing covers is left transparent instead of white.
+    public let transparentBackground: Bool
+
+    /// What makes a page's pixels into the bytes kept for it.
+    public let encode: (Image<Rgba8>) -> U8[>..]
+
+    /// What draws the pages.
+    public let backEnd: RasterBackEnd
+
+    /// Each page drawn so far, encoded, in order.
+    public private(set) var images: U8[>..][>..]
+
+    let proxy: ProxyCanvas
+    var recording: RecordingCanvas?
+    var size: SizeF
+
+    /// A canvas drawing at the resolution, encoding each page with `encode`
+    /// (PNG by default). The resolution must be above 0 and finite: a page
+    /// ends in a trap otherwise (`RasterBackEnd.render`).
+    public init(
+        rasterDpi: F32 = 288,
+        transparentBackground: Bool = false,
+        images: (any ImageResolver)? = none,
+        encode: @escaping (Image<Rgba8>) -> U8[>..] = { Png.encode($0) }
+    ) {
+        self.rasterDpi = rasterDpi
+        self.transparentBackground = transparentBackground
+        self.encode = encode
+        self.backEnd = RasterBackEnd(images: images)
+        self.images = []
+        self.proxy = ProxyCanvas(target: TrackingCanvas(kind: .Discard))
+        self.recording = none
+        self.size = SizeF.zero
+    }
+
+    /// The canvas the elements draw into: one for the whole document,
+    /// pointed at each page's recorder in turn.
+    public var drawingCanvas: any DrawingCanvas => proxy
+
+    public fn beginDocument() { }
+
+    public fn endDocument() throws { }
+
+    /// A page of the size begun: the drawing canvas points at a fresh
+    /// recorder of it, at Z index 0.
+    public fn beginPage(size: SizeF) {
+        self.size = size
+        let page = RecordingCanvas(width: size.width, height: size.height)
+        page.zIndex = 0
+        recording = page
+        proxy.target = page
+    }
+
+    /// The page drawn, encoded and kept.
+    public fn endPage() throws {
+        // Ending a page that was not begun traps.
+        let page = recording!
+        recording = none
+        proxy.target = TrackingCanvas(kind: .Discard)
+        let background = transparentBackground ? Color.transparent : Color.white
+        let pixels = try backEnd.render(page.snapshot(), size: size, dpi: rasterDpi, background: background)
+        images.append(encode(pixels))
+    }
+}

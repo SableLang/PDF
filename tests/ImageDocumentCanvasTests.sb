@@ -1,0 +1,103 @@
+module ImageDocumentCanvasTests
+
+// ImageDocumentCanvas: one image a page, in order, each of the page's size
+// at the resolution truncated; white or transparent where nothing is drawn;
+// the encoder it is given; a page too large failing its endPage and the
+// pages before it kept; the canvas pointed away from a page once it ends.
+
+import Sable.Testing
+import Sable.Drawing
+import Anbu.Draw.{ ImageTable }
+import Pdf.Canvas
+
+fn page(_ document: ImageDocumentCanvas, _ size: SizeF, _ colour: Color? = none) {
+    document.beginPage(size: size)
+    if let fill = colour {
+        var canvas = document.drawingCanvas
+        canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 5, height: 5), paint: CanvasPaint(color: fill))
+    }
+
+    try! document.endPage()
+}
+
+@test
+fn eachPageIsAnImageOfItsSize() {
+    let document = ImageDocumentCanvas(rasterDpi: 144)
+    document.beginDocument()
+    page(document, SizeF(width: 20, height: 10), Color.red)
+    page(document, SizeF(width: 10.7, height: 30.2), Color.blue)
+    try! document.endDocument()
+    require(document.images.count == 2)
+    let first = try! png(document.images[0])
+    let second = try! png(document.images[1])
+    expect(first.width == 40 && first.height == 20 && first[2, 2] == Rgba8(r: 255, g: 0, b: 0))
+    expect(second.width == 21 && second.height == 60 && second[2, 2] == Rgba8(r: 0, g: 0, b: 255))
+    expect(first[30, 15] == Rgba8(r: 255, g: 255, b: 255))
+    expect(document.rasterDpi == 144 && !document.transparentBackground)
+}
+
+@test
+fn aTransparentBackgroundIsLeftClear() {
+    let document = ImageDocumentCanvas(rasterDpi: 72, transparentBackground: true)
+    page(document, SizeF(width: 10, height: 10), Color.red)
+    let image = try! png(document.images[0])
+    expect(image[1, 1] == Rgba8(r: 255, g: 0, b: 0) && image[8, 8].a == 0)
+}
+
+@test
+fn thePixelsGoThroughTheEncoder() {
+    var sizes: Int[>..] = []
+    let document = ImageDocumentCanvas(rasterDpi: 72, encode: { pixels in
+        return [U8(pixels.width), U8(pixels.height)]
+    })
+
+    page(document, SizeF(width: 3, height: 4))
+    page(document, SizeF(width: 5, height: 6))
+    for image in document.images {
+        sizes.append(Int(image[0]) * 10 + Int(image[1]))
+    }
+
+    expect(sizes == [34, 56])
+}
+
+@test
+fn imagesAreResolvedThroughTheTable() {
+    let table = ImageTable()
+    let picture = table.add(Image<Rgba8>(width: 1, height: 1, fill: Rgba8(r: 0, g: 255, b: 0)))
+    let document = ImageDocumentCanvas(rasterDpi: 72, images: table)
+    document.beginPage(size: SizeF(width: 4, height: 4))
+    document.drawingCanvas.drawImage(picture, size: SizeF(width: 4, height: 4))
+    try! document.endPage()
+    expect(try! png(document.images[0])[2, 2] == Rgba8(r: 0, g: 255, b: 0))
+    expect(document.backEnd.skippedImages == 0)
+}
+
+@test
+fn aPageTooLargeFailsAndThePagesBeforeItStay() {
+    let document = ImageDocumentCanvas(rasterDpi: 288)
+    page(document, SizeF(width: 2, height: 2))
+    document.beginPage(size: SizeF(width: 14400, height: 14400))
+    do {
+        try document.endPage()
+        expect(false, "a page of 57,600 pixels square")
+    } catch {
+        expect((error as? ImageError) == .TooLarge(width: 57600, height: 57600))
+    }
+
+    expect(document.images.count == 1)
+}
+
+@test
+fn aPageEndedDrawsNowhere() {
+    let document = ImageDocumentCanvas(rasterDpi: 72)
+    page(document, SizeF(width: 4, height: 4))
+    // Between pages the canvas is pointed at a discarding one.
+    var canvas = document.drawingCanvas
+    canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 4, height: 4), paint: CanvasPaint(color: Color.red))
+    page(document, SizeF(width: 4, height: 4))
+    expect(try! png(document.images[1])[1, 1] == Rgba8(r: 255, g: 255, b: 255))
+}
+
+fn png(_ bytes: U8[:]) throws(ImageError) -> Image<Rgba8> {
+    return try Png.decode(bytes)
+}

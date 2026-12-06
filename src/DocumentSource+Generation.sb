@@ -1,8 +1,9 @@
 module Pdf
 
 import Sable.IO
+import Sable.Drawing.{ Image, ImageError, Jpeg, Png, Rgba8, WebP }
 import Pdf.Layout
-import Pdf.Canvas.{ DocumentCanvas, PdfDocumentCanvas, PdfDocumentOptions }
+import Pdf.Canvas.{ DocumentCanvas, ImageDocumentCanvas, PdfDocumentCanvas, PdfDocumentOptions }
 
 /// The ways to generate a document (QuestPDF `GenerateExtensions`).
 ///
@@ -19,7 +20,8 @@ import Pdf.Canvas.{ DocumentCanvas, PdfDocumentCanvas, PdfDocumentOptions }
 /// every run. The metadata and the conformance are written by #24, #25
 /// and #26.
 ///
-/// `generateImages` and `generateSvg` are #34's and #35's.
+/// The images are drawn by `ImageDocumentCanvas` (#34): `generateImages`.
+/// `generateSvg` is #35's.
 ///
 /// ```sable
 /// let document = Document.create { container in
@@ -115,6 +117,116 @@ extension DocumentSource {
         } catch {
             throw DocumentError.Io(error)
         }
+    }
+
+    /// The document as images, one a page, in page order (QuestPDF
+    /// `GenerateImages`), drawn by `ImageDocumentCanvas` (#34) at the
+    /// settings' resolution and encoded in their format:
+    ///
+    /// - each page is `size × rasterDpi / 72` pixels, each side truncated
+    ///   toward zero, as QuestPDF casts;
+    /// - what nothing covers is white, unless `useTransparentBackground` is
+    ///   set and the format is PNG or WebP (JPEG has no alpha);
+    /// - JPEG is baseline at `imageCompressionQuality`'s quality; PNG is 8
+    ///   bits a channel, RGBA; **WebP is lossless** and the quality ignored
+    ///   until Sable can encode lossy WebP (#8);
+    /// - the document's `imageRasterDpi` is the settings' `rasterDpi` for
+    ///   this run, on a copy of its settings, never on the document's own.
+    ///
+    /// The whole document is generated before the images are returned. A
+    /// `rasterDpi` that is not above 0 is an `Initialization` error, "The
+    /// raster DPI must be greater than zero."; a page whose image would be
+    /// over 65,535 pixels a side or a GiB is a `Drawing` error naming the
+    /// page and its size in pixels. Text is drawn once fonts are (#18).
+    ///
+    /// ```sable
+    /// let document = Document.create { container in
+    ///     container.page { page in
+    ///         page.size(100, 50)
+    ///         page.pageColor(Colors.Red.medium)
+    ///     }
+    /// }
+    /// let settings = ImageGenerationSettings()
+    /// settings.rasterDpi = 144
+    /// let images = try! document.generateImages(settings: settings)
+    /// let page: Image<Rgba8> = try! Png.decode(images[0])
+    /// assert(images.count == 1 && page.width == 200 && page.height == 100)
+    /// ```
+    public fn generateImages(settings: ImageGenerationSettings = ImageGenerationSettings()) throws(DocumentError) -> U8[>..][>..] {
+        if settings.rasterDpi <= 0 {
+            throw DocumentError.Initialization(message: "The raster DPI must be greater than zero.", cause: none)
+        }
+
+        let documentSettings = self.settings.copy()
+        documentSettings.imageRasterDpi = settings.rasterDpi
+        let container = DocumentContainer()
+        let format = settings.imageFormat
+        let quality = settings.imageCompressionQuality.jpegQuality
+        let canvas = ImageDocumentCanvas(
+            rasterDpi: F32(settings.rasterDpi),
+            transparentBackground: settings.useTransparentBackground && format != ImageFormat.Jpeg,
+            images: container.images,
+            encode: { pixels in
+                return match format {
+                    case .Jpeg => Jpeg.encode(pixels, quality: quality)
+                    case .Png  => Png.encode(pixels)
+                    // Lossless until #8: the quality is not used.
+                    case .Webp => WebP.encode(pixels)
+                }
+            }
+        )
+
+        do {
+            try render(to: canvas, settings: documentSettings, container: container)
+        } catch {
+            throw tooLarge(error, page: canvas.images.count, dpi: settings.rasterDpi) ?? error
+        }
+
+        return canvas.images
+    }
+
+    /// The document as images written to files, one a page, in page order:
+    /// the function gives each page's path from its index, **starting at
+    /// 0**, and a file already there is replaced (QuestPDF
+    /// `GenerateImages(GenerateDocumentImagePath, …)`). The files are
+    /// written once the whole document is drawn; a file that cannot be
+    /// written is an `Io` error.
+    ///
+    /// ```sable
+    /// let directory = try! Temp.directory()
+    /// let document = Document.create { container in
+    ///     container.page { page in page.size(20, 10) }
+    ///     container.page { page in page.size(10, 20) }
+    /// }
+    /// let settings = ImageGenerationSettings()
+    /// settings.rasterDpi = 72
+    /// try! document.generateImages(path: { index in directory.path.appending("page-\(index).png").string! }, settings: settings)
+    /// let second: Image<Rgba8> = try! Png.decode(try! File.readBytes(directory.path.appending("page-1.png")))
+    /// assert(second.height == 20)
+    /// try! directory.remove()
+    /// ```
+    public fn generateImages(path: (Int) -> String, settings: ImageGenerationSettings = ImageGenerationSettings()) throws(DocumentError) {
+        let images = try generateImages(settings: settings)
+        for index in 0..<images.count {
+            do {
+                try File.writeBytes(path(index), images[index])
+            } catch {
+                throw DocumentError.Io(error)
+            }
+        }
+    }
+
+    // A page too large to draw, as an error naming the page (counted from
+    // 1) and its size in pixels; none for any other error.
+    private fn tooLarge(_ error: DocumentError, page index: Int, dpi: Int) -> DocumentError? {
+        guard case .Drawing(_, let cause) = error, let image = cause as? ImageError, case .TooLarge(let width, let height) = image else {
+            return none
+        }
+
+        return DocumentError.Drawing(
+            message: "Page \(index + 1) would be an image of \(width) by \(height) pixels at \(dpi) DPI, larger than an image may be.",
+            cause: image
+        )
     }
 
     /// Composes the document into `container` and lays it out into the
