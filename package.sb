@@ -49,4 +49,17 @@ let manifest = Package {
     dependencies: [
         .git("anbu", "https://github.com/SableLang/Anbu", rev: "8c7c010693a08a26616ca4b9e8457038901cbfaa"),
     ],
+    // What `sable test --affected` cannot see from the imports (Sable
+    // docs/05 §5.2.17): the files a test module reads as it runs, so a
+    // change to one selects that module. A fuzz target's committed crash
+    // inputs, `fuzz/<Module.function>/`, are run by its module's tests.
+    tests: TestSelection {
+        data: [
+            "LzwCodecTests": ["tests/data/filters/lzw-*"],
+            "PredictorTests": ["tests/data/filters/png-*"],
+            "DocumentSecurityTests": ["tests/data/security/"],
+            "PlaceholdersTests": ["tests/__snapshots__/PlaceholdersTests.*"],
+            "CosParserTests": ["fuzz/CosParserTests.*"],
+        ],
+    },
 }

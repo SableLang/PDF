@@ -1,6 +1,7 @@
 # Checks the package is formatted, type-checks, and passes its tests and its
 # doc examples, on Linux and macOS — on every push to master and every pull
-# request.
+# request. A pull request runs only the tests and doc examples its change
+# reaches; master runs them all.
 #
 # There is no Windows job: the toolchain's GitHub Action installs a released
 # archive, and there is no Windows release yet (Rikarin/Sable#399).
@@ -38,8 +39,19 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      # On a pull request, only what its change since the target branch can
+      # reach (sable test --affected, Sable docs/05 §5.2.17): the test
+      # modules and doc examples of the units changed and of those depending
+      # on them. A change to package.sb, sable.lock or sable-toolchain
+      # selects every test. On master, and when dispatched, every test.
+      AFFECTED: ${{ github.event_name == 'pull_request' && format('--affected origin/{0}', github.base_ref) || '' }}
     steps:
+      # The whole history on a pull request: --affected needs the merge base
+      # with the target.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
 
       # The version comes from the sable-toolchain pin at the root.
       - uses: Rikarin/Sable@v0.9.1
@@ -54,11 +66,16 @@ jobs:
       - name: check
         run: sable check
 
+      # What was selected and why, for the log.
+      - name: the tests the change reaches
+        if: github.event_name == 'pull_request'
+        run: sable test $AFFECTED --list
+
       - name: test
-        run: sable test
+        run: sable test $AFFECTED
 
       - name: doc examples
-        run: sable test --doc
+        run: sable test --doc $AFFECTED
 
       # A failed comparison with a golden image or a golden file attaches
       # what was made, what was expected and where they differ to the test,

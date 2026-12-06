@@ -32,11 +32,11 @@ sable check
 ```
 
 ```bash
-sable test
+sable test --affected origin/master
 ```
 
 ```bash
-sable test --doc
+sable test --doc --affected origin/master
 ```
 
 ```bash
@@ -73,6 +73,7 @@ tools/fuzz/run.sh CosParserTests.parseAnyBytes 10m
 
 ## Before opening a pull request
 
-- `sable fmt --check`, `sable check`, `sable test` and `sable test --doc` all pass.
-- The suite was run unfiltered.
+- `sable fmt --check`, `sable check`, and `sable test` and `sable test --doc`
+  with `--affected origin/master` all pass; CI runs the same selection, and
+  master runs every test after the merge.
 - Anything not run or not verified is said plainly in the description.

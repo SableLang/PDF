@@ -90,11 +90,11 @@ sable check
 ```
 
 ```bash
-sable test
+sable test --affected origin/master
 ```
 
 ```bash
-sable test --doc
+sable test --doc --affected origin/master
 ```
 
 ```bash
