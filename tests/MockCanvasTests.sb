@@ -1,0 +1,84 @@
+module MockCanvasTests
+
+// MockCanvas: the commands a plan expects reported to it, the matrix kept;
+// a command not expected recorded as a plan failure.
+
+import Sable.Testing
+import Sable.Drawing.{ Color, PointF, RectF, SizeF }
+import Sable.Math.Geometry.{ Matrix3x2 }
+import Anbu.Draw.{ ImageHandle }
+import Pdf.Canvas
+import Pdf.Content.{ BoxShadow }
+import Pdf.Layout
+import Pdf.Testing
+
+@test
+fn reportsTheExpectedCommands() {
+    let plan = TestPlan.of { _ in Container.detached() }
+    let rect = RectF(x: 0, y: 0, width: 1, height: 1)
+    plan.expectCanvasSave()
+        .expectCanvasTranslate(x: 1, y: 2)
+        .expectCanvasScale(x: 2, y: 2)
+        .expectCanvasRotate(90)
+        .expectCanvasClipRectangle(rect)
+        .expectCanvasDrawRectangle(position: PointF(x: 0, y: 0), size: SizeF(width: 1, height: 1), color: Color.black)
+        .expectCanvasDrawImage(ImageHandle(1, width: 1, height: 1), size: SizeF(width: 1, height: 1))
+        .expectCanvasRestore()
+    let canvas = MockCanvas(plan)
+    canvas.save()
+    canvas.translate(PointF(x: 1, y: 2))
+    canvas.scale(x: 2, y: 2)
+    canvas.rotate(degrees: 90)
+    canvas.clipRectangle(rect)
+    canvas.drawRectangle(at: PointF(x: 0, y: 0), size: SizeF(width: 1, height: 1), paint: CanvasPaint(color: Color.black))
+    canvas.drawImage(ImageHandle(1, width: 1, height: 1), size: SizeF(width: 1, height: 1))
+    expect(canvas.matrix != Matrix3x2.identity)
+    canvas.restore()
+    expect(canvas.matrix == Matrix3x2.identity && plan.isComplete)
+    canvas.zIndex = 2
+    canvas.matrix = Matrix3x2.identity
+    canvas.semanticNodeId = 4
+    expect(canvas.zIndex == 2 && canvas.semanticNodeId == 0 && canvas.kind == .Semantic)
+}
+
+@test
+fn aCommandNotExpectedIsAFailure() {
+    let plan = TestPlan.of { _ in Container.detached() }
+    plan.expectCanvasSave()
+    MockCanvas(plan).translate(PointF(x: 1, y: 0))
+    expect(!plan.isComplete)
+}
+
+@test
+fn everyOtherCommandIsAFailureNamingIt() {
+    let plan = TestPlan.of { _ in Container.detached() }
+    let canvas = MockCanvas(plan)
+    let paint = CanvasPaint(color: Color.black)
+    let rect = RectF(x: 0, y: 0, width: 1, height: 1)
+    _ = canvas.snapshot()
+    canvas.draw(snapshot: PageSnapshot.empty)
+    canvas.drawLine(from: PointF(x: 0, y: 0), to: PointF(x: 1, y: 1), paint: paint)
+    canvas.drawComplexBorder(inner: RoundedRect(rect), outer: RoundedRect(rect), paint: paint)
+    canvas.drawShadow(BoxShadow(box: rect, color: Color.black))
+    canvas.drawSvgPath("M0 0", color: Color.black)
+    canvas.drawOverflowArea(rect)
+    canvas.clipOverflowArea(availableSpace: rect, requiredSpace: rect)
+    canvas.clipRoundedRectangle(RoundedRect(rect))
+    canvas.drawHyperlink(size: SizeF(width: 1, height: 1), url: "u", description: none)
+    canvas.drawSectionLink(size: SizeF(width: 1, height: 1), name: "s", description: none)
+    canvas.drawSection("s")
+    expect(plan.failures == [
+        "The mock canvas does not expect snapshot.",
+        "The mock canvas does not expect draw(snapshot:).",
+        "The mock canvas does not expect drawLine.",
+        "The mock canvas does not expect drawComplexBorder.",
+        "The mock canvas does not expect drawShadow.",
+        "The mock canvas does not expect drawSvgPath.",
+        "The mock canvas does not expect drawOverflowArea.",
+        "The mock canvas does not expect clipOverflowArea.",
+        "The mock canvas does not expect clipRoundedRectangle.",
+        "The mock canvas does not expect drawHyperlink.",
+        "The mock canvas does not expect drawSectionLink.",
+        "The mock canvas does not expect drawSection.",
+    ])
+}

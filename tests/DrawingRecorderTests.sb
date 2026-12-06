@@ -1,0 +1,34 @@
+module DrawingRecorderTests
+
+// DrawingRecorder: rows kept by page in draw order, a state given after,
+// failures, the page count, and starting again.
+
+import Sable.Testing
+import Pdf.Layout
+import Pdf.Testing
+
+fn row(_ id: String) -> MockLayoutPosition => MockLayoutPosition(mockId: id, position: Position.zero, size: Size.zero)
+
+@test
+fn rowsAreKeptByPageInOrder() {
+    let recorder = DrawingRecorder()
+    recorder.record(page: 1, row("a"))
+    recorder.record(page: 2, row("b"))
+    let index = recorder.record(page: 1, row("c"))
+    recorder.setState(index, 7)
+    let first = recorder.mocks(onPage: 1)
+    expect(first.count == 2 && first[0].mockId == "a" && first[1].mockId == "c")
+    expect(first[1].description.hasSuffix("state 7"))
+    expect(recorder.pageCount == 2)
+}
+
+@test
+fn resetForgetsEverything() {
+    let recorder = DrawingRecorder()
+    recorder.record(page: 3, row("a"))
+    recorder.fail("wrong")
+    recorder.contentWrapReason = "too tall"
+    expect(recorder.failures == ["wrong"])
+    recorder.reset()
+    expect(recorder.pageCount == 0 && recorder.failures.isEmpty && recorder.contentWrapReason == none)
+}

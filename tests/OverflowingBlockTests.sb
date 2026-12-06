@@ -1,0 +1,23 @@
+module OverflowingBlockTests
+
+// OverflowingBlock: its full size whatever the space; the fill it draws.
+
+import Sable.Testing
+import Pdf.Canvas
+import Pdf.Layout
+import Pdf.Testing
+
+@test(arguments: [Size.zero, Size(width: 10, height: 10), Size.max])
+fn alwaysAnswersItsSize(_ space: Size) {
+    expect(OverflowingBlock(width: 150, height: 50).measure(space) == SpacePlan.fullRender(width: 150, height: 50))
+}
+
+@test
+fn drawsAFillOfItsSize() {
+    let block = OverflowingBlock()
+    let canvas = OperationRecordingCanvas()
+    block.canvas = canvas
+    block.draw(Size.zero)
+    expect(block.width == 1 && block.height == 1)
+    expect(canvas.descriptions[0].hasPrefix("DrawRectangle (0.000, 0.000) 1.000 × 1.000"))
+}

@@ -1,0 +1,77 @@
+module Pdf.Testing
+
+import Pdf.Layout
+
+/// What the mocks of one layout test saw while the document was generated:
+/// where each was drawn, page by page (QuestPDF's `DrawingRecorder`), the
+/// reason the content gave when it did not fit, and anything an observer
+/// found wrong. `LayoutTest` gives one to every `ElementObserver` of its
+/// content.
+///
+/// ```sable
+/// let recorder = DrawingRecorder()
+/// recorder.record(page: 1, MockLayoutPosition(mockId: "a", position: Position.zero, size: Size.zero))
+/// assert(recorder.pageCount == 1 && recorder.mocks(onPage: 1)[0].mockId == "a")
+/// assert(recorder.mocks(onPage: 2).isEmpty)
+/// ```
+package final class DrawingRecorder {
+    // Each row with its page number, in draw order.
+    var rows: (Int, MockLayoutPosition)[>..] = []
+
+    /// The wrap reason the content gave the last time it did not fit.
+    package var contentWrapReason: String? = none
+
+    /// What the observers found wrong, in order.
+    package private(set) var failures: String[>..] = []
+
+    /// An empty recorder.
+    package init() { }
+
+    /// Keeps `row`, drawn on `page`; answers its index, for `setState`.
+    @discardable
+    package fn record(page: Int, _ row: MockLayoutPosition) -> Int {
+        rows.append((page, row))
+        return rows.count - 1
+    }
+
+    /// Gives the row at `index` the state read after it was drawn.
+    package fn setState(_ index: Int, _ state: any Any) {
+        rows[index].1.state = state
+    }
+
+    /// Keeps a failure an observer found.
+    package fn fail(_ message: String) {
+        failures.append(message)
+    }
+
+    /// The highest page anything was drawn on.
+    package var pageCount: Int {
+        get {
+            var count = 0
+            for row in rows {
+                count = count.max(other: row.0)
+            }
+
+            return count
+        }
+    }
+
+    /// The rows drawn on `page`, in draw order.
+    package fn mocks(onPage page: Int) -> MockLayoutPosition[>..] {
+        var found: MockLayoutPosition[>..] = []
+        for row in rows {
+            if row.0 == page {
+                found.append(row.1)
+            }
+        }
+
+        return found
+    }
+
+    /// Forgets everything, for another generation.
+    package fn reset() {
+        rows = []
+        contentWrapReason = none
+        failures = []
+    }
+}

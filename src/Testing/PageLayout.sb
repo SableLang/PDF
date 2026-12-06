@@ -1,0 +1,44 @@
+module Pdf.Testing
+
+import Pdf.Layout
+
+/// One page of a layout test's result, or of what it expects: the area the
+/// content required on it and where each mock was drawn, in the order they
+/// were drawn (QuestPDF's `PageLayout`).
+///
+/// ```sable
+/// let page = PageLayout(requiredArea: Size(width: 100, height: 50), mocks: [
+///     MockLayoutPosition(mockId: "a", position: Position.zero, size: Size(width: 100, height: 50)),
+/// ])
+/// assert(page.matches(page) && !page.matches(PageLayout(requiredArea: Size(width: 100, height: 50), mocks: [])))
+/// ```
+package struct PageLayout {
+    /// The size the content measured on the page.
+    package var requiredArea: Size
+
+    /// The mocks drawn on the page, in draw order.
+    package var mocks: MockLayoutPosition[>..]
+
+    /// A page of `requiredArea` with `mocks` on it.
+    package init(requiredArea: Size, mocks: MockLayoutPosition[>..] = []) {
+        self.requiredArea = requiredArea
+        self.mocks = mocks
+    }
+
+    /// Whether `actual` is this page: the same required area within
+    /// `Size.epsilon` and the same mocks in the same order, each matching
+    /// (`MockLayoutPosition.matches(_:)`).
+    package fn matches(_ actual: PageLayout) -> Bool {
+        if !Size.equal(requiredArea, actual.requiredArea) || mocks.count != actual.mocks.count {
+            return false
+        }
+
+        for index in 0..<mocks.count {
+            if !mocks[index].matches(actual.mocks[index]) {
+                return false
+            }
+        }
+
+        return true
+    }
+}

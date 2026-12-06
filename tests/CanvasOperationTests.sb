@@ -1,0 +1,23 @@
+module CanvasOperationTests
+
+// CanvasOperation: the same when described the same; a paint that is not a
+// solid colour.
+
+import Sable.Testing
+import Sable.Drawing.{ Color, PointF, SizeF }
+import Pdf.Canvas
+import Pdf.Testing
+
+@test
+fn sameByDescription() {
+    expect(CanvasOperation.Rotate(90).isSame(as: CanvasOperation.Rotate(90.0001)))
+    expect(!CanvasOperation.Rotate(90).isSame(as: CanvasOperation.Rotate(91)))
+    expect(!CanvasOperation.Save.isSame(as: CanvasOperation.Restore))
+}
+
+@test
+fn aGradientIsAPaint() {
+    let gradient = CanvasPaint(CanvasPaint.linearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 1, y: 0), colors: [Color.black, Color.white]))
+    let operation = CanvasOperation.DrawRectangle(position: PointF(x: 0, y: 0), size: SizeF(width: 1, height: 1), paint: gradient)
+    expect(operation.description == "DrawRectangle (0.000, 0.000) 1.000 × 1.000 a paint")
+}

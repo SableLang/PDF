@@ -1,0 +1,46 @@
+module SolidBlockTests
+
+// SolidBlock: its size or a wrap on either axis, within the tolerance;
+// empty once drawn; its state; the fill it draws.
+
+import Sable.Testing
+import Pdf.Canvas
+import Pdf.Layout
+import Pdf.Testing
+
+@test
+fn takesItsSize() {
+    let block = SolidBlock(width: 100, height: 50)
+    expect(block.measure(Size(width: 100, height: 50)) == SpacePlan.fullRender(width: 100, height: 50))
+    expect(block.measure(Size(width: 100 - Size.epsilon, height: 50)) == SpacePlan.fullRender(width: 100, height: 50))
+}
+
+@test
+fn wrapsWhereTheSpaceIsSmaller() {
+    let block = SolidBlock(width: 100, height: 50)
+    expect(block.measure(Size(width: 99, height: 50)).wrapReason == "The content requires more horizontal space than available.")
+    expect(block.measure(Size(width: 100, height: 49)).wrapReason == "The content requires more vertical space than available.")
+}
+
+@test
+fn isEmptyOnceDrawnUntilReset() {
+    let block = SolidBlock()
+    expect(block.width == 1 && block.height == 1)
+    let before = block.saveState()
+    block.draw(Size(width: 1, height: 1))
+    expect(block.isRendered && block.measure(Size.max) == SpacePlan.empty())
+    block.restoreState(before)
+    expect(!block.isRendered)
+    block.draw(Size.zero)
+    block.resetState(hard: false)
+    expect(!block.isRendered)
+}
+
+@test
+fn drawsAFillOfItsSize() {
+    let block = SolidBlock(width: 20, height: 10)
+    let canvas = OperationRecordingCanvas()
+    block.canvas = canvas
+    block.draw(Size(width: 100, height: 100))
+    expect(canvas.descriptions.count == 1 && canvas.descriptions[0].hasPrefix("DrawRectangle (0.000, 0.000) 20.000 × 10.000"))
+}

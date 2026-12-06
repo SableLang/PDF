@@ -1,0 +1,16 @@
+module LayoutTestFailureTests
+
+// LayoutTestFailure: a layout error or not; its description with and
+// without the content's wrap reason.
+
+import Sable.Testing
+import Pdf.Layout
+import Pdf.Testing
+
+@test
+fn describesTheErrorAndTheReason() {
+    let layout = LayoutTestFailure(error: DocumentError.Layout(message: "Does not fit."), wrapReason: none)
+    expect(layout.isLayout && layout.description == "Does not fit.")
+    let compose = LayoutTestFailure(error: DocumentError.Compose(message: "Twice."), wrapReason: "Too wide.")
+    expect(!compose.isLayout && compose.description == "Twice.\n\nThe content's wrap reason: Too wide.")
+}

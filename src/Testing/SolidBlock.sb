@@ -1,0 +1,70 @@
+module Pdf.Testing
+
+import Sable.Drawing.{ PointF, SizeF }
+import Pdf.Canvas
+import Pdf.Layout
+
+/// A block of a fixed size that fits whole or not at all: QuestPDF's
+/// `SolidBlock`, from its layout test engine.
+///
+/// It takes exactly its size, or wraps when the space is narrower ("The
+/// content requires more horizontal space than available.") or lower
+/// ("…vertical space…"), within `Size.epsilon`. Once drawn it is empty
+/// until it is reset. It draws a fill of its size, so a document a layout
+/// test writes out shows it. Made with `Container.solidBlock(width:height:)`.
+///
+/// ```sable
+/// let block = SolidBlock(width: 100, height: 50)
+/// assert(block.measure(Size(width: 200, height: 200)) == SpacePlan.fullRender(width: 100, height: 50))
+/// assert(block.measure(Size(width: 200, height: 40)).wrapReason == "The content requires more vertical space than available.")
+/// block.draw(Size(width: 100, height: 50))
+/// assert(block.measure(Size(width: 200, height: 200)) == SpacePlan.empty())
+/// ```
+package final class SolidBlock: Element, Stateful {
+    /// The width it takes.
+    package let width: F32
+
+    /// The height it takes.
+    package let height: F32
+
+    /// Whether it has been drawn.
+    package private(set) var isRendered = false
+
+    /// A block of `width` by `height`.
+    package init(width: F32 = 1, height: F32 = 1) {
+        self.width = width
+        self.height = height
+        super.init()
+    }
+
+    package override fn measure(_ available: Size) -> SpacePlan {
+        if isRendered {
+            return SpacePlan.empty()
+        }
+
+        if width.isGreater(than: available.width) {
+            return SpacePlan.wrap("The content requires more horizontal space than available.")
+        }
+
+        if height.isGreater(than: available.height) {
+            return SpacePlan.wrap("The content requires more vertical space than available.")
+        }
+
+        return SpacePlan.fullRender(width: width, height: height)
+    }
+
+    package override fn draw(_ available: Size) {
+        canvas?.drawRectangle(at: PointF(x: 0, y: 0), size: SizeF(width: width, height: height), paint: LayoutTest.blockPaint)
+        isRendered = true
+    }
+
+    package fn resetState(hard: Bool) {
+        isRendered = false
+    }
+
+    package fn saveState() -> any Any => isRendered
+
+    package fn restoreState(_ state: any Any) {
+        isRendered = state as! Bool
+    }
+}

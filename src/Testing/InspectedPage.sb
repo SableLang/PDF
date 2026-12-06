@@ -1,0 +1,56 @@
+module Pdf.Testing
+
+import Pdf.Cos
+import Pdf.Content
+
+/// One page of a PDF file read back by `PdfInspector`: its boxes, the names
+/// of its resources and its content stream's operations, for assertions in
+/// tests (QuestPDF's PdfPig-based inspection).
+///
+/// ```sable
+/// let page = InspectedPage(mediaBox: [0, 0, 595, 842], fontNames: ["F0"], imageNames: [], operations: [ContentOperation("BT"), ContentOperation("ET")])
+/// assert(page.width == 595 && page.height == 842)
+/// assert(page.operators == ["BT", "ET"])
+/// ```
+public struct InspectedPage {
+    /// The media box, `[llx lly urx ury]`, inherited where the page has
+    /// none (ISO 32000-2 7.7.3.4).
+    public let mediaBox: F64[>..]
+
+    /// The names the page's resources give fonts, in the file's order.
+    public let fontNames: String[>..]
+
+    /// The names the page's resources give external objects (images and
+    /// forms), in the file's order.
+    public let imageNames: String[>..]
+
+    /// The operations of the page's content, its streams joined (7.8.2).
+    public let operations: ContentOperation[>..]
+
+    /// A page of these parts.
+    public init(mediaBox: F64[>..], fontNames: String[>..], imageNames: String[>..], operations: ContentOperation[>..]) {
+        self.mediaBox = mediaBox
+        self.fontNames = fontNames
+        self.imageNames = imageNames
+        self.operations = operations
+    }
+
+    /// The media box's width.
+    public var width: F64 => mediaBox.count == 4 ? mediaBox[2] - mediaBox[0] : 0
+
+    /// The media box's height.
+    public var height: F64 => mediaBox.count == 4 ? mediaBox[3] - mediaBox[1] : 0
+
+    /// The operators of the content, in order (QuestPDF's
+    /// `GetContentStreamOperators`).
+    public var operators: String[>..] {
+        get {
+            var names: String[>..] = []
+            for operation in operations {
+                names.append(operation.operatorName)
+            }
+
+            return names
+        }
+    }
+}

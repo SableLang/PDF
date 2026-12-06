@@ -7,19 +7,18 @@ module RepeatingHeaderFooterTests
 // nothing left, the space checks, right to left, the fluent methods and
 // their chaining, and pages: the header and footer on every page the
 // content is on and not after it, the footer following the content.
-//
-// The stand-in elements below are #55's until it lands.
 
 import Sable.Testing
 import Sable.Math.Geometry.{ Matrix3x2, Vector2 }
 import Pdf.Canvas
 import Pdf.Layout
+import Pdf.Testing
 
-fn parts(header: SpacePlan, content: SpacePlan, footer: SpacePlan) -> (RepeatingHeaderFooter, Probe, Probe, Probe) {
+fn parts(header: SpacePlan, content: SpacePlan, footer: SpacePlan) -> (RepeatingHeaderFooter, ElementMock, ElementMock, ElementMock) {
     let element = RepeatingHeaderFooter()
-    let top = Probe(header)
-    let middle = Probe(content)
-    let bottom = Probe(footer)
+    let top = ElementMock(plan: header)
+    let middle = ElementMock(plan: content)
+    let bottom = ElementMock(plan: footer)
     element.header = top
     element.content = middle
     element.footer = bottom
@@ -27,6 +26,10 @@ fn parts(header: SpacePlan, content: SpacePlan, footer: SpacePlan) -> (Repeating
 }
 
 let space: Size = Size(width: 400, height: 300)
+
+fn at(_ x: F32, _ y: F32) -> Matrix3x2 {
+    return Matrix3x2(translation: Vector2(x, y))
+}
 
 @test
 fn measureReturnsWrapWhenHeaderReturnsWrap() {
@@ -51,7 +54,7 @@ fn measureReturnsWrapWhenHeaderReturnsPartialRender() {
     let (element, _, middle, _) = parts(header: SpacePlan.partialRender(width: 100, height: 50), content: SpacePlan.fullRender(width: 100, height: 100), footer: SpacePlan.fullRender(width: 100, height: 50))
     expect(element.measure(space).wrapReason == "The repeating header does not fit fully on the page.")
     // A header that does not fit counts as no height.
-    expect(middle.offered == [Size(width: 400, height: 250)])
+    expect(middle.measured == [Size(width: 400, height: 250)])
 }
 
 @test
@@ -64,9 +67,9 @@ fn measureReturnsWrapWhenFooterReturnsPartialRender() {
 fn measureReturnsPartialRenderWhenContentReturnsPartialRender() {
     let (element, top, middle, bottom) = parts(header: SpacePlan.fullRender(width: 150, height: 50), content: SpacePlan.partialRender(width: 100, height: 100), footer: SpacePlan.fullRender(width: 120, height: 50))
     expect(element.measure(space) == SpacePlan.partialRender(width: 150, height: 200))
-    expect(top.offered == [space])
-    expect(bottom.offered == [space])
-    expect(middle.offered == [Size(width: 400, height: 200)])
+    expect(top.measured == [space])
+    expect(bottom.measured == [space])
+    expect(middle.measured == [Size(width: 400, height: 200)])
 }
 
 @test
@@ -85,7 +88,7 @@ fn contentWithNothingLeftIsEmpty() {
 fn anEmptyHeaderAndFooterTakeNoRoom() {
     let (element, _, middle, _) = parts(header: SpacePlan.empty(), content: SpacePlan.fullRender(width: 100, height: 100), footer: SpacePlan.empty())
     expect(element.measure(space) == SpacePlan.fullRender(width: 100, height: 100))
-    expect(middle.offered == [space])
+    expect(middle.measured == [space])
 }
 
 @test
@@ -193,198 +196,58 @@ fn composeErrorsInsideArePartOfTheDocument() {
 
 @test
 fn theHeaderAndFooterAreOnEveryPageOfTheContent() {
-    let header = Lines(1)
-    let footer = Lines(1)
-    let content = Lines(20)
-    let after = Lines(5)
-    let block = composed { slot in
-        _ = slot.repeatingHeader { top in _ = top.attach(header) }
-            .repeatingFooter { bottom in _ = bottom.attach(footer) }
-            .attach(content)
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.column { column in
+            column.item()
+                .repeatingHeader { top in top.mock("header").continuousBlock(width: 50, height: 10) }
+                .repeatingFooter { bottom in bottom.mock("footer").continuousBlock(width: 50, height: 10) }
+                .mock("content")
+                .continuousBlock(width: 50, height: 200)
+            column.item().mock("after").continuousBlock(width: 50, height: 50)
+        }
     }
 
-    let context = render(Page(width: 100, height: 100, columnOf([block, after])))
-    expect(context.documentLength == 4)
-    expect(content.log == ["1:8", "2:8", "3:4"])
-    // Not after the content is done: page 4 has what follows only.
-    expect(header.log == ["1:1", "2:1", "3:1"])
-    expect(footer.log == ["1:1", "2:1", "3:1"])
-    // The footer follows the content; it is not pinned to the bottom.
-    expect(footer.drawnAt == [at(0, 90), at(0, 90), at(0, 50)])
-    expect(after.log == ["3:4", "4:1"])
+    // Not after the content is done: page 4 has what follows only. The
+    // footer follows the content; it is not pinned to the bottom.
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 50, height: 100)
+            page.mock("header").position(x: 0, y: 0).size(width: 50, height: 10)
+            page.mock("content").position(x: 0, y: 10).size(width: 50, height: 80)
+            page.mock("footer").position(x: 0, y: 90).size(width: 50, height: 10)
+        }
+
+        document.page { page in
+            page.requiredArea(width: 50, height: 100)
+            page.mock("header").position(x: 0, y: 0).size(width: 50, height: 10)
+            page.mock("content").position(x: 0, y: 10).size(width: 50, height: 80)
+            page.mock("footer").position(x: 0, y: 90).size(width: 50, height: 10)
+        }
+
+        document.page { page in
+            page.requiredArea(width: 50, height: 100)
+            page.mock("header").position(x: 0, y: 0).size(width: 50, height: 10)
+            page.mock("content").position(x: 0, y: 10).size(width: 50, height: 40)
+            page.mock("footer").position(x: 0, y: 50).size(width: 50, height: 10)
+            page.mock("after").position(x: 0, y: 60).size(width: 100, height: 40)
+        }
+
+        document.page { page in
+            page.requiredArea(width: 50, height: 10)
+            page.mock("after").position(x: 0, y: 0).size(width: 100, height: 10)
+        }
+    }
 }
 
 @test
 fn theSamePagesWithTheLayoutCache() {
     let root = Container.detached()
-    _ = root.repeatingHeader { top in _ = top.attach(Lines(1)) }.attach(Lines(20))
-    var options = uncached()
-    options.enableCaching = true
-    expect(render(Page(width: 100, height: 100, root), options: options).documentLength == 3)
-}
-
-// ---- Stand-ins until #55's engines land ---------------------------------------
-
-// Measures as it is told; records the sizes it is offered and drawn in, and
-// the matrix it is drawn under when it has a canvas.
-final class Probe: Element {
-    var plan: SpacePlan
-    var offered: Size[>..] = []
-    var drawn: Size[>..] = []
-    var drawnAt: Matrix3x2[>..] = []
-
-    init(_ plan: SpacePlan) {
-        self.plan = plan
-        super.init()
-    }
-
-    override fn measure(_ available: Size) -> SpacePlan {
-        offered.append(available)
-        return plan
-    }
-
-    override fn draw(_ available: Size) {
-        drawn.append(available)
-        if let target = canvas {
-            drawnAt.append(target.matrix)
-        }
-    }
-}
-
-// Lines of a height, as many on a page as fit. In the second pass, it logs
-// "page:lines" for each draw and the matrix it was drawn under.
-final class Lines: Element, Stateful, PageContextAware {
-    var pageContext = PageContext()
-    let count: Int
-    let lineHeight: F32
-    let width: F32
-    var next = 0
-    var log: String[>..] = []
-    var drawnAt: Matrix3x2[>..] = []
-
-    init(_ count: Int, lineHeight: F32 = 10, width: F32 = 50) {
-        self.count = count
-        self.lineHeight = lineHeight
-        self.width = width
-        super.init()
-    }
-
-    override fn measure(_ available: Size) -> SpacePlan {
-        let left = count - next
-        if left == 0 {
-            return SpacePlan.empty()
-        }
-
-        let fits = (available.height / lineHeight + Size.epsilon).floor() as Int
-        if fits <= 0 {
-            return SpacePlan.wrap("No line fits.")
-        }
-
-        if fits < left {
-            return SpacePlan.partialRender(width: width, height: (fits as F32) * lineHeight)
-        }
-
-        return SpacePlan.fullRender(width: width, height: (left as F32) * lineHeight)
-    }
-
-    override fn draw(_ available: Size) {
-        var drawnHere = 0
-        var y: F32 = 0
-        while next < count && y + lineHeight <= available.height + Size.epsilon {
-            y += lineHeight
-            next += 1
-            drawnHere += 1
-        }
-
-        if !pageContext.isInitialRenderingPhase {
-            log.append("\(pageContext.currentPage):\(drawnHere)")
-            if let target = canvas {
-                drawnAt.append(target.matrix)
-            }
-        }
-    }
-
-    fn resetState(hard: Bool) {
-        next = 0
-    }
-
-    fn saveState() -> any Any => next
-
-    fn restoreState(_ state: any Any) {
-        next = state as! Int
-    }
-}
-
-// A page of a fixed size around its content, as #44's page does.
-final class Page: Element {
-    let size: Size
-    var child: Element
-
-    init(width: F32, height: F32, _ content: Element) {
-        size = Size(width: width, height: height)
-        child = content
-        super.init()
-    }
-
-    override fn children() -> Element[>..] => [child]
-
-    override fn createProxy(_ wrap: (Element) -> Element) {
-        child = wrap(child)
-    }
-
-    override fn measure(_ available: Size) -> SpacePlan {
-        let plan = child.measure(size)
-        return match plan.type {
-            case .Wrap          => plan
-            case .Empty         => plan
-            case .PartialRender => SpacePlan.partialRender(size)
-            case .FullRender    => SpacePlan.fullRender(size)
-        }
-    }
-
-    override fn draw(_ available: Size) {
-        child.draw(size)
-    }
-}
-
-fn at(_ x: F32, _ y: F32) -> Matrix3x2 {
-    return Matrix3x2(translation: Vector2(x, y))
-}
-
-fn uncached() -> GenerationOptions {
+    root.width(100).height(100)
+        .repeatingHeader { top in top.continuousBlock(width: 50, height: 10) }
+        .continuousBlock(width: 50, height: 200)
     var options = GenerationOptions()
-    options.enableCaching = false
-    options.pageLimit = 20
-    return options
-}
-
-fn render(_ root: Element, options: GenerationOptions = uncached()) -> PageContext {
-    return try! DocumentGenerator.renderDocument(root, to: DiscardDocumentCanvas(), options: options)
-}
-
-// A page 100 by 100 around `content`, under a repeating header `build`
-// composes.
-fn underHeader(_ build: (Container) -> Void, _ content: Element) -> Element {
-    let root = Container.detached()
-    _ = root.repeatingHeader(build).attach(content)
-    return Page(width: 100, height: 100, root)
-}
-
-// What `build` composes into a detached container.
-fn composed(_ build: (Container) -> Void) -> Element {
-    let slot = Container.detached()
-    build(slot)
-    return slot
-}
-
-// Items one under the other in a column, nothing between them.
-fn columnOf(_ items: Element[>..]) -> Element {
-    let root = Container.detached()
-    root.column { column in
-        for item in items {
-            _ = column.item().attach(item)
-        }
-    }
-
-    return root
+    options.enableCaching = true
+    let context = try! DocumentGenerator.renderDocument(root, to: DiscardDocumentCanvas(), options: options)
+    expect(context.documentLength == 3)
 }

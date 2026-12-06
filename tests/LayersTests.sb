@@ -1,462 +1,162 @@
 module LayersTests
 
-// Layers: QuestPDF.UnitTests' LayersTests, ported (a scripted plan of what
-// each layer is asked, as QuestPDF's TestPlan checks it, until #55): the
-// primary layer's plan and wrap; every layer drawn in order, a layer that
-// wraps left out. Added: the shortcuts' order, a secondary layer started
-// again on every page of a three-page primary layer, and the validation.
+// Layers: QuestPDF.UnitTests' LayersTests, ported onto Pdf.Testing's
+// TestPlan: the primary layer's plan and wrap; every layer drawn in order, a
+// layer that wraps left out. Added, as layout tests: the shortcuts' order, a
+// secondary layer started again on every page of a three-page primary layer,
+// and the validation.
 
 import Sable.Testing
-import Sable.Math.Geometry
-import Pdf.Canvas
 import Pdf.Layout
-
-// ---- The layout test engine ---------------------------------------------------
-//
-// QuestPDF.LayoutTests' LayoutTest, in brief, until #55's engines land: the
-// content is laid out page by page in a fixed space, and each page is
-// checked by the size the content measured and where and how big each
-// mocked element was drawn. A wrap is the error the page loop would raise.
-
-@derive(Equatable, Debug)
-struct Drawn {
-    let id: String
-    let x: F32
-    let y: F32
-    let width: F32
-    let height: F32
-}
-
-fn at(_ id: String, _ x: F32, _ y: F32, _ width: F32, _ height: F32) -> Drawn {
-    return Drawn(id: id, x: x, y: y, width: width, height: height)
-}
-
-@derive(Equatable, Debug)
-struct Page {
-    let width: F32
-    let height: F32
-    let drawn: Drawn[>..]
-}
-
-fn page(_ width: F32, _ height: F32, _ drawn: Drawn[>..] = []) -> Page {
-    return Page(width: width, height: height, drawn: drawn)
-}
-
-final class Log {
-    var drawn: Drawn[>..] = []
-}
-
-// Records where it is drawn and passes everything to its child: QuestPDF's
-// Mock and ElementObserver.
-final class Mock: Element {
-    let id: String
-    let log: Log
-    var child: Element = Empty()
-
-    init(_ id: String, _ log: Log) {
-        self.id = id
-        self.log = log
-        super.init()
-    }
-
-    override fn children() -> Element[>..] => [child]
-
-    override fn createProxy(_ wrap: (Element) -> Element) {
-        child = wrap(child)
-    }
-
-    override fn measure(_ available: Size) -> SpacePlan => child.measure(available)
-
-    override fn draw(_ available: Size) {
-        // What is drawn to measure (MultiColumn) is not shown: not kept.
-        let matrix = canvas!.matrix
-        if canvas!.kind != .Discard {
-            log.drawn.append(Drawn(id: id, x: matrix.m31, y: matrix.m32, width: available.width, height: available.height))
-        }
-
-        child.draw(available)
-    }
-}
-
-// A block that fits whole or not at all: QuestPDF's SolidBlock.
-final class Solid: Element, Stateful {
-    let width: F32
-    let height: F32
-    var isRendered = false
-
-    init(_ width: F32, _ height: F32) {
-        self.width = width
-        self.height = height
-        super.init()
-    }
-
-    override fn measure(_ available: Size) -> SpacePlan {
-        if isRendered {
-            return SpacePlan.empty()
-        }
-
-        if width.isGreater(than: available.width) {
-            return SpacePlan.wrap("The content requires more horizontal space than available.")
-        }
-
-        if height.isGreater(than: available.height) {
-            return SpacePlan.wrap("The content requires more vertical space than available.")
-        }
-
-        return SpacePlan.fullRender(width: width, height: height)
-    }
-
-    override fn draw(_ available: Size) {
-        isRendered = true
-    }
-
-    fn resetState(hard: Bool) {
-        isRendered = false
-    }
-
-    fn saveState() -> any Any => isRendered
-
-    fn restoreState(_ state: any Any) {
-        isRendered = state as! Bool
-    }
-}
-
-// A block that splits over as many pages as it needs: QuestPDF's
-// ContinuousBlock.
-final class Continuous: Element, Stateful {
-    let width: F32
-    let height: F32
-    var offset: F32 = 0
-
-    init(_ width: F32, _ height: F32) {
-        self.width = width
-        self.height = height
-        super.init()
-    }
-
-    override fn measure(_ available: Size) -> SpacePlan {
-        if width.isGreater(than: available.width) {
-            return SpacePlan.wrap("The content requires more horizontal space than available.")
-        }
-
-        if available.height < Size.epsilon {
-            return SpacePlan.wrap("The content requires more vertical space than available.")
-        }
-
-        let remaining = height - offset
-        if remaining < Size.epsilon {
-            return SpacePlan.fullRender(width: 0, height: 0)
-        }
-
-        if remaining > available.height {
-            return SpacePlan.partialRender(width: width, height: available.height)
-        }
-
-        return SpacePlan.fullRender(width: width, height: remaining)
-    }
-
-    override fn draw(_ available: Size) {
-        offset += (height - offset).min(other: available.height)
-        if offset > height - Size.epsilon {
-            offset = 0
-        }
-    }
-
-    fn resetState(hard: Bool) {
-        offset = 0
-    }
-
-    fn saveState() -> any Any => offset
-
-    fn restoreState(_ state: any Any) {
-        offset = state as! F32
-    }
-}
-
-struct Outcome {
-    let pages: Page[>..]
-    let error: String?
-}
-
-// Lays `root` out in pages of `width` by `height`, at most 20.
-fn run(_ root: Element, _ log: Log, _ width: F32, _ height: F32, direction: ContentDirection = .LeftToRight) -> Outcome {
-    return run(root, log, width, height, direction: direction) { _ in }
-}
-
-// The same, calling `after` with the page number once each page is drawn.
-fn run(_ root: Element, _ log: Log, _ width: F32, _ height: F32, direction: ContentDirection = .LeftToRight, after: (Int) -> Void) -> Outcome {
-    DocumentGenerator.applyContentDirection(root, direction)
-    let canvas = TrackingCanvas(kind: .Semantic)
-    root.visitChildren { element in
-        element.canvas = canvas
-    }
-
-    root.resetStatefulElements(hard: true)
-    let space = Size(width: width, height: height)
-    var pages: Page[>..] = []
-    for number in 1..<21 {
-        log.drawn = []
-        let plan = root.measure(space)
-        if plan.type == .Wrap {
-            return Outcome(pages: pages, error: plan.wrapReason)
-        }
-
-        if plan.type == .Empty {
-            if number == 1 {
-                pages.append(page(0, 0))
-            }
-
-            break
-        }
-
-        root.draw(space)
-        expect(canvas.matrix == Matrix3x2.identity, "the canvas is put back after drawing")
-        pages.append(Page(width: plan.width, height: plan.height, drawn: log.drawn))
-        after(number)
-        if plan.type == .FullRender {
-            break
-        }
-    }
-
-    return Outcome(pages: pages, error: none)
-}
-
-// Whether two lengths are the same within Size.epsilon.
-fn near(_ a: F32, _ b: F32) -> Bool => (a - b).abs() <= Size.epsilon
-
-fn same(_ actual: Page[>..], _ expected: Page[>..]) -> Bool {
-    if actual.count != expected.count {
-        return false
-    }
-
-    for index in 0..<actual.count {
-        let a = actual[index]
-        let e = expected[index]
-        if !near(a.width, e.width) || !near(a.height, e.height) || a.drawn.count != e.drawn.count {
-            return false
-        }
-
-        for item in 0..<a.drawn.count {
-            let x = a.drawn[item]
-            let y = e.drawn[item]
-            if x.id != y.id || !near(x.x, y.x) || !near(x.y, y.y) || !near(x.width, y.width) || !near(x.height, y.height) {
-                return false
-            }
-        }
-    }
-
-    return true
-}
-
-// Lays the content out and checks the pages against `expected`.
-fn expectPages(_ outcome: Outcome, _ expected: Page[>..], file: String = #file, line: Int = #line) {
-    expect(outcome.error == none, "no layout error: \(outcome.error ?? "")", file: file, line: line)
-    expect(same(outcome.pages, expected), "pages: \(outcome.pages)\nexpected: \(expected)", file: file, line: line)
-}
-
-// ---- A scripted plan (QuestPDF's TestPlan) ----------------------------------------
-
-@derive(Equatable, Debug)
-struct Step {
-    let draws: Bool
-    let id: String
-    let space: Size
-    let plan: SpacePlan
-}
-
-fn measured(_ id: String, _ space: Size, _ plan: SpacePlan) -> Step => Step(draws: false, id: id, space: space, plan: plan)
-
-fn drawn(_ id: String, _ space: Size) -> Step => Step(draws: true, id: id, space: space, plan: SpacePlan.empty())
-
-final class Script {
-    var steps: Step[>..] = []
-    var next = 0
-    var failures: String[>..] = []
-
-    fn take(_ actual: String) -> Step? {
-        if next >= steps.count {
-            failures.append("unexpected \(actual)")
-            return none
-        }
-
-        next += 1
-        return steps[next - 1]
-    }
-
-    var isDone: Bool => next == steps.count && failures.isEmpty
-}
-
-// A child that answers as the script says, and checks it was asked what the
-// script expects next.
-final class Scripted: Element {
-    let id: String
-    let script: Script
-
-    init(_ id: String, _ script: Script) {
-        self.id = id
-        self.script = script
-        super.init()
-    }
-
-    override fn measure(_ available: Size) -> SpacePlan {
-        if let step = script.take("measure \(id) \(available)") {
-            if !step.draws && step.id == id && step.space == available {
-                return step.plan
-            }
-
-            script.failures.append("expected \(step), got measure \(id) \(available)")
-        }
-
-        return SpacePlan.wrap("unscripted")
-    }
-
-    override fn draw(_ available: Size) {
-        if let step = script.take("draw \(id) \(available)") {
-            if step != drawn(id, available) {
-                script.failures.append("expected \(step), got draw \(id) \(available)")
-            }
-        }
-    }
-}
+import Pdf.Testing
 
 let space = Size(width: 800, height: 600)
 
-// Background, main (primary) and foreground layers over scripted children.
-fn layers(_ script: Script) -> Layers {
-    let layers = Layers()
-    let background = Layer(isPrimary: false)
-    let main = Layer(isPrimary: true)
-    let foreground = Layer(isPrimary: false)
-    _ = background.attach(Scripted("background", script))
-    _ = main.attach(Scripted("main", script))
-    _ = foreground.attach(Scripted("foreground", script))
-    layers.layers = [background, main, foreground]
-    return layers
+// Background, main (primary) and foreground layers over the plan's children.
+fn layers() -> TestPlan {
+    return TestPlan.of { plan in
+        let layers = Layers()
+        let background = Layer(isPrimary: false)
+        let main = Layer(isPrimary: true)
+        let foreground = Layer(isPrimary: false)
+        _ = background.attach(plan.child("background"))
+        _ = main.attach(plan.child("main"))
+        _ = foreground.attach(plan.child("foreground"))
+        layers.layers = [background, main, foreground]
+        return layers
+    }
 }
 
 // ---- QuestPDF.UnitTests LayersTests --------------------------------------------
 
 @test
 fn measureWrap() {
-    let script = Script()
-    script.steps = [measured("main", space, SpacePlan.wrap("Mock"))]
-    let plan = layers(script).measure(space)
-    expect(plan == SpacePlan.wrap("The content of the primary layer does not fit (even partially) the available space."))
-    expect(script.isDone, "\(script.failures)")
+    layers()
+        .measureElement(space)
+        .expectChildMeasure("main", expectedInput: space, returns: SpacePlan.wrap("Mock"))
+        .checkMeasureResult(SpacePlan.wrap("The content of the primary layer does not fit (even partially) the available space."))
 }
 
 @test
 fn measurePartialRender() {
-    let script = Script()
-    script.steps = [measured("main", space, SpacePlan.partialRender(width: 700, height: 500))]
-    expect(layers(script).measure(space) == SpacePlan.partialRender(width: 700, height: 500))
-    expect(script.isDone, "\(script.failures)")
+    layers()
+        .measureElement(space)
+        .expectChildMeasure("main", expectedInput: space, returns: SpacePlan.partialRender(width: 700, height: 500))
+        .checkMeasureResult(SpacePlan.partialRender(width: 700, height: 500))
 }
 
 @test
 fn measureFullRender() {
-    let script = Script()
-    script.steps = [measured("main", space, SpacePlan.fullRender(width: 500, height: 400))]
-    expect(layers(script).measure(space) == SpacePlan.fullRender(width: 500, height: 400))
-    expect(script.isDone, "\(script.failures)")
+    layers()
+        .measureElement(space)
+        .expectChildMeasure("main", expectedInput: space, returns: SpacePlan.fullRender(width: 500, height: 400))
+        .checkMeasureResult(SpacePlan.fullRender(width: 500, height: 400))
 }
 
 @test
 fn drawSimple() {
-    let script = Script()
-    script.steps = [
-        measured("background", space, SpacePlan.fullRender(width: 100, height: 200)),
-        drawn("background", space),
-        measured("main", space, SpacePlan.partialRender(width: 200, height: 300)),
-        drawn("main", space),
-        measured("foreground", space, SpacePlan.fullRender(width: 300, height: 400)),
-        drawn("foreground", space),
-    ]
-
-    layers(script).draw(space)
-    expect(script.isDone, "\(script.failures)")
+    layers()
+        .drawElement(space)
+        .expectChildMeasure("background", expectedInput: space, returns: SpacePlan.fullRender(width: 100, height: 200))
+        .expectChildDraw("background", expectedInput: space)
+        .expectChildMeasure("main", expectedInput: space, returns: SpacePlan.partialRender(width: 200, height: 300))
+        .expectChildDraw("main", expectedInput: space)
+        .expectChildMeasure("foreground", expectedInput: space, returns: SpacePlan.fullRender(width: 300, height: 400))
+        .expectChildDraw("foreground", expectedInput: space)
+        .checkDrawResult()
 }
 
 @test
 fn drawWhenSecondaryLayerWrapsSkipsThatLayer1() {
-    let script = Script()
-    script.steps = [
-        measured("background", space, SpacePlan.partialRender(width: 100, height: 200)),
-        drawn("background", space),
-        measured("main", space, SpacePlan.partialRender(width: 200, height: 300)),
-        drawn("main", space),
-        measured("foreground", space, SpacePlan.wrap("Mock")),
-    ]
-
-    layers(script).draw(space)
-    expect(script.isDone, "\(script.failures)")
+    layers()
+        .drawElement(space)
+        .expectChildMeasure("background", expectedInput: space, returns: SpacePlan.partialRender(width: 100, height: 200))
+        .expectChildDraw("background", expectedInput: space)
+        .expectChildMeasure("main", expectedInput: space, returns: SpacePlan.partialRender(width: 200, height: 300))
+        .expectChildDraw("main", expectedInput: space)
+        .expectChildMeasure("foreground", expectedInput: space, returns: SpacePlan.wrap("Mock"))
+        .checkDrawResult()
 }
 
 @test
 fn drawWhenSecondaryLayerWrapsSkipsThatLayer2() {
-    let script = Script()
-    script.steps = [
-        measured("background", space, SpacePlan.wrap("Mock")),
-        measured("main", space, SpacePlan.partialRender(width: 200, height: 300)),
-        drawn("main", space),
-        measured("foreground", space, SpacePlan.partialRender(width: 300, height: 400)),
-        drawn("foreground", space),
-    ]
-
-    layers(script).draw(space)
-    expect(script.isDone, "\(script.failures)")
+    layers()
+        .drawElement(space)
+        .expectChildMeasure("background", expectedInput: space, returns: SpacePlan.wrap("Mock"))
+        .expectChildMeasure("main", expectedInput: space, returns: SpacePlan.partialRender(width: 200, height: 300))
+        .expectChildDraw("main", expectedInput: space)
+        .expectChildMeasure("foreground", expectedInput: space, returns: SpacePlan.partialRender(width: 300, height: 400))
+        .expectChildDraw("foreground", expectedInput: space)
+        .checkDrawResult()
 }
 
 // ---- Added -----------------------------------------------------------------------
 
-fn mock(_ log: Log, _ container: Container, _ id: String, _ child: Element = Empty()) {
-    let mock = container.attach(Mock(id, log))
-    mock.child = child
-}
-
 @test
 fn aSecondaryLayerIsDrawnOnEveryPageOfThePrimaryOne() {
-    let log = Log()
-    let root = Container.detached()
-    root.layers { layers in
-        mock(log, layers.layer(), "background", Solid(100, 100))
-        mock(log, layers.primaryLayer(), "main", Continuous(50, 250))
-        mock(log, layers.layer(), "foreground", Continuous(20, 150))
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.layers { layers in
+            layers.layer().mock("background").solidBlock(width: 100, height: 100)
+            layers.primaryLayer().mock("main").continuousBlock(width: 50, height: 250)
+            layers.layer().mock("foreground").continuousBlock(width: 20, height: 150)
+        }
     }
 
-    expectPages(run(root, log, 100, 100), [
-        page(50, 100, [at("background", 0, 0, 100, 100), at("main", 0, 0, 100, 100), at("foreground", 0, 0, 100, 100)]),
-        page(50, 100, [at("background", 0, 0, 100, 100), at("main", 0, 0, 100, 100), at("foreground", 0, 0, 100, 100)]),
-        page(50, 50, [at("background", 0, 0, 100, 100), at("main", 0, 0, 100, 100), at("foreground", 0, 0, 100, 100)]),
-    ])
+    test.expectDrawResult { document in
+        for height in [F32(100), F32(100), F32(50)] {
+            document.page { page in
+                page.requiredArea(width: 50, height: height)
+                page.mock("background").position(x: 0, y: 0).size(width: 100, height: 100)
+                page.mock("main").position(x: 0, y: 0).size(width: 100, height: 100)
+                page.mock("foreground").position(x: 0, y: 0).size(width: 100, height: 100)
+            }
+        }
+    }
 }
 
 @test
 fn backgroundLayerIsBelowTheContent() {
-    let log = Log()
-    let root = Container.detached()
-    let content = root.backgroundLayer { layer in
-        mock(log, layer, "background")
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { root in
+        let content = root.backgroundLayer { layer in
+            _ = layer.mock("background")
+        }
+
+        content.mock("content").solidBlock(width: 10, height: 10)
+        let layers = root.child as! Layers
+        expect(layers.layers.count == 2 && !layers.layers[0].isPrimary && layers.primary === content)
     }
 
-    mock(log, content, "content", Solid(10, 10))
-    let layers = root.child as! Layers
-    expect(layers.layers.count == 2 && !layers.layers[0].isPrimary && layers.primary === content)
-    expectPages(run(root, log, 100, 100), [page(10, 10, [at("background", 0, 0, 100, 100), at("content", 0, 0, 100, 100)])])
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 10, height: 10)
+            page.mock("background").position(x: 0, y: 0).size(width: 100, height: 100)
+            page.mock("content").position(x: 0, y: 0).size(width: 100, height: 100)
+        }
+    }
 }
 
 @test
 fn foregroundLayerIsOverTheContent() {
-    let log = Log()
-    let root = Container.detached()
-    let content = root.foregroundLayer { layer in
-        mock(log, layer, "foreground")
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { root in
+        let content = root.foregroundLayer { layer in
+            _ = layer.mock("foreground")
+        }
+
+        content.mock("content").solidBlock(width: 10, height: 10)
+        let layers = root.child as! Layers
+        expect(layers.layers.count == 2 && layers.layers[0] === content && !layers.layers[1].isPrimary)
     }
 
-    mock(log, content, "content", Solid(10, 10))
-    let layers = root.child as! Layers
-    expect(layers.layers.count == 2 && layers.layers[0] === content && !layers.layers[1].isPrimary)
-    expectPages(run(root, log, 100, 100), [page(10, 10, [at("content", 0, 0, 100, 100), at("foreground", 0, 0, 100, 100)])])
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 10, height: 10)
+            page.mock("content").position(x: 0, y: 0).size(width: 100, height: 100)
+            page.mock("foreground").position(x: 0, y: 0).size(width: 100, height: 100)
+        }
+    }
 }
 
 @test

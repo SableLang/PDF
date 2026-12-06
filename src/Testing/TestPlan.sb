@@ -1,0 +1,271 @@
+module Pdf.Testing
+
+import Sable.Drawing.{ Color, PointF, RectF, SizeF }
+import Sable.Testing
+import Anbu.Draw.{ ImageHandle }
+import Pdf.Canvas
+import Pdf.Layout
+
+/// A scripted conversation between one element and its mocked children
+/// (QuestPDF's `TestPlan`, from its unit test engine).
+///
+/// The plan is a queue of steps, checked in order. What the element is
+/// asked to do is queued (`measureElement(_:)`, `drawElement(_:)`), then
+/// what it is expected to ask of its children (`expectChildMeasure`,
+/// `expectChildDraw`) and of the canvas (`expectCanvas…`); a check
+/// (`checkMeasureResult(_:)`, `checkDrawResult()`) runs it. Anything the
+/// element does that is not the next step fails the test with
+/// "Expected: <step>, got <what it did>", both told in full.
+///
+/// The children are made by the plan (`child(_:)`): each takes the next
+/// step on measure and draw, and answers what its step says. The element is
+/// given a `MockCanvas` that reports to the plan.
+///
+/// ```sable
+/// let plan = TestPlan.of { plan in
+///     let slot = Container.detached()
+///     _ = slot.attach(plan.child())
+///     return slot
+/// }
+///
+/// plan.measureElement(Size(width: 100, height: 50))
+///     .expectChildMeasure(expectedInput: Size(width: 100, height: 50), returns: SpacePlan.fullRender(width: 40, height: 20))
+///     .checkMeasureResult(SpacePlan.fullRender(width: 40, height: 20))
+/// plan.drawElement(Size(width: 40, height: 20))
+///     .expectChildDraw(expectedInput: Size(width: 40, height: 20))
+///     .checkDrawResult()
+/// assert(plan.isComplete)
+/// ```
+package final class TestPlan {
+    var element: Element? = none
+    var steps: TestPlanOperation[>..] = []
+    var next = 0
+
+    /// What went against the plan so far, in order; each is reported by
+    /// the next check.
+    package private(set) var failures: String[>..] = []
+    var reported = 0
+
+    init() { }
+
+    /// A plan for the element `create` makes, given the plan for its
+    /// children (QuestPDF `TestPlan.For`).
+    package static fn of(_ create: (TestPlan) -> Element) -> TestPlan {
+        let plan = TestPlan()
+        plan.element = create(plan)
+        return plan
+    }
+
+    /// A child called `id` that takes the next step on measure and draw
+    /// (QuestPDF `CreateChild`).
+    package fn child(_ id: String = "child") -> Element {
+        return ElementMock(id: id, measure: { space in self.childMeasured(id, space) }, draw: { space in self.take(.ChildDraw(id: id, input: space)) })
+    }
+
+    /// Whether every step was taken and nothing unexpected happened.
+    package var isComplete: Bool => next == steps.count && failures.isEmpty
+
+    // ---- The steps ----------------------------------------------------------
+
+    /// Queues measuring the element in `space` (QuestPDF `MeasureElement`).
+    @discardable
+    package fn measureElement(_ space: Size) -> TestPlan => queue(.ElementMeasure(space))
+
+    /// Queues drawing the element in `space` (QuestPDF `DrawElement`).
+    @discardable
+    package fn drawElement(_ space: Size) -> TestPlan => queue(.ElementDraw(space))
+
+    /// Expects the child `id` measured next in exactly `expectedInput`; it
+    /// answers `returns` (QuestPDF `ExpectChildMeasure`).
+    @discardable
+    package fn expectChildMeasure(_ id: String = "child", expectedInput: Size, returns: SpacePlan) -> TestPlan {
+        return queue(.ChildMeasure(id: id, input: expectedInput, returns: returns))
+    }
+
+    /// Expects the child `id` drawn next in exactly `expectedInput`
+    /// (QuestPDF `ExpectChildDraw`).
+    @discardable
+    package fn expectChildDraw(_ id: String = "child", expectedInput: Size) -> TestPlan {
+        return queue(.ChildDraw(id: id, input: expectedInput))
+    }
+
+    /// Expects the canvas moved by `x`, `y` next.
+    @discardable
+    package fn expectCanvasTranslate(x: F32, y: F32) -> TestPlan => queue(.Canvas(.Translate(PointF(x: x, y: y))))
+
+    /// Expects the canvas scaled by `x`, `y` next.
+    @discardable
+    package fn expectCanvasScale(x: F32, y: F32) -> TestPlan => queue(.Canvas(.Scale(x: x, y: y)))
+
+    /// Expects the canvas turned by `degrees` next.
+    @discardable
+    package fn expectCanvasRotate(_ degrees: F32) -> TestPlan => queue(.Canvas(.Rotate(degrees)))
+
+    /// Expects the canvas's state saved next.
+    @discardable
+    package fn expectCanvasSave() -> TestPlan => queue(.Canvas(.Save))
+
+    /// Expects the canvas's state restored next.
+    @discardable
+    package fn expectCanvasRestore() -> TestPlan => queue(.Canvas(.Restore))
+
+    /// Expects a clip to `rect` next.
+    @discardable
+    package fn expectCanvasClipRectangle(_ rect: RectF) -> TestPlan => queue(.Canvas(.ClipRectangle(rect)))
+
+    /// Expects a rectangle of `color` drawn at `position` in `size` next.
+    @discardable
+    package fn expectCanvasDrawRectangle(position: PointF, size: SizeF, color: Color) -> TestPlan {
+        return queue(.Canvas(.DrawRectangle(position: position, size: size, paint: CanvasPaint(color: color))))
+    }
+
+    /// Expects `image` drawn in `size` next.
+    @discardable
+    package fn expectCanvasDrawImage(_ image: ImageHandle, size: SizeF) -> TestPlan => queue(.Canvas(.DrawImage(image, size: size)))
+
+    fn queue(_ step: TestPlanOperation) -> TestPlan {
+        steps.append(step)
+        return self
+    }
+
+    // ---- The checks ---------------------------------------------------------
+
+    /// Measures the element in the space of the next step, which must be
+    /// `measureElement(_:)`, and expects `expected`: the same kind, width
+    /// and height within `Size.epsilon`, and wrap reason (QuestPDF
+    /// `CheckMeasureResult`).
+    @discardable
+    package fn checkMeasureResult(_ expected: SpacePlan, file: String = #file, line: Int = #line) -> TestPlan {
+        measureAndCompare(expected)
+        report(file: file, line: line)
+        return self
+    }
+
+    /// What `checkMeasureResult(_:)` does, keeping what differs in
+    /// `failures` without failing the test.
+    package fn measureAndCompare(_ expected: SpacePlan) {
+        guard let space = nextElementStep(measuring: true) else {
+            return
+        }
+
+        let actual = mounted().measure(space)
+        if actual.type != expected.type || !Size.equal(actual.size, expected.size) || actual.wrapReason != expected.wrapReason {
+            failures.append("Expected: \(TestPlan.describe(expected)), got \(TestPlan.describe(actual))")
+        }
+    }
+
+    /// Draws the element in the space of the next step, which must be
+    /// `drawElement(_:)`, and expects every step after it to have been
+    /// taken (QuestPDF `CheckDrawResult`).
+    @discardable
+    package fn checkDrawResult(file: String = #file, line: Int = #line) -> TestPlan {
+        drawAndCompare()
+        report(file: file, line: line)
+        return self
+    }
+
+    /// What `checkDrawResult()` does, keeping what differs in `failures`
+    /// without failing the test.
+    package fn drawAndCompare() {
+        guard let space = nextElementStep(measuring: false) else {
+            return
+        }
+
+        mounted().draw(space)
+        if next < steps.count {
+            failures.append("Expected: \(steps[next].description), got nothing")
+        }
+    }
+
+    /// Keeps a failure found outside the steps, such as a canvas command
+    /// the mock canvas does not take.
+    package fn fail(_ message: String) {
+        failures.append(message)
+    }
+
+    /// Expects `check` to hold of the element after the steps so far
+    /// (QuestPDF `CheckState`).
+    @discardable
+    package fn checkState(file: String = #file, line: Int = #line, _ check: (Element) -> Bool) -> TestPlan {
+        expect(check(element!), "The element's state is not the one expected.", file: file, line: line)
+        return self
+    }
+
+    // ---- Taking steps -------------------------------------------------------
+
+    /// Takes the next step, which must be `actual`: answers it, or records a
+    /// failure and answers `none`.
+    @discardable
+    package fn take(_ actual: TestPlanOperation) -> TestPlanOperation? {
+        if next >= steps.count {
+            failures.append("Expected: nothing, got \(actual.description)")
+            return none
+        }
+
+        let expected = steps[next]
+        next += 1
+        if expected.description != actual.description {
+            failures.append("Expected: \(expected.description), got \(actual.description)")
+            return none
+        }
+
+        return expected
+    }
+
+    fn childMeasured(_ id: String, _ space: Size) -> SpacePlan {
+        if let step = take(.ChildMeasure(id: id, input: space, returns: SpacePlan.empty())) {
+            if case .ChildMeasure(_, _, let plan) = step {
+                return plan
+            }
+        }
+
+        return SpacePlan.wrap("The test plan did not expect this measure.")
+    }
+
+    // The space of the next step, which must be the element measured (or
+    // drawn); none, with a failure, otherwise.
+    fn nextElementStep(measuring: Bool) -> Size? {
+        if next >= steps.count {
+            failures.append("Expected: nothing, got \(measuring ? "ElementMeasure" : "ElementDraw")")
+            return none
+        }
+
+        let step = steps[next]
+        next += 1
+        if measuring {
+            if case .ElementMeasure(let space) = step {
+                return space
+            }
+        } else {
+            if case .ElementDraw(let space) = step {
+                return space
+            }
+        }
+
+        failures.append("Expected: \(step.description), got \(measuring ? "ElementMeasure" : "ElementDraw")")
+        return none
+    }
+
+    // The element, given a mock canvas reporting to this plan.
+    fn mounted() -> Element {
+        let root = element!
+        DocumentGenerator.injectDependencies(root, canvas: MockCanvas(self), context: PageContext())
+        return root
+    }
+
+    // Fails the test with each failure not yet reported.
+    fn report(file: String, line: Int) {
+        while reported < failures.count {
+            expect(false, failures[reported], file: file, line: line)
+            reported += 1
+        }
+    }
+
+    static fn describe(_ plan: SpacePlan) -> String {
+        guard let reason = plan.wrapReason else {
+            return plan.description
+        }
+
+        return "Wrap \"\(reason)\""
+    }
+}

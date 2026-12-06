@@ -7,557 +7,481 @@ module ColumnTests
 // postponed by KeepTogether and EnsureSpace with horizontal padding; the
 // tolerance; the wraps; a column in a repeated header and in a
 // multi-column; the descriptor's validation, items, proxies and state.
+// The layout tests run on Pdf.Testing's layout test engine.
 
 import Sable.Testing
-import Sable.Math.Geometry
 import Pdf
 import Pdf.Canvas
 import Pdf.Layout
-
-// ---- The layout test engine ---------------------------------------------------
-//
-// QuestPDF.LayoutTests' LayoutTest, in brief, until #55's engines land: the
-// content is laid out page by page in a fixed space, and each page is
-// checked by the size the content measured and where and how big each
-// mocked element was drawn. A wrap is the error the page loop would raise.
-
-@derive(Equatable, Debug)
-struct Drawn {
-    let id: String
-    let x: F32
-    let y: F32
-    let width: F32
-    let height: F32
-}
-
-fn at(_ id: String, _ x: F32, _ y: F32, _ width: F32, _ height: F32) -> Drawn {
-    return Drawn(id: id, x: x, y: y, width: width, height: height)
-}
-
-@derive(Equatable, Debug)
-struct Page {
-    let width: F32
-    let height: F32
-    let drawn: Drawn[>..]
-}
-
-fn page(_ width: F32, _ height: F32, _ drawn: Drawn[>..] = []) -> Page {
-    return Page(width: width, height: height, drawn: drawn)
-}
-
-final class Log {
-    var drawn: Drawn[>..] = []
-}
-
-// Records where it is drawn and passes everything to its child: QuestPDF's
-// Mock and ElementObserver.
-final class Mock: Element {
-    let id: String
-    let log: Log
-    var child: Element = Empty()
-
-    init(_ id: String, _ log: Log) {
-        self.id = id
-        self.log = log
-        super.init()
-    }
-
-    override fn children() -> Element[>..] => [child]
-
-    override fn createProxy(_ wrap: (Element) -> Element) {
-        child = wrap(child)
-    }
-
-    override fn measure(_ available: Size) -> SpacePlan => child.measure(available)
-
-    override fn draw(_ available: Size) {
-        // What is drawn to measure (MultiColumn) is not shown: not kept.
-        let matrix = canvas!.matrix
-        if canvas!.kind != .Discard {
-            log.drawn.append(Drawn(id: id, x: matrix.m31, y: matrix.m32, width: available.width, height: available.height))
-        }
-
-        child.draw(available)
-    }
-}
-
-// A block that fits whole or not at all: QuestPDF's SolidBlock.
-final class Solid: Element, Stateful {
-    let width: F32
-    let height: F32
-    var isRendered = false
-
-    init(_ width: F32, _ height: F32) {
-        self.width = width
-        self.height = height
-        super.init()
-    }
-
-    override fn measure(_ available: Size) -> SpacePlan {
-        if isRendered {
-            return SpacePlan.empty()
-        }
-
-        if width.isGreater(than: available.width) {
-            return SpacePlan.wrap("The content requires more horizontal space than available.")
-        }
-
-        if height.isGreater(than: available.height) {
-            return SpacePlan.wrap("The content requires more vertical space than available.")
-        }
-
-        return SpacePlan.fullRender(width: width, height: height)
-    }
-
-    override fn draw(_ available: Size) {
-        isRendered = true
-    }
-
-    fn resetState(hard: Bool) {
-        isRendered = false
-    }
-
-    fn saveState() -> any Any => isRendered
-
-    fn restoreState(_ state: any Any) {
-        isRendered = state as! Bool
-    }
-}
-
-// A block that splits over as many pages as it needs: QuestPDF's
-// ContinuousBlock.
-final class Continuous: Element, Stateful {
-    let width: F32
-    let height: F32
-    var offset: F32 = 0
-
-    init(_ width: F32, _ height: F32) {
-        self.width = width
-        self.height = height
-        super.init()
-    }
-
-    override fn measure(_ available: Size) -> SpacePlan {
-        if width.isGreater(than: available.width) {
-            return SpacePlan.wrap("The content requires more horizontal space than available.")
-        }
-
-        if available.height < Size.epsilon {
-            return SpacePlan.wrap("The content requires more vertical space than available.")
-        }
-
-        let remaining = height - offset
-        if remaining < Size.epsilon {
-            return SpacePlan.fullRender(width: 0, height: 0)
-        }
-
-        if remaining > available.height {
-            return SpacePlan.partialRender(width: width, height: available.height)
-        }
-
-        return SpacePlan.fullRender(width: width, height: remaining)
-    }
-
-    override fn draw(_ available: Size) {
-        offset += (height - offset).min(other: available.height)
-        if offset > height - Size.epsilon {
-            offset = 0
-        }
-    }
-
-    fn resetState(hard: Bool) {
-        offset = 0
-    }
-
-    fn saveState() -> any Any => offset
-
-    fn restoreState(_ state: any Any) {
-        offset = state as! F32
-    }
-}
-
-struct Outcome {
-    let pages: Page[>..]
-    let error: String?
-}
-
-// Lays `root` out in pages of `width` by `height`, at most 20.
-fn run(_ root: Element, _ log: Log, _ width: F32, _ height: F32, direction: ContentDirection = .LeftToRight) -> Outcome {
-    return run(root, log, width, height, direction: direction) { _ in }
-}
-
-// The same, calling `after` with the page number once each page is drawn.
-fn run(_ root: Element, _ log: Log, _ width: F32, _ height: F32, direction: ContentDirection = .LeftToRight, after: (Int) -> Void) -> Outcome {
-    DocumentGenerator.applyContentDirection(root, direction)
-    let canvas = TrackingCanvas(kind: .Semantic)
-    root.visitChildren { element in
-        element.canvas = canvas
-    }
-
-    root.resetStatefulElements(hard: true)
-    let space = Size(width: width, height: height)
-    var pages: Page[>..] = []
-    for number in 1..<21 {
-        log.drawn = []
-        let plan = root.measure(space)
-        if plan.type == .Wrap {
-            return Outcome(pages: pages, error: plan.wrapReason)
-        }
-
-        if plan.type == .Empty {
-            if number == 1 {
-                pages.append(page(0, 0))
-            }
-
-            break
-        }
-
-        root.draw(space)
-        expect(canvas.matrix == Matrix3x2.identity, "the canvas is put back after drawing")
-        pages.append(Page(width: plan.width, height: plan.height, drawn: log.drawn))
-        after(number)
-        if plan.type == .FullRender {
-            break
-        }
-    }
-
-    return Outcome(pages: pages, error: none)
-}
-
-// Whether two lengths are the same within Size.epsilon.
-fn near(_ a: F32, _ b: F32) -> Bool => (a - b).abs() <= Size.epsilon
-
-fn same(_ actual: Page[>..], _ expected: Page[>..]) -> Bool {
-    if actual.count != expected.count {
-        return false
-    }
-
-    for index in 0..<actual.count {
-        let a = actual[index]
-        let e = expected[index]
-        if !near(a.width, e.width) || !near(a.height, e.height) || a.drawn.count != e.drawn.count {
-            return false
-        }
-
-        for item in 0..<a.drawn.count {
-            let x = a.drawn[item]
-            let y = e.drawn[item]
-            if x.id != y.id || !near(x.x, y.x) || !near(x.y, y.y) || !near(x.width, y.width) || !near(x.height, y.height) {
-                return false
-            }
-        }
-    }
-
-    return true
-}
-
-// Lays the content out and checks the pages against `expected`.
-fn expectPages(_ outcome: Outcome, _ expected: Page[>..], file: String = #file, line: Int = #line) {
-    expect(outcome.error == none, "no layout error: \(outcome.error ?? "")", file: file, line: line)
-    expect(same(outcome.pages, expected), "pages: \(outcome.pages)\nexpected: \(expected)", file: file, line: line)
-}
-
-// ---- Building ------------------------------------------------------------------
-
-// Mocks `id` in `container`, over `child`.
-fn mock(_ log: Log, _ container: Container, _ id: String, _ child: Element = Empty()) {
-    let mock = container.attach(Mock(id, log))
-    mock.child = child
-}
-
-// A column in a shrink() of a new root, built by `build`.
-fn shrunkColumn(_ build: (ColumnDescriptor) -> Void) -> Container {
-    let root = Container.detached()
-    root.shrink().column(build)
-    return root
-}
+import Pdf.Testing
 
 // ---- QuestPDF.LayoutTests ColumnTests -----------------------------------------
 
 @test
 fn typical() {
-    let log = Log()
-    let root = shrunkColumn { column in
-        column.spacing(10)
-        mock(log, column.item(), "a", Continuous(50, 30))
-        mock(log, column.item(), "b", Continuous(40, 20))
-        mock(log, column.item(), "c", Continuous(70, 40))
-        mock(log, column.item(), "d", Continuous(60, 60))
+    let test = LayoutTest.havingSpace(width: 100, height: 140)
+    test.forContent { content in
+        content.shrink().column { column in
+            column.spacing(10)
+            column.item().mock("a").continuousBlock(width: 50, height: 30)
+            column.item().mock("b").continuousBlock(width: 40, height: 20)
+            column.item().mock("c").continuousBlock(width: 70, height: 40)
+            column.item().mock("d").continuousBlock(width: 60, height: 60)
+        }
     }
 
-    expectPages(run(root, log, 100, 140), [
-        page(70, 140, [at("a", 0, 0, 70, 30), at("b", 0, 40, 70, 20), at("c", 0, 70, 70, 40), at("d", 0, 120, 70, 20)]),
-        page(60, 40, [at("d", 0, 0, 60, 40)]),
-    ])
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 70, height: 140)
+            page.mock("a").position(x: 0, y: 0).size(width: 70, height: 30)
+            page.mock("b").position(x: 0, y: 40).size(width: 70, height: 20)
+            page.mock("c").position(x: 0, y: 70).size(width: 70, height: 40)
+            page.mock("d").position(x: 0, y: 120).size(width: 70, height: 20)
+        }
+
+        document.page { page in
+            page.requiredArea(width: 60, height: 40)
+            page.mock("d").position(x: 0, y: 0).size(width: 60, height: 40)
+        }
+    }
 }
 
 @test
 fn singleItem() {
-    let log = Log()
-    let root = shrunkColumn { column in
-        column.spacing(10)
-        mock(log, column.item(), "a", Continuous(50, 30))
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.shrink().column { column in
+            column.spacing(10)
+            column.item().mock("a").continuousBlock(width: 50, height: 30)
+        }
     }
 
-    expectPages(run(root, log, 100, 100), [page(50, 30, [at("a", 0, 0, 50, 30)])])
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 50, height: 30)
+            page.mock("a").position(x: 0, y: 0).size(width: 50, height: 30)
+        }
+    }
 }
 
 @test
 fn noItems() {
-    let log = Log()
-    let root = shrunkColumn { column in
-        column.spacing(10)
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.shrink().column { column in
+            column.spacing(10)
+        }
     }
 
-    expectPages(run(root, log, 100, 100), [page(0, 0)])
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 0, height: 0)
+        }
+    }
 }
 
 @test
 fn zeroHeightItemDoesNotConsumeSpacing() {
-    let log = Log()
-    let root = shrunkColumn { column in
-        column.spacing(10)
-        mock(log, column.item(), "a", Solid(50, 30))
-        mock(log, column.item(), "b", Solid(70, 0))
-        mock(log, column.item(), "c", Solid(50, 20))
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.shrink().column { column in
+            column.spacing(10)
+            column.item().mock("a").solidBlock(width: 50, height: 30)
+            column.item().mock("b").solidBlock(width: 70, height: 0)
+            column.item().mock("c").solidBlock(width: 50, height: 20)
+        }
     }
 
-    expectPages(run(root, log, 100, 100), [page(70, 60, [at("a", 0, 0, 70, 30), at("b", 0, 30, 70, 0), at("c", 0, 40, 70, 20)])])
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 70, height: 60)
+            page.mock("a").position(x: 0, y: 0).size(width: 70, height: 30)
+            page.mock("b").position(x: 0, y: 30).size(width: 70, height: 0)
+            page.mock("c").position(x: 0, y: 40).size(width: 70, height: 20)
+        }
+    }
 }
 
 @test
 fn noSpacing() {
-    let log = Log()
-    let root = shrunkColumn { column in
-        column.spacing(0)
-        mock(log, column.item(), "a", Continuous(50, 30))
-        mock(log, column.item(), "b", Continuous(40, 20))
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.shrink().column { column in
+            column.spacing(0)
+            column.item().mock("a").continuousBlock(width: 50, height: 30)
+            column.item().mock("b").continuousBlock(width: 40, height: 20)
+        }
     }
 
-    expectPages(run(root, log, 100, 100), [page(50, 50, [at("a", 0, 0, 50, 30), at("b", 0, 30, 50, 20)])])
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 50, height: 50)
+            page.mock("a").position(x: 0, y: 0).size(width: 50, height: 30)
+            page.mock("b").position(x: 0, y: 30).size(width: 50, height: 20)
+        }
+    }
 }
 
 @test
 fn partialRenderItem() {
-    let log = Log()
-    let root = shrunkColumn { column in
-        column.spacing(5)
-        mock(log, column.item(), "a", Continuous(50, 40))
-        mock(log, column.item(), "b", Continuous(60, 50))
+    let test = LayoutTest.havingSpace(width: 100, height: 80)
+    test.forContent { content in
+        content.shrink().column { column in
+            column.spacing(5)
+            column.item().mock("a").continuousBlock(width: 50, height: 40)
+            column.item().mock("b").continuousBlock(width: 60, height: 50)
+        }
     }
 
-    expectPages(run(root, log, 100, 80), [
-        page(60, 80, [at("a", 0, 0, 60, 40), at("b", 0, 45, 60, 35)]),
-        page(60, 15, [at("b", 0, 0, 60, 15)]),
-    ])
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 60, height: 80)
+            page.mock("a").position(x: 0, y: 0).size(width: 60, height: 40)
+            page.mock("b").position(x: 0, y: 45).size(width: 60, height: 35)
+        }
+
+        document.page { page in
+            page.requiredArea(width: 60, height: 15)
+            page.mock("b").position(x: 0, y: 0).size(width: 60, height: 15)
+        }
+    }
 }
 
 @test
 fn itemThatDoesNotFitIsMovedToNextPage() {
-    let log = Log()
-    let root = shrunkColumn { column in
-        column.spacing(10)
-        mock(log, column.item(), "a", Solid(50, 60))
-        mock(log, column.item(), "b", Solid(40, 70))
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.shrink().column { column in
+            column.spacing(10)
+            column.item().mock("a").solidBlock(width: 50, height: 60)
+            column.item().mock("b").solidBlock(width: 40, height: 70)
+        }
     }
 
-    expectPages(run(root, log, 100, 100), [
-        page(50, 60, [at("a", 0, 0, 50, 60)]),
-        page(40, 70, [at("b", 0, 0, 40, 70)]),
-    ])
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 50, height: 60)
+            page.mock("a").position(x: 0, y: 0).size(width: 50, height: 60)
+        }
+
+        document.page { page in
+            page.requiredArea(width: 40, height: 70)
+            page.mock("b").position(x: 0, y: 0).size(width: 40, height: 70)
+        }
+    }
 }
 
 @test
 fn itemsExactlyFillingAvailableSpace() {
-    let log = Log()
-    let root = shrunkColumn { column in
-        column.spacing(10)
-        mock(log, column.item(), "a", Solid(50, 40))
-        mock(log, column.item(), "b", Solid(50, 50))
-        mock(log, column.item(), "c", Solid(50, 20))
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.shrink().column { column in
+            column.spacing(10)
+            column.item().mock("a").solidBlock(width: 50, height: 40)
+            column.item().mock("b").solidBlock(width: 50, height: 50)
+            column.item().mock("c").solidBlock(width: 50, height: 20)
+        }
     }
 
-    expectPages(run(root, log, 100, 100), [
-        page(50, 100, [at("a", 0, 0, 50, 40), at("b", 0, 50, 50, 50)]),
-        page(50, 20, [at("c", 0, 0, 50, 20)]),
-    ])
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 50, height: 100)
+            page.mock("a").position(x: 0, y: 0).size(width: 50, height: 40)
+            page.mock("b").position(x: 0, y: 50).size(width: 50, height: 50)
+        }
+
+        document.page { page in
+            page.requiredArea(width: 50, height: 20)
+            page.mock("c").position(x: 0, y: 0).size(width: 50, height: 20)
+        }
+    }
 }
 
 @test
 fn spacingIsIncludedWhenCheckingIfItemFits() {
-    let log = Log()
-    let root = shrunkColumn { column in
-        column.spacing(10)
-        mock(log, column.item(), "a", Solid(50, 80))
-        mock(log, column.item(), "b", Solid(50, 15))
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.shrink().column { column in
+            column.spacing(10)
+            column.item().mock("a").solidBlock(width: 50, height: 80)
+            column.item().mock("b").solidBlock(width: 50, height: 15)
+        }
     }
 
-    expectPages(run(root, log, 100, 100), [
-        page(50, 80, [at("a", 0, 0, 50, 80)]),
-        page(50, 15, [at("b", 0, 0, 50, 15)]),
-    ])
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 50, height: 80)
+            page.mock("a").position(x: 0, y: 0).size(width: 50, height: 80)
+        }
+
+        document.page { page in
+            page.requiredArea(width: 50, height: 15)
+            page.mock("b").position(x: 0, y: 0).size(width: 50, height: 15)
+        }
+    }
 }
 
 @test
 fn itemIsMovedToNextPageWhenRemainingSpaceIsSmallerThanSpacing() {
-    let log = Log()
-    let root = shrunkColumn { column in
-        column.spacing(10)
-        mock(log, column.item(), "a", Solid(50, 95))
-        mock(log, column.item(), "b", Solid(50, 3))
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.shrink().column { column in
+            column.spacing(10)
+            column.item().mock("a").solidBlock(width: 50, height: 95)
+            column.item().mock("b").solidBlock(width: 50, height: 3)
+        }
     }
 
-    expectPages(run(root, log, 100, 100), [
-        page(50, 95, [at("a", 0, 0, 50, 95)]),
-        page(50, 3, [at("b", 0, 0, 50, 3)]),
-    ])
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 50, height: 95)
+            page.mock("a").position(x: 0, y: 0).size(width: 50, height: 95)
+        }
+
+        document.page { page in
+            page.requiredArea(width: 50, height: 3)
+            page.mock("b").position(x: 0, y: 0).size(width: 50, height: 3)
+        }
+    }
 }
 
 @test
 fn spacingLargerThanAvailableSpacePlacesOneItemPerPage() {
-    let log = Log()
-    let root = shrunkColumn { column in
-        column.spacing(150)
-        mock(log, column.item(), "a", Solid(50, 30))
-        mock(log, column.item(), "b")
-        mock(log, column.item(), "c", Solid(50, 30))
-        mock(log, column.item(), "d", Solid(50, 20))
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.shrink().column { column in
+            column.spacing(150)
+            column.item().mock("a").solidBlock(width: 50, height: 30)
+            column.item().mock("b")
+            column.item().mock("c").solidBlock(width: 50, height: 30)
+            column.item().mock("d").solidBlock(width: 50, height: 20)
+        }
     }
 
-    expectPages(run(root, log, 100, 100), [
-        page(50, 30, [at("a", 0, 0, 50, 30), at("b", 0, 30, 50, 0)]),
-        page(50, 30, [at("c", 0, 0, 50, 30)]),
-        page(50, 20, [at("d", 0, 0, 50, 20)]),
-    ])
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 50, height: 30)
+            page.mock("a").position(x: 0, y: 0).size(width: 50, height: 30)
+            page.mock("b").position(x: 0, y: 30).size(width: 50, height: 0)
+        }
+
+        document.page { page in
+            page.requiredArea(width: 50, height: 30)
+            page.mock("c").position(x: 0, y: 0).size(width: 50, height: 30)
+        }
+
+        document.page { page in
+            page.requiredArea(width: 50, height: 20)
+            page.mock("d").position(x: 0, y: 0).size(width: 50, height: 20)
+        }
+    }
 }
 
 @test
 fn itemContinuedOnNextPageStartsAtTopAndIsFollowedBySpacing() {
-    let log = Log()
-    let root = shrunkColumn { column in
-        column.spacing(10)
-        mock(log, column.item(), "a", Continuous(50, 150))
-        mock(log, column.item(), "b", Continuous(40, 20))
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.shrink().column { column in
+            column.spacing(10)
+            column.item().mock("a").continuousBlock(width: 50, height: 150)
+            column.item().mock("b").continuousBlock(width: 40, height: 20)
+        }
     }
 
-    expectPages(run(root, log, 100, 100), [
-        page(50, 100, [at("a", 0, 0, 50, 100)]),
-        page(50, 80, [at("a", 0, 0, 50, 50), at("b", 0, 60, 50, 20)]),
-    ])
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 50, height: 100)
+            page.mock("a").position(x: 0, y: 0).size(width: 50, height: 100)
+        }
+
+        document.page { page in
+            page.requiredArea(width: 50, height: 80)
+            page.mock("a").position(x: 0, y: 0).size(width: 50, height: 50)
+            page.mock("b").position(x: 0, y: 60).size(width: 50, height: 20)
+        }
+    }
 }
 
 @test
 fn itemsFollowingPartiallyRenderedItemAreMovedToNextPageEvenIfTheyFit() {
-    let log = Log()
-    let root = shrunkColumn { column in
-        column.spacing(10)
-        column.item().column { nested in
-            mock(log, nested.item(), "a", Solid(50, 60))
-            mock(log, nested.item(), "b", Solid(50, 60))
-        }
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.shrink().column { column in
+            column.spacing(10)
+            column.item().column { nested in
+                nested.item().mock("a").solidBlock(width: 50, height: 60)
+                nested.item().mock("b").solidBlock(width: 50, height: 60)
+            }
 
-        mock(log, column.item(), "c", Solid(40, 20))
+            column.item().mock("c").solidBlock(width: 40, height: 20)
+        }
     }
 
-    expectPages(run(root, log, 100, 100), [
-        page(50, 60, [at("a", 0, 0, 50, 60)]),
-        page(50, 90, [at("b", 0, 0, 50, 60), at("c", 0, 70, 50, 20)]),
-    ])
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 50, height: 60)
+            page.mock("a").position(x: 0, y: 0).size(width: 50, height: 60)
+        }
+
+        document.page { page in
+            page.requiredArea(width: 50, height: 90)
+            page.mock("b").position(x: 0, y: 0).size(width: 50, height: 60)
+            page.mock("c").position(x: 0, y: 70).size(width: 50, height: 20)
+        }
+    }
 }
 
 @test
 fn pageBreakDoesNotLeaveSpacingAtTopOfNextPage() {
-    let log = Log()
-    let root = shrunkColumn { column in
-        column.spacing(10)
-        mock(log, column.item(), "a", Solid(50, 30))
-        column.item().pageBreak()
-        mock(log, column.item(), "b", Solid(50, 20))
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.shrink().column { column in
+            column.spacing(10)
+            column.item().mock("a").solidBlock(width: 50, height: 30)
+            column.item().pageBreak()
+            column.item().mock("b").solidBlock(width: 50, height: 20)
+        }
     }
 
-    expectPages(run(root, log, 100, 100), [
-        page(50, 30, [at("a", 0, 0, 50, 30)]),
-        page(50, 20, [at("b", 0, 0, 50, 20)]),
-    ])
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 50, height: 30)
+            page.mock("a").position(x: 0, y: 0).size(width: 50, height: 30)
+        }
+
+        document.page { page in
+            page.requiredArea(width: 50, height: 20)
+            page.mock("b").position(x: 0, y: 0).size(width: 50, height: 20)
+        }
+    }
 }
 
 @test
 fn emptyFirstItemDoesNotConsumeSpacing() {
-    let log = Log()
-    let root = shrunkColumn { column in
-        column.spacing(10)
-        mock(log, column.item(), "a")
-        mock(log, column.item(), "b", Continuous(50, 30))
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.shrink().column { column in
+            column.spacing(10)
+            column.item().mock("a")
+            column.item().mock("b").continuousBlock(width: 50, height: 30)
+        }
     }
 
-    expectPages(run(root, log, 100, 100), [page(50, 30, [at("a", 0, 0, 50, 0), at("b", 0, 0, 50, 30)])])
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 50, height: 30)
+            page.mock("a").position(x: 0, y: 0).size(width: 50, height: 0)
+            page.mock("b").position(x: 0, y: 0).size(width: 50, height: 30)
+        }
+    }
 }
 
 @test
 fn consecutiveAndLastEmptyItemsDoNotConsumeSpacing() {
-    let log = Log()
-    let root = shrunkColumn { column in
-        column.spacing(10)
-        mock(log, column.item(), "a", Continuous(50, 30))
-        mock(log, column.item(), "b")
-        mock(log, column.item(), "c")
-        mock(log, column.item(), "d", Continuous(50, 20))
-        mock(log, column.item(), "e")
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.shrink().column { column in
+            column.spacing(10)
+            column.item().mock("a").continuousBlock(width: 50, height: 30)
+            column.item().mock("b")
+            column.item().mock("c")
+            column.item().mock("d").continuousBlock(width: 50, height: 20)
+            column.item().mock("e")
+        }
     }
 
-    expectPages(run(root, log, 100, 100), [
-        page(50, 60, [at("a", 0, 0, 50, 30), at("b", 0, 30, 50, 0), at("c", 0, 30, 50, 0), at("d", 0, 40, 50, 20), at("e", 0, 60, 50, 0)]),
-    ])
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 50, height: 60)
+            page.mock("a").position(x: 0, y: 0).size(width: 50, height: 30)
+            page.mock("b").position(x: 0, y: 30).size(width: 50, height: 0)
+            page.mock("c").position(x: 0, y: 30).size(width: 50, height: 0)
+            page.mock("d").position(x: 0, y: 40).size(width: 50, height: 20)
+            page.mock("e").position(x: 0, y: 60).size(width: 50, height: 0)
+        }
+    }
 }
 
 @test
 fn itemsHiddenWithShowIfDoNotConsumeSpacing() {
-    let log = Log()
-    let root = shrunkColumn { column in
-        column.spacing(10)
-        _ = column.item().showIf({ _ in false }).attach(Solid(50, 20))
-        mock(log, column.item(), "a", Solid(50, 30))
-        _ = column.item().showIf({ _ in false }).attach(Solid(50, 20))
-        mock(log, column.item(), "b", Solid(50, 20))
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.shrink().column { column in
+            column.spacing(10)
+            column.item().showIf({ _ in false }).solidBlock(width: 50, height: 20)
+            column.item().mock("a").solidBlock(width: 50, height: 30)
+            column.item().showIf({ _ in false }).solidBlock(width: 50, height: 20)
+            column.item().mock("b").solidBlock(width: 50, height: 20)
+        }
     }
 
-    expectPages(run(root, log, 100, 100), [page(50, 60, [at("a", 0, 0, 50, 30), at("b", 0, 40, 50, 20)])])
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 50, height: 60)
+            page.mock("a").position(x: 0, y: 0).size(width: 50, height: 30)
+            page.mock("b").position(x: 0, y: 40).size(width: 50, height: 20)
+        }
+    }
 }
 
 @test
 fn emptyItemDoesNotCreateNewPageWhenAvailableSpaceIsFullyOccupied() {
-    let log = Log()
-    let root = shrunkColumn { column in
-        column.spacing(10)
-        mock(log, column.item(), "a", Solid(50, 100))
-        mock(log, column.item(), "b")
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.shrink().column { column in
+            column.spacing(10)
+            column.item().mock("a").solidBlock(width: 50, height: 100)
+            column.item().mock("b")
+        }
     }
 
-    expectPages(run(root, log, 100, 100), [page(50, 100, [at("a", 0, 0, 50, 100), at("b", 0, 100, 50, 0)])])
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 50, height: 100)
+            page.mock("a").position(x: 0, y: 0).size(width: 50, height: 100)
+            page.mock("b").position(x: 0, y: 100).size(width: 50, height: 0)
+        }
+    }
 }
 
 @test
 fn emptyItemDoesNotCreateNewPageWhenRemainingSpaceIsSmallerThanSpacing() {
-    let log = Log()
-    let root = shrunkColumn { column in
-        column.spacing(10)
-        mock(log, column.item(), "a", Solid(50, 95))
-        mock(log, column.item(), "b")
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.shrink().column { column in
+            column.spacing(10)
+            column.item().mock("a").solidBlock(width: 50, height: 95)
+            column.item().mock("b")
+        }
     }
 
-    expectPages(run(root, log, 100, 100), [page(50, 95, [at("a", 0, 0, 50, 95), at("b", 0, 95, 50, 0)])])
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 50, height: 95)
+            page.mock("a").position(x: 0, y: 0).size(width: 50, height: 95)
+            page.mock("b").position(x: 0, y: 95).size(width: 50, height: 0)
+        }
+    }
 }
 
 @test
 fn zeroHeightItemDoesNotCreateNewPageWhenRemainingSpaceIsSmallerThanSpacing() {
-    let log = Log()
-    let root = shrunkColumn { column in
-        column.spacing(10)
-        mock(log, column.item(), "a", Solid(50, 95))
-        mock(log, column.item(), "b", Solid(70, 0))
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.shrink().column { column in
+            column.spacing(10)
+            column.item().mock("a").solidBlock(width: 50, height: 95)
+            column.item().mock("b").solidBlock(width: 70, height: 0)
+        }
     }
 
-    expectPages(run(root, log, 100, 100), [page(70, 95, [at("a", 0, 0, 70, 95), at("b", 0, 95, 70, 0)])])
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 70, height: 95)
+            page.mock("a").position(x: 0, y: 0).size(width: 70, height: 95)
+            page.mock("b").position(x: 0, y: 95).size(width: 70, height: 0)
+        }
+    }
 }
 
 // Content postponed by keepTogether() or ensureSpace(_:) takes no height
@@ -568,219 +492,316 @@ fn zeroHeightItemDoesNotCreateNewPageWhenRemainingSpaceIsSmallerThanSpacing() {
 
 @test
 fn postponedItemWithHorizontalPaddingInsideRow() {
-    let log = Log()
-    let root = Container.detached()
-    root.row { row in
-        row.flexItem().column { column in
-            let kept = column.item().paddingLeft(10).keepTogether()
-            mock(log, kept, "a", Continuous(50, 150))
-        }
-    }
-
-    expectPages(run(root, log, 100, 100), [
-        page(100, 0),
-        page(100, 100, [at("a", 10, 0, 90, 100)]),
-        page(100, 50, [at("a", 10, 0, 90, 50)]),
-    ])
-}
-
-@test
-fn postponedItemWithHorizontalPaddingInsideNestedColumn() {
-    let log = Log()
-    let root = Container.detached()
-    root.column { outer in
-        outer.item().column { column in
-            let kept = column.item().paddingLeft(10).ensureSpace(120)
-            mock(log, kept, "a", Continuous(50, 150))
-        }
-    }
-
-    expectPages(run(root, log, 100, 100), [
-        page(10, 0),
-        page(60, 100, [at("a", 10, 0, 90, 100)]),
-        page(60, 50, [at("a", 10, 0, 90, 50)]),
-    ])
-}
-
-@test
-fn postponedItemWithHorizontalPaddingPrecededByOtherItemInsideNestedColumn() {
-    let log = Log()
-    let root = Container.detached()
-    root.column { outer in
-        outer.item().column { column in
-            column.spacing(10)
-            mock(log, column.item(), "a", Solid(50, 30))
-            mock(log, column.item().paddingLeft(10).keepTogether(), "b", Continuous(50, 150))
-        }
-    }
-
-    expectPages(run(root, log, 100, 100), [
-        page(50, 30, [at("a", 0, 0, 100, 30)]),
-        page(60, 100, [at("b", 10, 0, 90, 100)]),
-        page(60, 50, [at("b", 10, 0, 90, 50)]),
-    ])
-}
-
-@test
-fn postponedItemWithHorizontalPaddingWhenRemainingSpaceIsSmallerThanSpacing() {
-    let log = Log()
-    let root = Container.detached()
-    root.column { outer in
-        outer.item().column { column in
-            column.spacing(10)
-            mock(log, column.item(), "a", Solid(50, 95))
-            mock(log, column.item().paddingLeft(10).keepTogether(), "b", Continuous(50, 150))
-        }
-    }
-
-    expectPages(run(root, log, 100, 100), [
-        page(50, 95, [at("a", 0, 0, 100, 95)]),
-        page(60, 100, [at("b", 10, 0, 90, 100)]),
-        page(60, 50, [at("b", 10, 0, 90, 50)]),
-    ])
-}
-
-@test
-fn itemThatDoesNotFitOnAnyPage() {
-    let root = shrunkColumn { column in
-        _ = column.item().attach(Solid(50, 150))
-    }
-
-    expect(run(root, Log(), 100, 100).error == "The available space is not sufficient for even partially rendering a single item.")
-}
-
-// A child that answers more room than it was offered, which no element of
-// the library does.
-final class Overflowing: Element {
-    let size: Size
-
-    init(_ width: F32, _ height: F32) {
-        size = Size(width: width, height: height)
-        super.init()
-    }
-
-    override fn measure(_ available: Size) -> SpacePlan => SpacePlan.fullRender(size)
-
-    override fn draw(_ available: Size) { }
-}
-
-@test
-fn itemReportsMoreWidthThanAvailable() {
-    let root = shrunkColumn { column in
-        _ = column.item().attach(Overflowing(150, 50))
-    }
-
-    expect(run(root, Log(), 100, 100).error == "The content requires more horizontal space than available.")
-}
-
-@test
-fn itemReportsMoreHeightThanAvailable() {
-    let root = shrunkColumn { column in
-        _ = column.item().attach(Overflowing(50, 150))
-    }
-
-    expect(run(root, Log(), 100, 100).error == "The content requires more vertical space than available.")
-}
-
-@test
-fn fullyRenderedColumnTakesNoSpaceOnFollowingPages() {
-    let log = Log()
-    let root = Container.detached()
-    root.row { row in
-        row.flexItem().column { column in
-            mock(log, column.item(), "a", Solid(50, 30))
-        }
-
-        row.flexItem().column { column in
-            mock(log, column.item(), "b", Continuous(50, 150))
-        }
-    }
-
-    expectPages(run(root, log, 100, 100), [
-        page(100, 100, [at("a", 0, 0, 50, 30), at("b", 50, 0, 50, 100)]),
-        page(100, 50, [at("b", 50, 0, 50, 50)]),
-    ])
-}
-
-@test
-fn columnInsideRepeatedHeaderIsRenderedOnEveryPage() {
-    let log = Log()
-    let root = Container.detached()
-    let content = root.repeatingHeader { header in
-        header.column { column in
-            column.spacing(5)
-            mock(log, column.item(), "a", Solid(50, 10))
-            mock(log, column.item(), "b", Solid(50, 10))
-        }
-    }
-
-    mock(log, content, "content", Continuous(50, 120))
-
-    expectPages(run(root, log, 100, 100), [
-        page(50, 100, [at("a", 0, 0, 50, 10), at("b", 0, 15, 50, 10), at("content", 0, 25, 50, 75)]),
-        page(50, 70, [at("a", 0, 0, 50, 10), at("b", 0, 15, 50, 10), at("content", 0, 25, 50, 45)]),
-    ])
-}
-
-@test
-fn itemWiderThanAvailableSpaceByToleranceIsAccepted() {
-    let log = Log()
-    let root = shrunkColumn { column in
-        mock(log, column.item(), "a", Solid(100 + Size.epsilon, 50))
-    }
-
-    expectPages(run(root, log, 100, 100), [page(100 + Size.epsilon, 50, [at("a", 0, 0, 100 + Size.epsilon, 50)])])
-}
-
-@test
-fn itemTallerThanAvailableSpaceByToleranceIsAccepted() {
-    let log = Log()
-    let root = shrunkColumn { column in
-        mock(log, column.item(), "a", Solid(50, 100 + Size.epsilon))
-    }
-
-    expectPages(run(root, log, 100, 100), [page(50, 100 + Size.epsilon, [at("a", 0, 0, 50, 100 + Size.epsilon)])])
-}
-
-@test
-fn itemWithHeightWithinToleranceIsTreatedAsZeroHeight() {
-    let log = Log()
-    let root = shrunkColumn { column in
-        column.spacing(10)
-        mock(log, column.item(), "a", Solid(50, 30))
-        mock(log, column.item(), "b", Solid(50, Size.epsilon))
-        mock(log, column.item(), "c", Solid(50, 20))
-    }
-
-    expectPages(run(root, log, 100, 100), [page(50, 60, [at("a", 0, 0, 50, 30), at("b", 0, 30, 50, Size.epsilon), at("c", 0, 40, 50, 20)])])
-}
-
-@test
-fn itemsFlowAcrossColumnsOfMultiColumn() {
-    let log = Log()
-    let root = Container.detached()
-    root.multiColumn { columns in
-        columns.columns(2)
-        columns.spacing(10)
-        columns.content().column { column in
-            column.spacing(10)
-            for index in 1..<9 {
-                mock(log, column.item(), "item\(index)", Solid(40, 30))
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.row { row in
+            row.flexItem().column { column in
+                column.item().paddingLeft(10).keepTogether().mock("a").continuousBlock(width: 50, height: 150)
             }
         }
     }
 
-    expectPages(run(root, log, 100, 100), [
-        page(100, 70, [at("item1", 0, 0, 45, 30), at("item2", 0, 40, 45, 30), at("item3", 55, 0, 45, 30), at("item4", 55, 40, 45, 30)]),
-        page(100, 70, [at("item5", 0, 0, 45, 30), at("item6", 0, 40, 45, 30), at("item7", 55, 0, 45, 30), at("item8", 55, 40, 45, 30)]),
-    ])
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 100, height: 0)
+        }
+
+        document.page { page in
+            page.requiredArea(width: 100, height: 100)
+            page.mock("a").position(x: 10, y: 0).size(width: 90, height: 100)
+        }
+
+        document.page { page in
+            page.requiredArea(width: 100, height: 50)
+            page.mock("a").position(x: 10, y: 0).size(width: 90, height: 50)
+        }
+    }
+}
+
+@test
+fn postponedItemWithHorizontalPaddingInsideNestedColumn() {
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.column { outer in
+            outer.item().column { column in
+                column.item().paddingLeft(10).ensureSpace(120).mock("a").continuousBlock(width: 50, height: 150)
+            }
+        }
+    }
+
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 10, height: 0)
+        }
+
+        document.page { page in
+            page.requiredArea(width: 60, height: 100)
+            page.mock("a").position(x: 10, y: 0).size(width: 90, height: 100)
+        }
+
+        document.page { page in
+            page.requiredArea(width: 60, height: 50)
+            page.mock("a").position(x: 10, y: 0).size(width: 90, height: 50)
+        }
+    }
+}
+
+@test
+fn postponedItemWithHorizontalPaddingPrecededByOtherItemInsideNestedColumn() {
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.column { outer in
+            outer.item().column { column in
+                column.spacing(10)
+                column.item().mock("a").solidBlock(width: 50, height: 30)
+                column.item().paddingLeft(10).keepTogether().mock("b").continuousBlock(width: 50, height: 150)
+            }
+        }
+    }
+
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 50, height: 30)
+            page.mock("a").position(x: 0, y: 0).size(width: 100, height: 30)
+        }
+
+        document.page { page in
+            page.requiredArea(width: 60, height: 100)
+            page.mock("b").position(x: 10, y: 0).size(width: 90, height: 100)
+        }
+
+        document.page { page in
+            page.requiredArea(width: 60, height: 50)
+            page.mock("b").position(x: 10, y: 0).size(width: 90, height: 50)
+        }
+    }
+}
+
+@test
+fn postponedItemWithHorizontalPaddingWhenRemainingSpaceIsSmallerThanSpacing() {
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.column { outer in
+            outer.item().column { column in
+                column.spacing(10)
+                column.item().mock("a").solidBlock(width: 50, height: 95)
+                column.item().paddingLeft(10).keepTogether().mock("b").continuousBlock(width: 50, height: 150)
+            }
+        }
+    }
+
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 50, height: 95)
+            page.mock("a").position(x: 0, y: 0).size(width: 100, height: 95)
+        }
+
+        document.page { page in
+            page.requiredArea(width: 60, height: 100)
+            page.mock("b").position(x: 10, y: 0).size(width: 90, height: 100)
+        }
+
+        document.page { page in
+            page.requiredArea(width: 60, height: 50)
+            page.mock("b").position(x: 10, y: 0).size(width: 90, height: 50)
+        }
+    }
+}
+
+@test
+fn itemThatDoesNotFitOnAnyPage() {
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.shrink().column { column in
+            column.item().solidBlock(width: 50, height: 150)
+        }
+    }
+
+    test.expectLayoutError(containing: "The available space is not sufficient for even partially rendering a single item.")
+}
+
+@test
+fn itemReportsMoreWidthThanAvailable() {
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.shrink().column { column in
+            column.item().overflowingBlock(width: 150, height: 50)
+        }
+    }
+
+    test.expectLayoutError(containing: "The content requires more horizontal space than available.")
+}
+
+@test
+fn itemReportsMoreHeightThanAvailable() {
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.shrink().column { column in
+            column.item().overflowingBlock(width: 50, height: 150)
+        }
+    }
+
+    test.expectLayoutError(containing: "The content requires more vertical space than available.")
+}
+
+@test
+fn fullyRenderedColumnTakesNoSpaceOnFollowingPages() {
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.row { row in
+            row.flexItem().column { column in
+                column.item().mock("a").solidBlock(width: 50, height: 30)
+            }
+
+            row.flexItem().column { column in
+                column.item().mock("b").continuousBlock(width: 50, height: 150)
+            }
+        }
+    }
+
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 100, height: 100)
+            page.mock("a").position(x: 0, y: 0).size(width: 50, height: 30)
+            page.mock("b").position(x: 50, y: 0).size(width: 50, height: 100)
+        }
+
+        document.page { page in
+            page.requiredArea(width: 100, height: 50)
+            page.mock("b").position(x: 50, y: 0).size(width: 50, height: 50)
+        }
+    }
+}
+
+@test
+fn columnInsideRepeatedHeaderIsRenderedOnEveryPage() {
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        let body = content.repeatingHeader { header in
+            header.column { column in
+                column.spacing(5)
+                column.item().mock("a").solidBlock(width: 50, height: 10)
+                column.item().mock("b").solidBlock(width: 50, height: 10)
+            }
+        }
+
+        body.mock("content").continuousBlock(width: 50, height: 120)
+    }
+
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 50, height: 100)
+            page.mock("a").position(x: 0, y: 0).size(width: 50, height: 10)
+            page.mock("b").position(x: 0, y: 15).size(width: 50, height: 10)
+            page.mock("content").position(x: 0, y: 25).size(width: 50, height: 75)
+        }
+
+        document.page { page in
+            page.requiredArea(width: 50, height: 70)
+            page.mock("a").position(x: 0, y: 0).size(width: 50, height: 10)
+            page.mock("b").position(x: 0, y: 15).size(width: 50, height: 10)
+            page.mock("content").position(x: 0, y: 25).size(width: 50, height: 45)
+        }
+    }
+}
+
+@test
+fn itemWiderThanAvailableSpaceByToleranceIsAccepted() {
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.shrink().column { column in
+            column.item().mock("a").solidBlock(width: 100 + Size.epsilon, height: 50)
+        }
+    }
+
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 100 + Size.epsilon, height: 50)
+            page.mock("a").position(x: 0, y: 0).size(width: 100 + Size.epsilon, height: 50)
+        }
+    }
+}
+
+@test
+fn itemTallerThanAvailableSpaceByToleranceIsAccepted() {
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.shrink().column { column in
+            column.item().mock("a").solidBlock(width: 50, height: 100 + Size.epsilon)
+        }
+    }
+
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 50, height: 100 + Size.epsilon)
+            page.mock("a").position(x: 0, y: 0).size(width: 50, height: 100 + Size.epsilon)
+        }
+    }
+}
+
+@test
+fn itemWithHeightWithinToleranceIsTreatedAsZeroHeight() {
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.shrink().column { column in
+            column.spacing(10)
+            column.item().mock("a").solidBlock(width: 50, height: 30)
+            column.item().mock("b").solidBlock(width: 50, height: Size.epsilon)
+            column.item().mock("c").solidBlock(width: 50, height: 20)
+        }
+    }
+
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 50, height: 60)
+            page.mock("a").position(x: 0, y: 0).size(width: 50, height: 30)
+            page.mock("b").position(x: 0, y: 30).size(width: 50, height: Size.epsilon)
+            page.mock("c").position(x: 0, y: 40).size(width: 50, height: 20)
+        }
+    }
+}
+
+@test
+fn itemsFlowAcrossColumnsOfMultiColumn() {
+    let test = LayoutTest.havingSpace(width: 100, height: 100)
+    test.forContent { content in
+        content.multiColumn { columns in
+            columns.columns(2)
+            columns.spacing(10)
+            columns.content().column { column in
+                column.spacing(10)
+                for index in 1..<9 {
+                    column.item().mock("item\(index)").solidBlock(width: 40, height: 30)
+                }
+            }
+        }
+    }
+
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 100, height: 70)
+            page.mock("item1").position(x: 0, y: 0).size(width: 45, height: 30)
+            page.mock("item2").position(x: 0, y: 40).size(width: 45, height: 30)
+            page.mock("item3").position(x: 55, y: 0).size(width: 45, height: 30)
+            page.mock("item4").position(x: 55, y: 40).size(width: 45, height: 30)
+        }
+
+        document.page { page in
+            page.requiredArea(width: 100, height: 70)
+            page.mock("item5").position(x: 0, y: 0).size(width: 45, height: 30)
+            page.mock("item6").position(x: 0, y: 40).size(width: 45, height: 30)
+            page.mock("item7").position(x: 55, y: 0).size(width: 45, height: 30)
+            page.mock("item8").position(x: 55, y: 40).size(width: 45, height: 30)
+        }
+    }
 }
 
 // ---- QuestPDF.UnitTests ColumnTests --------------------------------------------
 
 @test(arguments: [-F32.greatestFiniteMagnitude, -5, -F32.leastNonzeroMagnitude])
 fn negativeSpacingIsAComposeError(_ value: F32) {
-    let root = shrunkColumn { column in
+    let root = Container.detached()
+    root.shrink().column { column in
         column.spacing(value)
     }
 
@@ -816,7 +837,7 @@ fn spacingTakesMillimetres() {
         column.spacing(5.mm())
     }
 
-    expect(near((root.child as! Column).spacing, 14.17))
+    expect(((root.child as! Column).spacing - 14.17).abs() <= Size.epsilon)
 }
 
 @test
@@ -852,7 +873,7 @@ fn errorsRecordedInAnItemReachTheDocument() {
 @test
 fn createProxyWrapsEveryItem() {
     let column = Column()
-    let items: Element[>..] = [Solid(1, 1), Solid(2, 2), Solid(3, 3)]
+    let items: Element[>..] = [SolidBlock(width: 1, height: 1), SolidBlock(width: 2, height: 2), SolidBlock(width: 3, height: 3)]
     column.items = items
     column.createProxy { child in ElementProxy(child) }
     for index in 0..<3 {
@@ -863,7 +884,7 @@ fn createProxyWrapsEveryItem() {
 @test(arguments: [Size(width: -1, height: 300), Size(width: 400, height: -1)])
 fn measureWrapsWhenAvailableSpaceIsNegative(_ space: Size) {
     let column = Column()
-    column.items = [Solid(100, 50)]
+    column.items = [SolidBlock(width: 100, height: 50)]
     let plan = column.measure(space)
     expect(plan.type == .Wrap && plan.wrapReason == "The available space is negative.")
 }
@@ -890,27 +911,31 @@ fn columnSupportsStatefulOperations() {
 
 // ---- Added -----------------------------------------------------------------------
 
+// Measured and drawn directly, as the page loop does, to see the column's
+// state once it is done.
 @test
 fn aFinishedColumnIsEmptyAndDrawsNothing() {
-    let log = Log()
+    let block = ElementMock(id: "a", plan: SpacePlan.fullRender(width: 10, height: 10))
     let root = Container.detached()
     root.column { column in
-        mock(log, column.item(), "a", Solid(10, 10))
+        _ = column.item().attach(block)
     }
 
     let column = root.child as! Column
-    expectPages(run(root, log, 100, 100), [page(10, 10, [at("a", 0, 0, 100, 10)])])
+    let space = Size(width: 100, height: 100)
+    expect(column.measure(space) == SpacePlan.fullRender(width: 10, height: 10))
+    column.draw(space)
+    expect(block.drawn == [Size(width: 100, height: 10)])
     expect(column.currentIndex == 1)
-    expect(column.measure(Size(width: 100, height: 100)) == SpacePlan.empty())
-    log.drawn = []
-    column.draw(Size(width: 100, height: 100))
-    expect(log.drawn.isEmpty)
+    expect(column.measure(space) == SpacePlan.empty())
+    column.draw(space)
+    expect(block.drawn.count == 1)
 }
 
 @test
 fn drawingWithoutACanvasStillMovesThePagingStateOn() {
     let column = Column()
-    column.items = [Solid(10, 10), Solid(10, 10)]
+    column.items = [SolidBlock(width: 10, height: 10), SolidBlock(width: 10, height: 10)]
     column.draw(Size(width: 100, height: 15))
     expect(column.currentIndex == 1)
     column.draw(Size(width: 100, height: -5))
@@ -924,7 +949,7 @@ fn theSameDocumentWithTheLayoutCacheAndWithout() throws {
         root.column { column in
             column.spacing(5)
             for _ in 0..<12 {
-                _ = column.item().attach(Solid(40, 30))
+                column.item().solidBlock(width: 40, height: 30)
             }
         }
 

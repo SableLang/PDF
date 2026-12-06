@@ -1,0 +1,20 @@
+module PageLayoutTests
+
+// PageLayout: matched by required area within the tolerance and by its
+// mocks, in order.
+
+import Sable.Testing
+import Pdf.Layout
+import Pdf.Testing
+
+fn row(_ id: String) -> MockLayoutPosition => MockLayoutPosition(mockId: id, position: Position.zero, size: Size.zero)
+
+@test
+fn matchesAreaAndMocksInOrder() {
+    let page = PageLayout(requiredArea: Size(width: 10, height: 10), mocks: [row("a"), row("b")])
+    expect(page.matches(PageLayout(requiredArea: Size(width: 10.005, height: 10), mocks: [row("a"), row("b")])))
+    expect(!page.matches(PageLayout(requiredArea: Size(width: 11, height: 10), mocks: [row("a"), row("b")])))
+    expect(!page.matches(PageLayout(requiredArea: Size(width: 10, height: 10), mocks: [row("b"), row("a")])))
+    expect(!page.matches(PageLayout(requiredArea: Size(width: 10, height: 10), mocks: [row("a")])))
+    expect(PageLayout(requiredArea: Size.zero).mocks.isEmpty)
+}

@@ -1,0 +1,119 @@
+module Pdf.Testing
+
+import Pdf.Canvas
+import Pdf.Layout
+
+/// A mock in a layout test: passes everything to what it holds and, each
+/// time it is drawn, records on which page, where and how big (QuestPDF's
+/// `ElementObserver`, put in by its `Mock`). Made with `Container.mock(_:)`.
+///
+/// - It records only on a canvas that is not `Discard`: the first pass of
+///   generation (`Semantic`) and the layout cache's recording, never the
+///   second pass of a layout test nor what an element draws only to measure
+///   (`MultiColumn`), so each draw is recorded once.
+/// - The position is the canvas matrix's translation; the size, the space
+///   it is drawn in, except for the document's own mock (`"$document"`),
+///   which records the size its content measured: the page's required area.
+/// - After its content is drawn the matrix must be as it was: otherwise
+///   "Canvas state was not restored after drawing operation." is recorded as
+///   a failure of the test.
+/// - The state recorded is the paging state of the first element below it
+///   that is not a plain container nor a proxy, if that element has one.
+///
+/// ```sable
+/// let observer = ElementObserver("a")
+/// assert(observer.children()[0] === observer.content)
+/// let recorder = DrawingRecorder()
+/// observer.recorder = recorder
+/// observer.canvas = TrackingCanvas(kind: .Semantic)
+/// observer.draw(Size(width: 10, height: 20))
+/// assert(recorder.mocks(onPage: 0)[0].size == Size(width: 10, height: 20))
+/// ```
+package final class ElementObserver: Element, PageContextAware {
+    /// The page context, for the page number.
+    package var pageContext = PageContext()
+
+    /// The mock's id.
+    package let mockId: String
+
+    /// Where it records; `none` records nothing.
+    package var recorder: DrawingRecorder? = none
+
+    /// What it holds: at first `content`, then any proxy put around it.
+    package var child: Element
+
+    /// The slot what the mock watches is composed into.
+    package let content: Container
+
+    /// A mock called `mockId`, around an empty slot.
+    package init(_ mockId: String) {
+        self.mockId = mockId
+        content = Container.detached()
+        child = content
+        super.init()
+    }
+
+    package override var elementName: String => "Mock"
+
+    package override fn companionHint() -> String? => mockId
+
+    package override fn children() -> Element[>..] => [child]
+
+    package override fn createProxy(_ wrap: (Element) -> Element) {
+        child = wrap(child)
+    }
+
+    package override fn measure(_ available: Size) -> SpacePlan {
+        var plan = child.measure(available)
+        if plan.type == .Wrap {
+            plan = plan.forwarded(through: child.elementName)
+            if mockId == LayoutTest.documentMockId {
+                recorder?.contentWrapReason = plan.wrapReason
+            }
+        }
+
+        return plan
+    }
+
+    package override fn draw(_ available: Size) {
+        guard let target = canvas else {
+            child.draw(available)
+            return
+        }
+
+        let before = target.matrix
+        var index: Int? = none
+        if let log = recorder {
+            if target.kind != .Discard {
+                let size = mockId == LayoutTest.documentMockId ? child.measure(available).size : available
+                index = log.record(page: pageContext.currentPage, MockLayoutPosition(mockId: mockId, position: Position(x: before.m31, y: before.m32), size: size))
+            }
+        }
+
+        child.draw(available)
+        if target.matrix != before {
+            recorder?.fail("Canvas state was not restored after drawing operation.")
+        }
+
+        if let row = index {
+            if let state = ElementObserver.stateBelow(child) {
+                recorder?.setState(row, state)
+            }
+        }
+    }
+
+    // The state of the first element under `element` that is not a plain
+    // container nor a proxy, if it has one.
+    static fn stateBelow(_ element: Element) -> (any Any)? {
+        var current = element
+        while type(of: current) == Container.self || current is ElementProxy {
+            current = current.children()[0]
+        }
+
+        if let stateful = current as? any Stateful {
+            return stateful.saveState()
+        }
+
+        return none
+    }
+}

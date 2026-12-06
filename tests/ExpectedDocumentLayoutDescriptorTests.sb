@@ -1,0 +1,22 @@
+module ExpectedDocumentLayoutDescriptorTests
+
+// ExpectedDocumentLayoutDescriptor: pages in the order described.
+
+import Sable.Testing
+import Pdf.Layout
+import Pdf.Testing
+
+@test
+fn pagesInOrder() {
+    let document = ExpectedDocumentLayoutDescriptor()
+    expect(document.pages.isEmpty)
+    document.page { page in
+        page.requiredArea(width: 1, height: 2)
+    }
+
+    document.page { page in
+        page.requiredArea(width: 3, height: 4)
+    }
+
+    expect(document.pages.count == 2 && document.pages[1].requiredArea == Size(width: 3, height: 4))
+}

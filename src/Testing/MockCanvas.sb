@@ -1,0 +1,146 @@
+module Pdf.Testing
+
+import Sable.Drawing
+import Sable.Math.Geometry
+import Anbu.Draw.{ ImageHandle }
+import Pdf.Canvas
+import Pdf.Layout
+import Pdf.Content.{ BoxShadow }
+
+/// The canvas a `TestPlan` gives the element under test (QuestPDF's
+/// `MockCanvas`): it reports translate, scale, rotate, save, restore, clip
+/// rectangle, draw rectangle and draw image to the plan, which checks each
+/// is the step it expects next. Any other command fails the test with its
+/// name, reported by the plan's next check. It keeps the matrix, so what reads it back sees what was set.
+///
+/// ```sable
+/// let plan = TestPlan.of { _ in Container.detached() }
+/// plan.expectCanvasTranslate(x: 5, y: 0)
+/// let canvas = MockCanvas(plan)
+/// canvas.translate(PointF(x: 5, y: 0))
+/// assert(canvas.matrix.m31 == 5 && plan.isComplete)
+/// ```
+package final class MockCanvas: DrawingCanvas {
+    let plan: TestPlan
+    let tracking = TrackingCanvas(kind: .Semantic)
+
+    /// A canvas that reports to `plan`.
+    package init(_ plan: TestPlan) {
+        self.plan = plan
+    }
+
+    public var kind: CanvasKind => .Semantic
+
+    fn unexpected(_ name: String) {
+        plan.fail("The mock canvas does not expect \(name).")
+    }
+
+    public fn snapshot() -> PageSnapshot {
+        unexpected("snapshot")
+        return PageSnapshot.empty
+    }
+
+    public fn draw(snapshot: PageSnapshot) {
+        unexpected("draw(snapshot:)")
+    }
+
+    public fn save() {
+        plan.take(.Canvas(.Save))
+        tracking.save()
+    }
+
+    public fn restore() {
+        plan.take(.Canvas(.Restore))
+        tracking.restore()
+    }
+
+    public var zIndex: Int {
+        get => tracking.zIndex
+        set {
+            tracking.zIndex = newValue
+        }
+    }
+
+    public var matrix: Matrix3x2 {
+        get => tracking.matrix
+        set {
+            tracking.matrix = newValue
+        }
+    }
+
+    public fn translate(_ offset: PointF) {
+        plan.take(.Canvas(.Translate(offset)))
+        tracking.translate(offset)
+    }
+
+    public fn scale(x: F32, y: F32) {
+        plan.take(.Canvas(.Scale(x: x, y: y)))
+        tracking.scale(x: x, y: y)
+    }
+
+    public fn rotate(degrees: F32) {
+        plan.take(.Canvas(.Rotate(degrees)))
+        tracking.rotate(degrees: degrees)
+    }
+
+    public fn drawLine(from: PointF, to: PointF, paint: CanvasPaint) {
+        unexpected("drawLine")
+    }
+
+    public fn drawRectangle(at position: PointF, size: SizeF, paint: CanvasPaint) {
+        plan.take(.Canvas(.DrawRectangle(position: position, size: size, paint: paint)))
+    }
+
+    public fn drawComplexBorder(inner: RoundedRect, outer: RoundedRect, paint: CanvasPaint) {
+        unexpected("drawComplexBorder")
+    }
+
+    public fn drawShadow(_ shadow: BoxShadow) {
+        unexpected("drawShadow")
+    }
+
+    public fn drawGlyphRun(_ run: CanvasGlyphRun) {
+        unexpected("drawGlyphRun")
+    }
+
+    public fn drawImage(_ image: ImageHandle, size: SizeF) {
+        plan.take(.Canvas(.DrawImage(image, size: size)))
+    }
+
+    public fn drawSvgPath(_ data: String, color: Color) {
+        unexpected("drawSvgPath")
+    }
+
+    public fn drawOverflowArea(_ rect: RectF) {
+        unexpected("drawOverflowArea")
+    }
+
+    public fn clipOverflowArea(availableSpace: RectF, requiredSpace: RectF) {
+        unexpected("clipOverflowArea")
+    }
+
+    public fn clipRectangle(_ rect: RectF) {
+        plan.take(.Canvas(.ClipRectangle(rect)))
+    }
+
+    public fn clipRoundedRectangle(_ rect: RoundedRect) {
+        unexpected("clipRoundedRectangle")
+    }
+
+    public fn drawHyperlink(size: SizeF, url: String, description: String?) {
+        unexpected("drawHyperlink")
+    }
+
+    public fn drawSectionLink(size: SizeF, name: String, description: String?) {
+        unexpected("drawSectionLink")
+    }
+
+    public fn drawSection(_ name: String) {
+        unexpected("drawSection")
+    }
+
+    public var semanticNodeId: Int {
+        get => 0
+        set { }
+    }
+}

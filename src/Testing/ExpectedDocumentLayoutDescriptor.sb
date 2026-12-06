@@ -1,0 +1,41 @@
+module Pdf.Testing
+
+/// The pages a layout test expects, described one after another (QuestPDF's
+/// `ExpectedDocumentLayoutDescriptor`), given to
+/// `LayoutTest.expectDrawResult(_:)`.
+///
+/// ```sable
+/// let document = ExpectedDocumentLayoutDescriptor()
+/// document.page { page in
+///     page.requiredArea(width: 100, height: 100)
+/// }
+/// document.page { page in
+///     page.mock("a").size(width: 100, height: 20)
+/// }
+/// assert(document.pages.count == 2 && document.pages[1].mocks[0].mockId == "a")
+/// ```
+public final class ExpectedDocumentLayoutDescriptor {
+    var described: ExpectedPageLayoutDescriptor[>..] = []
+
+    /// No pages.
+    package init() { }
+
+    /// Expects another page, described by `build`.
+    public fn page(_ build: (ExpectedPageLayoutDescriptor) -> Void) {
+        let page = ExpectedPageLayoutDescriptor()
+        build(page)
+        described.append(page)
+    }
+
+    /// The pages described.
+    package var pages: PageLayout[>..] {
+        get {
+            var all: PageLayout[>..] = []
+            for page in described {
+                all.append(page.layout)
+            }
+
+            return all
+        }
+    }
+}
