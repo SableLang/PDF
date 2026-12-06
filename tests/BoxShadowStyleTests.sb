@@ -1,0 +1,23 @@
+module BoxShadowStyleTests
+
+// BoxShadowStyle: QuestPDF's defaults, and a copy of its own.
+
+import Sable.Testing
+import Pdf.Canvas
+import Pdf.Layout
+
+@test
+fn defaultsAreASharpGreyShadowUnderTheBox() {
+    let style = BoxShadowStyle()
+    expect(style.offsetX == 0 && style.offsetY == 0 && style.spread == 0 && style.blur == 0)
+    expect(style.color == Colors.Grey.medium)
+}
+
+@test
+fn aCopyIsItsOwn() {
+    let style = BoxShadowStyle(offsetX: 1, offsetY: 2, spread: 3, blur: 4, color: Colors.black)
+    let copy = style.copy()
+    style.offsetX = 10
+    style.color = Colors.white
+    expect(copy !== style && copy.offsetX == 1 && copy.offsetY == 2 && copy.spread == 3 && copy.blur == 4 && copy.color == Colors.black)
+}

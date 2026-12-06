@@ -1,0 +1,77 @@
+module Pdf.Layout
+
+import Sable.Drawing.{ Color }
+
+/// What a `StyledBox` holds beyond a colour and four border widths:
+/// QuestPDF's `StyledBoxExtendedConfiguration`. Made the first time a box
+/// is given rounded corners, a border alignment, a gradient or a shadow, so
+/// a plain background or border costs nothing more, and draws the simple
+/// way.
+///
+/// The border alignment says where a border sits on the box's edge: 0
+/// inside it, 0.5 centred on it, 1 outside it. Unset, it is centred, or
+/// inside when a corner is rounded so that the border follows the clip of
+/// the background and the content (`effectiveBorderAlignment`).
+///
+/// ```sable
+/// let configuration = StyledBoxExtendedConfiguration()
+/// assert(configuration.effectiveBorderAlignment == 0.5)
+/// configuration.borderRadiusTopLeft = 4
+/// assert(configuration.hasRoundedCorners && !configuration.hasUniformRoundedCorners)
+/// assert(configuration.effectiveBorderAlignment == 0)
+/// ```
+package final class StyledBoxExtendedConfiguration {
+    /// The top-left corner's radius, in points.
+    package var borderRadiusTopLeft: F32 = 0
+
+    /// The top-right corner's radius, in points.
+    package var borderRadiusTopRight: F32 = 0
+
+    /// The bottom-right corner's radius, in points.
+    package var borderRadiusBottomRight: F32 = 0
+
+    /// The bottom-left corner's radius, in points.
+    package var borderRadiusBottomLeft: F32 = 0
+
+    /// Where the border sits on the edge, 0 inside to 1 outside; `none`
+    /// for the default.
+    package var borderAlignment: F32? = none
+
+    /// The background gradient's angle, in degrees (see `StyledBox`).
+    package var backgroundGradientAngle: F32 = 0
+
+    /// The background gradient's colours, evenly spaced; none for a plain
+    /// background.
+    package var backgroundGradientColors: Color[>..] = []
+
+    /// The border gradient's angle, in degrees.
+    package var borderGradientAngle: F32 = 0
+
+    /// The border gradient's colours, evenly spaced; none for a plain
+    /// border.
+    package var borderGradientColors: Color[>..] = []
+
+    /// The shadow drawn under the box, if any.
+    package var shadow: BoxShadowStyle? = none
+
+    /// No corners, alignment, gradient or shadow yet.
+    package init() { }
+
+    /// Whether any corner is rounded.
+    package var hasRoundedCorners: Bool {
+        get {
+            return borderRadiusTopLeft > 0 || borderRadiusTopRight > 0 || borderRadiusBottomRight > 0 || borderRadiusBottomLeft > 0
+        }
+    }
+
+    /// Whether every corner has the same radius.
+    package var hasUniformRoundedCorners: Bool {
+        get {
+            return borderRadiusTopLeft == borderRadiusTopRight && borderRadiusTopLeft == borderRadiusBottomRight && borderRadiusTopLeft == borderRadiusBottomLeft
+        }
+    }
+
+    /// The alignment the border is drawn with: the one set, or else inside
+    /// (0) with rounded corners and centred (0.5) without.
+    package var effectiveBorderAlignment: F32 => borderAlignment ?? (hasRoundedCorners ? 0 : 0.5)
+}

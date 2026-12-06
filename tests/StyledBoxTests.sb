@@ -1,0 +1,622 @@
+module StyledBoxTests
+
+// StyledBox: the fluent methods setting and merging its values and their
+// compose errors (QuestPDF.UnitTests StyledBoxTests), the draw order of its
+// simple and extended paths on a recording canvas, the border shapes for
+// each alignment, the gradient line at every multiple of 15 degrees (#3,
+// row 2), measuring, the hint, and a card with a line in it written to PDF,
+// read back by Pdf.Cos and, where qpdf is installed, passed by
+// `qpdf --check`.
+
+import Sable.Testing
+import Sable.Drawing.{ Color, Paint, PointF, RectF, SizeF }
+import Sable.Math.Geometry
+import Anbu.Draw.{ DrawList }
+import Pdf.Canvas
+import Pdf.{ Document, DocumentSettings, PageSizes }
+import Pdf.Content.{ ContentParser, CornerRadii }
+import Pdf.Cos
+import Pdf.Layout
+import Pdf.Testing
+
+fn box(_ container: Container) -> StyledBox => container.child as! StyledBox
+
+fn size(_ width: F32, _ height: F32) -> Size => Size(width: width, height: height)
+
+// A child of a fixed size that fills its space with its colour when drawn.
+final class Swatch: Element {
+    let color: Color
+
+    init(_ color: Color) {
+        self.color = color
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan => SpacePlan.fullRender(width: 40, height: 30)
+
+    override fn draw(_ available: Size) {
+        canvas!.drawRectangle(at: PointF.zero, size: SizeF(width: available.width, height: available.height), paint: CanvasPaint(color: color))
+    }
+}
+
+let childColor: Color = Colors.Pink.medium
+
+// The box with a swatch inside, drawn on a page at 100 by 50; what was
+// recorded, a word per drawing command: `fill <colour>`, `stroke
+// <colour>`, `border <colour>`, `shadow`, `clip`, `unclip`; `gradient` for
+// a gradient's colour.
+fn drawn(_ styled: StyledBox) -> String[>..] {
+    _ = styled.attach(Swatch(childColor))
+    let canvas = RecordingCanvas(width: 200, height: 200)
+    canvas.zIndex = 0
+    DocumentGenerator.injectDependencies(styled, canvas: canvas, context: PageContext())
+    styled.draw(size(100, 50))
+    return words(canvas.snapshot().list)
+}
+
+fn words(_ list: DrawList) -> String[>..] {
+    var all: String[>..] = []
+    for index in 0..<list.count {
+        match list.command(at: index) {
+            case .FillPath(_, let paint, let rule) => all.append("\(rule == .EvenOdd ? "border" : "fill") \(described(list.paint(at: paint)))")
+            case .StrokePath(_, let paint, _)      => all.append("stroke \(described(list.paint(at: paint)))")
+            case .DrawShadow(_)                    => all.append("shadow")
+            case .PushClip(_, _)                   => all.append("clip")
+            case .PopClip                          => all.append("unclip")
+            case _                                 => { }
+        }
+    }
+
+    return all
+}
+
+fn described(_ paint: Paint) -> String {
+    if case .Solid(let color) = paint {
+        return color.description
+    }
+
+    return "gradient"
+}
+
+let pink: String = childColor.description
+
+// ---- The fluent methods -------------------------------------------------------
+
+@test
+fn borderShorthandSetsCorrectValues() {
+    let container = Container.detached()
+    _ = container.border(1.23, Colors.Amber.darken2)
+    let styled = box(container)
+    expect(styled.borderLeft == 1.23 && styled.borderRight == 1.23 && styled.borderTop == 1.23 && styled.borderBottom == 1.23)
+    expect(styled.borderColor == Colors.Amber.darken2 && styled.backgroundColor == Colors.transparent)
+    // Simple styling makes no extended configuration.
+    expect(styled.extendedConfiguration == none)
+}
+
+@test
+fn backgroundColorSetsCorrectValue() {
+    let container = Container.detached()
+    _ = container.background(Colors.Green.medium)
+    expect(box(container).backgroundColor == Colors.Green.medium)
+}
+
+@test
+fn backgroundLinearGradientCannotBeEmpty() {
+    let container = Container.detached()
+    expect(container.backgroundLinearGradient(123, []) === container)
+    expect(container.child is Empty)
+    expect(container.composeErrors.messages == ["The background linear-gradient colors cannot be empty."])
+}
+
+@test
+fn backgroundLinearGradientSetsCorrectValue() {
+    let container = Container.detached()
+    var colors = [Colors.Red.lighten3, Colors.Orange.lighten3, Colors.Yellow.lighten3]
+    _ = container.backgroundLinearGradient(30, colors)
+    colors[0] = Colors.black
+    let configuration = box(container).extendedConfiguration!
+    expect(configuration.backgroundGradientAngle == 30)
+    expect(configuration.backgroundGradientColors == [Colors.Red.lighten3, Colors.Orange.lighten3, Colors.Yellow.lighten3])
+}
+
+@test
+fn borderAllSetsCorrectValue() {
+    let container = Container.detached()
+    _ = container.border(1.23)
+    let styled = box(container)
+    expect(styled.borderLeft == 1.23 && styled.borderRight == 1.23 && styled.borderTop == 1.23 && styled.borderBottom == 1.23)
+}
+
+@test
+fn borderVerticalSetsCorrectValue() {
+    let container = Container.detached()
+    _ = container.borderVertical(20)
+    let styled = box(container)
+    expect(styled.borderLeft == 20 && styled.borderRight == 20 && styled.borderTop == 0 && styled.borderBottom == 0)
+}
+
+@test
+fn borderHorizontalSetsCorrectValue() {
+    let container = Container.detached()
+    _ = container.borderHorizontal(25)
+    let styled = box(container)
+    expect(styled.borderLeft == 0 && styled.borderRight == 0 && styled.borderTop == 25 && styled.borderBottom == 25)
+}
+
+@test
+fn borderLeftSetsCorrectValue() {
+    let container = Container.detached()
+    _ = container.borderLeft(5)
+    let styled = box(container)
+    expect(styled.borderLeft == 5 && styled.borderRight == 0 && styled.borderTop == 0 && styled.borderBottom == 0)
+}
+
+@test
+fn borderRightSetsCorrectValue() {
+    let container = Container.detached()
+    _ = container.borderRight(10)
+    let styled = box(container)
+    expect(styled.borderLeft == 0 && styled.borderRight == 10 && styled.borderTop == 0 && styled.borderBottom == 0)
+}
+
+@test
+fn borderTopSetsCorrectValue() {
+    let container = Container.detached()
+    _ = container.borderTop(15)
+    let styled = box(container)
+    expect(styled.borderLeft == 0 && styled.borderRight == 0 && styled.borderTop == 15 && styled.borderBottom == 0)
+}
+
+@test
+fn borderBottomSetsCorrectValue() {
+    let container = Container.detached()
+    _ = container.borderBottom(20)
+    let styled = box(container)
+    expect(styled.borderLeft == 0 && styled.borderRight == 0 && styled.borderTop == 0 && styled.borderBottom == 20)
+}
+
+// BorderLeftCannotBeNegative, BorderRightCannotBeNegative,
+// BorderTopCannotBeNegative, BorderBottomCannotBeNegative, and the sides
+// QuestPDF names first for the methods that set several.
+@test(arguments: [F32(-5), -Size.epsilon])
+fn bordersCannotBeNegative(_ width: F32) {
+    let cases: (String, (Container) -> Container)[>..] = [
+        ("left", { container in container.borderLeft(width) }),
+        ("right", { container in container.borderRight(width) }),
+        ("top", { container in container.borderTop(width) }),
+        ("bottom", { container in container.borderBottom(width) }),
+        ("top", { container in container.border(width) }),
+        ("top", { container in container.border(width, Colors.Red.medium) }),
+        ("left", { container in container.borderVertical(width) }),
+        ("top", { container in container.borderHorizontal(width) }),
+    ]
+    for (side, call) in cases {
+        let container = Container.detached()
+        expect(call(container) === container)
+        expect(container.child is Empty)
+        expect(container.composeErrors.messages == ["The \(side) border cannot be negative."])
+    }
+}
+
+@test
+fn zeroBorderIsSupported() {
+    let container = Container.detached()
+    _ = container.borderLeft(0).borderRight(0).borderTop(0).borderBottom(0)
+    let styled = box(container)
+    expect(styled.borderLeft == 0 && styled.borderRight == 0 && styled.borderTop == 0 && styled.borderBottom == 0)
+    expect(container.composeErrors.messages.isEmpty)
+}
+
+@test
+fn borderValuesAreOverridingEachOther() {
+    let container = Container.detached()
+    _ = container.border(5).borderVertical(10).borderLeft(15).borderBottom(20)
+    let styled = box(container)
+    expect(styled.borderLeft == 15 && styled.borderRight == 10 && styled.borderTop == 5 && styled.borderBottom == 20)
+}
+
+@test
+fn borderSetsColorToBlack() {
+    let container = Container.detached()
+    _ = container.border(5)
+    expect(box(container).borderColor == Colors.black)
+}
+
+@test
+fn borderColorSetBeforeTheWidthWins() {
+    let container = Container.detached()
+    _ = container.borderColor(Colors.Red.medium).border(5)
+    expect(box(container).borderColor == Colors.Red.medium)
+}
+
+@test
+fn cornerRadiusAllSetsCorrectValue() {
+    let container = Container.detached()
+    _ = container.cornerRadius(8)
+    let configuration = box(container).extendedConfiguration!
+    expect(configuration.borderRadiusTopLeft == 8 && configuration.borderRadiusTopRight == 8)
+    expect(configuration.borderRadiusBottomLeft == 8 && configuration.borderRadiusBottomRight == 8)
+}
+
+@test
+fn cornerRadiusTopLeftSetsCorrectValue() {
+    let container = Container.detached()
+    _ = container.cornerRadiusTopLeft(8)
+    let c = box(container).extendedConfiguration!
+    expect(c.borderRadiusTopLeft == 8 && c.borderRadiusTopRight == 0 && c.borderRadiusBottomLeft == 0 && c.borderRadiusBottomRight == 0)
+}
+
+@test
+fn cornerRadiusTopRightSetsCorrectValue() {
+    let container = Container.detached()
+    _ = container.cornerRadiusTopRight(10)
+    let c = box(container).extendedConfiguration!
+    expect(c.borderRadiusTopLeft == 0 && c.borderRadiusTopRight == 10 && c.borderRadiusBottomLeft == 0 && c.borderRadiusBottomRight == 0)
+}
+
+@test
+fn cornerRadiusBottomLeftSetsCorrectValue() {
+    let container = Container.detached()
+    _ = container.cornerRadiusBottomLeft(12)
+    let c = box(container).extendedConfiguration!
+    expect(c.borderRadiusTopLeft == 0 && c.borderRadiusTopRight == 0 && c.borderRadiusBottomLeft == 12 && c.borderRadiusBottomRight == 0)
+}
+
+@test
+fn cornerRadiusBottomRightSetsCorrectValue() {
+    let container = Container.detached()
+    _ = container.cornerRadiusBottomRight(14)
+    let c = box(container).extendedConfiguration!
+    expect(c.borderRadiusTopLeft == 0 && c.borderRadiusTopRight == 0 && c.borderRadiusBottomLeft == 0 && c.borderRadiusBottomRight == 14)
+}
+
+// CornerRadiusAllCannotBeNegative, CornerRadiusTopLeftCannotBeNegative,
+// CornerRadiusTopRightCannotBeNegative,
+// CornerRadiusBottomLeftCannotBeNegative,
+// CornerRadiusBottomRightCannotBeNegative.
+@test(arguments: [F32(-5), -Size.epsilon])
+fn cornerRadiiCannotBeNegative(_ radius: F32) {
+    let cases: (String, (Container) -> Container)[>..] = [
+        ("top-left", { container in container.cornerRadius(radius) }),
+        ("top-left", { container in container.cornerRadiusTopLeft(radius) }),
+        ("top-right", { container in container.cornerRadiusTopRight(radius) }),
+        ("bottom-left", { container in container.cornerRadiusBottomLeft(radius) }),
+        ("bottom-right", { container in container.cornerRadiusBottomRight(radius) }),
+    ]
+    for (corner, call) in cases {
+        let container = Container.detached()
+        expect(call(container) === container)
+        expect(container.composeErrors.messages == ["The \(corner) corner radius cannot be negative."])
+    }
+}
+
+@test
+fn cornerRadiusValuesAreOverridingEachOther() {
+    let container = Container.detached()
+    _ = container.cornerRadius(4).cornerRadiusTopLeft(6).cornerRadiusTopRight(8).cornerRadiusBottomLeft(10).cornerRadiusBottomRight(12).cornerRadiusBottomRight(14)
+    let c = box(container).extendedConfiguration!
+    expect(c.borderRadiusTopLeft == 6 && c.borderRadiusTopRight == 8 && c.borderRadiusBottomLeft == 10 && c.borderRadiusBottomRight == 14)
+}
+
+@test
+fn borderColorSetsCorrectValue() {
+    let container = Container.detached()
+    _ = container.borderColor(Colors.Red.darken3)
+    expect(box(container).borderColor == Colors.Red.darken3)
+}
+
+@test
+fn borderLinearGradientCannotBeEmpty() {
+    let container = Container.detached()
+    expect(container.borderLinearGradient(234, []) === container)
+    expect(container.composeErrors.messages == ["The border linear-gradient colors cannot be empty."])
+}
+
+@test
+fn borderLinearGradientSetsCorrectValue() {
+    let container = Container.detached()
+    _ = container.borderLinearGradient(123, [Colors.Red.darken3, Colors.Orange.darken3, Colors.Yellow.darken3])
+    let configuration = box(container).extendedConfiguration!
+    expect(configuration.borderGradientAngle == 123)
+    expect(configuration.borderGradientColors == [Colors.Red.darken3, Colors.Orange.darken3, Colors.Yellow.darken3])
+}
+
+@test
+fn borderAlignmentIsMiddleWhenNoRoundedCorners() {
+    let container = Container.detached()
+    _ = container.border(5)
+    expect(box(container).makeExtendedConfiguration().effectiveBorderAlignment == 0.5)
+}
+
+@test
+fn borderAlignmentIsInsideWhenHasRoundedCorners() {
+    let container = Container.detached()
+    _ = container.border(5).cornerRadius(10)
+    expect(box(container).extendedConfiguration!.effectiveBorderAlignment == 0)
+}
+
+@test
+fn borderAlignmentInsideSetsCorrectValue() {
+    let container = Container.detached()
+    _ = container.borderAlignmentInside()
+    expect(box(container).extendedConfiguration!.borderAlignment == 0)
+}
+
+@test
+fn borderAlignmentMiddleSetsCorrectValue() {
+    let container = Container.detached()
+    _ = container.borderAlignmentMiddle()
+    expect(box(container).extendedConfiguration!.borderAlignment == 0.5)
+}
+
+@test
+fn borderAlignmentOutsideSetsCorrectValue() {
+    let container = Container.detached()
+    _ = container.borderAlignmentOutside()
+    expect(box(container).extendedConfiguration!.borderAlignment == 1)
+}
+
+@test
+fn shadowStyleSetsCorrectValue() {
+    let container = Container.detached()
+    let style = BoxShadowStyle(offsetX: 5, offsetY: 10, spread: 20, blur: 15, color: Colors.black.withAlpha(0.5))
+    _ = container.shadow(style)
+    style.offsetX = 100
+    let shadow = box(container).extendedConfiguration!.shadow!
+    expect(shadow.color == Colors.black.withAlpha(0.5))
+    expect(shadow.offsetX == 5 && shadow.offsetY == 10 && shadow.blur == 15 && shadow.spread == 20)
+}
+
+@test(arguments: [F32(-10), -Size.epsilon])
+fn shadowBlurCannotBeNegative(_ blur: F32) {
+    let container = Container.detached()
+    expect(container.shadow(BoxShadowStyle(blur: blur)) === container)
+    expect(container.composeErrors.messages == ["Shadow blur radius cannot be negative."])
+}
+
+@test
+fn consecutiveCallsStyleOneBox() {
+    let container = Container.detached()
+    let styled = container.background(Colors.white).border(1).cornerRadius(2).shadow(BoxShadowStyle())
+    expect(styled === container.child && styled.child is Empty)
+    let inner = styled.container()
+    expect(styled.child === inner)
+}
+
+@test
+fn aSecondChildIsAComposeError() {
+    let container = Container.detached()
+    _ = container.container()
+    _ = container.background(Colors.white)
+    expect(container.composeErrors.messages == [Container.multipleChildrenMessage])
+}
+
+// ---- Measuring ----------------------------------------------------------------
+
+@test
+fn bordersTakeNoLayoutSpace() {
+    let container = Container.detached()
+    let styled = container.border(10).background(Colors.white) as! StyledBox
+    _ = styled.attach(Swatch(childColor))
+    expect(styled.measure(size(100, 100)) == SpacePlan.fullRender(width: 40, height: 30))
+    expect(styled.measure(size(30, 100)) == SpacePlan.fullRender(width: 40, height: 30))
+}
+
+// ---- Drawing --------------------------------------------------------------------
+
+@test
+fn simplePathFillsDrawsTheChildAndStrokesACentredRectangle() {
+    let styled = Container.detached().background(Colors.Grey.lighten3).border(2, Colors.Blue.medium) as! StyledBox
+    _ = styled.attach(Swatch(childColor))
+    let canvas = RecordingCanvas(width: 200, height: 200)
+    canvas.zIndex = 0
+    DocumentGenerator.injectDependencies(styled, canvas: canvas, context: PageContext())
+    styled.draw(size(100, 50))
+    let list = canvas.snapshot().list
+    expect(words(list) == ["fill \(Colors.Grey.lighten3.description)", "fill \(pink)", "stroke \(Colors.Blue.medium.description)"])
+    // The stroke runs along the edges, half of it outside them.
+    expect(list.stroke(at: 0).width == 2)
+    let geometry = list.geometry
+    let count = geometry.pointCount
+    expect(geometry.point(at: count - 4) == PointF.zero && geometry.point(at: count - 2) == PointF(x: 100, y: 50))
+}
+
+@test
+fn simplePathWithoutColoursDrawsOnlyTheChild() {
+    let styled = StyledBox()
+    styled.borderLeft = 1
+    styled.borderTop = 1
+    styled.borderRight = 1
+    styled.borderBottom = 1
+    expect(drawn(styled) == ["fill \(pink)"])
+}
+
+@test
+fn extendedPathDrawsShadowClipBackgroundChildRestoreBorder() {
+    let styled = Container.detached().background(Colors.Grey.lighten3).border(2, Colors.Blue.medium).cornerRadius(5).shadow(BoxShadowStyle(blur: 4)) as! StyledBox
+    expect(drawn(styled) == ["shadow", "clip", "fill \(Colors.Grey.lighten3.description)", "fill \(pink)", "unclip", "border \(Colors.Blue.medium.description)"])
+}
+
+@test
+fn unequalBordersTakeTheExtendedPathWithoutAClip() {
+    let styled = Container.detached().borderLeft(2).borderTop(4) as! StyledBox
+    expect(drawn(styled) == ["fill \(pink)", "border #000000"])
+    expect(styled.extendedConfiguration == none)
+}
+
+@test
+fn gradientsPaintTheBackgroundAndTheBorder() {
+    let styled = Container.detached().backgroundLinearGradient(0, [Colors.Red.medium, Colors.Blue.medium]).border(1).borderLinearGradient(90, [Colors.Red.medium, Colors.Blue.medium]) as! StyledBox
+    expect(drawn(styled) == ["fill gradient", "fill \(pink)", "border gradient"])
+}
+
+@test
+fn aSingleColourGradientIsThatColour() {
+    let styled = Container.detached().backgroundLinearGradient(45, [Colors.Red.medium]) as! StyledBox
+    expect(drawn(styled) == ["fill \(Colors.Red.medium.description)", "fill \(pink)"])
+}
+
+@test
+fn extendedPathWithoutBordersDrawsNoRing() {
+    let styled = Container.detached().cornerRadius(3).background(Colors.white) as! StyledBox
+    expect(drawn(styled) == ["clip", "fill #FFFFFF", "fill \(pink)", "unclip"])
+}
+
+@test
+fn aTransparentBorderIsNotDrawn() {
+    let styled = Container.detached().border(1, Colors.transparent).cornerRadius(3) as! StyledBox
+    expect(drawn(styled) == ["clip", "fill \(pink)", "unclip"])
+}
+
+@test
+fn aDiscardCanvasDrawsOnlyTheChild() {
+    let styled = Container.detached().background(Colors.white).border(1).shadow(BoxShadowStyle()) as! StyledBox
+    let probe = Swatch(childColor)
+    _ = styled.attach(probe)
+    let canvas = TrackingCanvas(kind: .Discard)
+    DocumentGenerator.injectDependencies(styled, canvas: canvas, context: PageContext())
+    styled.draw(size(100, 50))
+    expect(canvas.matrix == Matrix3x2.identity)
+}
+
+// ---- Border shapes --------------------------------------------------------------
+
+fn shapes(_ styled: StyledBox, _ radius: F32) -> (RoundedRect, RoundedRect) {
+    let content = RoundedRect(RectF(x: 0, y: 0, width: 100, height: 50), radii: CornerRadii(all: radius))
+    let alignment = styled.makeExtendedConfiguration().effectiveBorderAlignment
+    return (styled.expanded(content, by: alignment - 1), styled.expanded(content, by: alignment))
+}
+
+@test
+fn borderShapesForEachAlignment() {
+    let inside = Container.detached().border(4).cornerRadius(10) as! StyledBox
+    let (innerIn, outerIn) = shapes(inside, 10)
+    expect(outerIn.rect == RectF(x: 0, y: 0, width: 100, height: 50) && outerIn.radii == CornerRadii(all: 10))
+    expect(innerIn.rect == RectF(x: 4, y: 4, width: 92, height: 42) && innerIn.radii == CornerRadii(all: 6))
+
+    let middle = Container.detached().border(4).cornerRadius(10).borderAlignmentMiddle() as! StyledBox
+    let (innerMid, outerMid) = shapes(middle, 10)
+    expect(outerMid.rect == RectF(x: -2, y: -2, width: 104, height: 54) && outerMid.radii == CornerRadii(all: 12))
+    expect(innerMid.rect == RectF(x: 2, y: 2, width: 96, height: 46) && innerMid.radii == CornerRadii(all: 8))
+
+    let outside = Container.detached().border(4).cornerRadius(10).borderAlignmentOutside() as! StyledBox
+    let (innerOut, outerOut) = shapes(outside, 10)
+    expect(outerOut.rect == RectF(x: -4, y: -4, width: 108, height: 58) && outerOut.radii == CornerRadii(all: 14))
+    expect(innerOut.rect == RectF(x: 0, y: 0, width: 100, height: 50) && innerOut.radii == CornerRadii(all: 10))
+}
+
+@test
+fn squareCornersStaySquareAndRadiiDoNotGoNegative() {
+    let styled = Container.detached().border(30).borderAlignmentInside() as! StyledBox
+    let (inner, outer) = shapes(styled, 0)
+    expect(outer.isRectangle && inner.isRectangle)
+    expect(inner.rect == RectF(x: 30, y: 30, width: 40, height: 0))
+    let rounded = Container.detached().border(30).cornerRadius(10) as! StyledBox
+    let (innerRounded, _) = shapes(rounded, 10)
+    expect(innerRounded.radii.topLeft == SizeF.zero)
+}
+
+// ---- The gradient line (#3, row 2) ---------------------------------------------
+
+@test
+fn gradientLineAtTheRightAngles() {
+    let area = RectF(x: 0, y: 0, width: 100, height: 50)
+    expect(StyledBox.gradientLine(angle: 0, in: area) == (PointF(x: 0, y: 25), PointF(x: 100, y: 25)))
+    expect(StyledBox.gradientLine(angle: 90, in: area) == (PointF(x: 50, y: 0), PointF(x: 50, y: 50)))
+    expect(StyledBox.gradientLine(angle: 180, in: area) == (PointF(x: 100, y: 25), PointF(x: 0, y: 25)))
+    expect(StyledBox.gradientLine(angle: 270, in: area) == (PointF(x: 50, y: 50), PointF(x: 50, y: 0)))
+}
+
+@test
+fn gradientLineAt45Degrees() {
+    // Through the centre, pointing right and down, as long as the box's
+    // projection: (100 + 50) / sqrt 2.
+    let (start, end) = StyledBox.gradientLine(angle: 45, in: RectF(x: 0, y: 0, width: 100, height: 50))
+    expect((start.x - 12.5).abs() < 0.001 && (start.y - -12.5).abs() < 0.001)
+    expect((end.x - 87.5).abs() < 0.001 && (end.y - 62.5).abs() < 0.001)
+}
+
+@test(arguments: [0, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180, 195, 210, 225, 240, 255, 270, 285, 300, 315, 330, 345])
+fn gradientLineAtEveryMultipleOf15Degrees(_ degrees: Int) {
+    let area = RectF(x: 10, y: 20, width: 100, height: 50)
+    let (start, end) = StyledBox.gradientLine(angle: F32(degrees), in: area)
+    let radians = F64(degrees) * F64.pi / 180
+    let cosine = F32(F64.cos(radians))
+    let sine = F32(F64.sin(radians))
+    // Through the centre, along the angle, 0 to the right and turning
+    // towards y-down...
+    expect(((start.x + end.x) / 2 - 60).abs() < 0.001 && ((start.y + end.y) / 2 - 45).abs() < 0.001)
+    let dx = end.x - start.x
+    let dy = end.y - start.y
+    expect((dx * sine - dy * cosine).abs() < 0.01)
+    expect(dx * cosine + dy * sine > 0)
+    // ...as long as the box projected on it, so the ends fall on corners.
+    let length = (dx * dx + dy * dy).squareRoot()
+    let projected = 100 * cosine.abs() + 50 * sine.abs()
+    expect((length - projected).abs() < 0.01)
+}
+
+// ---- The hint --------------------------------------------------------------------
+
+@test
+fn companionHints() {
+    expect(StyledBox().companionHint() == none)
+    let full = Container.detached().shadow(BoxShadowStyle()).cornerRadiusTopLeft(2).borderLeft(1).borderTop(2).borderLinearGradient(0, [Colors.white, Colors.black]).backgroundLinearGradient(0, [Colors.white, Colors.black]) as! StyledBox
+    expect(full.companionHint() == "Shadow   TL=2 TR=0 BL=0 BR=0   L=1   T=2 gradient   Background gradient")
+    let plain = Container.detached().border(1).background(Colors.white) as! StyledBox
+    expect(plain.companionHint() == "A=1 #000000   Background #FFFFFF")
+}
+
+// ---- To PDF ----------------------------------------------------------------------
+
+// A card: a shadow, rounded corners, a gradient border and a background,
+// with a dashed line and a gradient one inside it. No date or metadata is
+// written yet (#24), so the bytes are fixed.
+fn card() -> U8[>..] {
+    let document = Document.create { container in
+        container.page { page in
+            page.size(PageSizes.a6)
+            page.margin(20)
+            let inside = page.content()
+                .shadow(BoxShadowStyle(offsetY: 3, blur: 4))
+                .cornerRadius(8)
+                .border(2)
+                .borderLinearGradient(45, [Colors.Blue.medium, Colors.Teal.medium])
+                .background(Colors.Grey.lighten4)
+                .padding(10)
+            inside.column { column in
+                _ = column.item().height(20).lineHorizontal(1).lineDashPattern([4, 2])
+                _ = column.item().height(20).lineHorizontal(3).lineGradient([Colors.Red.medium, Colors.Orange.medium])
+            }
+        }
+    }
+
+    let settings = DocumentSettings()
+    settings.compressDocument = false
+    return try! document.withSettings(settings).generatePdf()
+}
+
+@test
+fn aCardWithLinesGoesToPdf() {
+    let bytes = card()
+    expect(card() == bytes)
+    let file = try! CosDocument.parse(bytes)
+    let pages = file.pages
+    require(pages.count == 1)
+    let stream = file.resolve(pages[0].dictionary.get(CosName.Contents)!.referenceValue!)!.streamValue!
+    let operators = try! ContentParser.operators(stream.data.toArray())
+    // The clip to the corners, the dash, the strokes, and the gradient
+    // ring: clipped even-odd and shaded, or filled even-odd with a pattern.
+    for wanted in ["W", "d", "S", "q", "Q"] {
+        expect(operators.contains(wanted), "\(wanted) in the content")
+    }
+
+    expect(operators.contains("f*") || (operators.contains("W*") && operators.contains("sh")), "\(operators)")
+}
+
+@test
+fn theCardPassesQpdfCheck() throws {
+    try ExternalValidator.qpdf.require()
+    let path = try ExternalValidator.file(card(), named: "styled-box-card.pdf", suite: "styled-box")
+    try ExternalValidator.qpdf.validate(path, ["--check"]).expectPassed()
+}

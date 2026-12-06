@@ -1,0 +1,27 @@
+module LineDescriptorTests
+
+// LineDescriptor: each method sets one thing on its line and chains, and
+// the compose errors go to the errors it was given.
+
+import Sable.Testing
+import Pdf.Canvas
+import Pdf.Layout
+
+@test
+fn methodsChainAndTheLastValueWins() {
+    let errors = ComposeErrors()
+    let descriptor = LineDescriptor(Line(), errors: errors)
+    expect(descriptor.lineColor(Colors.Red.medium).lineColor(Colors.Green.medium) === descriptor)
+    expect(descriptor.lineDashPattern([1, 1]).lineDashPattern([2, 4]).lineGradient([Colors.white]) === descriptor)
+    expect(descriptor.line.color == Colors.Green.medium && descriptor.line.dashPattern == [2, 4])
+    expect(descriptor.line.gradientColors == [Colors.white] && errors.messages.isEmpty)
+}
+
+@test
+fn rejectedValuesLeaveTheLineAsItWas() {
+    let errors = ComposeErrors()
+    let descriptor = LineDescriptor(Line(), errors: errors)
+    _ = descriptor.lineDashPattern([5, 5]).lineDashPattern([]).lineDashPattern([1]).lineGradient([Colors.black]).lineGradient([])
+    expect(descriptor.line.dashPattern == [5, 5] && descriptor.line.gradientColors == [Colors.black])
+    expect(errors.messages == ["The dash pattern cannot be empty.", "The dash pattern must contain an even number of elements.", "The gradient colors cannot be empty."])
+}

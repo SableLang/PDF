@@ -1,0 +1,114 @@
+module Pdf.Layout
+
+import Sable.Drawing.{ Color, PointF }
+import Pdf.Canvas
+
+/// A straight line: QuestPDF's `Line`, made by `lineVertical(_:)` and
+/// `lineHorizontal(_:)` and styled through their `LineDescriptor`.
+///
+/// It takes its thickness across and no length along: its length is
+/// whatever its parent draws it in, the height of the space for a vertical
+/// line and the width for a horizontal one. A line thicker than the space
+/// across wraps. The stroke covers the line's own space, from 0 to the
+/// thickness across, in its colour, or in a gradient of evenly spaced
+/// colours from its start to its end, solid or dashed. A thickness of 0 is
+/// a hairline, the thinnest line the device can draw (ISO 32000-2,
+/// 8.4.3.2). Once drawn it has nothing left (`Stateful`).
+///
+/// When the document is tagged a line is an artifact, not content: that
+/// mark is #52's, still to come.
+///
+/// ```sable
+/// let line = Line()
+/// line.type = .Horizontal
+/// line.thickness = 2
+/// assert(line.measure(Size(width: 100, height: 50)) == SpacePlan.fullRender(width: 0, height: 2))
+/// assert(line.measure(Size(width: 100, height: 1)).wrapReason == "The line thickness is greater than the available vertical space.")
+/// assert(line.companionHint() == "Horizontal 2")
+/// ```
+package final class Line: Element, Stateful {
+    /// Which way it runs.
+    package var type: LineType = .Vertical
+
+    /// Its colour, when it has no gradient.
+    package var color: Color = Colors.black
+
+    /// Its thickness, in points; 0 for a hairline.
+    package var thickness: F32 = 1
+
+    /// Its dash pattern, on and off lengths in turn; empty for a solid
+    /// line.
+    package var dashPattern: F32[>..] = []
+
+    /// Its gradient's colours, evenly spaced from start to end; empty for
+    /// one colour.
+    package var gradientColors: Color[>..] = []
+
+    /// Whether it has been drawn.
+    package var isRendered = false
+
+    /// A black vertical line, a point thick.
+    package override init() {
+        super.init()
+    }
+
+    /// `Empty` once drawn; a wrap for a negative space or one too narrow
+    /// (vertical) or too short (horizontal) for the thickness; else its
+    /// thickness across and nothing along.
+    package override fn measure(_ available: Size) -> SpacePlan {
+        if isRendered {
+            return SpacePlan.empty()
+        }
+
+        if available.isNegative {
+            return SpacePlan.wrap("The available space is negative.")
+        }
+
+        if type == .Vertical {
+            if thickness.isGreater(than: available.width) {
+                return SpacePlan.wrap("The line thickness is greater than the available horizontal space.")
+            }
+
+            return SpacePlan.fullRender(width: thickness, height: 0)
+        }
+
+        if thickness.isGreater(than: available.height) {
+            return SpacePlan.wrap("The line thickness is greater than the available vertical space.")
+        }
+
+        return SpacePlan.fullRender(width: 0, height: thickness)
+    }
+
+    /// Strokes the line along the space, half its thickness in from the
+    /// edge, so the stroke covers 0 to the thickness across.
+    package override fn draw(_ available: Size) {
+        if isRendered {
+            return
+        }
+
+        let half = thickness / 2
+        let start = type == .Vertical ? PointF(x: half, y: 0) : PointF(x: 0, y: half)
+        let end = type == .Vertical ? PointF(x: half, y: available.height) : PointF(x: available.width, y: half)
+        let fill = gradientColors.isEmpty ? .Solid(color) : CanvasPaint.linearGradient(from: start, to: end, colors: gradientColors)
+        canvas!.drawLine(from: start, to: end, paint: CanvasPaint(fill, strokeWidth: thickness, dash: dashPattern))
+        isRendered = true
+    }
+
+    /// Forgets the line was drawn, on either kind of reset.
+    package fn resetState(hard: Bool) {
+        isRendered = false
+    }
+
+    /// `isRendered`, a `Bool`.
+    package fn saveState() -> any Any => isRendered
+
+    /// Puts back what `saveState()` took.
+    package fn restoreState(_ state: any Any) {
+        isRendered = state as! Bool
+    }
+
+    /// The way it runs and its thickness: `Vertical 1.5`.
+    package override fn companionHint() -> String? {
+        return "\(type) \(thickness.hintText)"
+    }
+}

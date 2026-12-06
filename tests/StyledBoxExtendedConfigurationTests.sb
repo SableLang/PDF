@@ -1,0 +1,41 @@
+module StyledBoxExtendedConfigurationTests
+
+// StyledBoxExtendedConfiguration: rounded corners, uniform ones, and the
+// border alignment in effect.
+
+import Sable.Testing
+import Pdf.Layout
+
+@test
+fn noCornersAndACentredBorderByDefault() {
+    let configuration = StyledBoxExtendedConfiguration()
+    expect(!configuration.hasRoundedCorners && configuration.hasUniformRoundedCorners)
+    expect(configuration.borderAlignment == none && configuration.effectiveBorderAlignment == 0.5)
+    expect(configuration.shadow == none && configuration.backgroundGradientColors.isEmpty && configuration.borderGradientColors.isEmpty)
+}
+
+@test(arguments: [0, 1, 2, 3])
+fn anyRoundedCornerCounts(_ corner: Int) {
+    let configuration = StyledBoxExtendedConfiguration()
+    match corner {
+        case 0 => configuration.borderRadiusTopLeft = 1
+        case 1 => configuration.borderRadiusTopRight = 1
+        case 2 => configuration.borderRadiusBottomRight = 1
+        case _ => configuration.borderRadiusBottomLeft = 1
+    }
+
+    expect(configuration.hasRoundedCorners && !configuration.hasUniformRoundedCorners)
+    expect(configuration.effectiveBorderAlignment == 0)
+}
+
+@test
+fn aSetAlignmentWins() {
+    let configuration = StyledBoxExtendedConfiguration()
+    configuration.borderRadiusTopLeft = 4
+    configuration.borderRadiusTopRight = 4
+    configuration.borderRadiusBottomRight = 4
+    configuration.borderRadiusBottomLeft = 4
+    expect(configuration.hasUniformRoundedCorners)
+    configuration.borderAlignment = 1
+    expect(configuration.effectiveBorderAlignment == 1)
+}
