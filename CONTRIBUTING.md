@@ -47,12 +47,6 @@ sable fmt
 sable test --coverage
 ```
 
-The three modes every module is run in:
-
-```bash
-sable test && SABLE_GENERICS=unspecialised sable test && SABLE_CHECK_SHARED=1 sable test
-```
-
 The external validators (#4), each at the version its script pins, into
 `target/validators/`; without them the tests that need them skip, saying
 so ([tools/conformance/README.md](tools/conformance/README.md)):
@@ -80,5 +74,5 @@ tools/fuzz/run.sh CosParserTests.parseAnyBytes 10m
 ## Before opening a pull request
 
 - `sable fmt --check`, `sable check`, `sable test` and `sable test --doc` all pass.
-- The suite was run unfiltered, and in the three modes.
+- The suite was run unfiltered.
 - Anything not run or not verified is said plainly in the description.

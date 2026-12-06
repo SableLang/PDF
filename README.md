@@ -101,10 +101,6 @@ sable test --doc
 sable fmt --check
 ```
 
-A library module is run in three modes, which CI does: the default,
-`SABLE_GENERICS=unspecialised`, and `SABLE_CHECK_SHARED=1` for anything that
-stores a reference.
-
 ## What is waiting on Sable
 
 Some of the library cannot be finished until the standard library catches
