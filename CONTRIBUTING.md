@@ -36,7 +36,7 @@ sable test
 ```
 
 ```bash
-sable test --doc --filter '!file:anbu-*'
+sable test --doc
 ```
 
 ```bash
@@ -79,7 +79,6 @@ tools/fuzz/run.sh CosParserTests.parseAnyBytes 10m
 
 ## Before opening a pull request
 
-- `sable fmt --check`, `sable check`, `sable test` and `sable test --doc` (filtered as above, #59) all
-  pass.
+- `sable fmt --check`, `sable check`, `sable test` and `sable test --doc` all pass.
 - The suite was run unfiltered, and in the three modes.
 - Anything not run or not verified is said plainly in the description.

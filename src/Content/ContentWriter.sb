@@ -502,7 +502,7 @@ public final class ContentWriter {
     /// ```sable
     /// let writer = ContentWriter()
     /// writer.setFont(CosName("F0"), size: 10)
-    /// try! writer.showGlyphs(GlyphRun(origin: PointF(x: 5, y: 20), glyphs: [
+    /// try! writer.showGlyphs(ContentGlyphRun(origin: PointF(x: 5, y: 20), glyphs: [
     ///     ContentGlyph(code: 0x0102, x: 0, width: 500, text: "a"),
     ///     ContentGlyph(code: 0x0003, x: 5, width: 500, text: "b"),
     ///     ContentGlyph(code: 0x0004, x: 11, width: 500, text: "c"),
@@ -510,7 +510,7 @@ public final class ContentWriter {
     /// let text = String.fromUtf8Lossy(try! writer.finish())
     /// assert(text == "BT/F0 10 Tf 1 0 0 -1 5 20 Tm[<01020003>-100<0004>]TJ ET\n")
     /// ```
-    public fn showGlyphs(_ run: GlyphRun) throws(ContentError) {
+    public fn showGlyphs(_ run: ContentGlyphRun) throws(ContentError) {
         var shown = false
         for glyph in run.glyphs {
             if !glyph.isHidden {
@@ -944,7 +944,7 @@ public final class ContentWriter {
         }
     }
 
-    fn textMatrix(_ run: GlyphRun, x: F32, y: F32) throws(ContentError) {
+    fn textMatrix(_ run: ContentGlyphRun, x: F32, y: F32) throws(ContentError) {
         stream.keyword("1 0")
         try number(run.skew)
         stream.keyword("-1")

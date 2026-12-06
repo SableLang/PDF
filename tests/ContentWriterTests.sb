@@ -53,7 +53,7 @@ fn glyph(_ code: U16, _ x: F32, _ text: String, width: F32 = 500, actualText: Bo
 
 // "fly and fight" at 10 pt, each glyph 500/1000 em wide and placed where
 // its width puts it, with the standard ligatures fl and fi or without.
-fn flyAndFight(ligatures: Bool) -> GlyphRun {
+fn flyAndFight(ligatures: Bool) -> ContentGlyphRun {
     var glyphs: ContentGlyph[>..] = []
     var x: F32 = 0
     var code: U16 = 1
@@ -73,7 +73,7 @@ fn flyAndFight(ligatures: Bool) -> GlyphRun {
         code += 1
     }
 
-    return GlyphRun(origin: PointF(x: 2, y: 12), glyphs: glyphs)
+    return ContentGlyphRun(origin: PointF(x: 2, y: 12), glyphs: glyphs)
 }
 
 // ---- Round trip ------------------------------------------------------------
@@ -136,7 +136,7 @@ fn everyOperator() -> ContentWriter {
     writer.setFillColor(Color.black)
     writer.setFont(font, size: 12)
     writer.setRenderMode(.FillAndStroke)
-    try! writer.showGlyphs(GlyphRun(origin: PointF(x: 10, y: 30), glyphs: [glyph(1, 0, "a"), glyph(2, 7, "b")]))
+    try! writer.showGlyphs(ContentGlyphRun(origin: PointF(x: 10, y: 30), glyphs: [glyph(1, 0, "a"), glyph(2, 7, "b")]))
     try! writer.setTextMatrix(Matrix3x2(1, 0, 0, -1, 0, 0))
     writer.endText()
     try! writer.endMarkedContent()
@@ -246,7 +246,7 @@ fn glyphsOffTheirWidthsAreAdjustedAndRoundingDoesNotAccumulate() {
         glyphs.append(glyph(U16(index + 1), F32(index) * 5.04, "x"))
     }
 
-    try! writer.showGlyphs(GlyphRun(origin: PointF(x: 0, y: 10), glyphs: glyphs))
+    try! writer.showGlyphs(ContentGlyphRun(origin: PointF(x: 0, y: 10), glyphs: glyphs))
     expect(text(writer) == "BT/F0 10 Tf 1 0 0 -1 0 10 Tm[<0001>-4<0002>-4<0003>-4<0004>-4<0005>]TJ ET\n")
 }
 
@@ -254,7 +254,7 @@ fn glyphsOffTheirWidthsAreAdjustedAndRoundingDoesNotAccumulate() {
 fn aGlyphOffTheBaselineGetsItsOwnTextMatrix() {
     let writer = ContentWriter()
     writer.setFont(CosName("F0"), size: 10)
-    try! writer.showGlyphs(GlyphRun(origin: PointF(x: 0, y: 10), glyphs: [
+    try! writer.showGlyphs(ContentGlyphRun(origin: PointF(x: 0, y: 10), glyphs: [
         glyph(1, 0, "e"),
         ContentGlyph(code: 2, x: 2, y: -3, width: 0, text: ""),
         glyph(3, 5, "f"),
@@ -267,7 +267,7 @@ fn lineBreakHintsAreNotShownAndLettersStartApart() {
     let writer = ContentWriter()
     writer.setFont(CosName("F0"), size: 10)
     // "light\u{AD}house\u{200B}x\u{2060}y\u{FEFF}z", each hint zero-width.
-    let run = GlyphRun(origin: PointF(x: 0, y: 10), glyphs: [
+    let run = ContentGlyphRun(origin: PointF(x: 0, y: 10), glyphs: [
         glyph(1, 0, "l"),
         glyph(2, 5, "i"),
         ContentGlyph(code: 90, x: 10, width: 0, text: "\u{AD}"),
@@ -287,7 +287,7 @@ fn lineBreakHintsAreNotShownAndLettersStartApart() {
 fn aSoftHyphenAtABreakIsAHyphenGlyph() {
     let writer = ContentWriter()
     writer.setFont(CosName("F0"), size: 10)
-    try! writer.showGlyphs(GlyphRun(origin: PointF(x: 0, y: 10), glyphs: [glyph(1, 0, "t"), glyph(16, 5, "-")]))
+    try! writer.showGlyphs(ContentGlyphRun(origin: PointF(x: 0, y: 10), glyphs: [glyph(1, 0, "t"), glyph(16, 5, "-")]))
     expect(text(writer).contains("[<00010010>]TJ"))
 }
 
@@ -295,8 +295,8 @@ fn aSoftHyphenAtABreakIsAHyphenGlyph() {
 fn aRunOfHiddenGlyphsWritesNothing() {
     let writer = ContentWriter()
     writer.setFont(CosName("F0"), size: 10)
-    try! writer.showGlyphs(GlyphRun(origin: PointF(x: 0, y: 10), glyphs: [ContentGlyph(code: 90, x: 0, width: 0, text: "\u{AD}")]))
-    try! writer.showGlyphs(GlyphRun(origin: PointF(x: 0, y: 10), glyphs: []))
+    try! writer.showGlyphs(ContentGlyphRun(origin: PointF(x: 0, y: 10), glyphs: [ContentGlyph(code: 90, x: 0, width: 0, text: "\u{AD}")]))
+    try! writer.showGlyphs(ContentGlyphRun(origin: PointF(x: 0, y: 10), glyphs: []))
     expect(text(writer) == "")
 }
 
@@ -304,7 +304,7 @@ fn aRunOfHiddenGlyphsWritesNothing() {
 fn aRunWithNoFontIsRefused() {
     let writer = ContentWriter()
     expectThrows(saying: "a glyph run is shown with no font set") {
-        try writer.showGlyphs(GlyphRun(origin: PointF.zero, glyphs: [glyph(1, 0, "a")]))
+        try writer.showGlyphs(ContentGlyphRun(origin: PointF.zero, glyphs: [glyph(1, 0, "a")]))
     }
 }
 
@@ -313,11 +313,11 @@ fn consecutiveRunsShareATextObjectAndItsState() {
     let writer = ContentWriter()
     writer.setFont(CosName("F0"), size: 10)
     writer.setFillColor(Color.rgba(1, 0, 0))
-    try! writer.showGlyphs(GlyphRun(origin: PointF(x: 0, y: 10), glyphs: [glyph(1, 0, "a")]))
-    try! writer.showGlyphs(GlyphRun(origin: PointF(x: 0, y: 20), glyphs: [glyph(2, 0, "b")], skew: 0.25))
+    try! writer.showGlyphs(ContentGlyphRun(origin: PointF(x: 0, y: 10), glyphs: [glyph(1, 0, "a")]))
+    try! writer.showGlyphs(ContentGlyphRun(origin: PointF(x: 0, y: 20), glyphs: [glyph(2, 0, "b")], skew: 0.25))
     writer.setRenderMode(.Stroke)
     writer.setStrokeColor(Color.rgba(0, 0, 1))
-    try! writer.showGlyphs(GlyphRun(origin: PointF(x: 0, y: 30), glyphs: [glyph(3, 0, "c")]))
+    try! writer.showGlyphs(ContentGlyphRun(origin: PointF(x: 0, y: 30), glyphs: [glyph(3, 0, "c")]))
     expect(text(writer) == "BT 1 0 0 rg/F0 10 Tf 1 0 0 -1 0 10 Tm[<0001>]TJ 1 0 0.25 -1 0 20 Tm[<0002>]TJ 0 0 1 RG 4 M 1 Tr 1 0 0 -1 0 30 Tm[<0003>]TJ ET\n")
 }
 
@@ -325,7 +325,7 @@ fn consecutiveRunsShareATextObjectAndItsState() {
 fn aSizeOfZeroWritesNoAdjustments() {
     let writer = ContentWriter()
     writer.setFont(CosName("F0"), size: 0)
-    try! writer.showGlyphs(GlyphRun(origin: PointF.zero, glyphs: [glyph(1, 0, "a"), glyph(2, 9, "b")]))
+    try! writer.showGlyphs(ContentGlyphRun(origin: PointF.zero, glyphs: [glyph(1, 0, "a"), glyph(2, 9, "b")]))
     expect(text(writer).contains("[<00010002>]TJ"))
 }
 
@@ -588,9 +588,9 @@ fn aSmallerClipStackClosesBackToTheSharedLevel() {
 fn anOpenTextObjectIsClosedBeforeTheMatrixChanges() {
     let writer = ContentWriter()
     writer.setFont(CosName("F0"), size: 10)
-    try! writer.showGlyphs(GlyphRun(origin: PointF.zero, glyphs: [glyph(1, 0, "a")]))
+    try! writer.showGlyphs(ContentGlyphRun(origin: PointF.zero, glyphs: [glyph(1, 0, "a")]))
     try! writer.apply(transform: Matrix3x2(translation: Vector2(5, 0)), clips: [])
-    try! writer.showGlyphs(GlyphRun(origin: PointF.zero, glyphs: [glyph(1, 0, "a")]))
+    try! writer.showGlyphs(ContentGlyphRun(origin: PointF.zero, glyphs: [glyph(1, 0, "a")]))
     let operations = operations(writer)
     expect(names(operations) == ["BT", "Tf", "Tm", "TJ", "ET", "q", "cm", "BT", "Tm", "TJ", "ET", "Q"])
 }
@@ -674,7 +674,7 @@ fn markedContentNestsWithTheClipsAndTextAroundIt() {
         try! writer.apply(transform: Matrix3x2(translation: Vector2(1, 1)), clips: [clip])
         try! writer.beginMarkedContent(CosName("P"), properties: mcid(I64(sequence)))
         try! writer.apply(transform: Matrix3x2(translation: Vector2(1, 1)), clips: [clip])
-        try! writer.showGlyphs(GlyphRun(origin: PointF.zero, glyphs: [glyph(1, 0, "a")]))
+        try! writer.showGlyphs(ContentGlyphRun(origin: PointF.zero, glyphs: [glyph(1, 0, "a")]))
         try! writer.endMarkedContent()
     }
 

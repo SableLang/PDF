@@ -64,13 +64,11 @@ is what to hold to while changing things.
 ```bash
 sable check
 sable test
-sable test --doc --filter '!file:anbu-*'
+sable test --doc
 sable fmt --check
 ```
 
 - Run from the repository root: tests find their data from there.
-- `--doc` is cut to this package's files until Rikarin/Sable#500 is fixed
-  (#59): without the filter it runs Anbu's examples too, from here.
 - Every module is run in three modes, as CI does: the default,
   `SABLE_GENERICS=unspecialised`, and `SABLE_CHECK_SHARED=1` for anything that
   stores a reference.
