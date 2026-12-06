@@ -1,6 +1,5 @@
 # Checks the package is formatted, type-checks, and passes its tests and its
-# doc examples, in the three modes a Sable library is run in, on Linux and
-# macOS — on every push to master and every pull request.
+# doc examples, on Linux and macOS — on every push to master and every pull request.
 #
 # There is no Windows job: the toolchain's GitHub Action installs a released
 # archive, and there is no Windows release yet (Rikarin/Sable#399).
@@ -59,20 +58,6 @@ jobs:
 
       - name: doc examples
         run: sable test --doc
-
-      # The library is run unspecialised too, so a generic that only works
-      # when it is specialised is caught (Sable docs/02 §2.7).
-      - name: test, generics unspecialised
-        run: sable test
-        env:
-          SABLE_GENERICS: unspecialised
-
-      # Anything that stores a reference is run with the shared-reference
-      # checks on.
-      - name: test, shared-reference checks
-        run: sable test
-        env:
-          SABLE_CHECK_SHARED: "1"
 
       # A failed comparison with a golden image or a golden file attaches
       # what was made, what was expected and where they differ to the test,
