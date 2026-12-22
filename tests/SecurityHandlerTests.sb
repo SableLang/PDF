@@ -27,7 +27,7 @@ final class Xor: SecurityHandler {
 
 fn crypt(_ name: String?) -> CosDictionary {
     var parameters = CosDictionary()
-    parameters.set(CosName.Type, .name("CryptFilterDecodeParms"))
+    parameters.set(.Type, .name("CryptFilterDecodeParms"))
     if let name = name {
         parameters.set(CosName("Name"), .name(name))
     }
@@ -54,8 +54,8 @@ fn aNamedCryptFilterIsTheHandlers() throws {
     var parameters = CosArray()
     parameters.append(.Dictionary(crypt("StdCF")))
     parameters.append(.Null)
-    dictionary.set(CosName.Filter, .Array(filters))
-    dictionary.set(CosName.DecodeParms, .Array(parameters))
+    dictionary.set(.Filter, .Array(filters))
+    dictionary.set(.DecodeParms, .Array(parameters))
     let chain = try FilterChain(dictionary: dictionary)
     let encoded = try chain.encode("hi".utf8.toArray(), security: xor)
     expect(encoded != "6869>".utf8.toArray())

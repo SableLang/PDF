@@ -10,7 +10,7 @@ import Pdf.Testing
 
 // Whether a step was answered.
 fn answered(_ step: TestPlanOperation?) -> Bool {
-    if let _ = step {
+    if step != none {
         return true
     }
 
@@ -27,8 +27,8 @@ fn container(_ plan: TestPlan) -> Element {
 fn measureForwardsTheChildsWrap() {
     TestPlan.of(container)
         .measureElement(Size(width: 400, height: 300))
-        .expectChildMeasure(expectedInput: Size(width: 400, height: 300), returns: SpacePlan.wrap("Mock"))
-        .checkMeasureResult(SpacePlan.wrap("Mock"))
+        .expectChildMeasure(expectedInput: Size(width: 400, height: 300), returns: .wrap("Mock"))
+        .checkMeasureResult(.wrap("Mock"))
 }
 
 @test(arguments: [SpacePlan.partialRender(width: 200, height: 100), SpacePlan.fullRender(width: 250, height: 150)])
@@ -66,7 +66,7 @@ fn aStepPastTheLastIsRecorded() {
 @test
 fn aChildAnswersItsStep() {
     let plan = TestPlan.of(container)
-    plan.expectChildMeasure("child", expectedInput: Size.zero, returns: SpacePlan.fullRender(width: 3, height: 4))
+    plan.expectChildMeasure("child", expectedInput: .zero, returns: .fullRender(width: 3, height: 4))
     let child = plan.child()
     expect(child.measure(Size.zero) == SpacePlan.fullRender(width: 3, height: 4))
     expect(child.measure(Size.zero).wrapReason == "The test plan did not expect this measure.")
@@ -76,15 +76,15 @@ fn aChildAnswersItsStep() {
 fn aMeasureThatDiffersIsRecorded() {
     let plan = TestPlan.of(container)
     plan.measureElement(Size(width: 10, height: 10))
-        .expectChildMeasure(expectedInput: Size(width: 10, height: 10), returns: SpacePlan.fullRender(width: 5, height: 5))
-    plan.measureAndCompare(SpacePlan.wrap("Mock"))
+        .expectChildMeasure(expectedInput: Size(width: 10, height: 10), returns: .fullRender(width: 5, height: 5))
+    plan.measureAndCompare(.wrap("Mock"))
     expect(plan.failures == ["Expected: Wrap \"Mock\", got FullRender (Width: 5.000, Height: 5.000)"])
 }
 
 @test
 fn aCheckWithNoElementStepIsRecorded() {
     let plan = TestPlan.of(container)
-    plan.measureAndCompare(SpacePlan.empty())
+    plan.measureAndCompare(.empty())
     plan.drawAndCompare()
     expect(plan.failures == ["Expected: nothing, got ElementMeasure", "Expected: nothing, got ElementDraw"])
 }
@@ -92,8 +92,8 @@ fn aCheckWithNoElementStepIsRecorded() {
 @test
 fn aCheckOfTheWrongKindIsRecorded() {
     let plan = TestPlan.of(container)
-    plan.drawElement(Size.zero).measureElement(Size.zero)
-    plan.measureAndCompare(SpacePlan.empty())
+    plan.drawElement(.zero).measureElement(.zero)
+    plan.measureAndCompare(.empty())
     plan.drawAndCompare()
     expect(plan.failures == ["Expected: ElementDraw (Width: 0.000, Height: 0.000), got ElementMeasure", "Expected: ElementMeasure (Width: 0.000, Height: 0.000), got ElementDraw"])
 }
@@ -101,7 +101,7 @@ fn aCheckOfTheWrongKindIsRecorded() {
 @test
 fn stepsLeftAfterADrawAreRecorded() {
     let plan = TestPlan.of { _ in Container.detached() }
-    plan.drawElement(Size.zero).expectCanvasSave()
+    plan.drawElement(.zero).expectCanvasSave()
     plan.drawAndCompare()
     expect(plan.failures == ["Expected: Canvas Save, got nothing"])
 }

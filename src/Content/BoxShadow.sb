@@ -90,7 +90,7 @@ public struct BoxShadow: Sendable {
         }
 
         let blur = (sigma - 0.5) / 0.57735
-        return blur > F32.leastNormalMagnitude ? blur : F32.leastNormalMagnitude
+        return blur > F32.leastNormalMagnitude ? blur : .leastNormalMagnitude
     }
 
     /// Whether it is blurred, and so drawn as an image.
@@ -159,7 +159,7 @@ public struct BoxShadow: Sendable {
         let scale = dpi / 72
         var canvas = Canvas(width: width, height: height)
         canvas.transform = Matrix3x2(translation: Vector2(-e.x, -e.y)) * Matrix3x2(scale: Vector2(scale, scale))
-        canvas.fill(path, with: .Solid(Color.white))
+        canvas.fill(path, with: .Solid(.white))
         let drawn = canvas.image
         let mask = Image<L8>(width: width, height: height) { x, y in L8(value: drawn[x, y].a) }
         let sigma = BoxShadow.shadowSigma(blur: blur) * scale
@@ -172,7 +172,7 @@ public struct BoxShadow: Sendable {
 
     static fn grown(_ radius: SizeF, _ by: F32) -> SizeF {
         if radius.width <= 0 || radius.height <= 0 {
-            return SizeF.zero
+            return .zero
         }
 
         let width = radius.width + by

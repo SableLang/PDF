@@ -38,9 +38,9 @@ fn onlyOldPreviewsAreTakenAway() {
         try! File.writeBytes(path, [0])
     }
 
-    try! File.setModified(old, UtcDateTime.fromUnix(now - 3_601))
-    try! File.setModified(recent, UtcDateTime.fromUnix(now - 60))
-    try! File.setModified(other, UtcDateTime.fromUnix(now - 10_000))
+    try! File.setModified(old, .fromUnix(now - 3_601))
+    try! File.setModified(recent, .fromUnix(now - 60))
+    try! File.setModified(other, .fromUnix(now - 10_000))
     TemporaryStorage.removeOldPreviews(in: place, now: now)
     expect(!File.exists(old) && File.exists(recent) && File.exists(other))
     TemporaryStorage.removeOldPreviews(in: "/dev/null/nothing", now: now)

@@ -14,10 +14,10 @@ let glyphs: PositionedGlyph[] = [PositionedGlyph(id: 1, at: PointF(x: 0, y: 10))
 fn aRunKeepsWhatItIsGiven() {
     let text = "ab"
     let whole = text[String.Index(utf8Offset: 0)..<String.Index(utf8Offset: 2)]
-    let run = CanvasGlyphRun(font: FontHandle(4), size: 9, glyphs: glyphs, paint: .Solid(Color.red), text: whole, clusters: [0, 1])
+    let run = CanvasGlyphRun(font: FontHandle(4), size: 9, glyphs: glyphs, paint: .Solid(.red), text: whole, clusters: [0, 1])
     expect(run.font == FontHandle(4) && run.size == 9 && run.glyphs == glyphs)
     expect(run.paint == Paint.Solid(Color.red) && run.text! == "ab" && run.clusters == [0, 1])
-    let bare = CanvasGlyphRun(font: FontHandle(4), size: 9, glyphs: glyphs, paint: .Solid(Color.red))
+    let bare = CanvasGlyphRun(font: FontHandle(4), size: 9, glyphs: glyphs, paint: .Solid(.red))
     expect(bare.text == none && bare.clusters.isEmpty && bare != run)
     // Text and no clusters: one cluster.
     expect(CanvasGlyphRun(font: FontHandle(4), size: 9, glyphs: glyphs, paint: .Solid(Color.red), text: whole).clusters.isEmpty)
@@ -27,11 +27,11 @@ fn aRunKeepsWhatItIsGiven() {
 @test
 fn clustersNeedTextAndAGlyphEach() {
     expectPanic("clusters of no text") {
-        _ = CanvasGlyphRun(font: FontHandle(1), size: 9, glyphs: glyphs, paint: .Solid(Color.red), clusters: [0, 1])
+        _ = CanvasGlyphRun(font: FontHandle(1), size: 9, glyphs: glyphs, paint: .Solid(.red), clusters: [0, 1])
     }
 
     expectPanic("1 clusters for 2 glyphs") {
         let text = "ab"
-        _ = CanvasGlyphRun(font: FontHandle(1), size: 9, glyphs: glyphs, paint: .Solid(Color.red), text: text[String.Index(utf8Offset: 0)..<String.Index(utf8Offset: 2)], clusters: [0])
+        _ = CanvasGlyphRun(font: FontHandle(1), size: 9, glyphs: glyphs, paint: .Solid(.red), text: text[String.Index(utf8Offset: 0)..<String.Index(utf8Offset: 2)], clusters: [0])
     }
 }

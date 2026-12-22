@@ -76,12 +76,12 @@ package final class Inlined: Element, Stateful, ContentDirectionAware {
     /// every item was drawn.
     package override fn measure(_ available: Size) -> SpacePlan {
         if currentIndex >= items.count {
-            return SpacePlan.empty()
+            return .empty()
         }
 
         let lines = compose(available)
         if lines.isEmpty {
-            return SpacePlan.wrap("The available space is not sufficient to fully render even a single item.")
+            return .wrap("The available space is not sufficient to fully render even a single item.")
         }
 
         var width: F32 = 0
@@ -105,10 +105,10 @@ package final class Inlined: Element, Stateful, ContentDirectionAware {
 
         let size = Size(width: width, height: height as F32)
         if currentIndex + placed >= items.count {
-            return SpacePlan.fullRender(size)
+            return .fullRender(size)
         }
 
-        return SpacePlan.partialRender(size)
+        return .partialRender(size)
     }
 
     /// Draws the lines that fit, each item at its place in its line and in
@@ -235,7 +235,7 @@ package final class Inlined: Element, Stateful, ContentDirectionAware {
             gap = (width - lineWidth) / ((count + 1) as F32)
         }
 
-        var offset: F32 = match alignment {
+        var offset = match alignment {
             case .Left        => rightToLeft ? room : 0
             case .Center      => room / 2
             case .Right       => rightToLeft ? 0 : room

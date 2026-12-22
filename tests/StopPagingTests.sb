@@ -18,7 +18,7 @@ fn stopPaging(over plan: SpacePlan) -> (StopPaging, ElementMock) {
 
 @test
 fn childReturnsWrap() {
-    let (element, mock) = stopPaging(over: SpacePlan.wrap("Mock"))
+    let (element, mock) = stopPaging(over: .wrap("Mock"))
     expect(element.measure(Size(width: 400, height: 300)) == SpacePlan.fullRender(width: 0, height: 0))
     element.draw(Size(width: 400, height: 300))
     expect(mock.drawn.isEmpty)
@@ -26,7 +26,7 @@ fn childReturnsWrap() {
 
 @test
 fn childReturnsPartialRender() {
-    let (element, mock) = stopPaging(over: SpacePlan.partialRender(width: 300, height: 200))
+    let (element, mock) = stopPaging(over: .partialRender(width: 300, height: 200))
     expect(element.measure(Size(width: 400, height: 300)) == SpacePlan.fullRender(width: 300, height: 200))
     element.draw(Size(width: 400, height: 300))
     expect(mock.drawn == [Size(width: 400, height: 300)])
@@ -34,7 +34,7 @@ fn childReturnsPartialRender() {
 
 @test
 fn childReturnsFullRender() {
-    let (element, mock) = stopPaging(over: SpacePlan.fullRender(width: 300, height: 200))
+    let (element, mock) = stopPaging(over: .fullRender(width: 300, height: 200))
     expect(element.measure(Size(width: 400, height: 300)) == SpacePlan.fullRender(width: 300, height: 200))
     element.draw(Size(width: 400, height: 300))
     expect(mock.drawn == [Size(width: 400, height: 300)])
@@ -42,7 +42,7 @@ fn childReturnsFullRender() {
 
 @test
 fn childReturnsEmpty() {
-    let (element, _) = stopPaging(over: SpacePlan.empty())
+    let (element, _) = stopPaging(over: .empty())
     expect(element.measure(Size(width: 400, height: 300)) == SpacePlan.empty())
 }
 

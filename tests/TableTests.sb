@@ -99,18 +99,18 @@ final class Solid: Element, Stateful {
 
     override fn measure(_ available: Size) -> SpacePlan {
         if isRendered {
-            return SpacePlan.empty()
+            return .empty()
         }
 
         if width.isGreater(than: available.width) {
-            return SpacePlan.wrap("The content requires more horizontal space than available.")
+            return .wrap("The content requires more horizontal space than available.")
         }
 
         if height.isGreater(than: available.height) {
-            return SpacePlan.wrap("The content requires more vertical space than available.")
+            return .wrap("The content requires more vertical space than available.")
         }
 
-        return SpacePlan.fullRender(width: width, height: height)
+        return .fullRender(width: width, height: height)
     }
 
     override fn draw(_ available: Size) {
@@ -143,23 +143,23 @@ final class Continuous: Element, Stateful {
 
     override fn measure(_ available: Size) -> SpacePlan {
         if width.isGreater(than: available.width) {
-            return SpacePlan.wrap("The content requires more horizontal space than available.")
+            return .wrap("The content requires more horizontal space than available.")
         }
 
         if available.height < Size.epsilon {
-            return SpacePlan.wrap("The content requires more vertical space than available.")
+            return .wrap("The content requires more vertical space than available.")
         }
 
         let remaining = height - offset
         if remaining < Size.epsilon {
-            return SpacePlan.fullRender(width: 0, height: 0)
+            return .fullRender(width: 0, height: 0)
         }
 
         if remaining > available.height {
-            return SpacePlan.partialRender(width: width, height: available.height)
+            return .partialRender(width: width, height: available.height)
         }
 
-        return SpacePlan.fullRender(width: width, height: remaining)
+        return .fullRender(width: width, height: remaining)
     }
 
     override fn draw(_ available: Size) {
@@ -939,8 +939,8 @@ fn flexColumnsNeedWidth() {
 @test
 fn columnsTooWideToAddUpWrap() {
     let outcome = oneRow(1) { columns in
-        columns.fixed(F32.greatestFiniteMagnitude)
-        columns.fixed(F32.greatestFiniteMagnitude)
+        columns.fixed(.greatestFiniteMagnitude)
+        columns.fixed(.greatestFiniteMagnitude)
     }
 
     expect(outcome.error == "The content requires more horizontal space than available.")

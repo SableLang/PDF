@@ -64,18 +64,18 @@ public struct FilterChain: Sendable {
     /// ```
     public init(_ filters: StandardFilter[], parameters: CosDictionary?[] = [], resolver: (any CosResolver)? = none) throws(FilterError) {
         if filters.count > FilterChain.maximumFilters {
-            throw FilterError.BadParameters("a chain of \(filters.count) filters, past the limit of \(FilterChain.maximumFilters)")
+            throw .BadParameters("a chain of \(filters.count) filters, past the limit of \(FilterChain.maximumFilters)")
         }
 
         if !parameters.isEmpty && parameters.count != filters.count {
-            throw FilterError.BadParameters("/DecodeParms has \(parameters.count) entries for \(filters.count) filters")
+            throw .BadParameters("/DecodeParms has \(parameters.count) entries for \(filters.count) filters")
         }
 
         var stages: FilterStage[] = []
         var i = 0
         while i < filters.count {
             if filters[i] == .Crypt && i != 0 {
-                throw FilterError.BadParameters("a Crypt filter is not the first of its chain")
+                throw .BadParameters("a Crypt filter is not the first of its chain")
             }
 
             stages.append(try FilterStage(filters[i], parameters.isEmpty ? none : parameters[i], resolver: resolver))
@@ -101,8 +101,8 @@ public struct FilterChain: Sendable {
     /// assert(try! chain.decode("48 69>".utf8.toArray()) == [0x48, 0x69])
     /// ```
     public init(dictionary: CosDictionary, inlineImage: Bool = false, resolver: (any CosResolver)? = none) throws(FilterError) {
-        var filterValue = dictionary.resolved(CosName.Filter, resolver: resolver)
-        var parametersValue = dictionary.resolved(CosName.DecodeParms, resolver: resolver)
+        var filterValue = dictionary.resolved(.Filter, resolver: resolver)
+        var parametersValue = dictionary.resolved(.DecodeParms, resolver: resolver)
         if inlineImage {
             if filterValue == none {
                 filterValue = dictionary.resolved(CosName("F"), resolver: resolver)
@@ -119,18 +119,18 @@ public struct FilterChain: Sendable {
             case .Name(let name) => names.append(name)
             case .Array(let array) => {
                 if array.count > FilterChain.maximumFilters {
-                    throw FilterError.BadParameters("a chain of \(array.count) filters, past the limit of \(FilterChain.maximumFilters)")
+                    throw .BadParameters("a chain of \(array.count) filters, past the limit of \(FilterChain.maximumFilters)")
                 }
 
                 for element in array.elements {
                     guard let name = element.resolved(resolver).nameValue else {
-                        throw FilterError.BadParameters("/Filter holds what is not a name")
+                        throw .BadParameters("/Filter holds what is not a name")
                     }
 
                     names.append(name)
                 }
             }
-            case _ => throw FilterError.BadParameters("/Filter is neither a name nor an array")
+            case _ => throw .BadParameters("/Filter is neither a name nor an array")
         }
 
         var parameters: CosDictionary?[] = []
@@ -138,38 +138,38 @@ public struct FilterChain: Sendable {
             case .Null => { }
             case .Dictionary(let value) => {
                 if names.count != 1 {
-                    throw FilterError.BadParameters("/DecodeParms is one dictionary for \(names.count) filters")
+                    throw .BadParameters("/DecodeParms is one dictionary for \(names.count) filters")
                 }
 
                 parameters.append(value)
             }
             case .Array(let array) => {
                 if array.count != names.count {
-                    throw FilterError.BadParameters("/DecodeParms has \(array.count) entries for \(names.count) filters")
+                    throw .BadParameters("/DecodeParms has \(array.count) entries for \(names.count) filters")
                 }
 
                 for element in array.elements {
                     match element.resolved(resolver) {
                         case .Null                  => parameters.append(none)
                         case .Dictionary(let value) => parameters.append(value)
-                        case _                      => throw FilterError.BadParameters("/DecodeParms holds what is neither a dictionary nor null")
+                        case _                      => throw .BadParameters("/DecodeParms holds what is neither a dictionary nor null")
                     }
                 }
             }
-            case _ => throw FilterError.BadParameters("/DecodeParms is neither a dictionary, an array nor null")
+            case _ => throw .BadParameters("/DecodeParms is neither a dictionary, an array nor null")
         }
 
         var filters: StandardFilter[] = []
         for name in names {
             guard let filter = StandardFilter.named(name, inlineImage: inlineImage) else {
-                throw FilterError.Unsupported("the filter /\(name.text) is none of the standard filters")
+                throw .Unsupported("the filter /\(name.text) is none of the standard filters")
             }
 
             filters.append(filter)
         }
 
         try self.init(filters, parameters: parameters, resolver: resolver)
-        self.isExternal = !inlineImage && dictionary.contains(CosName.F)
+        self.isExternal = !inlineImage && dictionary.contains(.F)
     }
 
     /// The filters, in the order they are decoded.
@@ -265,8 +265,8 @@ public struct FilterChain: Sendable {
     /// assert(encoder.text == "<</Filter[/ASCII85Decode/FlateDecode]>>")
     /// ```
     public fn write(to dictionary: inout CosDictionary) {
-        dictionary.remove(CosName.Filter)
-        dictionary.remove(CosName.DecodeParms)
+        dictionary.remove(.Filter)
+        dictionary.remove(.DecodeParms)
         if stages.isEmpty {
             return
         }
@@ -279,9 +279,9 @@ public struct FilterChain: Sendable {
         }
 
         if stages.count == 1 {
-            dictionary.set(CosName.Filter, .Name(stages[0].filter.name))
+            dictionary.set(.Filter, .Name(stages[0].filter.name))
             if let parameters = stages[0].parameters {
-                dictionary.set(CosName.DecodeParms, .Dictionary(parameters))
+                dictionary.set(.DecodeParms, .Dictionary(parameters))
             }
 
             return
@@ -298,16 +298,16 @@ public struct FilterChain: Sendable {
             }
         }
 
-        dictionary.set(CosName.Filter, .Array(names))
+        dictionary.set(.Filter, .Array(names))
         if hasParameters {
-            dictionary.set(CosName.DecodeParms, .Array(parameters))
+            dictionary.set(.DecodeParms, .Array(parameters))
         }
     }
 
     fn run(_ encoded: U8[:], _ limits: FilterLimits, _ security: (any SecurityHandler)?, _ warnings: inout FilterWarning[], strict: Bool) throws(FilterError) -> U8[] {
         for stage in stages {
             if !stage.filter.canDecode {
-                throw FilterError.Unsupported("\(stage.filter.name.text) is passed through, never decoded")
+                throw .Unsupported("\(stage.filter.name.text) is passed through, never decoded")
             }
         }
 
@@ -327,7 +327,7 @@ public struct FilterChain: Sendable {
 
             if let what = report.corrupt {
                 if strict {
-                    throw FilterError.Corrupt(stage.filter, what)
+                    throw .Corrupt(stage.filter, what)
                 }
 
                 warnings.append(FilterWarning(filter: stage.filter, message: "the data is corrupt: \(what)"))
@@ -358,11 +358,11 @@ struct FilterStage: Sendable {
         if let parameters = parameters {
             match filter {
                 case .Lzw, .Flate => {
-                    predictor = try Predictor.read(parameters, resolver: resolver)
+                    predictor = try .read(parameters, resolver: resolver)
                     if filter == .Lzw {
                         let early = try Predictor.integer(parameters, "EarlyChange", 1, resolver)
                         if early != 0 && early != 1 {
-                            throw FilterError.BadParameters("/EarlyChange \(early) is neither 0 nor 1")
+                            throw .BadParameters("/EarlyChange \(early) is neither 0 nor 1")
                         }
 
                         earlyChange = early == 1
@@ -372,7 +372,7 @@ struct FilterStage: Sendable {
                     if parameters.contains(CosName("ColorTransform")) {
                         let transform = try Predictor.integer(parameters, "ColorTransform", 1, resolver)
                         if transform != 0 && transform != 1 {
-                            throw FilterError.BadParameters("/ColorTransform \(transform) is neither 0 nor 1")
+                            throw .BadParameters("/ColorTransform \(transform) is neither 0 nor 1")
                         }
 
                         colorTransform = transform
@@ -385,21 +385,21 @@ struct FilterStage: Sendable {
 
                     for key in ["EndOfLine", "EncodedByteAlign", "EndOfBlock", "BlackIs1"] {
                         if let value = parameters.resolved(CosName(key), resolver: resolver), value != .Null, value.boolValue == none {
-                            throw FilterError.BadParameters("/\(key) is not a boolean")
+                            throw .BadParameters("/\(key) is not a boolean")
                         }
                     }
                 }
                 case .Jbig2 => {
                     if let value = parameters.get(CosName("JBIG2Globals")), value != .Null {
                         if value.referenceValue == none && value.streamValue == none {
-                            throw FilterError.BadParameters("/JBIG2Globals is not a stream")
+                            throw .BadParameters("/JBIG2Globals is not a stream")
                         }
                     }
                 }
                 case .Crypt => {
                     if let value = parameters.resolved(CosName("Name"), resolver: resolver), value != .Null {
                         guard let name = value.nameValue else {
-                            throw FilterError.BadParameters("/Name is not a name")
+                            throw .BadParameters("/Name is not a name")
                         }
 
                         cryptFilter = name
@@ -424,7 +424,7 @@ struct FilterStage: Sendable {
             case .RunLength => try RunLengthCodec.decode(data, budget: budget, report: &report)
             case .Dct       => try DctCodec.decode(data, colorTransform: colorTransform, budget: budget, report: &report)
             case .Crypt     => try crypt(data, security, decrypting: true)
-            case _          => throw FilterError.Unsupported("\(filter.name.text) is passed through, never decoded")
+            case _          => throw .Unsupported("\(filter.name.text) is passed through, never decoded")
         }
     }
 
@@ -436,7 +436,7 @@ struct FilterStage: Sendable {
             case .Flate     => FlateCodec.encode(predictor.encode(data), level: level)
             case .RunLength => RunLengthCodec.encode(data)
             case .Crypt     => try crypt(data, security, decrypting: false)
-            case _          => throw FilterError.Unsupported("\(filter.name.text) cannot be encoded here")
+            case _          => throw .Unsupported("\(filter.name.text) cannot be encoded here")
         }
     }
 
@@ -446,7 +446,7 @@ struct FilterStage: Sendable {
         }
 
         guard let security = security else {
-            throw FilterError.Unsupported("the crypt filter /\(cryptFilter.text) needs the document's security handler")
+            throw .Unsupported("the crypt filter /\(cryptFilter.text) needs the document's security handler")
         }
 
         return decrypting ? try security.decrypt(data, cryptFilter: cryptFilter) : try security.encrypt(data, cryptFilter: cryptFilter)

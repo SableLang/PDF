@@ -48,9 +48,9 @@ fn mount(_ root: Element) -> TrackingCanvas {
     return canvas
 }
 
-fn full(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.fullRender(width: width, height: height)
+fn full(_ width: F32, _ height: F32) -> SpacePlan => .fullRender(width: width, height: height)
 
-fn partial(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.partialRender(width: width, height: height)
+fn partial(_ width: F32, _ height: F32) -> SpacePlan => .partialRender(width: width, height: height)
 
 fn size(_ width: F32, _ height: F32) -> Size => Size(width: width, height: height)
 
@@ -65,7 +65,7 @@ fn extended(_ probe: Probe, horizontal: Bool, vertical: Bool) -> Extend {
 
 @test
 fn measureReturnsWrapWhenChildReturnsWrap() {
-    let plan = extended(Probe(SpacePlan.wrap("Child.")), horizontal: true, vertical: true).measure(size(400, 200))
+    let plan = extended(Probe(.wrap("Child.")), horizontal: true, vertical: true).measure(size(400, 200))
     expect(plan.type == .Wrap && plan.wrapReason == "Child." && plan.wrapPath == ["Probe"])
 }
 
@@ -99,7 +99,7 @@ fn draw() {
 
 @test
 fn anEmptyChildIsEmptyUnlessExtendingIsEnforced() {
-    let element = extended(Probe(SpacePlan.empty()), horizontal: true, vertical: false)
+    let element = extended(Probe(.empty()), horizontal: true, vertical: false)
     expect(element.measure(size(400, 200)) == SpacePlan.empty())
     element.enforceExtendWhenEmpty = true
     expect(element.measure(size(400, 200)) == full(400, 0))

@@ -16,7 +16,7 @@ fn element(_ canvas: any DrawingCanvas) {
     canvas.save()
     canvas.translate(PointF(x: 5, y: 5))
     canvas.clipRectangle(RectF(x: 0, y: 0, width: 10, height: 10))
-    canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 20, height: 20), paint: CanvasPaint(color: Color.red))
+    canvas.drawRectangle(at: .zero, size: SizeF(width: 20, height: 20), paint: CanvasPaint(color: .red))
     canvas.restore()
     held.semanticNodeId = 0
 }
@@ -42,7 +42,7 @@ fn anElementDrawsThroughTheProtocol() {
 // converting its Position at the call.
 final class Shifted: Element {
     override fn measure(_ available: Size) -> SpacePlan {
-        return SpacePlan.fullRender(available)
+        return .fullRender(available)
     }
 
     override fn draw(_ available: Size) {
@@ -56,11 +56,11 @@ final class Shifted: Element {
 fn anElementDrawsThroughTheCanvasItIsGiven() {
     let canvas = TrackingCanvas(kind: .Discard)
     let element = Shifted()
-    element.draw(Size.max)
+    element.draw(.max)
     expect(canvas.matrix == Matrix3x2.identity)
     element.canvas = canvas
     canvas.save()
-    element.draw(Size.max)
+    element.draw(.max)
     canvas.translate(PointF(x: 1, y: 2))
     expect(canvas.matrix == Matrix3x2(translation: Vector2(1, 2)))
     canvas.restore()

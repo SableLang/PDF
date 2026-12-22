@@ -249,7 +249,7 @@ package struct DocumentGenerator {
                 throw ended(canvas, .Layout(message: pageLimitMessage(options.pageLimit)))
             }
 
-            let plan = root.measure(Size.max)
+            let plan = root.measure(.max)
             if let failure = context.failure {
                 throw ended(canvas, failure)
             }
@@ -349,10 +349,10 @@ package struct DocumentGenerator {
         }
 
         if let io = error as? IoError {
-            return DocumentError.Io(io)
+            return .Io(io)
         }
 
-        return DocumentError.Drawing(message: DocumentGenerator.drawingErrorMessage, cause: error)
+        return .Drawing(message: DocumentGenerator.drawingErrorMessage, cause: error)
     }
 
     // The document ended, its failure thrown as a drawing error would be.

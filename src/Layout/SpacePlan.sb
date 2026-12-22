@@ -72,7 +72,7 @@ package struct SpacePlan: Sendable {
 
     /// A part fits in `size`; the rest continues on the next page.
     package static fn partialRender(_ size: Size) -> SpacePlan {
-        return SpacePlan.partialRender(width: size.width, height: size.height)
+        return .partialRender(width: size.width, height: size.height)
     }
 
     /// All that is left fits in `width` by `height`.
@@ -82,7 +82,7 @@ package struct SpacePlan: Sendable {
 
     /// All that is left fits in `size`.
     package static fn fullRender(_ size: Size) -> SpacePlan {
-        return SpacePlan.fullRender(width: size.width, height: size.height)
+        return .fullRender(width: size.width, height: size.height)
     }
 
     /// A child's wrap as its parent returns it: the child's reason, with
@@ -95,7 +95,7 @@ package struct SpacePlan: Sendable {
     /// ```
     package fn forwarded(through child: String) -> SpacePlan {
         precondition(type == .Wrap, "only a wrap is forwarded")
-        var path: String[] = [child]
+        var path = [child]
         for name in wrapPath {
             path.append(name)
         }

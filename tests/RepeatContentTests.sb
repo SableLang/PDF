@@ -11,7 +11,7 @@ import Pdf.Testing
 
 // Counts its resets by kind.
 final class Counted: Element, Stateful {
-    var plan: SpacePlan = SpacePlan.fullRender(width: 10, height: 10)
+    var plan: SpacePlan = .fullRender(width: 10, height: 10)
     var soft = 0
     var hard = 0
 
@@ -42,7 +42,7 @@ final class Reading: Element, Stateful {
         super.init()
     }
 
-    override fn measure(_ available: Size) -> SpacePlan => SpacePlan.fullRender(width: 10, height: 10)
+    override fn measure(_ available: Size) -> SpacePlan => .fullRender(width: 10, height: 10)
 
     override fn draw(_ available: Size) { }
 
@@ -68,7 +68,7 @@ fn drawingInFullResetsWhatIsBelowSoftly() {
 fn drawingAPartResetsNothing() {
     let element = RepeatContent()
     let counted = Counted()
-    counted.plan = SpacePlan.partialRender(width: 10, height: 10)
+    counted.plan = .partialRender(width: 10, height: 10)
     element.child = counted
     element.draw(Size(width: 100, height: 100))
     expect(counted.soft == 0)
@@ -78,7 +78,7 @@ fn drawingAPartResetsNothing() {
 @test
 fn onlyAHardResetForgetsIt() {
     let element = RepeatContent(.PageFooter)
-    element.draw(Size.zero)
+    element.draw(.zero)
     element.resetState(hard: false)
     expect(element.isFullyRendered)
     let saved = element.saveState()

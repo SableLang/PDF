@@ -14,7 +14,7 @@ import Sable.Time
 import Pdf
 
 let english: Locale = Locale.of("en-US")!
-let moment: OffsetDateTime = OffsetDateTime.of(year: 2026, month: 6, day: 15, hour: 12, minute: 30, offset: UtcOffset.utc)!
+let moment: OffsetDateTime = OffsetDateTime.of(year: 2026, month: 6, day: 15, hour: 12, minute: 30, offset: .utc)!
 
 // The words of the list, and those of more than eight letters.
 fn words(_ text: String) -> String[] {
@@ -27,7 +27,7 @@ fn isLower(_ word: String) -> Bool {
 
 fn isCapitalised(_ word: String) -> Bool {
     let bytes = word.utf8
-    if bytes.count == 0 || bytes[0] < 0x41 || bytes[0] > 0x5A {
+    if bytes.isEmpty || bytes[0] < 0x41 || bytes[0] > 0x5A {
         return false
     }
 
@@ -63,7 +63,7 @@ let draws = 10_000
 // Every generator, in turn, from one seeded generator.
 fn everything(seed: U64) -> String {
     var g = Pcg64(seed: seed)
-    let lines: String[] = [
+    let lines = [
         Placeholders.label(using: &g),
         Placeholders.sentence(using: &g),
         Placeholders.question(using: &g),
@@ -218,13 +218,13 @@ fn numbersKeepToTheirRanges() throws {
 
         let price = Placeholders.price(locale: english, using: &g)
         expect(price.hasPrefix("$") && price.hasSuffix(".99"), "\(price)")
-        let dollars: F64 = try F64.parse(String(price.dropFirst(1)), locale: english)
+        let dollars = try F64.parse(String(price.dropFirst(1)), locale: english)
         expect(dollars >= 0.99 && dollars <= 100.99)
 
         let decimal = Placeholders.decimal(locale: english, using: &g)
         let parts = decimal.split(separator: '.')
         expect(parts.count == 2 && parts[1].count == 2, "\(decimal)")
-        let value: F64 = try F64.parse(decimal, locale: english)
+        let value = try F64.parse(decimal, locale: english)
         expect(value >= 0 && value < 99)
 
         let percent = Placeholders.percent(locale: english, using: &g)

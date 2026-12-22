@@ -67,7 +67,7 @@ fn scenario() {
 @test
 fn hiddenContentIsEmptyAndNotDrawn() {
     let element = ShowIf { _ in false }
-    let probe = ElementMock(plan: SpacePlan.fullRender(width: 10, height: 10))
+    let probe = ElementMock(plan: .fullRender(width: 10, height: 10))
     element.child = probe
     expect(element.measure(Size(width: 100, height: 100)) == SpacePlan.empty())
     element.draw(Size(width: 100, height: 100))
@@ -77,10 +77,10 @@ fn hiddenContentIsEmptyAndNotDrawn() {
 @test
 fn shownContentIsTheChild() {
     let element = ShowIf { _ in true }
-    let probe = ElementMock(plan: SpacePlan.wrap("Mock"))
+    let probe = ElementMock(plan: .wrap("Mock"))
     element.child = probe
     expect(element.measure(Size(width: 100, height: 100)).wrapPath == ["ElementMock"])
-    probe.plan = SpacePlan.fullRender(width: 10, height: 10)
+    probe.plan = .fullRender(width: 10, height: 10)
     element.draw(Size(width: 100, height: 100))
     expect(probe.drawn == [Size(width: 100, height: 100)])
 }
@@ -102,7 +102,7 @@ fn thePredicateRunsInBothPasses() {
 fn theCountIsNoneInTheFirstPassAndKnownInTheSecond() {
     // The header shows once the count is known: the second pass lays out
     // pages the first did not, and still gets two pages.
-    let header = ElementMock(id: "header", plan: SpacePlan.fullRender(width: 50, height: 20))
+    let header = ElementMock(id: "header", plan: .fullRender(width: 50, height: 20))
     let content = mockOf(ContinuousBlock(width: 50, height: 120))
     let test = LayoutTest.havingSpace(width: 100, height: 100)
     test.forContent { slot in
@@ -131,7 +131,7 @@ fn theCountIsNoneInTheFirstPassAndKnownInTheSecond() {
 
 @test
 fn theSamePagesWithTheLayoutCache() {
-    let header = ElementMock(id: "header", plan: SpacePlan.fullRender(width: 50, height: 20))
+    let header = ElementMock(id: "header", plan: .fullRender(width: 50, height: 20))
     let root = Container.detached()
     root.width(100).height(100).repeatingHeader { slot in
         _ = slot.showIf { context in context.totalPages != none }.attach(header)

@@ -288,7 +288,7 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
         }
 
         byLastRow = cells
-        byLastRow.sort(by: { (a: TableCellContainer, b: TableCellContainer) -> Bool in Table.before(a, b) })
+        byLastRow.sort(by: { a, b in Table.before(a, b) })
         overlap = findOverlap()
     }
 
@@ -314,7 +314,7 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
     // their first row, each checked against those still open above it.
     fn findOverlap() -> String? {
         var byRow = cells
-        byRow.sort(by: { (a: TableCellContainer, b: TableCellContainer) -> Bool in a.rowNumber < b.rowNumber || (a.rowNumber == b.rowNumber && a.order < b.order) })
+        byRow.sort(by: { a, b in a.rowNumber < b.rowNumber || (a.rowNumber == b.rowNumber && a.order < b.order) })
         var active: TableCellContainer[] = []
         for cell in byRow {
             var still: TableCellContainer[] = []
@@ -345,24 +345,24 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
     /// no cells, or once every row is drawn.
     package override fn measure(_ available: Size) -> SpacePlan {
         if cells.isEmpty || currentRow > lastRow {
-            return SpacePlan.empty()
+            return .empty()
         }
 
         if let message = overlap {
             if pageContext.detailedLayoutErrors {
                 pageContext.fail(.Layout(message: message))
-                return SpacePlan.wrap(message)
+                return .wrap(message)
             }
         }
 
         if hasFlexibleColumns && available.width < Size.epsilon {
-            return SpacePlan.wrap("Insufficient space to render columns of relative size.")
+            return .wrap("Insufficient space to render columns of relative size.")
         }
 
         let widths = TableColumnDefinition.widths(of: columns, in: available.width)
         let width = Table.sum(widths)
         if !width.isFinite {
-            return SpacePlan.wrap("The content requires more horizontal space than available.")
+            return .wrap("The content requires more horizontal space than available.")
         }
 
         let planned = plan(available, widths)
@@ -374,18 +374,18 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
         }
 
         if planned.isEmpty || finishedBefore {
-            return SpacePlan.wrap("Insufficient space to render (even partially) a single row.")
+            return .wrap("Insufficient space to render (even partially) a single row.")
         }
 
         if width.isGreater(than: available.width) {
-            return SpacePlan.wrap("The content requires more horizontal space than available.")
+            return .wrap("The content requires more horizontal space than available.")
         }
 
         if nextRow(planned) > lastRow {
-            return SpacePlan.fullRender(width: width, height: height)
+            return .fullRender(width: width, height: height)
         }
 
-        return SpacePlan.partialRender(width: width, height: height)
+        return .partialRender(width: width, height: height)
     }
 
     /// Draws the cells that fit, in declaration order, each at its place
@@ -403,7 +403,7 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
         let widths = TableColumnDefinition.widths(of: columns, in: available.width)
         let tableWidth = Table.sum(widths)
         var planned = plan(available, widths)
-        planned.sort(by: { (a: TablePlacement, b: TablePlacement) -> Bool in a.cell.order < b.cell.order })
+        planned.sort(by: { a, b in a.cell.order < b.cell.order })
         for placement in planned {
             if placement.plan.type == .Empty || placement.plan.type == .FullRender {
                 placement.cell.isFullyRendered = true

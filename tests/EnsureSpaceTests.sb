@@ -22,53 +22,53 @@ fn ensureSpace(_ minHeight: F32, over plan: SpacePlan) -> (EnsureSpace, ElementM
 
 @test
 fn measureReturnsPartialRenderWithZeroSizeWhenChildReturnsWrap() {
-    let (element, _) = ensureSpace(200, over: SpacePlan.wrap("Mock"))
+    let (element, _) = ensureSpace(200, over: .wrap("Mock"))
     expect(element.measure(Size(width: 400, height: 300)) == SpacePlan.partialRender(width: 0, height: 0))
 }
 
 @test
 fn measureReturnsPartialRenderWithZeroSizeWhenChildReturnsPartialRenderAndNotEnoughSpace() {
-    let (element, _) = ensureSpace(200, over: SpacePlan.partialRender(width: 300, height: 100))
+    let (element, _) = ensureSpace(200, over: .partialRender(width: 300, height: 100))
     expect(element.measure(Size(width: 400, height: 300)) == SpacePlan.partialRender(width: 0, height: 0))
 }
 
 @test
 fn measureReturnsPartialRenderWhenChildReturnsPartialRenderAndEnoughSpace() {
-    let (element, _) = ensureSpace(200, over: SpacePlan.partialRender(width: 300, height: 250))
+    let (element, _) = ensureSpace(200, over: .partialRender(width: 300, height: 250))
     expect(element.measure(Size(width: 400, height: 300)) == SpacePlan.partialRender(width: 300, height: 250))
 }
 
 @test
 fn measureReturnsFullRenderWhenChildReturnsFullRenderAndNotEnoughSpace() {
-    let (element, _) = ensureSpace(200, over: SpacePlan.fullRender(width: 300, height: 100))
+    let (element, _) = ensureSpace(200, over: .fullRender(width: 300, height: 100))
     expect(element.measure(Size(width: 400, height: 300)) == SpacePlan.fullRender(width: 300, height: 100))
 }
 
 @test
 fn measureReturnsFullRenderWhenChildReturnsFullRenderAndEnoughSpace() {
-    let (element, _) = ensureSpace(200, over: SpacePlan.fullRender(width: 300, height: 250))
+    let (element, _) = ensureSpace(200, over: .fullRender(width: 300, height: 250))
     expect(element.measure(Size(width: 400, height: 300)) == SpacePlan.fullRender(width: 300, height: 250))
 }
 
 @test
 fn anEmptyChildIsMeasuredAsItIs() {
-    let (element, _) = ensureSpace(200, over: SpacePlan.empty())
+    let (element, _) = ensureSpace(200, over: .empty())
     expect(element.measure(Size(width: 400, height: 300)) == SpacePlan.empty())
 }
 
 @test
 fn afterTheFirstPageTheChildIsMeasuredAsItIs() {
-    let (element, probe) = ensureSpace(200, over: SpacePlan.partialRender(width: 300, height: 100))
+    let (element, probe) = ensureSpace(200, over: .partialRender(width: 300, height: 100))
     element.draw(Size(width: 400, height: 300))
     expect(element.measure(Size(width: 400, height: 300)) == SpacePlan.partialRender(width: 300, height: 100))
-    probe.plan = SpacePlan.wrap("Mock")
+    probe.plan = .wrap("Mock")
     let plan = element.measure(Size(width: 400, height: 300))
     expect(plan.wrapReason == "Mock" && plan.wrapPath == ["ElementMock"])
 }
 
 @test
 fn aPostponedFirstPageDrawsNothingAndTheNextDrawsTheChild() {
-    let (element, probe) = ensureSpace(200, over: SpacePlan.partialRender(width: 300, height: 100))
+    let (element, probe) = ensureSpace(200, over: .partialRender(width: 300, height: 100))
     element.draw(Size(width: 400, height: 300))
     expect(probe.drawn.isEmpty)
     expect(element.isFirstPageRendered)
@@ -78,15 +78,15 @@ fn aPostponedFirstPageDrawsNothingAndTheNextDrawsTheChild() {
 
 @test
 fn aFirstPageWithEnoughRoomDrawsTheChild() {
-    let (element, probe) = ensureSpace(200, over: SpacePlan.partialRender(width: 300, height: 250))
+    let (element, probe) = ensureSpace(200, over: .partialRender(width: 300, height: 250))
     element.draw(Size(width: 400, height: 300))
     expect(probe.drawn == [Size(width: 400, height: 300)])
 }
 
 @test
 fn onlyAHardResetForgetsTheFirstPage() {
-    let (element, _) = ensureSpace(200, over: SpacePlan.fullRender(width: 0, height: 0))
-    element.draw(Size.zero)
+    let (element, _) = ensureSpace(200, over: .fullRender(width: 0, height: 0))
+    element.draw(.zero)
     element.resetState(hard: false)
     expect(element.isFirstPageRendered)
     let saved = element.saveState()

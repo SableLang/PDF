@@ -9,20 +9,20 @@ import Pdf
 import Pdf.Layout
 
 final class Finished: Element {
-    override fn measure(_ available: Size) -> SpacePlan => SpacePlan.empty()
+    override fn measure(_ available: Size) -> SpacePlan => .empty()
 
     override fn draw(_ available: Size) { }
 }
 
 final class TooBig: Element {
-    override fn measure(_ available: Size) -> SpacePlan => SpacePlan.wrap("Too big.")
+    override fn measure(_ available: Size) -> SpacePlan => .wrap("Too big.")
 
     override fn draw(_ available: Size) { }
 }
 
 // A page set of one A4 page.
 final class Sheet: Element {
-    override fn measure(_ available: Size) -> SpacePlan => SpacePlan.fullRender(width: 595, height: 842)
+    override fn measure(_ available: Size) -> SpacePlan => .fullRender(width: 595, height: 842)
 
     override fn draw(_ available: Size) { }
 }
@@ -33,23 +33,23 @@ fn page() -> Element => Sheet()
 fn pageSetsFollowOneAnother() {
     let content = DocumentContent([page(), Finished(), page()])
     expect(content.measure(Size.max).type == .PartialRender)
-    content.draw(Size.max)
-    let plan = content.measure(Size.max)
+    content.draw(.max)
+    let plan = content.measure(.max)
     expect(plan.type == .FullRender && plan.width == 595)
-    content.draw(Size.max)
+    content.draw(.max)
     expect(content.measure(Size.max).type == .Empty)
-    content.draw(Size.max)
+    content.draw(.max)
 }
 
 @test
 fn stateIsResetSavedAndRestored() {
     let content = DocumentContent([page(), page()])
     let saved = content.saveState()
-    content.draw(Size.max)
+    content.draw(.max)
     expect(content.measure(Size.max).type == .FullRender)
     content.restoreState(saved)
     expect(content.measure(Size.max).type == .PartialRender)
-    content.draw(Size.max)
+    content.draw(.max)
     content.resetState(hard: false)
     expect(content.measure(Size.max).type == .PartialRender)
 }
@@ -57,7 +57,7 @@ fn stateIsResetSavedAndRestored() {
 @test
 fn aWrapIsForwardedAndProxiesWrapEveryPageSet() {
     let content = DocumentContent([TooBig(), page()])
-    let plan = content.measure(Size.max)
+    let plan = content.measure(.max)
     expect(plan.type == .Wrap && plan.wrapReason == "Too big." && plan.wrapPath.contains("TooBig"))
     content.createProxy { child in ElementProxy(child) }
     expect(content.children()[0] is ElementProxy && content.children()[1] is ElementProxy)

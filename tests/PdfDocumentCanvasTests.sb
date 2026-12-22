@@ -26,12 +26,12 @@ fn document(compress: Bool = false) -> PdfDocumentCanvas<MemoryStream> {
 }
 
 fn parsed(_ document: PdfDocumentCanvas<MemoryStream>) -> CosDocument {
-    return try! CosDocument.parse(document.sink.bytes)
+    return try! .parse(document.sink.bytes)
 }
 
 fn contentOf(_ page: PageView, in file: CosDocument) -> String {
-    let stream = file.resolve(page.dictionary.get(CosName.Contents)!.referenceValue!)!.streamValue!
-    return String.fromUtf8Lossy(stream.data)
+    let stream = file.resolve(page.dictionary.get(.Contents)!.referenceValue!)!.streamValue!
+    return .fromUtf8Lossy(stream.data)
 }
 
 fn annotations(_ page: PageView, in file: CosDocument) -> CosDictionary[] {
@@ -79,8 +79,8 @@ fn pagesOfDifferentSizesHaveTheirMediaBoxes() {
     pdf.beginDocument()
     for size in [SizeF(width: 595, height: 842), SizeF(width: 200.5, height: 100), SizeF(width: 842, height: 595)] {
         pdf.beginPage(size: size)
-        var canvas = pdf.drawingCanvas
-        canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 10, height: 10), paint: red)
+        let canvas = pdf.drawingCanvas
+        canvas.drawRectangle(at: .zero, size: SizeF(width: 10, height: 10), paint: red)
         try! pdf.endPage()
     }
 
@@ -101,7 +101,7 @@ fn pagesOfDifferentSizesHaveTheirMediaBoxes() {
 fn eachPageStartsAtZIndexZeroOnAFreshRecorder() {
     let pdf = document()
     pdf.beginPage(size: SizeF(width: 100, height: 100))
-    var canvas = pdf.drawingCanvas
+    let canvas = pdf.drawingCanvas
     expect(canvas.kind == CanvasKind.Recording && canvas.zIndex == 0)
     canvas.translate(PointF(x: 5, y: 5))
     try! pdf.endPage()
@@ -128,8 +128,8 @@ fn aDocumentWithNoPageIsClosedWithNothingWritten() {
 fn aTransparentPageHasATransparencyGroup() {
     let pdf = document()
     pdf.beginPage(size: SizeF(width: 100, height: 100))
-    var canvas = pdf.drawingCanvas
-    canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 10, height: 10), paint: CanvasPaint(color: Color.rgba(0, 0, 1, 0.25)))
+    let canvas = pdf.drawingCanvas
+    canvas.drawRectangle(at: .zero, size: SizeF(width: 10, height: 10), paint: CanvasPaint(color: .rgba(0, 0, 1, 0.25)))
     try! pdf.endPage()
     pdf.beginPage(size: SizeF(width: 100, height: 100))
     try! pdf.endPage()
@@ -144,7 +144,7 @@ fn aTransparentPageHasATransparencyGroup() {
 fn aHyperlinkIsALinkAnnotationWithAUriAction() {
     let pdf = document()
     pdf.beginPage(size: SizeF(width: 200, height: 100))
-    var canvas = pdf.drawingCanvas
+    let canvas = pdf.drawingCanvas
     canvas.translate(PointF(x: 10, y: 20))
     canvas.drawHyperlink(size: SizeF(width: 30, height: 5), url: "https://example.com/a b", description: "An example")
     try! pdf.endPage()
@@ -167,7 +167,7 @@ fn aHyperlinkIsALinkAnnotationWithAUriAction() {
 fn aLinksRectangleFollowsRotationScaleAndMirroring() {
     let pdf = document()
     pdf.beginPage(size: SizeF(width: 200, height: 100))
-    var canvas = pdf.drawingCanvas
+    let canvas = pdf.drawingCanvas
     canvas.save()
     canvas.translate(PointF(x: 50, y: 20))
     canvas.rotate(degrees: 90)
@@ -203,13 +203,13 @@ fn aLinksRectangleFollowsRotationScaleAndMirroring() {
 fn aDestinationLandsWhereTheSectionWasDrawnTheFirstOfANameKept() {
     let pdf = document()
     pdf.beginPage(size: SizeF(width: 200, height: 100))
-    var canvas = pdf.drawingCanvas
+    let canvas = pdf.drawingCanvas
     canvas.translate(PointF(x: 15, y: 30))
     canvas.drawSection("zeta")
     canvas.drawSection("alpha")
     try! pdf.endPage()
     pdf.beginPage(size: SizeF(width: 300, height: 400))
-    var second = pdf.drawingCanvas
+    let second = pdf.drawingCanvas
     second.translate(PointF(x: 1, y: 2))
     second.drawSection("alpha")
     second.drawSection("beta")
@@ -237,17 +237,17 @@ fn aBlurredShadowIsAnImageAtTheRasterResolutionAndAnUnblurredOneAFill() {
     for dpi in [F32(72), 288] {
         let pdf = PdfDocumentCanvas(sink: MemoryStream(), options: PdfDocumentOptions(compress: false, rasterDpi: dpi))
         pdf.beginPage(size: SizeF(width: 100, height: 100))
-        var canvas = pdf.drawingCanvas
-        let blurred = BoxShadow(box: RectF(x: 10, y: 10, width: 30, height: 20), color: Color.black, offsetY: 2, blur: 3)
+        let canvas = pdf.drawingCanvas
+        let blurred = BoxShadow(box: RectF(x: 10, y: 10, width: 30, height: 20), color: .black, offsetY: 2, blur: 3)
         canvas.drawShadow(blurred)
-        canvas.drawShadow(BoxShadow(box: RectF(x: 50, y: 50, width: 10, height: 10), color: Color.black))
+        canvas.drawShadow(BoxShadow(box: RectF(x: 50, y: 50, width: 10, height: 10), color: .black))
         try! pdf.endPage()
         try! pdf.endDocument()
         let file = parsed(pdf)
         let text = contentOf(file.pages[0], in: file)
         expect(text.contains("Do Q") && text.contains(" f\n"), text)
         let resources = file.pages[0].resources!
-        let images = resources.dictionary(CosName.XObject, resolver: file)!
+        let images = resources.dictionary(.XObject, resolver: file)!
         require(images.count == 1)
         let image = file.resolve(images.value(at: 0).referenceValue!)!.streamValue!.dictionary
         let (width, height) = blurred.pixelSize(dpi: dpi)
@@ -259,12 +259,12 @@ fn aBlurredShadowIsAnImageAtTheRasterResolutionAndAnUnblurredOneAFill() {
 @test
 fn anImageOnEveryPageIsWrittenOnce() {
     let table = ImageTable()
-    let logo = table.add(Image<Rgba8>(width: 3, height: 2) { (x, _) in Rgba8(r: (x * 100) as U8, g: 20, b: 30) })
+    let logo = table.add(Image(width: 3, height: 2) { (x, _) in Rgba8(r: (x * 100) as U8, g: 20, b: 30) })
     let pdf = PdfDocumentCanvas(sink: MemoryStream(), options: PdfDocumentOptions(compress: false), images: table)
     expect(pdf.images != none && pdf.fonts == none)
     for _ in 0..<3 {
         pdf.beginPage(size: SizeF(width: 100, height: 100))
-        var canvas = pdf.drawingCanvas
+        let canvas = pdf.drawingCanvas
         canvas.drawImage(logo, size: SizeF(width: 30, height: 20))
         try! pdf.endPage()
     }
@@ -273,7 +273,7 @@ fn anImageOnEveryPageIsWrittenOnce() {
     let file = parsed(pdf)
     var references: ObjectReference[] = []
     for page in file.pages {
-        references.append(page.resources!.dictionary(CosName.XObject, resolver: file)!.value(at: 0).referenceValue!)
+        references.append(page.resources!.dictionary(.XObject, resolver: file)!.value(at: 0).referenceValue!)
     }
 
     expect(references[0] == references[1] && references[1] == references[2])
@@ -295,7 +295,7 @@ final class ThirdWriteFails: Writer {
         }
 
         if writes >= 3 {
-            throw IoError.Failed(path: "the third write")
+            throw .Failed(path: "the third write")
         }
 
         accepted.append(contentsOf: bytes)
@@ -314,7 +314,7 @@ fn theSinksErrorOnTheThirdPageSurfacesAndNothingIsWrittenAfter() {
     let pdf = PdfDocumentCanvas(sink: sink, options: PdfDocumentOptions(compress: false))
     for page in 0..<2 {
         pdf.beginPage(size: SizeF(width: 100, height: 100))
-        var canvas = pdf.drawingCanvas
+        let canvas = pdf.drawingCanvas
         canvas.drawRectangle(at: PointF(x: F32(page), y: 0), size: SizeF(width: 10, height: 10), paint: red)
         try! pdf.endPage()
     }
@@ -347,7 +347,7 @@ fn theSinksErrorOnTheThirdPageSurfacesAndNothingIsWrittenAfter() {
 fn anErrorOfTheContentIsThrownAsItIs() {
     let pdf = document()
     pdf.beginPage(size: SizeF(width: 100, height: 100))
-    var canvas = pdf.drawingCanvas
+    let canvas = pdf.drawingCanvas
     var recorder = DrawRecorder()
     recorder.pushLayer(opacity: 1, blend: .Xor)
     recorder.popLayer()
@@ -366,26 +366,26 @@ fn anErrorOfTheContentIsThrownAsItIs() {
 // pages of different sizes.
 fn everyCommand(compress: Bool) -> U8[] {
     let table = ImageTable()
-    let pixels = table.add(Image<Rgba8>(width: 4, height: 4) { (x, y) in Rgba8(r: (x * 60) as U8, g: (y * 60) as U8, b: 200, a: (x == 0 ? 128 : 255) as U8) })
-    let photo = try! table.add(encoded: Jpeg.encode(Image<Rgba8>(width: 8, height: 8, fill: Rgba8(r: 90, g: 140, b: 30)), quality: 85), named: "photo.jpg")
+    let pixels = table.add(Image(width: 4, height: 4) { (x, y) in Rgba8(r: (x * 60) as U8, g: (y * 60) as U8, b: 200, a: (x == 0 ? 128 : 255) as U8) })
+    let photo = try! table.add(encoded: Jpeg.encode(Image(width: 8, height: 8, fill: Rgba8(r: 90, g: 140, b: 30)), quality: 85), named: "photo.jpg")
     let pdf = PdfDocumentCanvas(sink: MemoryStream(), options: PdfDocumentOptions(compress: compress), images: table)
     pdf.beginDocument()
     for size in [SizeF(width: 300, height: 400), SizeF(width: 420, height: 297)] {
         pdf.beginPage(size: size)
         var canvas = pdf.drawingCanvas
-        canvas.zIndex = Int.min
-        canvas.drawRectangle(at: PointF.zero, size: size, paint: CanvasPaint(color: Color.rgba(0.98, 0.98, 0.95)))
+        canvas.zIndex = .min
+        canvas.drawRectangle(at: .zero, size: size, paint: CanvasPaint(color: .rgba(0.98, 0.98, 0.95)))
         canvas.zIndex = 0
         canvas.semanticNodeId = 3
-        canvas.drawRectangle(at: PointF(x: 10, y: 10), size: SizeF(width: 50, height: 30), paint: CanvasPaint(color: Color.blue, strokeWidth: 1, dash: [2, 1]))
-        canvas.drawLine(from: PointF(x: 10, y: 50), to: PointF(x: 100, y: 50), paint: CanvasPaint(color: Color.rgba(1, 0, 0, 0.5), strokeWidth: 2))
-        canvas.drawComplexBorder(inner: RoundedRect(RectF(x: 12, y: 62, width: 46, height: 26), radii: CornerRadii(all: 3)), outer: RoundedRect(RectF(x: 10, y: 60, width: 50, height: 30), radii: CornerRadii(all: 5)), paint: CanvasPaint(color: Color.green))
+        canvas.drawRectangle(at: PointF(x: 10, y: 10), size: SizeF(width: 50, height: 30), paint: CanvasPaint(color: .blue, strokeWidth: 1, dash: [2, 1]))
+        canvas.drawLine(from: PointF(x: 10, y: 50), to: PointF(x: 100, y: 50), paint: CanvasPaint(color: .rgba(1, 0, 0, 0.5), strokeWidth: 2))
+        canvas.drawComplexBorder(inner: RoundedRect(RectF(x: 12, y: 62, width: 46, height: 26), radii: CornerRadii(all: 3)), outer: RoundedRect(RectF(x: 10, y: 60, width: 50, height: 30), radii: CornerRadii(all: 5)), paint: CanvasPaint(color: .green))
         canvas.save()
         canvas.clipRoundedRectangle(RoundedRect(RectF(x: 70, y: 10, width: 80, height: 40), radii: CornerRadii(all: 8)))
         canvas.drawRectangle(at: PointF(x: 70, y: 10), size: SizeF(width: 80, height: 40), paint: CanvasPaint(CanvasPaint.linearGradient(from: PointF(x: 70, y: 0), to: PointF(x: 150, y: 0), colors: [Color.red, Color.rgba(0, 0, 1, 0.3)])))
         canvas.restore()
-        canvas.drawShadow(BoxShadow(box: RectF(x: 20, y: 110, width: 60, height: 30), radii: CornerRadii(all: 4), color: Color.rgba(0, 0, 0, 0.4), offsetX: 2, offsetY: 3, spread: 1, blur: 5))
-        canvas.drawShadow(BoxShadow(box: RectF(x: 100, y: 110, width: 30, height: 30), color: Color.gray))
+        canvas.drawShadow(BoxShadow(box: RectF(x: 20, y: 110, width: 60, height: 30), radii: CornerRadii(all: 4), color: .rgba(0, 0, 0, 0.4), offsetX: 2, offsetY: 3, spread: 1, blur: 5))
+        canvas.drawShadow(BoxShadow(box: RectF(x: 100, y: 110, width: 30, height: 30), color: .gray))
         canvas.save()
         canvas.translate(PointF(x: 160, y: 120))
         canvas.rotate(degrees: 15)
@@ -396,7 +396,7 @@ fn everyCommand(compress: Bool) -> U8[] {
         canvas.save()
         canvas.translate(PointF(x: 20, y: 160))
         canvas.drawImage(photo, size: SizeF(width: 32, height: 32))
-        canvas.drawSvgPath("M0 40 C10 30 20 50 30 40 Q 40 30 50 40 Z", color: Color.rgba(0.2, 0.4, 0.6))
+        canvas.drawSvgPath("M0 40 C10 30 20 50 30 40 Q 40 30 50 40 Z", color: .rgba(0.2, 0.4, 0.6))
         canvas.drawSection("section-\(size.width)")
         canvas.drawSectionLink(size: SizeF(width: 30, height: 10), name: "section-300", description: none)
         canvas.restore()
@@ -407,8 +407,8 @@ fn everyCommand(compress: Bool) -> U8[] {
         canvas.semanticNodeId = 0
         var recorder = DrawRecorder()
         recorder.pushLayer(opacity: 0.6, blend: .Multiply)
-        recorder.fill(rect: RectF(x: 120, y: 220, width: 40, height: 40), with: .Solid(Color.red))
-        recorder.fill(ellipseIn: RectF(x: 130, y: 230, width: 40, height: 40), with: .Solid(Color.yellow))
+        recorder.fill(rect: RectF(x: 120, y: 220, width: 40, height: 40), with: .Solid(.red))
+        recorder.fill(ellipseIn: RectF(x: 130, y: 230, width: 40, height: 40), with: .Solid(.yellow))
         recorder.popLayer()
         canvas.zIndex = 5
         canvas.draw(snapshot: PageSnapshot(layers: [LayerSnapshot(zIndex: 5, list: recorder.list)]))
@@ -453,10 +453,10 @@ fn everyCommandPassesQpdfCheck() throws {
 fn theSameDocumentIsTheSameBytesSeriallyAndInParallel() {
     let serial = everyCommand(compress: true)
     expect(everyCommand(compress: true) == serial)
-    let first = Thread.spawn { () -> U8[] in everyCommand(compress: true) }
-    let second = Thread.spawn { () -> U8[] in everyCommand(compress: true) }
-    let third = Thread.spawn { () -> U8[] in everyCommand(compress: true) }
-    let fourth = Thread.spawn { () -> U8[] in everyCommand(compress: true) }
+    let first = Thread.spawn { everyCommand(compress: true) }
+    let second = Thread.spawn { everyCommand(compress: true) }
+    let third = Thread.spawn { everyCommand(compress: true) }
+    let fourth = Thread.spawn { everyCommand(compress: true) }
     expect(first.join() == serial && second.join() == serial && third.join() == serial && fourth.join() == serial)
 
     expect(everyCommand(compress: false) != serial)

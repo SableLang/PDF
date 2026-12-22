@@ -81,7 +81,7 @@ public struct Shading: Sendable {
     /// assert(shading.domain == [0, 3] && shading.coords == [0, 0, 30, 0])
     /// ```
     public static fn linear(_ gradient: LinearGradient, covering area: RectF, alpha: Bool = false) -> Shading {
-        let base = alpha ? PdfFunction.alphas(gradient.stops) : PdfFunction.gradient(gradient.stops)
+        let base = alpha ? .alphas(gradient.stops) : PdfFunction.gradient(gradient.stops)
         let start = gradient.start
         let dx = gradient.end.x - start.x
         let dy = gradient.end.y - start.y
@@ -126,7 +126,7 @@ public struct Shading: Sendable {
     /// assert(shading.shadingType == 3 && shading.coords == [50, 50, 0, 50, 50, 50])
     /// ```
     public static fn radial(_ gradient: RadialGradient, covering area: RectF, alpha: Bool = false) -> Shading {
-        let base = alpha ? PdfFunction.alphas(gradient.stops) : PdfFunction.gradient(gradient.stops)
+        let base = alpha ? .alphas(gradient.stops) : PdfFunction.gradient(gradient.stops)
         let focus = gradient.focus
         let center = gradient.center
         let r0 = gradient.focalRadius > 0 ? gradient.focalRadius : 0
@@ -185,8 +185,8 @@ public struct Shading: Sendable {
     /// ```
     public static fn gradientLine(angle degrees: F32, in box: RectF) -> (PointF, PointF) {
         let radians = F64(degrees) * F64.pi / 180
-        let sine = Shading.snapped(F64.sin(radians))
-        let cosine = Shading.snapped(F64.cos(radians))
+        let sine = Shading.snapped(.sin(radians))
+        let cosine = Shading.snapped(.cos(radians))
         let width = F64(box.width)
         let height = F64(box.height)
         let half = ((width * sine).abs() + (height * cosine).abs()) / 2
@@ -202,7 +202,7 @@ public struct Shading: Sendable {
     public fn dictionary(in pool: inout ResourcePool) -> CosDictionary {
         var dictionary = CosDictionary()
         dictionary.set(CosName("ShadingType"), .Integer(shadingType as I64))
-        dictionary.set(CosName.ColorSpace, .name(isGray ? "DeviceGray" : "DeviceRGB"))
+        dictionary.set(.ColorSpace, .name(isGray ? "DeviceGray" : "DeviceRGB"))
         dictionary.set(CosName("Coords"), .Array(ContentWriter.reals(coords)))
         if domain != [0, 1] {
             dictionary.set(CosName("Domain"), .Array(ContentWriter.reals(domain)))

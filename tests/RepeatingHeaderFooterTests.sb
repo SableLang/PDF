@@ -33,25 +33,25 @@ fn at(_ x: F32, _ y: F32) -> Matrix3x2 {
 
 @test
 fn measureReturnsWrapWhenHeaderReturnsWrap() {
-    let (element, _, _, _) = parts(header: SpacePlan.wrap("Mock"), content: SpacePlan.fullRender(width: 100, height: 100), footer: SpacePlan.fullRender(width: 100, height: 50))
+    let (element, _, _, _) = parts(header: .wrap("Mock"), content: .fullRender(width: 100, height: 100), footer: .fullRender(width: 100, height: 50))
     expect(element.measure(space).wrapReason == "The repeating header does not fit fully on the page.")
 }
 
 @test
 fn measureReturnsWrapWhenContentReturnsWrap() {
-    let (element, _, _, _) = parts(header: SpacePlan.fullRender(width: 100, height: 50), content: SpacePlan.wrap("Mock"), footer: SpacePlan.fullRender(width: 100, height: 50))
+    let (element, _, _, _) = parts(header: .fullRender(width: 100, height: 50), content: .wrap("Mock"), footer: .fullRender(width: 100, height: 50))
     expect(element.measure(space).wrapReason == "The main content does not fit on the page.")
 }
 
 @test
 fn measureReturnsWrapWhenFooterReturnsWrap() {
-    let (element, _, _, _) = parts(header: SpacePlan.fullRender(width: 100, height: 50), content: SpacePlan.fullRender(width: 100, height: 100), footer: SpacePlan.wrap("Mock"))
+    let (element, _, _, _) = parts(header: .fullRender(width: 100, height: 50), content: .fullRender(width: 100, height: 100), footer: .wrap("Mock"))
     expect(element.measure(space).wrapReason == "The repeating footer does not fit fully on the page.")
 }
 
 @test
 fn measureReturnsWrapWhenHeaderReturnsPartialRender() {
-    let (element, _, middle, _) = parts(header: SpacePlan.partialRender(width: 100, height: 50), content: SpacePlan.fullRender(width: 100, height: 100), footer: SpacePlan.fullRender(width: 100, height: 50))
+    let (element, _, middle, _) = parts(header: .partialRender(width: 100, height: 50), content: .fullRender(width: 100, height: 100), footer: .fullRender(width: 100, height: 50))
     expect(element.measure(space).wrapReason == "The repeating header does not fit fully on the page.")
     // A header that does not fit counts as no height.
     expect(middle.measured == [Size(width: 400, height: 250)])
@@ -59,13 +59,13 @@ fn measureReturnsWrapWhenHeaderReturnsPartialRender() {
 
 @test
 fn measureReturnsWrapWhenFooterReturnsPartialRender() {
-    let (element, _, _, _) = parts(header: SpacePlan.fullRender(width: 100, height: 50), content: SpacePlan.fullRender(width: 100, height: 100), footer: SpacePlan.partialRender(width: 100, height: 50))
+    let (element, _, _, _) = parts(header: .fullRender(width: 100, height: 50), content: .fullRender(width: 100, height: 100), footer: .partialRender(width: 100, height: 50))
     expect(element.measure(space).wrapReason == "The repeating footer does not fit fully on the page.")
 }
 
 @test
 fn measureReturnsPartialRenderWhenContentReturnsPartialRender() {
-    let (element, top, middle, bottom) = parts(header: SpacePlan.fullRender(width: 150, height: 50), content: SpacePlan.partialRender(width: 100, height: 100), footer: SpacePlan.fullRender(width: 120, height: 50))
+    let (element, top, middle, bottom) = parts(header: .fullRender(width: 150, height: 50), content: .partialRender(width: 100, height: 100), footer: .fullRender(width: 120, height: 50))
     expect(element.measure(space) == SpacePlan.partialRender(width: 150, height: 200))
     expect(top.measured == [space])
     expect(bottom.measured == [space])
@@ -74,38 +74,38 @@ fn measureReturnsPartialRenderWhenContentReturnsPartialRender() {
 
 @test
 fn measureReturnsFullRenderWhenContentReturnsFullRender() {
-    let (element, _, _, _) = parts(header: SpacePlan.fullRender(width: 150, height: 50), content: SpacePlan.fullRender(width: 100, height: 100), footer: SpacePlan.fullRender(width: 120, height: 50))
+    let (element, _, _, _) = parts(header: .fullRender(width: 150, height: 50), content: .fullRender(width: 100, height: 100), footer: .fullRender(width: 120, height: 50))
     expect(element.measure(space) == SpacePlan.fullRender(width: 150, height: 200))
 }
 
 @test
 fn contentWithNothingLeftIsEmpty() {
-    let (element, _, _, _) = parts(header: SpacePlan.fullRender(width: 150, height: 50), content: SpacePlan.empty(), footer: SpacePlan.fullRender(width: 120, height: 50))
+    let (element, _, _, _) = parts(header: .fullRender(width: 150, height: 50), content: .empty(), footer: .fullRender(width: 120, height: 50))
     expect(element.measure(space) == SpacePlan.empty())
 }
 
 @test
 fn anEmptyHeaderAndFooterTakeNoRoom() {
-    let (element, _, middle, _) = parts(header: SpacePlan.empty(), content: SpacePlan.fullRender(width: 100, height: 100), footer: SpacePlan.empty())
+    let (element, _, middle, _) = parts(header: .empty(), content: .fullRender(width: 100, height: 100), footer: .empty())
     expect(element.measure(space) == SpacePlan.fullRender(width: 100, height: 100))
     expect(middle.measured == [space])
 }
 
 @test
 fn partsWiderThanTheSpaceWrap() {
-    let (element, _, _, _) = parts(header: SpacePlan.fullRender(width: 500, height: 50), content: SpacePlan.fullRender(width: 100, height: 100), footer: SpacePlan.fullRender(width: 100, height: 50))
+    let (element, _, _, _) = parts(header: .fullRender(width: 500, height: 50), content: .fullRender(width: 100, height: 100), footer: .fullRender(width: 100, height: 50))
     expect(element.measure(space).wrapReason == "The header, the content and the footer together require more horizontal space than available.")
 }
 
 @test
 fn partsTallerThanTheSpaceWrap() {
-    let (element, _, _, _) = parts(header: SpacePlan.fullRender(width: 100, height: 50), content: SpacePlan.fullRender(width: 100, height: 250), footer: SpacePlan.fullRender(width: 100, height: 50))
+    let (element, _, _, _) = parts(header: .fullRender(width: 100, height: 50), content: .fullRender(width: 100, height: 250), footer: .fullRender(width: 100, height: 50))
     expect(element.measure(space).wrapReason == "The header, the content and the footer together require more vertical space than available.")
 }
 
 @test
 fn drawAppend() {
-    let (element, top, middle, bottom) = parts(header: SpacePlan.fullRender(width: 150, height: 50), content: SpacePlan.fullRender(width: 100, height: 100), footer: SpacePlan.fullRender(width: 120, height: 50))
+    let (element, top, middle, bottom) = parts(header: .fullRender(width: 150, height: 50), content: .fullRender(width: 100, height: 100), footer: .fullRender(width: 120, height: 50))
     let canvas = TrackingCanvas(kind: .Discard)
     element.visitChildren { child in
         child.canvas = canvas
@@ -120,7 +120,7 @@ fn drawAppend() {
 
 @test
 fn rightToLeftTheBlockIsRightAligned() {
-    let (element, top, middle, _) = parts(header: SpacePlan.fullRender(width: 150, height: 50), content: SpacePlan.fullRender(width: 100, height: 100), footer: SpacePlan.fullRender(width: 120, height: 50))
+    let (element, top, middle, _) = parts(header: .fullRender(width: 150, height: 50), content: .fullRender(width: 100, height: 100), footer: .fullRender(width: 120, height: 50))
     DocumentGenerator.applyContentDirection(element, .RightToLeft)
     let canvas = TrackingCanvas(kind: .Discard)
     element.visitChildren { child in
@@ -134,7 +134,7 @@ fn rightToLeftTheBlockIsRightAligned() {
 
 @test
 fn withoutACanvasThePartsAreStillDrawn() {
-    let (element, top, middle, bottom) = parts(header: SpacePlan.fullRender(width: 150, height: 50), content: SpacePlan.fullRender(width: 100, height: 100), footer: SpacePlan.fullRender(width: 120, height: 50))
+    let (element, top, middle, bottom) = parts(header: .fullRender(width: 150, height: 50), content: .fullRender(width: 100, height: 100), footer: .fullRender(width: 120, height: 50))
     element.draw(space)
     expect(top.drawn.count == 1 && middle.drawn.count == 1 && bottom.drawn.count == 1)
 }

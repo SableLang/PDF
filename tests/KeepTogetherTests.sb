@@ -33,16 +33,16 @@ fn contentThatWouldSplitIsPostponed(plan: SpacePlan) {
 
 @test
 fn afterTheFirstPageTheChildIsMeasuredAsItIs() {
-    let (element, probe) = keepTogether(over: SpacePlan.partialRender(width: 300, height: 250))
+    let (element, probe) = keepTogether(over: .partialRender(width: 300, height: 250))
     element.draw(Size(width: 400, height: 300))
     expect(element.measure(Size(width: 400, height: 300)) == SpacePlan.partialRender(width: 300, height: 250))
-    probe.plan = SpacePlan.wrap("Mock")
+    probe.plan = .wrap("Mock")
     expect(element.measure(Size(width: 400, height: 300)).wrapPath == ["ElementMock"])
 }
 
 @test
 fn aPostponedFirstPageDrawsNothing() {
-    let (element, probe) = keepTogether(over: SpacePlan.partialRender(width: 300, height: 250))
+    let (element, probe) = keepTogether(over: .partialRender(width: 300, height: 250))
     element.draw(Size(width: 400, height: 300))
     expect(probe.drawn.isEmpty && element.isFirstPageRendered)
     element.draw(Size(width: 400, height: 300))
@@ -51,7 +51,7 @@ fn aPostponedFirstPageDrawsNothing() {
 
 @test
 fn wholeContentIsDrawnOnItsFirstPage() {
-    let (element, probe) = keepTogether(over: SpacePlan.fullRender(width: 300, height: 250))
+    let (element, probe) = keepTogether(over: .fullRender(width: 300, height: 250))
     element.draw(Size(width: 400, height: 300))
     expect(probe.drawn == [Size(width: 400, height: 300)])
 }
@@ -59,7 +59,7 @@ fn wholeContentIsDrawnOnItsFirstPage() {
 @test
 fn onlyAHardResetForgetsTheFirstPage() {
     let element = KeepTogether()
-    element.draw(Size.zero)
+    element.draw(.zero)
     element.resetState(hard: false)
     expect(element.isFirstPageRendered)
     let saved = element.saveState()

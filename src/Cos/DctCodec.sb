@@ -23,7 +23,7 @@ struct DctCodec {
         }
 
         if components != 1 && components != 3 {
-            throw FilterError.Unsupported("DCTDecode of a JPEG of \(components) components: Sable's decoder gives RGB only (#8)")
+            throw .Unsupported("DCTDecode of a JPEG of \(components) components: Sable's decoder gives RGB only (#8)")
         }
 
         if components == 3 {
@@ -42,7 +42,7 @@ struct DctCodec {
             }
 
             if pdf != sable {
-                throw FilterError.Unsupported("DCTDecode with a colour transform Sable's decoder does not apply as ColorTransform says (#8)")
+                throw .Unsupported("DCTDecode with a colour transform Sable's decoder does not apply as ColorTransform says (#8)")
             }
         }
 
@@ -70,14 +70,14 @@ struct DctCodec {
             }
         } catch {
             match error {
-                case .TooLarge(_, _)        => throw FilterError.TooLarge
-                case .Unsupported(let what) => throw FilterError.Unsupported("DCTDecode: \(what)")
+                case .TooLarge(_, _)        => throw .TooLarge
+                case .Unsupported(let what) => throw .Unsupported("DCTDecode: \(what)")
                 case _                      => report.fail(error.description())
             }
         }
 
         if output.count > budget {
-            throw FilterError.TooLarge
+            throw .TooLarge
         }
 
         return output

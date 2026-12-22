@@ -14,7 +14,7 @@ fn filter(_ cfm: String?, _ length: Int?) -> CosDictionary {
     }
 
     if let length = length {
-        dictionary.set(CosName.Length, .Integer(length as I64))
+        dictionary.set(.Length, .Integer(length as I64))
     }
 
     return dictionary
@@ -58,7 +58,7 @@ fn readingRefuses() {
     }
 
     dictionary = filter("V2", none)
-    dictionary.set(CosName.Length, .name("Long"))
+    dictionary.set(.Length, .name("Long"))
     expectThrows(SecurityError.Corrupt("a crypt filter's /Length is not an integer")) {
         _ = try CryptFilter.read(dictionary)
     }

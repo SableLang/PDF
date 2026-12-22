@@ -38,7 +38,7 @@ package final class ShowIf: Container, PageContextAware {
     /// Whether the content is shown on the page being laid out.
     package var isVisible: Bool {
         get {
-            let total: Int? = pageContext.isInitialRenderingPhase ? none : pageContext.documentLength
+            let total = pageContext.isInitialRenderingPhase ? none : pageContext.documentLength
             return predicate(ShowIfContext(pageNumber: pageContext.currentPage, totalPages: total))
         }
     }
@@ -46,7 +46,7 @@ package final class ShowIf: Container, PageContextAware {
     /// `Empty` where hidden; the child's plan where shown.
     package override fn measure(_ available: Size) -> SpacePlan {
         if !isVisible {
-            return SpacePlan.empty()
+            return .empty()
         }
 
         return super.measure(available)

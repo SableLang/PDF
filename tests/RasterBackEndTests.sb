@@ -58,14 +58,14 @@ fn theSurfaceIsThePageAtTheResolutionTruncated() {
 fn aSurfaceTooLargeFailsBeforeItIsMade() {
     let back = RasterBackEnd()
     do {
-        _ = try back.render(PageSnapshot.empty, size: SizeF(width: 14400, height: 100), dpi: 400)
+        _ = try back.render(.empty, size: SizeF(width: 14400, height: 100), dpi: 400)
         expect(false, "too wide")
     } catch {
         expect(error == .TooLarge(width: 80000, height: 555))
     }
 
     do {
-        _ = try back.render(PageSnapshot.empty, size: SizeF(width: 14400, height: 14400), dpi: 288)
+        _ = try back.render(.empty, size: SizeF(width: 14400, height: 14400), dpi: 288)
         expect(false, "too many bytes")
     } catch {
         expect(error == .TooLarge(width: 57600, height: 57600))
@@ -76,7 +76,7 @@ fn aSurfaceTooLargeFailsBeforeItIsMade() {
 fn theBackgroundIsWhiteUnlessTransparent() {
     let page = rendered(4, 4) { _ in }
     expect(page.pixels.allSatisfy { $0 == white })
-    let clear = rendered(4, 4, background: Color.transparent) { _ in }
+    let clear = rendered(4, 4, background: .transparent) { _ in }
     expect(clear.pixels.allSatisfy { $0.a == 0 })
 }
 
@@ -85,7 +85,7 @@ fn theBackgroundIsWhiteUnlessTransparent() {
 @test
 fn aRectangleFillsItsPixels() {
     let image = rendered(20, 20) { canvas in
-        canvas.drawRectangle(at: PointF(x: 5, y: 5), size: SizeF(width: 5, height: 5), paint: CanvasPaint(color: Color.red))
+        canvas.drawRectangle(at: PointF(x: 5, y: 5), size: SizeF(width: 5, height: 5), paint: CanvasPaint(color: .red))
     }
 
     expectPixel(image, 10, 10, red)
@@ -99,7 +99,7 @@ fn aComplexBorderIsAnEvenOddRing() {
     let image = rendered(20, 20) { canvas in
         let outer = RoundedRect(RectF(x: 2, y: 2, width: 16, height: 16))
         let inner = RoundedRect(RectF(x: 4, y: 4, width: 12, height: 12))
-        canvas.drawComplexBorder(inner: inner, outer: outer, paint: CanvasPaint(color: Color.blue))
+        canvas.drawComplexBorder(inner: inner, outer: outer, paint: CanvasPaint(color: .blue))
     }
 
     expectPixel(image, 5, 20, blue)
@@ -110,7 +110,7 @@ fn aComplexBorderIsAnEvenOddRing() {
 @test
 fn aStrokeIsAsWideAsItsWidthAtTheResolution() {
     let image = rendered(20, 10) { canvas in
-        canvas.drawLine(from: PointF(x: 0, y: 5), to: PointF(x: 20, y: 5), paint: CanvasPaint(color: Color.black, strokeWidth: 2))
+        canvas.drawLine(from: PointF(x: 0, y: 5), to: PointF(x: 20, y: 5), paint: CanvasPaint(color: .black, strokeWidth: 2))
     }
 
     // From y 4 to 6 on the page: rows 8 to 11 on the surface.
@@ -125,10 +125,10 @@ fn aStrokeIsAsWideAsItsWidthAtTheResolution() {
 @test
 fn aStrokeOfNoWidthIsAHairlineWhateverTheMatrix() {
     let image = rendered(40, 40) { canvas in
-        canvas.drawLine(from: PointF(x: 0, y: 5.25), to: PointF(x: 40, y: 5.25), paint: CanvasPaint(color: Color.black))
+        canvas.drawLine(from: PointF(x: 0, y: 5.25), to: PointF(x: 40, y: 5.25), paint: CanvasPaint(color: .black))
         canvas.save()
         canvas.scale(x: 8, y: 8)
-        canvas.drawLine(from: PointF(x: 0, y: 2.03125), to: PointF(x: 5, y: 2.03125), paint: CanvasPaint(color: Color.black))
+        canvas.drawLine(from: PointF(x: 0, y: 2.03125), to: PointF(x: 5, y: 2.03125), paint: CanvasPaint(color: .black))
         canvas.restore()
     }
 
@@ -145,7 +145,7 @@ fn aStrokeOfNoWidthIsAHairlineWhateverTheMatrix() {
 @test
 fn aDashedStrokeLeavesItsGaps() {
     let image = rendered(40, 10) { canvas in
-        canvas.drawLine(from: PointF(x: 0, y: 5), to: PointF(x: 40, y: 5), paint: CanvasPaint(color: Color.black, strokeWidth: 2, dash: [4, 4]))
+        canvas.drawLine(from: PointF(x: 0, y: 5), to: PointF(x: 40, y: 5), paint: CanvasPaint(color: .black, strokeWidth: 2, dash: [4, 4]))
     }
 
     // Dashes from 0 to 4 and 8 to 12 on the page; gaps 4 to 8.
@@ -158,7 +158,7 @@ fn aDashedStrokeLeavesItsGaps() {
 @test
 fn aSvgPathIsFilled() {
     let image = rendered(20, 20) { canvas in
-        canvas.drawSvgPath("M 0 0 L 10 0 L 0 10 Z", color: Color.red)
+        canvas.drawSvgPath("M 0 0 L 10 0 L 0 10 Z", color: .red)
     }
 
     expectPixel(image, 2, 2, red)
@@ -171,7 +171,7 @@ fn aSvgPathIsFilled() {
 fn aLinearGradientRunsBetweenItsColours() {
     let image = rendered(100, 10) { canvas in
         let paint = CanvasPaint.linearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 100, y: 0), colors: [Color.red, Color.blue])
-        canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 100, height: 10), paint: CanvasPaint(paint))
+        canvas.drawRectangle(at: .zero, size: SizeF(width: 100, height: 10), paint: CanvasPaint(paint))
     }
 
     expect(image[1, 10].r > 240 && image[1, 10].b < 15)
@@ -187,9 +187,9 @@ fn aRectangleClipCutsWhatIsDrawn() {
     let image = rendered(20, 20) { canvas in
         canvas.save()
         canvas.clipRectangle(RectF(x: 0, y: 0, width: 10, height: 20))
-        canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 20, height: 20), paint: CanvasPaint(color: Color.red))
+        canvas.drawRectangle(at: .zero, size: SizeF(width: 20, height: 20), paint: CanvasPaint(color: .red))
         canvas.restore()
-        canvas.drawRectangle(at: PointF(x: 0, y: 15), size: SizeF(width: 20, height: 5), paint: CanvasPaint(color: Color.blue))
+        canvas.drawRectangle(at: PointF(x: 0, y: 15), size: SizeF(width: 20, height: 5), paint: CanvasPaint(color: .blue))
     }
 
     expectPixel(image, 10, 10, red)
@@ -202,7 +202,7 @@ fn aRectangleClipCutsWhatIsDrawn() {
 fn aRoundedClipCutsTheCorners() {
     let image = rendered(20, 20) { canvas in
         canvas.clipRoundedRectangle(RoundedRect(RectF(x: 0, y: 0, width: 20, height: 20), radii: CornerRadii(all: 8)))
-        canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 20, height: 20), paint: CanvasPaint(color: Color.red))
+        canvas.drawRectangle(at: .zero, size: SizeF(width: 20, height: 20), paint: CanvasPaint(color: .red))
     }
 
     expectPixel(image, 0, 0, white)
@@ -215,7 +215,7 @@ fn aRoundedClipCutsTheCorners() {
 fn anOverflowClipKeepsWhatIsOutsideTheAvailableSpace() {
     let image = rendered(20, 20) { canvas in
         canvas.clipOverflowArea(availableSpace: RectF(x: 0, y: 0, width: 10, height: 20), requiredSpace: RectF(x: 0, y: 0, width: 20, height: 20))
-        canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 20, height: 20), paint: CanvasPaint(color: Color.red))
+        canvas.drawRectangle(at: .zero, size: SizeF(width: 20, height: 20), paint: CanvasPaint(color: .red))
     }
 
     expectPixel(image, 10, 10, white)
@@ -249,7 +249,7 @@ fn transformsPlaceWhatIsDrawn() {
         canvas.translate(PointF(x: 20, y: 0))
         canvas.rotate(degrees: 90)
         // Rotated a quarter turn clockwise about (20, 0): x along y.
-        canvas.drawRectangle(at: PointF(x: 0, y: 0), size: SizeF(width: 10, height: 5), paint: CanvasPaint(color: Color.red))
+        canvas.drawRectangle(at: PointF(x: 0, y: 0), size: SizeF(width: 10, height: 5), paint: CanvasPaint(color: .red))
     }
 
     // The rectangle covers x 15 to 20 and y 0 to 10 on the page.
@@ -262,9 +262,9 @@ fn transformsPlaceWhatIsDrawn() {
 fn layersAreDrawnInAscendingZOrder() {
     let image = rendered(20, 20) { canvas in
         canvas.zIndex = 5
-        canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 10, height: 10), paint: CanvasPaint(color: Color.blue))
+        canvas.drawRectangle(at: .zero, size: SizeF(width: 10, height: 10), paint: CanvasPaint(color: .blue))
         canvas.zIndex = -1
-        canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 20, height: 20), paint: CanvasPaint(color: Color.red))
+        canvas.drawRectangle(at: .zero, size: SizeF(width: 20, height: 20), paint: CanvasPaint(color: .red))
     }
 
     expectPixel(image, 5, 5, blue)
@@ -275,9 +275,9 @@ fn layersAreDrawnInAscendingZOrder() {
 fn aLayerIsCompositedWithItsOpacity() {
     var recorder = DrawRecorder()
     recorder.pushLayer(opacity: 0.5)
-    recorder.fill(rect: RectF(x: 0, y: 0, width: 4, height: 4), with: .Solid(Color.black))
+    recorder.fill(rect: RectF(x: 0, y: 0, width: 4, height: 4), with: .Solid(.black))
     recorder.popLayer()
-    var canvas = Canvas(width: 4, height: 4, background: Color.white)
+    var canvas = Canvas(width: 4, height: 4, background: .white)
     RasterBackEnd().replay(recorder.list, into: &canvas)
     expect(near(canvas.image[1, 1], Rgba8(r: 128, g: 128, b: 128), 2), "\(canvas.image[1, 1])")
 }
@@ -287,7 +287,7 @@ fn aLayerIsCompositedWithItsOpacity() {
 @test
 fn anImageFillsItsSize() {
     let table = ImageTable()
-    let picture = table.add(Image<Rgba8>(width: 2, height: 1) { x, _ in x == 0 ? red : blue })
+    let picture = table.add(Image(width: 2, height: 1) { x, _ in x == 0 ? red : blue })
     let image = rendered(20, 10, images: table) { canvas in
         canvas.translate(PointF(x: 0, y: 0))
         canvas.drawImage(picture, size: SizeF(width: 20, height: 10))
@@ -319,7 +319,7 @@ fn anImageDrawnMuchSmallerDoesNotAlias() {
     // A checkerboard of single pixels drawn at a tenth of its size: grey,
     // evenly, not a pattern of whichever pixels the samples hit.
     let table = ImageTable()
-    let board = table.add(Image<Rgba8>(width: 400, height: 400) { x, y in (x + y) % 2 == 0 ? black : white })
+    let board = table.add(Image(width: 400, height: 400) { x, y in (x + y) % 2 == 0 ? black : white })
     let image = rendered(20, 20, images: table) { canvas in
         canvas.drawImage(board, size: SizeF(width: 20, height: 20))
     }
@@ -339,7 +339,7 @@ fn anImageCutFromItsSourceIsResizedToo() {
     let handle = table.add(pixels)
     var recorder = DrawRecorder()
     recorder.drawImage(handle, in: RectF(x: 0, y: 0, width: 4, height: 4), source: Rect(x: 50, y: 0, width: 50, height: 10), opacity: 0.5)
-    var canvas = Canvas(width: 4, height: 4, background: Color.white)
+    var canvas = Canvas(width: 4, height: 4, background: .white)
     let back = RasterBackEnd(images: table)
     back.replay(recorder.list, into: &canvas)
     back.replay(recorder.list, into: &canvas)
@@ -352,7 +352,7 @@ fn anImageCutFromItsSourceIsResizedToo() {
 @test
 fn anUnblurredShadowIsCrisp() {
     let image = rendered(40, 40) { canvas in
-        canvas.drawShadow(BoxShadow(box: RectF(x: 10, y: 10, width: 10, height: 10), color: Color.black, offsetX: 10, offsetY: 10))
+        canvas.drawShadow(BoxShadow(box: RectF(x: 10, y: 10, width: 10, height: 10), color: .black, offsetX: 10, offsetY: 10))
     }
 
     expectPixel(image, 50, 50, black)
@@ -363,7 +363,7 @@ fn anUnblurredShadowIsCrisp() {
 @test
 fn aBlurredShadowFadesOutward() {
     let image = rendered(60, 60) { canvas in
-        canvas.drawShadow(BoxShadow(box: RectF(x: 10, y: 10, width: 20, height: 20), color: Color.black, offsetX: 10, offsetY: 10, blur: 6))
+        canvas.drawShadow(BoxShadow(box: RectF(x: 10, y: 10, width: 20, height: 20), color: .black, offsetX: 10, offsetY: 10, blur: 6))
     }
 
     // Along a row through the offset box: dark well inside it, half at its
@@ -386,7 +386,7 @@ fn linksSectionsAndNodesDrawNothing() {
         canvas.drawHyperlink(size: SizeF(width: 20, height: 20), url: "https://example.com", description: none)
         canvas.drawSectionLink(size: SizeF(width: 20, height: 20), name: "a", description: none)
         canvas.drawSection("a")
-        canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 5, height: 5), paint: CanvasPaint(color: Color.red))
+        canvas.drawRectangle(at: .zero, size: SizeF(width: 5, height: 5), paint: CanvasPaint(color: .red))
         canvas.semanticNodeId = 0
     }
 
@@ -397,8 +397,8 @@ fn linksSectionsAndNodesDrawNothing() {
 @test
 fn aGlyphRunWithNoFontIsSkipped() {
     var recorder = DrawRecorder()
-    recorder.drawGlyphs([PositionedGlyph(id: 3, at: PointF(x: 1, y: 8))], font: FontHandle(1), size: 10, with: .Solid(Color.black))
-    var canvas = Canvas(width: 10, height: 10, background: Color.white)
+    recorder.drawGlyphs([PositionedGlyph(id: 3, at: PointF(x: 1, y: 8))], font: FontHandle(1), size: 10, with: .Solid(.black))
+    var canvas = Canvas(width: 10, height: 10, background: .white)
     let back = RasterBackEnd()
     expect(back.fonts.isEmpty)
     back.replay(recorder.list, into: &canvas)
@@ -410,12 +410,12 @@ fn aGlyphRunWithNoFontIsSkipped() {
 @test
 fn theSamePageGivesTheSamePixels() {
     let table = ImageTable()
-    let board = table.add(Image<Rgba8>(width: 30, height: 30) { x, y in Rgba8(r: (x * 8) as U8, g: (y * 8) as U8, b: 90) })
+    let board = table.add(Image(width: 30, height: 30) { x, y in Rgba8(r: (x * 8) as U8, g: (y * 8) as U8, b: 90) })
     let draw: (RecordingCanvas) -> Void = { canvas in
-        canvas.drawShadow(BoxShadow(box: RectF(x: 4, y: 4, width: 20, height: 12), radii: CornerRadii(all: 3), color: Color.rgba(0, 0, 0, 0.5), offsetY: 2, blur: 4))
+        canvas.drawShadow(BoxShadow(box: RectF(x: 4, y: 4, width: 20, height: 12), radii: CornerRadii(all: 3), color: .rgba(0, 0, 0, 0.5), offsetY: 2, blur: 4))
         canvas.rotate(degrees: 12)
         canvas.drawImage(board, size: SizeF(width: 9, height: 9))
-        canvas.drawLine(from: PointF(x: 0, y: 20), to: PointF(x: 40, y: 22), paint: CanvasPaint(color: Color.green, strokeWidth: 1.5, dash: [3, 1]))
+        canvas.drawLine(from: PointF(x: 0, y: 20), to: PointF(x: 40, y: 22), paint: CanvasPaint(color: .green, strokeWidth: 1.5, dash: [3, 1]))
     }
 
     let first = rendered(40, 30, images: table, draw)

@@ -73,7 +73,7 @@ public struct CosString: Sendable, Equatable, Hashable {
         let bytes = value.utf8.toArray()
         for byte in bytes {
             if byte >= 0x80 {
-                throw CosError.Invalid(what: "'\(value)' is not 7-bit ASCII")
+                throw .Invalid(what: "'\(value)' is not 7-bit ASCII")
             }
         }
 
@@ -121,11 +121,11 @@ public struct CosString: Sendable, Equatable, Hashable {
                     units.append(0xFFFD)
                 }
 
-                return String.fromUtf16Lossy(units)
+                return .fromUtf16Lossy(units)
             }
 
             if bytes.count >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF {
-                return String.fromUtf8Lossy(bytes[3...])
+                return .fromUtf8Lossy(bytes[3...])
             }
 
             return PdfDocEncoding.decode(bytes)

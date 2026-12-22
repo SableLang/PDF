@@ -25,7 +25,7 @@ fn page() -> RecordingCanvas {
 }
 
 fn square(_ canvas: RecordingCanvas) {
-    canvas.drawRectangle(at: PointF.zero, size: unit, paint: red)
+    canvas.drawRectangle(at: .zero, size: unit, paint: red)
 }
 
 fn kinds(_ list: DrawList) -> DrawCommandKind[] {
@@ -93,13 +93,13 @@ fn layersAreMadeOnDemand() {
 @test
 fn layersReplayInAscendingOrderWithIntMinFirst() {
     let canvas = page()
-    canvas.drawRectangle(at: PointF.zero, size: unit, paint: CanvasPaint(color: Color.green))
-    canvas.zIndex = Int.max
-    canvas.drawRectangle(at: PointF.zero, size: unit, paint: CanvasPaint(color: Color.blue))
-    canvas.zIndex = Int.min
-    canvas.drawRectangle(at: PointF.zero, size: unit, paint: CanvasPaint(color: Color.white))
+    canvas.drawRectangle(at: .zero, size: unit, paint: CanvasPaint(color: .green))
+    canvas.zIndex = .max
+    canvas.drawRectangle(at: .zero, size: unit, paint: CanvasPaint(color: .blue))
+    canvas.zIndex = .min
+    canvas.drawRectangle(at: .zero, size: unit, paint: CanvasPaint(color: .white))
     canvas.zIndex = -1
-    canvas.drawRectangle(at: PointF.zero, size: unit, paint: CanvasPaint(color: Color.red))
+    canvas.drawRectangle(at: .zero, size: unit, paint: CanvasPaint(color: .red))
     let list = canvas.snapshot().list
     require(list.count == 4)
     expect(list.paint(at: 0) == Paint.Solid(Color.white))
@@ -156,7 +156,7 @@ fn aNewLayerDoesNotTakeTheSemanticNode() {
 
 @test
 fn withInheritanceANewLayerTakesTheSemanticNodeAndTheClip() {
-    let canvas = RecordingCanvas(width: 100, height: 100, inheritance: LayerInheritance.both)
+    let canvas = RecordingCanvas(width: 100, height: 100, inheritance: .both)
     canvas.zIndex = 0
     canvas.semanticNodeId = 7
     canvas.clipRectangle(RectF(x: 0, y: 0, width: 5, height: 5))
@@ -166,7 +166,7 @@ fn withInheritanceANewLayerTakesTheSemanticNodeAndTheClip() {
     expect(kinds(list) == [.PushMarker, .PushClip, .FillPath, .PopClip, .PopMarker])
     expect(markers(list) == [7])
     // The inherited clip is under every save of the new layer.
-    let again = RecordingCanvas(width: 100, height: 100, inheritance: LayerInheritance.both)
+    let again = RecordingCanvas(width: 100, height: 100, inheritance: .both)
     again.zIndex = 0
     again.clipRectangle(RectF(x: 0, y: 0, width: 5, height: 5))
     again.zIndex = 1
@@ -178,7 +178,7 @@ fn withInheritanceANewLayerTakesTheSemanticNodeAndTheClip() {
 
 @test
 fn withInheritanceTheFirstLayerTakesANodeSetBeforeIt() {
-    let canvas = RecordingCanvas(width: 100, height: 100, inheritance: LayerInheritance.both)
+    let canvas = RecordingCanvas(width: 100, height: 100, inheritance: .both)
     canvas.semanticNodeId = 3
     canvas.zIndex = 0
     square(canvas)
@@ -196,7 +196,7 @@ fn translateScaleAndRotateComeBeforeTheMatrix() {
     // A point of the canvas is rotated, then scaled, then moved.
     let p = canvas.matrix.transform(PointF(x: 1, y: 0))
     expect((p.x - 10).abs() < 0.0001 && (p.y + 1).abs() < 0.0001)
-    canvas.matrix = Matrix3x2.identity
+    canvas.matrix = .identity
     expect(canvas.matrix == Matrix3x2.identity)
     expect(RecordingCanvas(width: 1, height: 1).matrix == Matrix3x2.identity)
 }
@@ -291,7 +291,7 @@ fn clipsUnderARotationOrRoundedArePaths() {
     let canvas = page()
     canvas.rotate(degrees: 30)
     canvas.clipRectangle(RectF(x: 0, y: 0, width: 4, height: 4))
-    canvas.matrix = Matrix3x2.identity
+    canvas.matrix = .identity
     canvas.clipRoundedRectangle(RoundedRect(RectF(x: 0, y: 0, width: 40, height: 40), radii: CornerRadii(all: 4)))
     canvas.clipRoundedRectangle(RoundedRect(RectF(x: 0, y: 0, width: 30, height: 30)))
     canvas.clipOverflowArea(availableSpace: RectF(x: 0, y: 0, width: 10, height: 10), requiredSpace: RectF(x: 0, y: 0, width: 20, height: 20))
@@ -380,7 +380,7 @@ fn aSnapshotReplaysUnderTheIdentityWhereverTheMatrixIs() {
 fn aSnapshotReplayedTwiceGivesItsCommandsTwice() {
     let source = page()
     square(source)
-    source.drawLine(from: PointF.zero, to: PointF(x: 5, y: 5), paint: CanvasPaint(color: Color.black, strokeWidth: 1))
+    source.drawLine(from: .zero, to: PointF(x: 5, y: 5), paint: CanvasPaint(color: .black, strokeWidth: 1))
     let snapshot = source.snapshot()
     let target = page()
     target.draw(snapshot: snapshot)
@@ -396,9 +396,9 @@ fn aSnapshotReplayedTwiceGivesItsCommandsTwice() {
 fn aSnapshotReplayedIntoAnExistingLayerAppendsToIt() {
     let source = page()
     source.zIndex = 2
-    source.drawRectangle(at: PointF.zero, size: unit, paint: CanvasPaint(color: Color.blue))
+    source.drawRectangle(at: .zero, size: unit, paint: CanvasPaint(color: .blue))
     source.zIndex = 5
-    source.drawRectangle(at: PointF.zero, size: unit, paint: CanvasPaint(color: Color.green))
+    source.drawRectangle(at: .zero, size: unit, paint: CanvasPaint(color: .green))
     let snapshot = source.snapshot()
 
     let target = page()
@@ -460,7 +460,7 @@ fn restartForgetsThePageAndKeepsTheLayers() {
 fn rectanglesFillOrStroke() {
     let canvas = page()
     canvas.drawRectangle(at: PointF(x: 1, y: 2), size: unit, paint: red)
-    canvas.drawRectangle(at: PointF(x: 1, y: 2), size: unit, paint: CanvasPaint(color: Color.red, strokeWidth: 2, dash: [1, 1]))
+    canvas.drawRectangle(at: PointF(x: 1, y: 2), size: unit, paint: CanvasPaint(color: .red, strokeWidth: 2, dash: [1, 1]))
     let list = canvas.snapshot().list
     expect(kinds(list) == [.FillPath, .StrokePath])
     expect(list.bounds(at: 0) == RectF(x: 0, y: 1, width: 12, height: 12))
@@ -470,7 +470,7 @@ fn rectanglesFillOrStroke() {
 @test
 fn anUnstrokedLineIsAHairline() {
     let canvas = page()
-    canvas.drawLine(from: PointF.zero, to: PointF(x: 10, y: 0), paint: red)
+    canvas.drawLine(from: .zero, to: PointF(x: 10, y: 0), paint: red)
     let list = canvas.snapshot().list
     expect(kinds(list) == [.StrokePath] && list.stroke(at: 0).width == 0)
 }
@@ -494,9 +494,9 @@ fn aComplexBorderIsTheAreaBetweenTwoRoundedRectangles() {
 fn aShadowIsRecordedWithTheProposedSigma() {
     let canvas = page()
     let box = RectF(x: 10, y: 10, width: 20, height: 10)
-    canvas.drawShadow(BoxShadow(box: box, radii: CornerRadii(all: 2), color: Color.black, offsetX: 1, offsetY: 2, spread: 0, blur: 10))
+    canvas.drawShadow(BoxShadow(box: box, radii: CornerRadii(all: 2), color: .black, offsetX: 1, offsetY: 2, spread: 0, blur: 10))
     // A clear one draws nothing.
-    canvas.drawShadow(BoxShadow(box: box, color: Color.transparent, blur: 10))
+    canvas.drawShadow(BoxShadow(box: box, color: .transparent, blur: 10))
     let list = canvas.snapshot().list
     require(list.count == 1 && list.shadowCount == 1)
     let shadow = list.shadow(at: 0)
@@ -509,13 +509,13 @@ fn aShadowIsRecordedWithTheProposedSigma() {
 fn aGlyphRunKeepsItsTextAndClusters() {
     let line = "a fine day"
     let word = line[String.Index(utf8Offset: 2)..<String.Index(utf8Offset: 6)]
-    let glyphs: PositionedGlyph[] = [
+    let glyphs = [
         PositionedGlyph(id: 192, at: PointF(x: 0, y: 12)),
         PositionedGlyph(id: 81, at: PointF(x: 9, y: 12)),
         PositionedGlyph(id: 72, at: PointF(x: 16, y: 12)),
     ]
     let canvas = page()
-    canvas.drawGlyphRun(CanvasGlyphRun(font: FontHandle(3), size: 12, glyphs: glyphs, paint: .Solid(Color.black), text: word, clusters: [2, 4, 5]))
+    canvas.drawGlyphRun(CanvasGlyphRun(font: FontHandle(3), size: 12, glyphs: glyphs, paint: .Solid(.black), text: word, clusters: [2, 4, 5]))
     let list = canvas.snapshot().list
     require(list.count == 1 && list.glyphCount == 3)
     expect(list.text(at: 0) == "fine" && list.cluster(at: 1) == 2)
@@ -541,7 +541,7 @@ fn anImageIsStretchedIntoItsSize() {
 @test
 fn svgPathDataIsFilledNonZero() {
     let canvas = page()
-    canvas.drawSvgPath("M 0 0 L 10 0 L 5 8 Z", color: Color.blue)
+    canvas.drawSvgPath("M 0 0 L 10 0 L 5 8 Z", color: .blue)
     let list = canvas.snapshot().list
     require(list.count == 1)
     expect(list.paint(at: 0) == Paint.Solid(Color.blue))
@@ -599,7 +599,7 @@ fn programmingErrorsStopTheProgram() {
     }
 
     expectPanic("SVG path data that does not parse") {
-        page().drawSvgPath("M 1 2 X", color: Color.red)
+        page().drawSvgPath("M 1 2 X", color: .red)
     }
 
     expectPanic("one snapshot") {
@@ -639,11 +639,11 @@ let glyphs: PositionedGlyph[] = [
 /// What benches/canvas-record records, and what must allocate nothing once
 /// the canvas has its room.
 fn mixed(_ canvas: RecordingCanvas) {
-    let fill = CanvasPaint(color: Color.rgb(hex: 0xEEEEEE))
-    let hairline = CanvasPaint(color: Color.rgb(hex: 0x999999), strokeWidth: 0.5)
-    let ink = Paint.Solid(Color.black)
+    let fill = CanvasPaint(color: .rgb(hex: 0xEEEEEE))
+    let hairline = CanvasPaint(color: .rgb(hex: 0x999999), strokeWidth: 0.5)
+    let ink = Paint.Solid(.black)
     let icon = ImageHandle(1, width: 12, height: 12)
-    let shadow = BoxShadow(box: RectF(x: 0, y: 0, width: 500, height: 18), color: Color.black, offsetY: 1, blur: 2)
+    let shadow = BoxShadow(box: RectF(x: 0, y: 0, width: 500, height: 18), color: .black, offsetY: 1, blur: 2)
     let run = CanvasGlyphRun(font: FontHandle(1), size: 11, glyphs: glyphs, paint: ink)
     canvas.zIndex = 0
     for row in 0..<30 {
@@ -652,7 +652,7 @@ fn mixed(_ canvas: RecordingCanvas) {
         canvas.translate(PointF(x: 40, y: 40 + F32(row) * 20))
         canvas.clipRectangle(RectF(x: 0, y: 0, width: 515, height: 20))
         canvas.drawShadow(shadow)
-        canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 500, height: 18), paint: fill)
+        canvas.drawRectangle(at: .zero, size: SizeF(width: 500, height: 18), paint: fill)
         canvas.drawLine(from: PointF(x: 0, y: 18), to: PointF(x: 500, y: 18), paint: hairline)
         canvas.drawImage(icon, size: SizeF(width: 12, height: 12))
         canvas.drawGlyphRun(run)
@@ -725,8 +725,8 @@ fn described(_ page: PageSnapshot) -> String {
 @test
 fn twoPagesRecordedOnTwoThreadsAreThePagesRecordedInTurn() {
     let serial = described(mixedPage())
-    let first = Thread.spawn { () -> String in described(mixedPage()) }
-    let second = Thread.spawn { () -> String in described(mixedPage()) }
+    let first = Thread.spawn { described(mixedPage()) }
+    let second = Thread.spawn { described(mixedPage()) }
     let one = first.join()
     let two = second.join()
     expect(serial.count > 1000)

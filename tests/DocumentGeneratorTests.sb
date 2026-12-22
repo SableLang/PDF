@@ -145,8 +145,8 @@ final class Page: Element {
         return match plan.type {
             case .Wrap          => plan
             case .Empty         => plan
-            case .PartialRender => SpacePlan.partialRender(size)
-            case .FullRender    => SpacePlan.fullRender(size)
+            case .PartialRender => .partialRender(size)
+            case .FullRender    => .fullRender(size)
         }
     }
 
@@ -174,24 +174,24 @@ final class Lines: Element, Stateful {
     override fn measure(_ available: Size) -> SpacePlan {
         let left = count - next
         if left == 0 {
-            return SpacePlan.empty()
+            return .empty()
         }
 
         let fits = (available.height / lineHeight + Size.epsilon).floor() as Int
         if fits <= 0 {
-            return SpacePlan.wrap("No line fits.")
+            return .wrap("No line fits.")
         }
 
         if fits < left {
-            return SpacePlan.partialRender(width: 50, height: (fits as F32) * lineHeight)
+            return .partialRender(width: 50, height: (fits as F32) * lineHeight)
         }
 
-        return SpacePlan.fullRender(width: 50, height: (left as F32) * lineHeight)
+        return .fullRender(width: 50, height: (left as F32) * lineHeight)
     }
 
     override fn draw(_ available: Size) {
         draws += 1
-        var target = canvas!
+        let target = canvas!
         var y: F32 = 0
         while next < count && y + lineHeight <= available.height + Size.epsilon {
             target.drawRectangle(at: PointF(x: 0, y: y), size: SizeF(width: 50, height: lineHeight - 2), paint: CanvasPaint(color: color))
@@ -236,15 +236,15 @@ final class PageNumber: Element, PageContextAware {
     var height: F32 => growsWithTotal && !pageContext.isInitialRenderingPhase ? 20 : 10
 
     override fn measure(_ available: Size) -> SpacePlan {
-        return SpacePlan.fullRender(width: 40, height: height)
+        return .fullRender(width: 40, height: height)
     }
 
     override fn draw(_ available: Size) {
         calls += 1
         let total = pageContext.isInitialRenderingPhase ? "?" : "\(pageContext.documentLength)"
         seen.append("\(pageContext.currentPage)/\(total)")
-        var target = canvas!
-        target.drawRectangle(at: PointF.zero, size: SizeF(width: 40, height: height - 1), paint: CanvasPaint(color: Color.red))
+        let target = canvas!
+        target.drawRectangle(at: .zero, size: SizeF(width: 40, height: height - 1), paint: CanvasPaint(color: .red))
     }
 
     override fn applyCaching() -> Bool => false
@@ -264,7 +264,7 @@ final class Sectioned: Element, PageContextAware {
         super.init()
     }
 
-    override fn measure(_ available: Size) -> SpacePlan => SpacePlan.fullRender(width: 1, height: 1)
+    override fn measure(_ available: Size) -> SpacePlan => .fullRender(width: 1, height: 1)
 
     override fn draw(_ available: Size) {
         pageContext.setSectionPage(name)
@@ -298,11 +298,10 @@ fn sequence(_ items: Element[]) -> Element {
 // it releases.
 final class Probe: Element, PageContextAware {
     var pageContext = PageContext()
-    var plan: SpacePlan = SpacePlan.fullRender(width: 10, height: 10)
+    var plan: SpacePlan = .fullRender(width: 10, height: 10)
     var failOnMeasure: DocumentError? = none
     var failOnDraw: DocumentError? = none
     var released = 0
-    var direction: ContentDirection? = none
 
     override fn measure(_ available: Size) -> SpacePlan {
         if let error = failOnMeasure {
@@ -326,7 +325,7 @@ final class Probe: Element, PageContextAware {
 final class Directed: Element, ContentDirectionAware {
     var contentDirection: ContentDirection = .LeftToRight
 
-    override fn measure(_ available: Size) -> SpacePlan => SpacePlan.fullRender(width: 0, height: 0)
+    override fn measure(_ available: Size) -> SpacePlan => .fullRender(width: 0, height: 0)
 
     override fn draw(_ available: Size) { }
 }
@@ -420,7 +419,7 @@ fn theLoopStopsAfterAFullRender() {
 @test
 fn aRootWithNothingLeftGivesNoPage() {
     let probe = Probe()
-    probe.plan = SpacePlan.empty()
+    probe.plan = .empty()
     let canvas = PagesCanvas()
     let context = try! DocumentGenerator.renderDocument(probe, to: canvas)
     expect(canvas.sizes.isEmpty)
@@ -488,14 +487,14 @@ fn aWrapInTheSecondPassEndsTheDocument() {
 @test
 fn aFailureRecordedWhileMeasuringIsThrownAsItIs() {
     let probe = Probe()
-    probe.failOnMeasure = DocumentError.Layout(message: "The dynamic content does not fit.")
+    probe.failOnMeasure = .Layout(message: "The dynamic content does not fit.")
     expect(layoutError(probe)?.description() == "The dynamic content does not fit.")
 }
 
 @test
 fn aDrawingErrorRecordedWhileDrawingIsThrownUnchanged() {
     let probe = Probe()
-    probe.failOnDraw = DocumentError.Drawing(message: "A glyph is missing.", cause: none)
+    probe.failOnDraw = .Drawing(message: "A glyph is missing.", cause: none)
     let canvas = PagesCanvas()
     let error = layoutError(probe, canvas: canvas)
     expect(error?.description() == "A glyph is missing.")
@@ -506,7 +505,7 @@ fn aDrawingErrorRecordedWhileDrawingIsThrownUnchanged() {
 @test
 fn anotherErrorRecordedWhileDrawingIsWrapped() {
     let probe = Probe()
-    probe.failOnDraw = DocumentError.Compose(message: "inner")
+    probe.failOnDraw = .Compose(message: "inner")
     let error = layoutError(probe)
     expect(error?.description() == "An exception occurred during document drawing.")
     expect(error?.source != none)
@@ -546,7 +545,7 @@ fn aBackEndThatFailsToEndTheDocumentIsADrawingError() {
 fn drawingErrorKeepsDrawingAndIoErrors() {
     let drawing = DocumentError.Drawing(message: "d", cause: none)
     expect(DocumentGenerator.drawingError(drawing).description() == "d")
-    let io = DocumentError.Io(IoError.Interrupted)
+    let io = DocumentError.Io(.Interrupted)
     expect(DocumentGenerator.drawingError(io).description() == io.description())
     expect(isIo(DocumentGenerator.drawingError(IoError.Interrupted)))
 }
@@ -561,7 +560,7 @@ fn resourcesAreReleasedOnSuccess() {
 @test
 fn resourcesAreReleasedOnALayoutError() {
     let probe = Probe()
-    probe.plan = SpacePlan.wrap("never")
+    probe.plan = .wrap("never")
     _ = layoutError(probe)
     expect(probe.released == 1)
 }
@@ -616,7 +615,7 @@ fn mergedPartsNumberedContinuously() {
 fn aFailingPartReleasesEveryPart() {
     let good = Probe()
     let bad = Probe()
-    bad.plan = SpacePlan.wrap("never")
+    bad.plan = .wrap("never")
     var caught = false
     do {
         _ = try DocumentGenerator.renderMergedDocument([good, bad], to: PagesCanvas())
@@ -686,7 +685,7 @@ fn theSecondPassReplaysWhatTheFirstRecorded() {
 @test
 fn aSubtreeThatMovesBetweenThePassesIsDrawnWhereItIs() {
     fn document() -> Element {
-        return Page(width: 100, height: 60, headed(header: PageNumber(growsWithTotal: true), body: Lines(8, color: Color.green)))
+        return Page(width: 100, height: 60, headed(header: PageNumber(growsWithTotal: true), body: Lines(8, color: .green)))
     }
 
     let cached = render(document())
@@ -736,8 +735,8 @@ fn movingDocument() -> String {
 @test
 fn documentsGeneratedOnTwoThreadsAreTheDocumentGeneratedAlone() {
     let serial = movingDocument()
-    let first = Thread.spawn { () -> String in movingDocument() }
-    let second = Thread.spawn { () -> String in movingDocument() }
+    let first = Thread.spawn { movingDocument() }
+    let second = Thread.spawn { movingDocument() }
     expect(serial.count > 1000)
     expect(first.join() == serial && second.join() == serial)
 }

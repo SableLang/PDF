@@ -48,9 +48,9 @@ fn mount(_ root: Element) -> TrackingCanvas {
     return canvas
 }
 
-fn full(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.fullRender(width: width, height: height)
+fn full(_ width: F32, _ height: F32) -> SpacePlan => .fullRender(width: width, height: height)
 
-fn partial(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.partialRender(width: width, height: height)
+fn partial(_ width: F32, _ height: F32) -> SpacePlan => .partialRender(width: width, height: height)
 
 fn size(_ width: F32, _ height: F32) -> Size => Size(width: width, height: height)
 
@@ -65,7 +65,7 @@ fn free(_ probe: Probe, direction: ContentDirection = .LeftToRight) -> Unconstra
 
 @test
 fn measureWrap() {
-    let probe = Probe(SpacePlan.wrap("Child."))
+    let probe = Probe(.wrap("Child."))
     let plan = free(probe).measure(size(900, 800))
     expect(plan.type == .Wrap && plan.wrapReason == "Child." && plan.wrapPath == ["Probe"])
     expect(probe.measured == [Size.max])

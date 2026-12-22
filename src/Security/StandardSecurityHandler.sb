@@ -122,24 +122,24 @@ public struct StandardSecurityHandler: DocumentSecurity {
     /// ```
     public static fn standard(revision: SecurityRevision, userPassword: String = "", ownerPassword: String = "", permissions: Permissions = Permissions(), encryptMetadata: Bool = true, fileIdentifier: U8[], fileKey: U8[]? = none, random: Bool = false) throws(SecurityError) -> StandardSecurityHandler {
         if !revision.isWritten {
-            throw SecurityError.Unsupported("revision \(revision.number) is read, not written; write revision 2, 4 or 6")
+            throw .Unsupported("revision \(revision.number) is read, not written; write revision 2, 4 or 6")
         }
 
         if revision == .R2 && !encryptMetadata {
-            throw SecurityError.Unsupported("revision 2 always encrypts the metadata; leaving it unencrypted needs revision 4 or 6")
+            throw .Unsupported("revision 2 always encrypts the metadata; leaving it unencrypted needs revision 4 or 6")
         }
 
         let bits = permissions.value(revision: revision)
         if revision == .R6 {
-            return try StandardSecurityHandler.revision6(userPassword, ownerPassword, bits, encryptMetadata, fileIdentifier, fileKey, random)
+            return try .revision6(userPassword, ownerPassword, bits, encryptMetadata, fileIdentifier, fileKey, random)
         }
 
         if fileKey != none {
-            throw SecurityError.Unsupported("the file key of revisions 2 and 4 is made from the password, not given")
+            throw .Unsupported("the file key of revisions 2 and 4 is made from the password, not given")
         }
 
         guard let user = PdfDocEncoding.encode(userPassword), let owner = PdfDocEncoding.encode(ownerPassword) else {
-            throw SecurityError.PasswordNotEncodable
+            throw .PasswordNotEncodable
         }
 
         let length = revision == .R2 ? 5 : 16
@@ -148,7 +148,7 @@ public struct StandardSecurityHandler: DocumentSecurity {
         let userValue = StandardAlgorithms.userValue(fileKey: key, revision: revision, fileIdentifier: fileIdentifier)
         let filter = revision == .R2 ? CryptFilter(method: .Rc4, length: 5) : CryptFilter(method: .AesV2)
         let name = CosName("StdCF")
-        return StandardSecurityHandler { revision: revision, keyLength: length, permissions: Permissions.read(bits, revision: revision), permissionBits: bits, encryptsMetadata: encryptMetadata, fileIdentifier: fileIdentifier, isOwner: true, cryptFilters: [(name, filter)], stringFilter: name, streamFilter: name, embeddedFileFilter: name, warnings: [], algorithm: revision == .R2 ? 1 : 4, owner: ownerValue, user: userValue, ownerEncrypted: [], userEncrypted: [], perms: [], fileKey: key, random: random }
+        return StandardSecurityHandler { revision: revision, keyLength: length, permissions: .read(bits, revision: revision), permissionBits: bits, encryptsMetadata: encryptMetadata, fileIdentifier: fileIdentifier, isOwner: true, cryptFilters: [(name, filter)], stringFilter: name, streamFilter: name, embeddedFileFilter: name, warnings: [], algorithm: revision == .R2 ? 1 : 4, owner: ownerValue, user: userValue, ownerEncrypted: [], userEncrypted: [], perms: [], fileKey: key, random: random }
     }
 
     // Revision 6 (Algorithms 8, 9 and 10). Without `random`, the key, the
@@ -158,11 +158,11 @@ public struct StandardSecurityHandler: DocumentSecurity {
     // the owner password no cheaper than /O does.
     static fn revision6(_ userPassword: String, _ ownerPassword: String, _ bits: I32, _ encryptMetadata: Bool, _ fileIdentifier: U8[], _ givenKey: U8[]?, _ random: Bool) throws(SecurityError) -> StandardSecurityHandler {
         guard let user = StandardSecurityHandler.prepared(userPassword), let owner = StandardSecurityHandler.prepared(ownerPassword) else {
-            throw SecurityError.PasswordNotEncodable
+            throw .PasswordNotEncodable
         }
 
         if let key = givenKey, key.count != 32 {
-            throw SecurityError.Unsupported("a file key of revision 6 is 32 bytes, not \(key.count)")
+            throw .Unsupported("a file key of revision 6 is 32 bytes, not \(key.count)")
         }
 
         var key: U8[] = []
@@ -186,7 +186,7 @@ public struct StandardSecurityHandler: DocumentSecurity {
         let (ownerValue, ownerEncrypted) = StandardAlgorithms.ownerValues(password: owner.isEmpty ? user : owner, fileKey: key, validationSalt: salts[16..<24], keySalt: salts[24..<32], user: userValue)
         let perms = StandardAlgorithms.perms(permissions: bits, encryptMetadata: encryptMetadata, fileKey: key, filler: filler)
         let name = CosName("StdCF")
-        return StandardSecurityHandler { revision: .R6, keyLength: 32, permissions: Permissions.read(bits, revision: .R6), permissionBits: bits, encryptsMetadata: encryptMetadata, fileIdentifier: fileIdentifier, isOwner: true, cryptFilters: [(name, CryptFilter(method: .AesV3))], stringFilter: name, streamFilter: name, embeddedFileFilter: name, warnings: [], algorithm: 5, owner: ownerValue, user: userValue, ownerEncrypted: ownerEncrypted, userEncrypted: userEncrypted, perms: perms, fileKey: key, random: random }
+        return StandardSecurityHandler { revision: .R6, keyLength: 32, permissions: .read(bits, revision: .R6), permissionBits: bits, encryptsMetadata: encryptMetadata, fileIdentifier: fileIdentifier, isOwner: true, cryptFilters: [(name, CryptFilter(method: .AesV3))], stringFilter: name, streamFilter: name, embeddedFileFilter: name, warnings: [], algorithm: 5, owner: ownerValue, user: userValue, ownerEncrypted: ownerEncrypted, userEncrypted: userEncrypted, perms: perms, fileKey: key, random: random }
     }
 
     // SHA-256 of a label and the seed.
@@ -236,21 +236,21 @@ public struct StandardSecurityHandler: DocumentSecurity {
     /// }
     /// ```
     public static fn open(dictionary: CosDictionary, fileIdentifier: U8[], password: String? = none) throws(SecurityError) -> StandardSecurityHandler {
-        let filterName = dictionary.name(CosName.Filter) ?? CosName("Standard")
+        let filterName = dictionary.name(.Filter) ?? CosName("Standard")
         if filterName != CosName("Standard") {
-            throw SecurityError.Unsupported("the security handler /\(filterName.text)")
+            throw .Unsupported("the security handler /\(filterName.text)")
         }
 
         guard let algorithm = dictionary.int(CosName("V")) else {
-            throw SecurityError.Corrupt("/V is missing")
+            throw .Corrupt("/V is missing")
         }
 
         guard let number = dictionary.int(CosName("R")) else {
-            throw SecurityError.Corrupt("/R is missing")
+            throw .Corrupt("/R is missing")
         }
 
         guard let revision = SecurityRevision.of(number) else {
-            throw SecurityError.Unsupported("revision \(number)")
+            throw .Unsupported("revision \(number)")
         }
 
         let expected = match revision {
@@ -261,15 +261,15 @@ public struct StandardSecurityHandler: DocumentSecurity {
         }
 
         if algorithm == 0 || algorithm == 3 || algorithm > 5 {
-            throw SecurityError.Unsupported("/V \(algorithm), which is not published")
+            throw .Unsupported("/V \(algorithm), which is not published")
         }
 
         if !expected.contains(algorithm) {
-            throw SecurityError.Corrupt("/V \(algorithm) does not go with /R \(number)")
+            throw .Corrupt("/V \(algorithm) does not go with /R \(number)")
         }
 
         guard let pValue = dictionary.int(CosName("P")) else {
-            throw SecurityError.Corrupt("/P is missing")
+            throw .Corrupt("/P is missing")
         }
 
         let bits = I32.truncating(pValue)
@@ -279,9 +279,9 @@ public struct StandardSecurityHandler: DocumentSecurity {
 
         var length = 5
         if algorithm == 2 {
-            let stated = dictionary.int(CosName.Length) ?? 40
+            let stated = dictionary.int(.Length) ?? 40
             if stated < 40 || stated > 128 || stated % 8 != 0 {
-                throw SecurityError.Corrupt("/Length \(stated) is not 40 to 128 bits in steps of 8")
+                throw .Corrupt("/Length \(stated) is not 40 to 128 bits in steps of 8")
             }
 
             length = stated / 8
@@ -302,7 +302,7 @@ public struct StandardSecurityHandler: DocumentSecurity {
             if let table = dictionary.dictionary(CosName("CF")) {
                 for i in 0..<table.count {
                     guard let entry = table.value(at: i).dictionaryValue else {
-                        throw SecurityError.Corrupt("the crypt filter /\(table.key(at: i).text) is not a dictionary")
+                        throw .Corrupt("the crypt filter /\(table.key(at: i).text) is not a dictionary")
                     }
 
                     filters.append((table.key(at: i), try CryptFilter.read(entry, defaultLength: length)))
@@ -314,7 +314,7 @@ public struct StandardSecurityHandler: DocumentSecurity {
             embeddedFileFilter = dictionary.name(CosName("EFF")) ?? streamFilter
             for name in [stringFilter, streamFilter, embeddedFileFilter] {
                 if name != CosName("Identity") && !StandardSecurityHandler.has(filters, name) {
-                    throw SecurityError.Corrupt("the crypt filter /\(name.text) is not in /CF")
+                    throw .Corrupt("the crypt filter /\(name.text) is not in /CF")
                 }
             }
         } else {
@@ -352,7 +352,7 @@ public struct StandardSecurityHandler: DocumentSecurity {
         }
 
         guard let (key, isOwner) = found else {
-            throw SecurityError.InvalidPassword
+            throw .InvalidPassword
         }
 
         var warnings: String[] = []
@@ -360,7 +360,7 @@ public struct StandardSecurityHandler: DocumentSecurity {
             warnings.append("the encryption dictionary's /Perms does not agree with /P and /EncryptMetadata; /P is used")
         }
 
-        return StandardSecurityHandler { revision: revision, keyLength: length, permissions: Permissions.read(bits, revision: revision), permissionBits: bits, encryptsMetadata: encryptMetadata, fileIdentifier: fileIdentifier, isOwner: isOwner, cryptFilters: filters, stringFilter: stringFilter, streamFilter: streamFilter, embeddedFileFilter: embeddedFileFilter, warnings: warnings, algorithm: algorithm, owner: owner, user: user, ownerEncrypted: ownerEncrypted, userEncrypted: userEncrypted, perms: perms, fileKey: key, random: false }
+        return StandardSecurityHandler { revision: revision, keyLength: length, permissions: .read(bits, revision: revision), permissionBits: bits, encryptsMetadata: encryptMetadata, fileIdentifier: fileIdentifier, isOwner: isOwner, cryptFilters: filters, stringFilter: stringFilter, streamFilter: streamFilter, embeddedFileFilter: embeddedFileFilter, warnings: warnings, algorithm: algorithm, owner: owner, user: user, ownerEncrypted: ownerEncrypted, userEncrypted: userEncrypted, perms: perms, fileKey: key, random: false }
     }
 
     // A string of the dictionary, cut to its length; one shorter is
@@ -368,11 +368,11 @@ public struct StandardSecurityHandler: DocumentSecurity {
     // cuts to 48 bytes.
     static fn string(_ dictionary: CosDictionary, _ key: String, at length: Int) throws(SecurityError) -> U8[] {
         guard let value = dictionary.string(CosName(key)) else {
-            throw SecurityError.Corrupt("/\(key) is missing")
+            throw .Corrupt("/\(key) is missing")
         }
 
         if value.bytes.count < length {
-            throw SecurityError.Corrupt("/\(key) is \(value.bytes.count) bytes, not \(length)")
+            throw .Corrupt("/\(key) is \(value.bytes.count) bytes, not \(length)")
         }
 
         return value.bytes[0..<length].toArray()
@@ -443,20 +443,20 @@ public struct StandardSecurityHandler: DocumentSecurity {
     public var dictionary: CosDictionary {
         get {
             var dictionary = CosDictionary()
-            dictionary.set(CosName.Filter, .name("Standard"))
+            dictionary.set(.Filter, .name("Standard"))
             dictionary.set(CosName("V"), .Integer(algorithm as I64))
-            dictionary.set(CosName.Length, .Integer((keyLength * 8) as I64))
+            dictionary.set(.Length, .Integer((keyLength * 8) as I64))
             dictionary.set(CosName("R"), .Integer(revision.number as I64))
-            dictionary.set(CosName("O"), .String(CosString.binary(owner)))
-            dictionary.set(CosName("U"), .String(CosString.binary(user)))
+            dictionary.set(CosName("O"), .String(.binary(owner)))
+            dictionary.set(CosName("U"), .String(.binary(user)))
             if revision >= .R5 {
-                dictionary.set(CosName("OE"), .String(CosString.binary(ownerEncrypted)))
-                dictionary.set(CosName("UE"), .String(CosString.binary(userEncrypted)))
+                dictionary.set(CosName("OE"), .String(.binary(ownerEncrypted)))
+                dictionary.set(CosName("UE"), .String(.binary(userEncrypted)))
             }
 
             dictionary.set(CosName("P"), .Integer(permissionBits as I64))
             if revision >= .R5 {
-                dictionary.set(CosName("Perms"), .String(CosString.binary(perms)))
+                dictionary.set(CosName("Perms"), .String(.binary(perms)))
             }
 
             if algorithm >= 4 {

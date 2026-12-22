@@ -91,18 +91,18 @@ public struct ImageXObject: Sendable {
     /// Its entries set in the dictionary, in the order above; entries it
     /// leaves at their default are removed.
     public fn write(to dictionary: inout CosDictionary) {
-        dictionary.set(CosName.Type, .name("XObject"))
-        dictionary.set(CosName.Subtype, .name("Image"))
+        dictionary.set(.Type, .name("XObject"))
+        dictionary.set(.Subtype, .name("Image"))
         dictionary.set(CosName("Width"), .Integer(width as I64))
         dictionary.set(CosName("Height"), .Integer(height as I64))
         if let space = colorSpace, !isImageMask {
             dictionary.set(CosName("ColorSpace"), space.object)
         } else {
-            _ = dictionary.remove(CosName("ColorSpace"))
+            dictionary.remove(CosName("ColorSpace"))
         }
 
         dictionary.set(CosName("BitsPerComponent"), .Integer(bitsPerComponent as I64))
-        dictionary.set(CosName("Decode"), decode.isEmpty ? .Null : .Array(CosArray.numbers(decode)))
+        dictionary.set(CosName("Decode"), decode.isEmpty ? .Null : .Array(.numbers(decode)))
         dictionary.set(CosName("ImageMask"), isImageMask ? .Boolean(true) : .Null)
         dictionary.set(CosName("Mask"), mask ?? .Null)
         dictionary.set(CosName("SMask"), softMask == none ? .Null : .Reference(softMask!))
@@ -118,7 +118,7 @@ public struct ImageXObject: Sendable {
     /// reference. Anything else is `ImageXObjectError.Invalid`, and a size
     /// past the limits `ImageXObjectError.TooLarge`.
     public static fn read(_ dictionary: CosDictionary, resolver: (any CosResolver)? = none, limits: ImageLimits = ImageLimits()) throws(ImageXObjectError) -> ImageXObject {
-        if dictionary.name(CosName.Subtype, resolver: resolver)?.text != "Image" {
+        if dictionary.name(.Subtype, resolver: resolver)?.text != "Image" {
             throw .Invalid(what: "an image XObject's /Subtype is not /Image")
         }
 
@@ -137,7 +137,7 @@ public struct ImageXObject: Sendable {
         var space: ImageColorSpace? = none
         if !isMask {
             if let object = dictionary.get(CosName("ColorSpace")) {
-                space = try ImageColorSpace.read(object, resolver: resolver)
+                space = try .read(object, resolver: resolver)
             } else if !isJpx {
                 throw .Invalid(what: "an image XObject with no /ColorSpace")
             }
@@ -220,7 +220,7 @@ public struct ImageXObject: Sendable {
 
     // Whether the stream's filters include the one named.
     static fn filtered(_ dictionary: CosDictionary, by name: String, resolver: (any CosResolver)?) -> Bool {
-        guard let filter = dictionary.resolved(CosName.Filter, resolver: resolver) else {
+        guard let filter = dictionary.resolved(.Filter, resolver: resolver) else {
             return false
         }
 

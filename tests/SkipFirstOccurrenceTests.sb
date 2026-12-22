@@ -11,7 +11,7 @@ import Pdf.Testing
 @test
 fn theFirstOccurrenceIsEmptyAndDrawsNothing() {
     let element = SkipFirstOccurrence()
-    let mock = ElementMock(plan: SpacePlan.fullRender(width: 10, height: 10))
+    let mock = ElementMock(plan: .fullRender(width: 10, height: 10))
     element.child = mock
     expect(element.measure(Size(width: 100, height: 100)) == SpacePlan.empty())
     element.draw(Size(width: 100, height: 100))
@@ -22,7 +22,7 @@ fn theFirstOccurrenceIsEmptyAndDrawsNothing() {
 @test
 fn laterOccurrencesAreTheChild() {
     let element = SkipFirstOccurrence()
-    let mock = ElementMock(plan: SpacePlan.fullRender(width: 10, height: 10))
+    let mock = ElementMock(plan: .fullRender(width: 10, height: 10))
     element.child = mock
     element.draw(Size(width: 100, height: 100))
     expect(element.measure(Size(width: 100, height: 100)) == SpacePlan.fullRender(width: 10, height: 10))
@@ -33,7 +33,7 @@ fn laterOccurrencesAreTheChild() {
 @test
 fn onlyAHardResetForgetsTheSkip() {
     let element = SkipFirstOccurrence()
-    element.draw(Size.zero)
+    element.draw(.zero)
     element.resetState(hard: false)
     expect(element.firstPageWasSkipped)
     let saved = element.saveState()

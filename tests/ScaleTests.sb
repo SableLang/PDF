@@ -33,14 +33,6 @@ final class Probe: Element {
         drawn.append(available)
         matrices.append(canvas!.matrix)
     }
-
-    // Where the child's top-left corner was drawn, on the page.
-    var drawnAt: Position {
-        get {
-            let matrix = matrices[matrices.count - 1]
-            return Position(x: matrix.m31, y: matrix.m32)
-        }
-    }
 }
 
 // Gives every element of the tree a canvas that keeps the matrix.
@@ -50,9 +42,9 @@ fn mount(_ root: Element) -> TrackingCanvas {
     return canvas
 }
 
-fn full(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.fullRender(width: width, height: height)
+fn full(_ width: F32, _ height: F32) -> SpacePlan => .fullRender(width: width, height: height)
 
-fn partial(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.partialRender(width: width, height: height)
+fn partial(_ width: F32, _ height: F32) -> SpacePlan => .partialRender(width: width, height: height)
 
 fn size(_ width: F32, _ height: F32) -> Size => Size(width: width, height: height)
 
@@ -71,12 +63,12 @@ final class Lines: Element {
     override fn measure(_ available: Size) -> SpacePlan {
         let left = count - next
         if left == 0 {
-            return SpacePlan.empty()
+            return .empty()
         }
 
         let fits = (available.height / 10 + Size.epsilon).floor() as Int
         if fits <= 0 {
-            return SpacePlan.wrap("No line fits.")
+            return .wrap("No line fits.")
         }
 
         if fits < left {
@@ -194,13 +186,13 @@ fn scaleHorizontalNegative() {
 
 @test
 fn wrapHorizontal() {
-    let plan = scaled(Probe(SpacePlan.wrap("Too wide.")), x: 3, y: 1).measure(size(400, 300))
+    let plan = scaled(Probe(.wrap("Too wide.")), x: 3, y: 1).measure(size(400, 300))
     expect(plan.wrapReason == "Too wide." && plan.wrapPath == ["Probe"])
 }
 
 @test
 fn wrapVertical() {
-    let plan = scaled(Probe(SpacePlan.wrap("Too tall.")), x: 1, y: 3).measure(size(400, 300))
+    let plan = scaled(Probe(.wrap("Too tall.")), x: 1, y: 3).measure(size(400, 300))
     expect(plan.type == .Wrap && plan.wrapReason == "Too tall.")
 }
 

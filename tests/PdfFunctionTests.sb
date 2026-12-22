@@ -10,9 +10,9 @@ import Sable.Drawing
 import Pdf.Cos
 import Pdf.Content
 
-let red: Color = Color.rgba(1, 0, 0)
-let green: Color = Color.rgba(0, 1, 0)
-let blue: Color = Color.rgba(0, 0, 1)
+let red: Color = .rgba(1, 0, 0)
+let green: Color = .rgba(0, 1, 0)
+let blue: Color = .rgba(0, 0, 1)
 
 fn exponential(_ c0: F32[], _ c1: F32[]) -> PdfFunction {
     return .Exponential(c0: c0, c1: c1, exponent: 1)
@@ -32,7 +32,7 @@ fn twoStopsAreOneExponentialFunction() {
 @test(arguments: [3, 5])
 fn evenlySpacedStopsAreStitchedAtTheInnerOffsets(count: Int) {
     var stops: GradientStop[] = []
-    let colours = [red, green, blue, Color.white, Color.black]
+    let colours = [red, green, blue, .white, .black]
     for index in 0..<count {
         stops.append(GradientStop(F32(index) / F32(count - 1), colours[index]))
     }
@@ -102,7 +102,7 @@ fn colourComponentsAreClamped() {
 
 @test
 fn alphasAreGreys() {
-    let f = PdfFunction.alphas([GradientStop(0, Color.rgba(1, 0, 0, 0)), GradientStop(0.5, Color.rgba(0, 1, 0, 0.5)), GradientStop(1, Color.rgba(0, 0, 1, 1))])
+    let f = PdfFunction.alphas([GradientStop(0, .rgba(1, 0, 0, 0)), GradientStop(0.5, .rgba(0, 1, 0, 0.5)), GradientStop(1, .rgba(0, 0, 1, 1))])
     expect(f.outputs == 1)
     expect(f == PdfFunction.Stitching(from: 0, to: 1, functions: [exponential([0], [0.5]), exponential([0.5], [1])], bounds: [0.5], encode: [0, 1, 0, 1]))
 }

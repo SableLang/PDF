@@ -43,7 +43,7 @@ struct FlateCodec {
         while at < input.count && !finished {
             let end = input.count - at > 65536 ? at + 65536 : input.count
             do {
-                let step = try decoder.decompress(input[at..<end], into: &output, limit: Int.max)
+                let step = try decoder.decompress(input[at..<end], into: &output, limit: .max)
                 at += step.consumed
                 finished = step.status == .Finished
                 if step.consumed == 0 && !finished {
@@ -51,7 +51,7 @@ struct FlateCodec {
                 }
             } catch {
                 if error == .LimitExceeded {
-                    throw FilterError.TooLarge
+                    throw .TooLarge
                 }
 
                 report.fail(error.description())

@@ -12,7 +12,7 @@ import Pdf.Testing
 @test
 fn beforeItIsDrawnItIsItsChild() {
     let element = ShowOnlyFirstOccurrence()
-    let mock = ElementMock(plan: SpacePlan.partialRender(width: 10, height: 10))
+    let mock = ElementMock(plan: .partialRender(width: 10, height: 10))
     element.child = mock
     expect(element.measure(Size(width: 100, height: 100)) == SpacePlan.partialRender(width: 10, height: 10))
     element.draw(Size(width: 100, height: 100))
@@ -24,7 +24,7 @@ fn beforeItIsDrawnItIsItsChild() {
 @test
 fn onceDrawnInFullItIsEmptyAndDrawsNothing() {
     let element = ShowOnlyFirstOccurrence()
-    let mock = ElementMock(plan: SpacePlan.fullRender(width: 10, height: 10))
+    let mock = ElementMock(plan: .fullRender(width: 10, height: 10))
     element.child = mock
     element.draw(Size(width: 100, height: 100))
     expect(element.isRendered)
@@ -36,7 +36,7 @@ fn onceDrawnInFullItIsEmptyAndDrawsNothing() {
 @test
 fn onlyAHardResetForgetsIt() {
     let element = ShowOnlyFirstOccurrence()
-    element.draw(Size.zero)
+    element.draw(.zero)
     element.resetState(hard: false)
     expect(element.isRendered)
     let saved = element.saveState()

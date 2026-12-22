@@ -33,7 +33,7 @@ public final class PdfInspector {
     public init(bytes: U8[], file: String = #file, line: Int = #line) {
         var parsed: CosDocument? = none
         do {
-            parsed = try CosDocument.parse(bytes)
+            parsed = try .parse(bytes)
         } catch {
             expect(false, "The file does not parse: \(error.description())", file: file, line: line)
         }
@@ -81,13 +81,13 @@ public final class PdfInspector {
         var fonts: String[] = []
         var images: String[] = []
         if let resources = view.resources {
-            if let entries = resources.dictionary(CosName.Font, resolver: document) {
+            if let entries = resources.dictionary(.Font, resolver: document) {
                 for key in entries.keys {
                     fonts.append(key.text)
                 }
             }
 
-            if let entries = resources.dictionary(CosName.XObject, resolver: document) {
+            if let entries = resources.dictionary(.XObject, resolver: document) {
                 for key in entries.keys {
                     images.append(key.text)
                 }
@@ -95,7 +95,7 @@ public final class PdfInspector {
         }
 
         var parts: CosStream[] = []
-        if let contents = view.dictionary.resolved(CosName.Contents, resolver: document) {
+        if let contents = view.dictionary.resolved(.Contents, resolver: document) {
             if let one = contents.streamValue {
                 parts.append(one)
             } else if let many = contents.arrayValue {

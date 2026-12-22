@@ -12,7 +12,7 @@ final class Progress: Element, Stateful {
     var next = 0
 
     override fn measure(_ available: Size) -> SpacePlan {
-        return next < 3 ? SpacePlan.partialRender(width: 1, height: 1) : SpacePlan.empty()
+        return next < 3 ? .partialRender(width: 1, height: 1) : .empty()
     }
 
     override fn draw(_ available: Size) {
@@ -37,7 +37,7 @@ final class FirstOccurrence: Element, Stateful {
     var shown = false
 
     override fn measure(_ available: Size) -> SpacePlan {
-        return shown ? SpacePlan.empty() : SpacePlan.fullRender(width: 1, height: 1)
+        return shown ? .empty() : .fullRender(width: 1, height: 1)
     }
 
     override fn draw(_ available: Size) {
@@ -62,20 +62,20 @@ final class FirstOccurrence: Element, Stateful {
 @test
 fn measuringDoesNotMoveTheState() {
     let progress = Progress()
-    _ = progress.measure(Size.max)
-    _ = progress.measure(Size.zero)
+    _ = progress.measure(.max)
+    _ = progress.measure(.zero)
     expect(progress.next == 0)
-    progress.draw(Size.max)
+    progress.draw(.max)
     expect(progress.next == 1)
 }
 
 @test
 fn progressResetsOnEitherKind() {
     let progress = Progress()
-    progress.draw(Size.max)
+    progress.draw(.max)
     progress.resetState(hard: false)
     expect(progress.next == 0)
-    progress.draw(Size.max)
+    progress.draw(.max)
     progress.resetState(hard: true)
     expect(progress.next == 0)
 }
@@ -83,7 +83,7 @@ fn progressResetsOnEitherKind() {
 @test
 fn aFirstOccurrenceResetsOnlyOnAHardReset() {
     let first = FirstOccurrence()
-    first.draw(Size.max)
+    first.draw(.max)
     first.resetState(hard: false)
     expect(first.isEmpty)
     first.resetState(hard: true)
@@ -93,17 +93,17 @@ fn aFirstOccurrenceResetsOnlyOnAHardReset() {
 @test
 fn aSavedStateRestores() {
     let progress = Progress()
-    progress.draw(Size.max)
+    progress.draw(.max)
     let saved = progress.saveState()
-    progress.draw(Size.max)
-    progress.draw(Size.max)
+    progress.draw(.max)
+    progress.draw(.max)
     expect(progress.isEmpty)
     progress.restoreState(saved)
     expect(progress.next == 1 && !progress.isEmpty)
 
     let first = FirstOccurrence()
     let before = first.saveState()
-    first.draw(Size.max)
+    first.draw(.max)
     first.restoreState(before)
     expect(!first.shown)
 }

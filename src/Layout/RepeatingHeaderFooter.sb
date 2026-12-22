@@ -35,12 +35,15 @@ package final class RepeatingHeaderFooter: Element, ContentDirectionAware {
     package var contentDirection: ContentDirection = .LeftToRight
 
     /// What goes above the content.
+    @sideways
     package var header: Element = Container()
 
     /// The content.
+    @sideways
     package var content: Element = Container()
 
     /// What goes below the content.
+    @sideways
     package var footer: Element = Container()
 
     /// The header, the content and the footer.
@@ -59,43 +62,43 @@ package final class RepeatingHeaderFooter: Element, ContentDirectionAware {
     package override fn measure(_ available: Size) -> SpacePlan {
         let parts = plan(available)
         if parts.content.type == .Empty {
-            return SpacePlan.empty()
+            return .empty()
         }
 
         if parts.content.type == .Wrap {
-            return SpacePlan.wrap("The main content does not fit on the page.")
+            return .wrap("The main content does not fit on the page.")
         }
 
         if !RepeatingHeaderFooter.fits(parts.header) {
-            return SpacePlan.wrap("The repeating header does not fit fully on the page.")
+            return .wrap("The repeating header does not fit fully on the page.")
         }
 
         if !RepeatingHeaderFooter.fits(parts.footer) {
-            return SpacePlan.wrap("The repeating footer does not fit fully on the page.")
+            return .wrap("The repeating footer does not fit fully on the page.")
         }
 
         let width = parts.width
         let height = parts.header.height + parts.content.height + parts.footer.height
         if width.isGreater(than: available.width) {
-            return SpacePlan.wrap("The header, the content and the footer together require more horizontal space than available.")
+            return .wrap("The header, the content and the footer together require more horizontal space than available.")
         }
 
         if height.isGreater(than: available.height) {
-            return SpacePlan.wrap("The header, the content and the footer together require more vertical space than available.")
+            return .wrap("The header, the content and the footer together require more vertical space than available.")
         }
 
         if parts.content.type == .FullRender {
-            return SpacePlan.fullRender(width: width, height: height)
+            return .fullRender(width: width, height: height)
         }
 
-        return SpacePlan.partialRender(width: width, height: height)
+        return .partialRender(width: width, height: height)
     }
 
     /// See the type.
     package override fn draw(_ available: Size) {
         let parts = plan(available)
         let width = parts.width
-        let left: F32 = contentDirection == .RightToLeft ? available.width - width : 0
+        let left = contentDirection == .RightToLeft ? available.width - width : 0
         var top: F32 = 0
         drawPart(header, at: PointF(x: left, y: top), size: Size(width: width, height: parts.header.height))
         top += parts.header.height
@@ -123,8 +126,8 @@ package final class RepeatingHeaderFooter: Element, ContentDirectionAware {
     fn plan(_ available: Size) -> Parts {
         let top = header.measure(available)
         let bottom = footer.measure(available)
-        let headerHeight: F32 = RepeatingHeaderFooter.fits(top) ? top.height : 0
-        let footerHeight: F32 = RepeatingHeaderFooter.fits(bottom) ? bottom.height : 0
+        let headerHeight = RepeatingHeaderFooter.fits(top) ? top.height : 0
+        let footerHeight = RepeatingHeaderFooter.fits(bottom) ? bottom.height : 0
         let middle = content.measure(Size(width: available.width, height: available.height - headerHeight - footerHeight))
         return Parts(header: top, content: middle, footer: bottom)
     }

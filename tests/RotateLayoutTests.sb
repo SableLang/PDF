@@ -33,14 +33,6 @@ final class Probe: Element {
         drawn.append(available)
         matrices.append(canvas!.matrix)
     }
-
-    // Where the child's top-left corner was drawn, on the page.
-    var drawnAt: Position {
-        get {
-            let matrix = matrices[matrices.count - 1]
-            return Position(x: matrix.m31, y: matrix.m32)
-        }
-    }
 }
 
 // Gives every element of the tree a canvas that keeps the matrix.
@@ -50,9 +42,9 @@ fn mount(_ root: Element) -> TrackingCanvas {
     return canvas
 }
 
-fn full(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.fullRender(width: width, height: height)
+fn full(_ width: F32, _ height: F32) -> SpacePlan => .fullRender(width: width, height: height)
 
-fn partial(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.partialRender(width: width, height: height)
+fn partial(_ width: F32, _ height: F32) -> SpacePlan => .partialRender(width: width, height: height)
 
 fn size(_ width: F32, _ height: F32) -> Size => Size(width: width, height: height)
 
@@ -71,12 +63,12 @@ final class Lines: Element {
     override fn measure(_ available: Size) -> SpacePlan {
         let left = count - next
         if left == 0 {
-            return SpacePlan.empty()
+            return .empty()
         }
 
         let fits = (available.height / 10 + Size.epsilon).floor() as Int
         if fits <= 0 {
-            return SpacePlan.wrap("No line fits.")
+            return .wrap("No line fits.")
         }
 
         if fits < left {
@@ -151,7 +143,7 @@ fn rotationWithPaging(_ turns: Int) {
     expect(element.measure(page) == SpacePlan.empty())
     // The second line is a line further along the child's down.
     let step = Position(x: lines.placed[1].x - lines.placed[0].x, y: lines.placed[1].y - lines.placed[0].y)
-    let expected: Position = match turns {
+    let expected = match turns {
         case 0  => Position(x: 0, y: 10)
         case 1  => Position(x: -10, y: 0)
         case 2  => Position(x: 0, y: -10)
@@ -163,7 +155,7 @@ fn rotationWithPaging(_ turns: Int) {
 
 @test
 fn wrapsAndEmptyArePassedOn() {
-    let plan = turned(Probe(SpacePlan.wrap("Child.")), 1).measure(size(100, 100))
+    let plan = turned(Probe(.wrap("Child.")), 1).measure(size(100, 100))
     expect(plan.wrapReason == "Child." && plan.wrapPath == ["Probe"])
     expect(turned(Probe(SpacePlan.empty()), 3).measure(size(100, 100)) == SpacePlan.empty())
     expect(turned(Probe(partial(10, 20)), 1).measure(size(100, 100)) == partial(20, 10))

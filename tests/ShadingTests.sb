@@ -13,7 +13,7 @@ import Pdf.Cos
 import Pdf.Content
 
 fn stops() -> GradientStop[] {
-    return [GradientStop(0, Color.rgba(1, 0, 0)), GradientStop(1, Color.rgba(0, 0, 1))]
+    return [GradientStop(0, .rgba(1, 0, 0)), GradientStop(1, .rgba(0, 0, 1))]
 }
 
 fn text(_ dictionary: CosDictionary) -> String {
@@ -77,13 +77,13 @@ fn aGradientWithOnePointIsItsLastColour() {
     expect(shading.function == PdfFunction.Exponential(c0: [0, 0, 1], c1: [0, 0, 1], exponent: 1))
     let radial = Shading.radial(RadialGradient(center: PointF(x: 5, y: 5), radius: 0, stops: stops()), covering: RectF(x: 0, y: 0, width: 10, height: 10))
     expect(radial.function == PdfFunction.Exponential(c0: [0, 0, 1], c1: [0, 0, 1], exponent: 1))
-    let three = Shading.linear(LinearGradient(from: PointF(x: 5, y: 5), to: PointF(x: 5, y: 5), stops: [GradientStop(0, Color.black), GradientStop(0.5, Color.white), GradientStop(1, Color.rgba(1, 0, 0))]), covering: RectF(x: 0, y: 0, width: 1, height: 1))
+    let three = Shading.linear(LinearGradient(from: PointF(x: 5, y: 5), to: PointF(x: 5, y: 5), stops: [GradientStop(0, .black), GradientStop(0.5, .white), GradientStop(1, .rgba(1, 0, 0))]), covering: RectF(x: 0, y: 0, width: 1, height: 1))
     expect(three.function == PdfFunction.Exponential(c0: [1, 0, 0], c1: [1, 0, 0], exponent: 1))
 }
 
 @test
 fn alphaShadingsAreGrey() {
-    let gradient = LinearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 10, y: 0), stops: [GradientStop(0, Color.rgba(1, 0, 0, 0.25)), GradientStop(1, Color.rgba(0, 0, 1, 1))])
+    let gradient = LinearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 10, y: 0), stops: [GradientStop(0, .rgba(1, 0, 0, 0.25)), GradientStop(1, .rgba(0, 0, 1, 1))])
     let shading = Shading.linear(gradient, covering: RectF(x: 0, y: 0, width: 10, height: 10), alpha: true)
     expect(shading.isGray)
     expect(shading.function == PdfFunction.Exponential(c0: [0.25], c1: [1], exponent: 1))
@@ -153,7 +153,7 @@ fn everyFifteenDegreesTheLinePassesThroughTheCentreAndReachesTheCorners() {
         let (start, end) = Shading.gradientLine(angle: angle, in: box)
         expect(near((start.x + end.x) / 2, 100) && near((start.y + end.y) / 2, 50), "\(angle)°: not through the centre")
         let radians = F32(F64(angle) * F64.pi / 180)
-        let direction = PointF(x: F32.sin(radians), y: -F32.cos(radians))
+        let direction = PointF(x: .sin(radians), y: -F32.cos(radians))
         // Along the direction, the line runs from the nearest corner's
         // projection to the farthest's.
         let dx = end.x - start.x

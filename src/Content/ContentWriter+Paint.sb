@@ -217,7 +217,7 @@ extension ContentWriter {
         let image = pool.add(.Stream(ContentWriter.image(width: coverage.width, height: coverage.height, space: "DeviceRGB", data: colour, smask: smask)))
         usesTransparency = true
         let before = wanted.fill
-        setFillColor(Color.black)
+        setFillColor(.black)
         try self.image(resources.name(for: .Reference(image), as: .Image), in: shadow.extent)
         wanted.fill = before
     }
@@ -254,18 +254,18 @@ extension ContentWriter {
     fn gradientParts(_ paint: Paint, covering area: RectF) throws(ContentError) -> GradientParts? {
         match paint {
             case .Linear(let g) => {
-                return GradientParts(shading: Shading.linear(g, covering: area), mask: Shading.linear(g, covering: area, alpha: true), transform: g.transform, alpha: ContentWriter.uniformAlpha(g.stops))
+                return GradientParts(shading: .linear(g, covering: area), mask: .linear(g, covering: area, alpha: true), transform: g.transform, alpha: ContentWriter.uniformAlpha(g.stops))
             }
             case .Radial(let g) => {
-                return GradientParts(shading: Shading.radial(g, covering: area), mask: Shading.radial(g, covering: area, alpha: true), transform: g.transform, alpha: ContentWriter.uniformAlpha(g.stops))
+                return GradientParts(shading: .radial(g, covering: area), mask: .radial(g, covering: area, alpha: true), transform: g.transform, alpha: ContentWriter.uniformAlpha(g.stops))
             }
             case .Conic(_) => {
                 discardPath()
-                throw ContentError.Unsupported(what: "a conic gradient")
+                throw .Unsupported(what: "a conic gradient")
             }
             case .Pattern(_) => {
                 discardPath()
-                throw ContentError.Unsupported(what: "an image pattern")
+                throw .Unsupported(what: "an image pattern")
             }
             case _ => return none
         }
@@ -318,11 +318,11 @@ extension ContentWriter {
     // An image XObject of 8-bit samples (8.9.5), always compressed.
     static fn image(width: Int, height: Int, space: String, data: U8[], smask: ObjectReference?) -> CosStream {
         var dictionary = CosDictionary()
-        dictionary.set(CosName.Type, .name("XObject"))
-        dictionary.set(CosName.Subtype, .name("Image"))
+        dictionary.set(.Type, .name("XObject"))
+        dictionary.set(.Subtype, .name("Image"))
         dictionary.set(CosName("Width"), .Integer(width as I64))
         dictionary.set(CosName("Height"), .Integer(height as I64))
-        dictionary.set(CosName.ColorSpace, .name(space))
+        dictionary.set(.ColorSpace, .name(space))
         dictionary.set(CosName("BitsPerComponent"), .Integer(8))
         if let mask = smask {
             dictionary.set(CosName("SMask"), .Reference(mask))
@@ -371,7 +371,7 @@ extension ContentWriter {
     }
 
     static fn isIdentity(_ m: Matrix3x2) -> Bool {
-        return m == Matrix3x2.identity
+        return m == .identity
     }
 }
 

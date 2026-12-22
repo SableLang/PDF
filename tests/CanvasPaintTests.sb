@@ -9,13 +9,13 @@ import Pdf.Canvas
 
 @test
 fn aPaintWithAWidthStrokes() {
-    let fill = CanvasPaint(color: Color.red)
+    let fill = CanvasPaint(color: .red)
     expect(!fill.isStroked && fill.stroke == none && fill.fill == Paint.Solid(Color.red) && fill.dash.isEmpty)
-    let line = CanvasPaint(.Solid(Color.blue), strokeWidth: 3)
+    let line = CanvasPaint(.Solid(.blue), strokeWidth: 3)
     expect(line.isStroked)
     let stroke = line.stroke!
     expect(stroke.width == 3 && stroke.cap == .Butt && stroke.join == .Miter && stroke.dash.isEmpty)
-    let dashed = CanvasPaint(color: Color.blue, strokeWidth: 1, dash: [4, 2])
+    let dashed = CanvasPaint(color: .blue, strokeWidth: 1, dash: [4, 2])
     expect(dashed.stroke!.dash == [4, 2])
     expect(dashed == CanvasPaint(.Solid(Color.blue), strokeWidth: 1, dash: [4, 2]) && dashed != line)
     expect(dashed.debugDescription().contains("CanvasPaint"))
@@ -34,7 +34,7 @@ fn aGradientsColoursAreEvenlySpaced() {
         recordFailure("several colours are a linear gradient")
     }
 
-    let two = CanvasPaint.linearGradient(from: PointF.zero, to: PointF(x: 1, y: 0), colors: [Color.red, Color.blue])
+    let two = CanvasPaint.linearGradient(from: .zero, to: PointF(x: 1, y: 0), colors: [Color.red, Color.blue])
     if case .Linear(let gradient) = two {
         expect(gradient.stops.count == 2 && gradient.stops[1].offset == 1)
     }
@@ -44,6 +44,6 @@ fn aGradientsColoursAreEvenlySpaced() {
 fn oneColourIsThatColour() {
     expect(CanvasPaint.linearGradient(from: PointF.zero, to: PointF(x: 1, y: 0), colors: [Color.green]) == Paint.Solid(Color.green))
     expectPanic("no colour") {
-        _ = CanvasPaint.linearGradient(from: PointF.zero, to: PointF(x: 1, y: 0), colors: [])
+        _ = CanvasPaint.linearGradient(from: .zero, to: PointF(x: 1, y: 0), colors: [])
     }
 }

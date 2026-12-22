@@ -18,8 +18,6 @@ import Sable.Text
 
 fn bytes(_ text: String) -> U8[] => text.utf8.toArray()
 
-fn text(_ data: U8[:]) -> String => String.fromUtf8Lossy(data)
-
 // The bytes with the first run of `old` changed to `new`.
 fn replaced(_ data: U8[], _ old: String, _ new: String) -> U8[] {
     let pattern = bytes(old)
@@ -293,7 +291,7 @@ fn objectsOfOtherGenerationsKeepThem() throws {
 fn bytesBeforeTheHeaderShiftTheOffsets() throws {
     // A file whose offsets count from its header, after 7 bytes some tool
     // put before it.
-    var shifted: U8[] = bytes("GARBAGE")
+    var shifted = bytes("GARBAGE")
     shifted.append(contentsOf: plain().data)
     let document = try CosDocument.parse(shifted, options: strict())
     expect(document.objects.count == 4)
@@ -453,7 +451,7 @@ fn compressed(compress: Bool = true) -> Builder {
     let (contents, first) = objectStream([(1, catalog), (2, pages), (3, page)])
     builder.stream(5, "/Type/ObjStm/N 3/First \(first)", contents)
     builder.stream(4, "", bytes("0 0 m 1 1 l S"))
-    let entries: (Int, Int, Int)[] = [
+    let entries = [
         (0, 0, 65535),
         (2, 5, 0),
         (2, 5, 1),
@@ -961,9 +959,9 @@ fn aFileIsOpenedFromItsPath() throws {
 @test
 fn anIdentifierThatIsNotTwoStringsIsNone() {
     var document = CosDocument()
-    document.trailer.set(CosName.ID, .Array(CosArray([.Integer(1), .Integer(2)])))
+    document.trailer.set(.ID, .Array(CosArray([.Integer(1), .Integer(2)])))
     expect(document.fileIdentifier == none)
-    document.trailer.set(CosName.ID, .Array(CosArray([.String(CosString.binary([1]))])))
+    document.trailer.set(.ID, .Array(CosArray([.String(.binary([1]))])))
     expect(document.fileIdentifier == none)
 }
 
@@ -978,7 +976,7 @@ fn tree(_ bodies: String[]) -> CosDocument {
     }
 
     builder.fullTable(trailer: "/Size \(number)/Root 1 0 R")
-    return try! CosDocument.parse(builder.data, options: strict())
+    return try! .parse(builder.data, options: strict())
 }
 
 @test
@@ -1095,9 +1093,9 @@ fn comparable(_ object: CosObject) -> CosObject {
     }
 
     var dictionary = stream.dictionary
-    dictionary.remove(CosName.Length)
-    dictionary.remove(CosName.Filter)
-    dictionary.remove(CosName.DecodeParms)
+    dictionary.remove(.Length)
+    dictionary.remove(.Filter)
+    dictionary.remove(.DecodeParms)
     let decoded = try! stream.decodedData()
     return .Stream(CosStream(dictionary: dictionary, data: decoded))
 }
@@ -1106,22 +1104,22 @@ fn comparable(_ object: CosObject) -> CosObject {
 fn whatTheWriterWritesIsReadBackAsTheSameObjects(_ compress: Bool) throws {
     var objects: [ObjectReference: CosObject] = [:]
     var root = CosDictionary()
-    root.set(CosName.Type, .Name(CosName.Catalog))
-    root.set(CosName.Pages, .Reference(reference(2)))
+    root.set(.Type, .Name(.Catalog))
+    root.set(.Pages, .Reference(reference(2)))
     root.set(CosName("Everything"), .Dictionary(everyType()))
     objects[reference(1)] = .Dictionary(root)
 
     var tree = CosDictionary()
-    tree.set(CosName.Type, .Name(CosName.Pages))
-    tree.set(CosName.Kids, .Array(CosArray([.Reference(reference(3))])))
-    tree.set(CosName.Count, .Integer(1))
+    tree.set(.Type, .Name(.Pages))
+    tree.set(.Kids, .Array(CosArray([.Reference(reference(3))])))
+    tree.set(.Count, .Integer(1))
     objects[reference(2)] = .Dictionary(tree)
 
     var leaf = CosDictionary()
-    leaf.set(CosName.Type, .Name(CosName.Page))
-    leaf.set(CosName.Parent, .Reference(reference(2)))
-    leaf.set(CosName.MediaBox, .Array(CosArray.numbers([0.0, 0, 612, 792])))
-    leaf.set(CosName.Contents, .Reference(reference(4)))
+    leaf.set(.Type, .Name(.Page))
+    leaf.set(.Parent, .Reference(reference(2)))
+    leaf.set(.MediaBox, .Array(.numbers([0.0, 0, 612, 792])))
+    leaf.set(.Contents, .Reference(reference(4)))
     objects[reference(3)] = .Dictionary(leaf)
 
     var streamDictionary = CosDictionary()
@@ -1160,7 +1158,7 @@ fn whatTheWriterWritesIsReadBackAsTheSameObjects(_ compress: Bool) throws {
 
 @test
 fn randomRealsReadBackAsTheSameF32() {
-    forAll(Gen<U32>.number(in: (0 as U32)...U32.max), cases: 2000) { (bits: U32) in
+    forAll(Gen.number(in: (0 as U32)...U32.max), cases: 2000) { bits in
         let value = F32.fromBits(bits)
         if !value.isFinite || value.abs() > 3.403e38 || value.abs() < 0.000001 {
             return
@@ -1183,28 +1181,28 @@ fn randomRealsReadBackAsTheSameF32() {
 fn aDocumentWrittenReadAndWrittenAgainIsTheSameFile(_ compress: Bool) throws {
     var document = CosDocument()
     var root = CosDictionary()
-    root.set(CosName.Type, .Name(CosName.Catalog))
+    root.set(.Type, .Name(.Catalog))
     root.set(CosName("Everything"), .Dictionary(everyType()))
     let pageReference = reference(3)
     var tree = CosDictionary()
-    tree.set(CosName.Type, .Name(CosName.Pages))
-    tree.set(CosName.Kids, .Array(CosArray([.Reference(pageReference)])))
-    tree.set(CosName.Count, .Integer(1))
+    tree.set(.Type, .Name(.Pages))
+    tree.set(.Kids, .Array(CosArray([.Reference(pageReference)])))
+    tree.set(.Count, .Integer(1))
     document.set(.Dictionary(tree), at: reference(2))
-    root.set(CosName.Pages, .Reference(reference(2)))
+    root.set(.Pages, .Reference(reference(2)))
     document.set(.Dictionary(root), at: reference(1))
     var leaf = CosDictionary()
-    leaf.set(CosName.Type, .Name(CosName.Page))
-    leaf.set(CosName.Parent, .Reference(reference(2)))
-    leaf.set(CosName.MediaBox, .Array(CosArray.numbers([0.0, 0, 612, 792])))
-    leaf.set(CosName.Contents, .Reference(reference(4)))
+    leaf.set(.Type, .Name(.Page))
+    leaf.set(.Parent, .Reference(reference(2)))
+    leaf.set(.MediaBox, .Array(.numbers([0.0, 0, 612, 792])))
+    leaf.set(.Contents, .Reference(reference(4)))
     document.set(.Dictionary(leaf), at: pageReference)
     document.set(.Stream(CosStream(data: bytes("BT /F1 12 Tf (Hi) Tj ET"))), at: reference(4))
     var info = CosDictionary()
-    info.set(CosName.Title, .text("Round trip"))
+    info.set(.Title, .text("Round trip"))
     document.set(.Dictionary(info), at: reference(5))
-    document.trailer.set(CosName.Root, .Reference(reference(1)))
-    document.trailer.set(CosName.Info, .Reference(reference(5)))
+    document.trailer.set(.Root, .Reference(reference(1)))
+    document.trailer.set(.Info, .Reference(reference(5)))
 
     var first = MemoryStream()
     try document.write(to: &first, options: CosWriteOptions(compress: compress))
@@ -1237,7 +1235,7 @@ fn brokenTable() -> U8[] {
 
 // A file whose offsets count from its header, after 7 bytes before it.
 fn shiftedByGarbage() -> U8[] {
-    var shifted: U8[] = bytes("GARBAGE")
+    var shifted = bytes("GARBAGE")
     shifted.append(contentsOf: plain().data)
     return shifted
 }
@@ -1265,7 +1263,7 @@ fn prevLoop() -> U8[] {
 @test
 fn qpdfAgreesWithTheWarnings() throws {
     try ExternalValidator.qpdf.require()
-    let fixtures: (String, U8[])[] = [
+    let fixtures = [
         ("plain.pdf", plain().data),
         ("updated.pdf", updated().data),
         ("streams.pdf", compressed().data),

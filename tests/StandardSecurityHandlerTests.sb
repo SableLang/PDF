@@ -19,24 +19,24 @@ fn id2() -> U8[] => hex("3c4c5f3a4496af409a9db33c781c76ac")
 
 fn standard(_ v: Int, _ r: Int, _ o: String, _ u: String, _ p: Int, length: Int? = none) -> CosDictionary {
     var dictionary = CosDictionary()
-    dictionary.set(CosName.Filter, .name("Standard"))
+    dictionary.set(.Filter, .name("Standard"))
     dictionary.set(CosName("V"), .Integer(v as I64))
     if let length = length {
-        dictionary.set(CosName.Length, .Integer(length as I64))
+        dictionary.set(.Length, .Integer(length as I64))
     }
 
     dictionary.set(CosName("R"), .Integer(r as I64))
-    dictionary.set(CosName("O"), .String(CosString.binary(hex(o))))
-    dictionary.set(CosName("U"), .String(CosString.binary(hex(u))))
+    dictionary.set(CosName("O"), .String(.binary(hex(o))))
+    dictionary.set(CosName("U"), .String(.binary(hex(u))))
     dictionary.set(CosName("P"), .Integer(p as I64))
     return dictionary
 }
 
 fn aes256(_ r: Int, _ o: String, _ u: String, _ oe: String, _ ue: String, _ perms: String, _ p: Int) -> CosDictionary {
     var dictionary = standard(5, r, o, u, p, length: 256)
-    dictionary.set(CosName("OE"), .String(CosString.binary(hex(oe))))
-    dictionary.set(CosName("UE"), .String(CosString.binary(hex(ue))))
-    dictionary.set(CosName("Perms"), .String(CosString.binary(hex(perms))))
+    dictionary.set(CosName("OE"), .String(.binary(hex(oe))))
+    dictionary.set(CosName("UE"), .String(.binary(hex(ue))))
+    dictionary.set(CosName("Perms"), .String(.binary(hex(perms))))
     return dictionary
 }
 
@@ -255,7 +255,7 @@ fn openError(_ dictionary: CosDictionary) -> SecurityError? {
 @test
 fn readingErrors() {
     var dictionary = revision3()
-    dictionary.set(CosName.Filter, .name("PubSec"))
+    dictionary.set(.Filter, .name("PubSec"))
     expect(openError(dictionary) == .Unsupported("the security handler /PubSec"))
 
     dictionary = revision3()
@@ -277,11 +277,11 @@ fn readingErrors() {
     }
 
     dictionary = revision3()
-    dictionary.set(CosName("U"), .String(CosString.binary([1, 2])))
+    dictionary.set(CosName("U"), .String(.binary([1, 2])))
     expect(openError(dictionary) == .Corrupt("/U is 2 bytes, not 32"))
 
     dictionary = revision3()
-    dictionary.set(CosName.Length, .Integer(44))
+    dictionary.set(.Length, .Integer(44))
     expect(openError(dictionary) == .Corrupt("/Length 44 is not 40 to 128 bits in steps of 8"))
 
     dictionary = revision6()

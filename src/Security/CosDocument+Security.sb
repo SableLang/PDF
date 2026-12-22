@@ -38,13 +38,13 @@ extension CosDocument {
     /// assert((try? CosDocument.parse(file.bytes, password: "shut")) == none)
     /// ```
     public static fn parse(_ bytes: U8[], password: String, options: ParseOptions = ParseOptions()) throws(CosParseError) -> CosDocument {
-        return try CosDocument.parse(bytes, options: options, opener: PasswordOpener { password: password })
+        return try .parse(bytes, options: options, opener: PasswordOpener { password: password })
     }
 
     /// The document of the file at the path, mapped rather than read, an
     /// encrypted file opened with the password.
     public static fn open(_ path: some PathLike, password: String, options: ParseOptions = ParseOptions()) throws(CosParseError) -> CosDocument {
-        return try CosDocument.open(path, options: options, opener: PasswordOpener { password: password })
+        return try .open(path, options: options, opener: PasswordOpener { password: password })
     }
 }
 
@@ -58,14 +58,14 @@ struct PasswordOpener: SecurityOpener {
             return try StandardSecurityHandler.open(dictionary: dictionary, fileIdentifier: fileIdentifier, password: password)
         } catch {
             if error == .InvalidPassword {
-                throw CosParseError.InvalidPassword
+                throw .InvalidPassword
             }
 
             if case .Unsupported(let what) = error, what.hasPrefix("the security handler /") {
-                throw CosParseError.UnsupportedSecurityHandler(name: String(what.dropFirst(22)))
+                throw .UnsupportedSecurityHandler(name: String(what.dropFirst(22)))
             }
 
-            throw CosParseError.Encryption(what: error.description())
+            throw .Encryption(what: error.description())
         }
     }
 }

@@ -39,7 +39,7 @@ final class FailingSink: Writer {
         if accepted.count + bytes.count > capacity {
             accepted.append(contentsOf: bytes[0..<(capacity - accepted.count)])
             failed = true
-            throw IoError.Failed(path: "the sink is full after \(capacity) bytes")
+            throw .Failed(path: "the sink is full after \(capacity) bytes")
         }
 
         accepted.append(contentsOf: bytes)
@@ -72,7 +72,7 @@ fn find(_ needle: String, in bytes: U8[:], from start: Int = 0) -> Int? {
 }
 
 fn text(_ bytes: U8[:]) -> String {
-    return String.fromUtf8Lossy(bytes)
+    return .fromUtf8Lossy(bytes)
 }
 
 // A page's content: lines of text, as a report's would be.
@@ -105,14 +105,14 @@ fn document<W: Writer>(pages: Int, lines: Int = 40, into writer: CosWriter<W>) t
         var fonts = CosDictionary()
         fonts.set(CosName("F1"), .Reference(font))
         var resources = CosDictionary()
-        resources.set(CosName.Font, .Dictionary(fonts))
+        resources.set(.Font, .Dictionary(fonts))
 
         var dictionary = CosDictionary()
-        dictionary.set(CosName.Type, .Name(CosName.Page))
-        dictionary.set(CosName.Parent, .Reference(tree))
-        dictionary.set(CosName.MediaBox, .Array(CosArray.numbers([0.0, 0, 595.28, 841.89])))
-        dictionary.set(CosName.Resources, .Dictionary(resources))
-        dictionary.set(CosName.Contents, .Reference(contents))
+        dictionary.set(.Type, .Name(.Page))
+        dictionary.set(.Parent, .Reference(tree))
+        dictionary.set(.MediaBox, .Array(.numbers([0.0, 0, 595.28, 841.89])))
+        dictionary.set(.Resources, .Dictionary(resources))
+        dictionary.set(.Contents, .Reference(contents))
         let reference = try writer.reserve()
         try writer.write(.Dictionary(dictionary), as: reference)
         kids.append(.Reference(reference))
@@ -120,27 +120,27 @@ fn document<W: Writer>(pages: Int, lines: Int = 40, into writer: CosWriter<W>) t
     }
 
     var helvetica = CosDictionary()
-    helvetica.set(CosName.Type, .Name(CosName.Font))
-    helvetica.set(CosName.Subtype, .name("Type1"))
+    helvetica.set(.Type, .Name(.Font))
+    helvetica.set(.Subtype, .name("Type1"))
     helvetica.set(CosName("BaseFont"), .name("Helvetica"))
     try writer.write(.Dictionary(helvetica), as: font)
 
     var pagesDictionary = CosDictionary()
-    pagesDictionary.set(CosName.Type, .Name(CosName.Pages))
-    pagesDictionary.set(CosName.Kids, .Array(kids))
-    pagesDictionary.set(CosName.Count, .Integer(pages as I64))
+    pagesDictionary.set(.Type, .Name(.Pages))
+    pagesDictionary.set(.Kids, .Array(kids))
+    pagesDictionary.set(.Count, .Integer(pages as I64))
     try writer.write(.Dictionary(pagesDictionary), as: tree)
 
     var root = CosDictionary()
-    root.set(CosName.Type, .Name(CosName.Catalog))
-    root.set(CosName.Pages, .Reference(tree))
+    root.set(.Type, .Name(.Catalog))
+    root.set(.Pages, .Reference(tree))
     try writer.write(.Dictionary(root), as: catalog)
 
-    let created = OffsetDateTime.of(year: 2026, month: 1, day: 2, hour: 3, minute: 4, second: 5, offset: UtcOffset.utc)!
+    let created = OffsetDateTime.of(year: 2026, month: 1, day: 2, hour: 3, minute: 4, second: 5, offset: .utc)!
     var information = CosDictionary()
-    information.set(CosName.Title, .text("A report — “typeset”"))
-    information.set(CosName.Producer, .text("PDF"))
-    information.set(CosName.CreationDate, .String(CosString.date(created)))
+    information.set(.Title, .text("A report — “typeset”"))
+    information.set(.Producer, .text("PDF"))
+    information.set(.CreationDate, .String(.date(created)))
     let info = try writer.reserve()
     try writer.write(.Dictionary(information), as: info)
 
@@ -228,11 +228,11 @@ fn aStreamHasItsLengthAndAnEndOfLineBeforeEndstream() {
     let a = try! writer.reserve()
     let b = try! writer.reserve()
     var dictionary = CosDictionary()
-    dictionary.set(CosName.Length, .Integer(999))
-    dictionary.set(CosName.F, .text("external.dat"))
-    dictionary.set(CosName.FFilter, .name("FlateDecode"))
-    dictionary.set(CosName.FDecodeParms, .Null)
-    dictionary.set(CosName.Type, .name("XObject"))
+    dictionary.set(.Length, .Integer(999))
+    dictionary.set(.F, .text("external.dat"))
+    dictionary.set(.FFilter, .name("FlateDecode"))
+    dictionary.set(.FDecodeParms, .Null)
+    dictionary.set(.Type, .name("XObject"))
     try! writer.writeStream(CosStream(dictionary: dictionary, data: "q Q".utf8.toArray()), as: a)
     try! writer.write(.Stream(CosStream(data: "ends\n".utf8.toArray())), as: b)
     try! writer.finish(root: a, info: none)
@@ -485,7 +485,7 @@ fn anErrorAfter20000BytesReachesTheCallerUnchanged() {
 
 @test
 fn pdfAAllowsAt8388607Objects() {
-    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(limits: CosLimits.PdfA))
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(limits: .PdfA))
     var count = 0
     while count < 8388607 {
         _ = try! writer.reserve()
@@ -499,7 +499,7 @@ fn pdfAAllowsAt8388607Objects() {
 
 @test
 fn pdfALimitsApplyToEveryObjectWritten() {
-    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false, limits: CosLimits.PdfA))
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false, limits: .PdfA))
     let root = try! writer.reserve()
     expectThrows(saying: "string length is 40000, past the limit of 32767") {
         try writer.write(.String(CosString(bytes: U8[](repeating: 0x41, count: 40000))), as: root)
@@ -526,7 +526,7 @@ fn pdfALimitsApplyToEveryObjectWritten() {
 @test
 fn aThousandDocumentsRenderedSixteenAtATimeAreTheSerialRender() {
     let reference = rendered(pages: 2, lines: 20)
-    let renders = (0..<1000).parallel.withDegree(16).map { (_: Int) -> U8[] in rendered(pages: 2, lines: 20) }
+    let renders = (0..<1000).parallel.withDegree(16).map { _ in rendered(pages: 2, lines: 20) }
     expect(renders.count == 1000)
     var differing = 0
     for render in renders {
@@ -573,24 +573,24 @@ fn everyType() -> U8[] {
     everything.set(CosName("Reference"), .Reference(page))
 
     var root = CosDictionary()
-    root.set(CosName.Type, .Name(CosName.Catalog))
-    root.set(CosName.Pages, .Reference(tree))
+    root.set(.Type, .Name(.Catalog))
+    root.set(.Pages, .Reference(tree))
     root.set(CosName("Everything"), .Dictionary(everything))
     try! writer.write(.Dictionary(root), as: catalog)
 
     var pages = CosDictionary()
-    pages.set(CosName.Type, .Name(CosName.Pages))
-    pages.set(CosName.Kids, .Array(CosArray([.Reference(page)])))
-    pages.set(CosName.Count, .Integer(1))
+    pages.set(.Type, .Name(.Pages))
+    pages.set(.Kids, .Array(CosArray([.Reference(page)])))
+    pages.set(.Count, .Integer(1))
     try! writer.write(.Dictionary(pages), as: tree)
 
     var leaf = CosDictionary()
-    leaf.set(CosName.Type, .Name(CosName.Page))
-    leaf.set(CosName.Parent, .Reference(tree))
-    leaf.set(CosName.MediaBox, .Array(CosArray.numbers([0.0, 0, 612, 792])))
+    leaf.set(.Type, .Name(.Page))
+    leaf.set(.Parent, .Reference(tree))
+    leaf.set(.MediaBox, .Array(.numbers([0.0, 0, 612, 792])))
     // A page has resources, if only none (7.7.3.3, Table 31).
-    leaf.set(CosName.Resources, .Dictionary(CosDictionary()))
-    leaf.set(CosName.Contents, .Reference(contents))
+    leaf.set(.Resources, .Dictionary(CosDictionary()))
+    leaf.set(.Contents, .Reference(contents))
     try! writer.write(.Dictionary(leaf), as: page)
     try! writer.writeStream(CosStream(data: "0 0 m 612 792 l S\n".utf8.toArray()), as: contents)
     try! writer.finish(root: catalog, info: none)
@@ -600,7 +600,7 @@ fn everyType() -> U8[] {
 @test
 fn qpdfFindsNothingWrongWithTheFiles() throws {
     try ExternalValidator.qpdf.require()
-    let files: (String, U8[])[] = [
+    let files = [
         ("compressed.pdf", rendered(pages: 3, compress: true)),
         ("uncompressed.pdf", rendered(pages: 3, compress: false)),
         ("every-type.pdf", everyType()),
@@ -859,7 +859,7 @@ fn anObjectKeptOutOfObjectStreamsIsWrittenDirectly() throws {
     let catalog = try writer.reserve()
     let other = try writer.reserve()
     var root = CosDictionary()
-    root.set(CosName.Type, .Name(CosName.Catalog))
+    root.set(.Type, .Name(.Catalog))
     try writer.write(.Dictionary(root), as: catalog, inObjectStream: false)
     try writer.write(.Integer(7), as: other)
     try writer.finish(root: catalog, info: none)
@@ -1013,7 +1013,7 @@ fn tagged<W: Writer>(pages: Int, into writer: CosWriter<W>) throws(CosError) {
         var paragraph = 0
         while paragraph < 20 {
             var element = CosDictionary()
-            element.set(CosName.Type, .name("StructElem"))
+            element.set(.Type, .name("StructElem"))
             element.set(CosName("S"), .name("P"))
             element.set(CosName("P"), .Reference(structure))
             element.set(CosName("Pg"), .Reference(leaf))
@@ -1025,16 +1025,16 @@ fn tagged<W: Writer>(pages: Int, into writer: CosWriter<W>) throws(CosError) {
         }
 
         var dictionary = CosDictionary()
-        dictionary.set(CosName.Type, .Name(CosName.Page))
-        dictionary.set(CosName.Parent, .Reference(tree))
-        dictionary.set(CosName.MediaBox, .Array(CosArray.numbers([0.0, 0, 595.28, 841.89])))
+        dictionary.set(.Type, .Name(.Page))
+        dictionary.set(.Parent, .Reference(tree))
+        dictionary.set(.MediaBox, .Array(.numbers([0.0, 0, 595.28, 841.89])))
         // A page has resources (7.7.3.3, Table 31): the font its text uses.
         var fonts = CosDictionary()
         fonts.set(CosName("F1"), .Reference(font))
         var resources = CosDictionary()
-        resources.set(CosName.Font, .Dictionary(fonts))
-        dictionary.set(CosName.Resources, .Dictionary(resources))
-        dictionary.set(CosName.Contents, .Reference(contents))
+        resources.set(.Font, .Dictionary(fonts))
+        dictionary.set(.Resources, .Dictionary(resources))
+        dictionary.set(.Contents, .Reference(contents))
         dictionary.set(CosName("StructParents"), .Integer(page as I64))
         try writer.write(.Dictionary(dictionary), as: leaf)
         kids.append(.Reference(leaf))
@@ -1042,25 +1042,25 @@ fn tagged<W: Writer>(pages: Int, into writer: CosWriter<W>) throws(CosError) {
     }
 
     var helvetica = CosDictionary()
-    helvetica.set(CosName.Type, .Name(CosName.Font))
-    helvetica.set(CosName.Subtype, .name("Type1"))
+    helvetica.set(.Type, .Name(.Font))
+    helvetica.set(.Subtype, .name("Type1"))
     helvetica.set(CosName("BaseFont"), .name("Helvetica"))
     try writer.write(.Dictionary(helvetica), as: font)
 
     var root = CosDictionary()
-    root.set(CosName.Type, .name("StructTreeRoot"))
+    root.set(.Type, .name("StructTreeRoot"))
     root.set(CosName("K"), .Array(elements))
     try writer.write(.Dictionary(root), as: structure)
 
     var pagesDictionary = CosDictionary()
-    pagesDictionary.set(CosName.Type, .Name(CosName.Pages))
-    pagesDictionary.set(CosName.Kids, .Array(kids))
-    pagesDictionary.set(CosName.Count, .Integer(pages as I64))
+    pagesDictionary.set(.Type, .Name(.Pages))
+    pagesDictionary.set(.Kids, .Array(kids))
+    pagesDictionary.set(.Count, .Integer(pages as I64))
     try writer.write(.Dictionary(pagesDictionary), as: tree)
 
     var catalogDictionary = CosDictionary()
-    catalogDictionary.set(CosName.Type, .Name(CosName.Catalog))
-    catalogDictionary.set(CosName.Pages, .Reference(tree))
+    catalogDictionary.set(.Type, .Name(.Catalog))
+    catalogDictionary.set(.Pages, .Reference(tree))
     catalogDictionary.set(CosName("StructTreeRoot"), .Reference(structure))
     try writer.write(.Dictionary(catalogDictionary), as: catalog)
     try writer.finish(root: catalog, info: none)
@@ -1086,7 +1086,7 @@ fn aTaggedHundredPageDocumentIsSmallerWithObjectStreams() throws {
 @test
 fn aDocumentWithObjectStreamsIsTheSameEveryTime() {
     let reference = renderedTagged(pages: 5, options: CosWriteOptions())
-    let renders = (0..<64).parallel.withDegree(16).map { (_: Int) -> U8[] in renderedTagged(pages: 5, options: CosWriteOptions()) }
+    let renders = (0..<64).parallel.withDegree(16).map { _ in renderedTagged(pages: 5, options: CosWriteOptions()) }
     var differing = 0
     for render in renders {
         if render != reference {
@@ -1100,7 +1100,7 @@ fn aDocumentWithObjectStreamsIsTheSameEveryTime() {
 @test
 fn qpdfFindsNothingWrongWithObjectAndCrossReferenceStreams() throws {
     try ExternalValidator.qpdf.require()
-    let files: (String, U8[])[] = [
+    let files = [
         ("tagged-object-streams.pdf", renderedTagged(pages: 12, options: CosWriteOptions())),
         ("tagged-stream-only.pdf", renderedTagged(pages: 12, options: CosWriteOptions(objectStreams: false))),
         ("tagged-table.pdf", renderedTagged(pages: 12, options: CosWriteOptions(compress: false))),

@@ -31,27 +31,27 @@ struct Predictor: Sendable {
     // that a row's size cannot overflow.
     static fn read(_ parameters: CosDictionary?, resolver: (any CosResolver)?) throws(FilterError) -> Predictor {
         guard let parameters = parameters else {
-            return Predictor.identity
+            return .identity
         }
 
         let predictor = try integer(parameters, "Predictor", 1, resolver)
         if predictor != 1 && predictor != 2 && (predictor < 10 || predictor > 15) {
-            throw FilterError.BadParameters("/Predictor \(predictor) is none of 1, 2 and 10 to 15")
+            throw .BadParameters("/Predictor \(predictor) is none of 1, 2 and 10 to 15")
         }
 
         let colors = try integer(parameters, "Colors", 1, resolver)
         if colors < 1 || colors > 256 {
-            throw FilterError.BadParameters("/Colors \(colors) is not from 1 to 256")
+            throw .BadParameters("/Colors \(colors) is not from 1 to 256")
         }
 
         let bits = try integer(parameters, "BitsPerComponent", 8, resolver)
         if bits != 1 && bits != 2 && bits != 4 && bits != 8 && bits != 16 {
-            throw FilterError.BadParameters("/BitsPerComponent \(bits) is none of 1, 2, 4, 8 and 16")
+            throw .BadParameters("/BitsPerComponent \(bits) is none of 1, 2, 4, 8 and 16")
         }
 
         let columns = try integer(parameters, "Columns", 1, resolver)
         if columns < 1 || columns > 1 << 24 {
-            throw FilterError.BadParameters("/Columns \(columns) is not from 1 to 2^24")
+            throw .BadParameters("/Columns \(columns) is not from 1 to 2^24")
         }
 
         return Predictor(predictor: predictor, colors: colors, bitsPerComponent: bits, columns: columns)
@@ -68,13 +68,11 @@ struct Predictor: Sendable {
         }
 
         guard let integer = value.intValue else {
-            throw FilterError.BadParameters("/\(key) is not an integer")
+            throw .BadParameters("/\(key) is not an integer")
         }
 
         return integer
     }
-
-    var isNone: Bool => predictor == 1
 
     // The bytes of a row, without PNG's type byte.
     var rowLength: Int => (colors * bitsPerComponent * columns + 7) / 8

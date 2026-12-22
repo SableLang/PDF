@@ -50,9 +50,9 @@ fn mount(_ root: Element) -> TrackingCanvas {
     return canvas
 }
 
-fn full(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.fullRender(width: width, height: height)
+fn full(_ width: F32, _ height: F32) -> SpacePlan => .fullRender(width: width, height: height)
 
-fn partial(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.partialRender(width: width, height: height)
+fn partial(_ width: F32, _ height: F32) -> SpacePlan => .partialRender(width: width, height: height)
 
 fn size(_ width: F32, _ height: F32) -> Size => Size(width: width, height: height)
 
@@ -70,7 +70,7 @@ fn measure() {
     let probe = Probe(partial(400, 200))
     let alignment = aligned(.Center, .Middle, probe)
     expect(alignment.measure(size(1000, 500)) == partial(400, 200))
-    probe.plan = SpacePlan.wrap("Too wide.")
+    probe.plan = .wrap("Too wide.")
     let plan = alignment.measure(size(1000, 500))
     expect(plan.wrapReason == "Too wide." && plan.wrapPath == ["Probe"])
 }

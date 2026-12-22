@@ -23,7 +23,7 @@ fn bytes(_ text: String) -> U8[] => text.utf8.toArray()
 fn big(_ value: Int) -> U8[] => [((value >> 8) & 0xFF) as U8, (value & 0xFF) as U8]
 
 fn segment(_ marker: U8, _ body: U8[:]) -> U8[] {
-    var made: U8[] = [0xFF, marker]
+    var made = [0xFF, marker]
     made.append(contentsOf: big(body.count + 2))
     made.append(contentsOf: body)
     return made
@@ -51,7 +51,7 @@ fn handMade(_ values: Int[], adobe: Int? = none, jfif: Bool = false, rgbIdentifi
     }
 
     made.append(contentsOf: segment(0xDB, table))
-    var sof: U8[] = [precision]
+    var sof = [precision]
     sof.append(contentsOf: big(height))
     sof.append(contentsOf: big(8))
     sof.append(n as U8)
@@ -70,7 +70,7 @@ fn handMade(_ values: Int[], adobe: Int? = none, jfif: Bool = false, rgbIdentifi
 
     made.append(contentsOf: segment(0xC4, dc))
     made.append(contentsOf: segment(0xC4, [0x10, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00]))
-    var sos: U8[] = [n as U8]
+    var sos = [n as U8]
     for i in 0..<n {
         sos.append(rgbIdentifiers && n == 3 ? ids[i] : (i + 1) as U8)
         sos.append(0x00)
@@ -193,30 +193,30 @@ final class Output {
             }
 
             var leaf = CosDictionary()
-            leaf.set(CosName.Type, .name("Page"))
-            leaf.set(CosName.Parent, .Reference(tree))
-            leaf.set(CosName.MediaBox, .Array(CosArray.numbers([0, 0, 200, 200])))
-            leaf.set(CosName.Resources, .Dictionary(names.dictionary))
-            leaf.set(CosName.Contents, .Reference(contents))
+            leaf.set(.Type, .name("Page"))
+            leaf.set(.Parent, .Reference(tree))
+            leaf.set(.MediaBox, .Array(.numbers([0, 0, 200, 200])))
+            leaf.set(.Resources, .Dictionary(names.dictionary))
+            leaf.set(.Contents, .Reference(contents))
             try writer.write(.Dictionary(leaf), as: page)
             try writer.writeStream(CosStream(data: try content.finish()), as: contents)
             kids.append(.Reference(page))
         }
 
         var root = CosDictionary()
-        root.set(CosName.Type, .name("Catalog"))
-        root.set(CosName.Pages, .Reference(tree))
+        root.set(.Type, .name("Catalog"))
+        root.set(.Pages, .Reference(tree))
         try writer.write(.Dictionary(root), as: catalog)
         var pagesDictionary = CosDictionary()
-        pagesDictionary.set(CosName.Type, .name("Pages"))
-        pagesDictionary.set(CosName.Kids, .Array(kids))
-        pagesDictionary.set(CosName.Count, .Integer(pages as I64))
+        pagesDictionary.set(.Type, .name("Pages"))
+        pagesDictionary.set(.Kids, .Array(kids))
+        pagesDictionary.set(.Count, .Integer(pages as I64))
         try writer.write(.Dictionary(pagesDictionary), as: tree)
         try writer.finish(root: catalog, info: none)
         return writer.sink.bytes
     }
 
-    fn document(pages: Int = 1) throws -> CosDocument => try CosDocument.parse(try file(pages: pages), options: ParseOptions(repair: false))
+    fn document(pages: Int = 1) throws -> CosDocument => try .parse(try file(pages: pages), options: ParseOptions(repair: false))
 }
 
 fn stream(_ document: CosDocument, _ reference: ObjectReference) -> CosStream => document.resolve(reference)!.streamValue!
@@ -224,7 +224,7 @@ fn stream(_ document: CosDocument, _ reference: ObjectReference) -> CosStream =>
 fn text(_ dictionary: CosDictionary) -> String {
     var encoder = CosEncoder()
     var copy = dictionary
-    _ = copy.remove(CosName.Length)
+    copy.remove(.Length)
     try! encoder.dictionary(copy)
     return encoder.text
 }
@@ -252,7 +252,7 @@ fn count(_ needle: String, in haystack: U8[:]) -> Int {
     return found
 }
 
-fn photo() -> Image<Rgb8> => Image<Rgb8>(width: 16, height: 8) { (x, y) in Rgb8(r: (x * 15) as U8, g: (y * 30) as U8, b: 90) }
+fn photo() -> Image<Rgb8> => Image(width: 16, height: 8) { (x, y) in Rgb8(r: (x * 15) as U8, g: (y * 30) as U8, b: 90) }
 
 // ---- JPEG passed through ---------------------------------------------------
 
@@ -343,7 +343,7 @@ fn withoutDeviceCmykACmykJpegIsDecodedToRgbSamples() throws {
     let decoded = try Jpeg.decode(jpeg) as Image<Rgb8>
     let samples = try xobject.samples(of: written)
     let pixel = decoded[0, 0]
-    if xobject.colorSpace == ImageColorSpace.DeviceGray {
+    if xobject.colorSpace == .DeviceGray {
         expect(samples[0] == pixel.r)
     } else {
         expect(samples[0] == pixel.r && samples[1] == pixel.g && samples[2] == pixel.b)
@@ -521,7 +521,7 @@ fn anImageWithAlphaHasASoftMask() throws {
 @test
 fn anAlphaOfAll255HasNoMask() throws {
     let output = Output()
-    let image = try output.embedder.embed(Image<La8>(width: 2, height: 2, fill: La8(value: 9, a: 255)), into: output.writer)
+    let image = try output.embedder.embed(Image(width: 2, height: 2, fill: La8(value: 9, a: 255)), into: output.writer)
     expect(image.softMask == none)
 }
 
@@ -539,7 +539,7 @@ fn greyWithAlphaIsGreySamplesAndAMask() throws {
 @test
 fn premultipliedColourIsWrittenStraight() throws {
     let output = Output()
-    let straight = Image<Rgba8>(width: 1, height: 1, fill: Rgba8(r: 200, g: 100, b: 0, a: 128))
+    let straight = Image(width: 1, height: 1, fill: Rgba8(r: 200, g: 100, b: 0, a: 128))
     let image = output.add(try output.embedder.embed(straight.premultiplied(), into: output.writer))
     let written = stream(try output.document(), image.reference)
     let samples = try ImageXObject.read(written.dictionary).samples(of: written)
@@ -550,7 +550,7 @@ fn premultipliedColourIsWrittenStraight() throws {
 @test
 fn sixteenBitsAreReducedToEight() throws {
     let output = Output()
-    let image = output.add(try output.embedder.embed(Image<Rgba16>(width: 1, height: 1, fill: Rgba16(r: 65535, g: 0, b: 32896)), into: output.writer))
+    let image = output.add(try output.embedder.embed(Image(width: 1, height: 1, fill: Rgba16(r: 65535, g: 0, b: 32896)), into: output.writer))
     let written = stream(try output.document(), image.reference)
     let xobject = try ImageXObject.read(written.dictionary)
     expect(xobject.bitsPerComponent == 8)
@@ -560,7 +560,7 @@ fn sixteenBitsAreReducedToEight() throws {
 @test
 fn anRgbProfileKeepsAGreyImageRgb() throws {
     let output = Output()
-    let image = output.add(try output.embedder.embed(Image<L8>(width: 2, height: 1, fill: L8(value: 5)), iccProfile: profile("RGB "), into: output.writer))
+    let image = output.add(try output.embedder.embed(Image(width: 2, height: 1, fill: L8(value: 5)), iccProfile: profile("RGB "), into: output.writer))
     let document = try output.document()
     let written = stream(document, image.reference)
     let xobject = try ImageXObject.read(written.dictionary, resolver: document)
@@ -594,7 +594,7 @@ fn thePredictorIsUsedWhenAskedFor() throws {
 fn samplesAreCompressedWhenTheDocumentIsNot() throws {
     // #3, row 43: the file is written with compress off.
     let output = Output()
-    let image = output.add(try output.embedder.embed(Image<L8>(width: 64, height: 64, fill: L8(value: 1)), into: output.writer))
+    let image = output.add(try output.embedder.embed(Image(width: 64, height: 64, fill: L8(value: 1)), into: output.writer))
     let written = stream(try output.document(), image.reference)
     expect(written.dictionary.name(CosName.Filter) == CosName.FlateDecode)
     expect(written.data.count < 64 * 64 / 4)
@@ -604,12 +604,12 @@ fn samplesAreCompressedWhenTheDocumentIsNot() throws {
 fn anEmptyImageOrOnePastTheLimitsIsRefused() {
     let output = Output(options: ImageEmbedOptions(limits: ImageLimits(maximumBytes: 100)))
     var error = expectThrows(ImageXObjectError.self) {
-        _ = try output.embedder.embed(Image<L8>(width: 0, height: 3, fill: L8(value: 0)), into: output.writer)
+        _ = try output.embedder.embed(Image(width: 0, height: 3, fill: L8(value: 0)), into: output.writer)
     }
 
     expect(error?.description() == "an image of 0 by 3 pixels")
     error = expectThrows(ImageXObjectError.self) {
-        _ = try output.embedder.embed(Image<L8>(width: 10, height: 10, fill: L8(value: 0)), into: output.writer)
+        _ = try output.embedder.embed(Image(width: 10, height: 10, fill: L8(value: 0)), into: output.writer)
     }
 
     expect(error?.description() == "an image of 10 by 10 pixels is past the limits")

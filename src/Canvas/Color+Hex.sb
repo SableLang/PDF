@@ -34,7 +34,7 @@ extension Color {
     /// assert(Color(0) == Color.transparent)
     /// ```
     public init(_ argb: U32) {
-        self.init(Rgba8(r: U8.truncating(argb >> 16), g: U8.truncating(argb >> 8), b: U8.truncating(argb), a: U8.truncating(argb >> 24)))
+        self.init(Rgba8(r: .truncating(argb >> 16), g: .truncating(argb >> 8), b: .truncating(argb), a: .truncating(argb >> 24)))
     }
 
     /// The value, `0xAARRGGBB`, each component rounded to a byte: what
@@ -110,14 +110,14 @@ extension Color {
 
         let count = bytes.count - start
         if count != 3 && count != 4 && count != 6 && count != 8 {
-            throw ColorParseError.InvalidFormat(text)
+            throw .InvalidFormat(text)
         }
 
         var value: U32 = 0
         var index = start
         while index < bytes.count {
             guard let digit = hexDigit(bytes[index]) else {
-                throw ColorParseError.InvalidFormat(text)
+                throw .InvalidFormat(text)
             }
 
             value = count <= 4 ? value << 8 | digit << 4 | digit : value << 4 | digit

@@ -50,9 +50,9 @@ fn mount(_ root: Element) -> TrackingCanvas {
     return canvas
 }
 
-fn full(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.fullRender(width: width, height: height)
+fn full(_ width: F32, _ height: F32) -> SpacePlan => .fullRender(width: width, height: height)
 
-fn partial(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.partialRender(width: width, height: height)
+fn partial(_ width: F32, _ height: F32) -> SpacePlan => .partialRender(width: width, height: height)
 
 fn size(_ width: F32, _ height: F32) -> Size => Size(width: width, height: height)
 
@@ -71,12 +71,12 @@ final class Lines: Element {
     override fn measure(_ available: Size) -> SpacePlan {
         let left = count - next
         if left == 0 {
-            return SpacePlan.empty()
+            return .empty()
         }
 
         let fits = (available.height / 10 + Size.epsilon).floor() as Int
         if fits <= 0 {
-            return SpacePlan.wrap("No line fits.")
+            return .wrap("No line fits.")
         }
 
         if fits < left {
@@ -182,7 +182,7 @@ fn paddingWithEmptyChild() {
 @test
 fn paddingOnEmptyElementProducesAvailableSpaceOfNegativeSize() {
     // A child with nothing left to draw is empty, even in a negative space.
-    let element = padded(Probe(SpacePlan.empty()), right: 60, left: 60)
+    let element = padded(Probe(.empty()), right: 60, left: 60)
     expect(element.measure(size(100, 100)) == SpacePlan.empty())
 }
 
@@ -201,7 +201,7 @@ fn negativePaddingProducesMeasurementOfNegativeSize() {
 
 @test
 fn aChildsWrapAndEmptyArePassedOn() {
-    let plan = padded(Probe(SpacePlan.wrap("Child.")), top: 5).measure(size(100, 100))
+    let plan = padded(Probe(.wrap("Child.")), top: 5).measure(size(100, 100))
     expect(plan.wrapReason == "Child." && plan.wrapPath == ["Probe"])
     expect(padded(Probe(SpacePlan.empty()), top: 5).measure(size(100, 100)) == SpacePlan.empty())
 }

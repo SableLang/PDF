@@ -18,7 +18,7 @@ fn showEntire(over plan: SpacePlan) -> (ShowEntire, ElementMock) {
 
 @test
 fn measureReturnsWrapWhenElementReturnsWrap() {
-    let (element, _) = showEntire(over: SpacePlan.wrap("Mock"))
+    let (element, _) = showEntire(over: .wrap("Mock"))
     let plan = element.measure(Size(width: 400, height: 300))
     expect(plan.type == .Wrap)
     expect(plan.wrapReason == "Child element does not fit (even partially) on the page.")
@@ -26,7 +26,7 @@ fn measureReturnsWrapWhenElementReturnsWrap() {
 
 @test
 fn measureReturnsWrapWhenElementReturnsPartialRender() {
-    let (element, _) = showEntire(over: SpacePlan.partialRender(width: 300, height: 200))
+    let (element, _) = showEntire(over: .partialRender(width: 300, height: 200))
     let plan = element.measure(Size(width: 400, height: 300))
     expect(plan.type == .Wrap)
     expect(plan.wrapReason == "Child element fits only partially on the page.")
@@ -34,19 +34,19 @@ fn measureReturnsWrapWhenElementReturnsPartialRender() {
 
 @test
 fn measureReturnsFullRenderWhenElementReturnsFullRender() {
-    let (element, _) = showEntire(over: SpacePlan.fullRender(width: 300, height: 200))
+    let (element, _) = showEntire(over: .fullRender(width: 300, height: 200))
     expect(element.measure(Size(width: 400, height: 300)) == SpacePlan.fullRender(width: 300, height: 200))
 }
 
 @test
 fn anEmptyChildIsMeasuredAsItIs() {
-    let (element, _) = showEntire(over: SpacePlan.empty())
+    let (element, _) = showEntire(over: .empty())
     expect(element.measure(Size(width: 400, height: 300)) == SpacePlan.empty())
 }
 
 @test
 fn draw() {
-    let (element, probe) = showEntire(over: SpacePlan.fullRender(width: 300, height: 200))
+    let (element, probe) = showEntire(over: .fullRender(width: 300, height: 200))
     element.draw(Size(width: 1200, height: 900))
     expect(probe.drawn == [Size(width: 1200, height: 900)])
 }

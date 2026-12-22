@@ -28,19 +28,19 @@ package final class Unconstrained: Container, ContentDirectionAware {
 
     /// A render of no size, of the type the child measures in `Size.max`.
     package override fn measure(_ available: Size) -> SpacePlan {
-        let plan = child.measure(Size.max)
+        let plan = child.measure(.max)
         return match plan.type {
             case .Wrap          => plan.forwarded(through: child.elementName)
             case .Empty         => plan
-            case .PartialRender => SpacePlan.partialRender(width: 0, height: 0)
-            case .FullRender    => SpacePlan.fullRender(width: 0, height: 0)
+            case .PartialRender => .partialRender(width: 0, height: 0)
+            case .FullRender    => .fullRender(width: 0, height: 0)
         }
     }
 
     /// Draws the child at the size it measures in `Size.max`, to the left
     /// of the element in right-to-left content.
     package override fn draw(_ available: Size) {
-        let plan = child.measure(Size.max)
+        let plan = child.measure(.max)
         if plan.type == .Empty || plan.type == .Wrap {
             return
         }

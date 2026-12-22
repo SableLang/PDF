@@ -57,26 +57,26 @@ package final class Line: Element, Stateful {
     /// thickness across and nothing along.
     package override fn measure(_ available: Size) -> SpacePlan {
         if isRendered {
-            return SpacePlan.empty()
+            return .empty()
         }
 
         if available.isNegative {
-            return SpacePlan.wrap("The available space is negative.")
+            return .wrap("The available space is negative.")
         }
 
         if type == .Vertical {
             if thickness.isGreater(than: available.width) {
-                return SpacePlan.wrap("The line thickness is greater than the available horizontal space.")
+                return .wrap("The line thickness is greater than the available horizontal space.")
             }
 
-            return SpacePlan.fullRender(width: thickness, height: 0)
+            return .fullRender(width: thickness, height: 0)
         }
 
         if thickness.isGreater(than: available.height) {
-            return SpacePlan.wrap("The line thickness is greater than the available vertical space.")
+            return .wrap("The line thickness is greater than the available vertical space.")
         }
 
-        return SpacePlan.fullRender(width: 0, height: thickness)
+        return .fullRender(width: 0, height: thickness)
     }
 
     /// Strokes the line along the space, half its thickness in from the

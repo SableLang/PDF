@@ -62,16 +62,16 @@ package final class Column: Element, Stateful {
     /// there are none or all were drawn on earlier pages.
     package override fn measure(_ available: Size) -> SpacePlan {
         if items.isEmpty || currentIndex >= items.count {
-            return SpacePlan.empty()
+            return .empty()
         }
 
         if available.isNegative {
-            return SpacePlan.wrap("The available space is negative.")
+            return .wrap("The available space is negative.")
         }
 
         let placed = plan(available)
         if placed.isEmpty {
-            return SpacePlan.wrap("The available space is not sufficient for even partially rendering a single item.")
+            return .wrap("The available space is not sufficient for even partially rendering a single item.")
         }
 
         var width: F32 = 0
@@ -86,18 +86,18 @@ package final class Column: Element, Stateful {
         let last = placed[placed.count - 1]
         let height = last.offset + last.plan.height
         if width.isGreater(than: available.width) {
-            return SpacePlan.wrap("The content requires more horizontal space than available.")
+            return .wrap("The content requires more horizontal space than available.")
         }
 
         if height.isGreater(than: available.height) {
-            return SpacePlan.wrap("The content requires more vertical space than available.")
+            return .wrap("The content requires more vertical space than available.")
         }
 
         if currentIndex + finished >= items.count {
-            return SpacePlan.fullRender(width: width, height: height)
+            return .fullRender(width: width, height: height)
         }
 
-        return SpacePlan.partialRender(width: width, height: height)
+        return .partialRender(width: width, height: height)
     }
 
     /// Draws the items that fit, each at its offset, as wide as `available`
@@ -143,7 +143,7 @@ package final class Column: Element, Stateful {
         var index = currentIndex
         while index < items.count {
             let item = items[index]
-            let gap: F64 = anyItemHasHeight ? spacing as F64 : 0
+            let gap = anyItemHasHeight ? spacing as F64 : 0
             let height = ((available.height as F64) - top - gap).max(other: 0)
             let plan = item.measure(Size(width: available.width, height: height as F32))
             if plan.type == .Wrap {

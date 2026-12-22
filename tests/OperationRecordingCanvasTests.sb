@@ -14,23 +14,23 @@ import Pdf.Testing
 @test
 fn recordsEveryCommandInOrder() {
     let canvas = OperationRecordingCanvas()
-    let paint = CanvasPaint(color: Color.black)
+    let paint = CanvasPaint(color: .black)
     let rect = RectF(x: 0, y: 0, width: 4, height: 2)
     _ = canvas.snapshot()
-    canvas.draw(snapshot: PageSnapshot.empty)
+    canvas.draw(snapshot: .empty)
     canvas.save()
     canvas.zIndex = 3
     canvas.translate(PointF(x: 1, y: 2))
     canvas.scale(x: 2, y: 3)
     canvas.rotate(degrees: 90)
     canvas.restore()
-    canvas.matrix = Matrix3x2.identity
+    canvas.matrix = .identity
     canvas.drawLine(from: PointF(x: 0, y: 0), to: PointF(x: 1, y: 1), paint: paint)
     canvas.drawRectangle(at: PointF(x: 0, y: 0), size: SizeF(width: 4, height: 2), paint: paint)
     canvas.drawComplexBorder(inner: RoundedRect(rect), outer: RoundedRect(rect), paint: paint)
-    canvas.drawShadow(BoxShadow(box: rect, color: Color.black))
+    canvas.drawShadow(BoxShadow(box: rect, color: .black))
     canvas.drawImage(ImageHandle(3, width: 1, height: 1), size: SizeF(width: 4, height: 2))
-    canvas.drawSvgPath("M0 0", color: Color.black)
+    canvas.drawSvgPath("M0 0", color: .black)
     canvas.drawOverflowArea(rect)
     canvas.clipOverflowArea(availableSpace: rect, requiredSpace: rect)
     canvas.clipRectangle(rect)

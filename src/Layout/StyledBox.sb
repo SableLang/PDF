@@ -100,12 +100,12 @@ package final class StyledBox: Container {
     fn drawSimple(_ available: Size, _ target: any DrawingCanvas) {
         let size = SizeF(width: available.width, height: available.height)
         if !StyledBox.isTransparent(backgroundColor) {
-            target.drawRectangle(at: PointF.zero, size: size, paint: CanvasPaint(color: backgroundColor))
+            target.drawRectangle(at: .zero, size: size, paint: CanvasPaint(color: backgroundColor))
         }
 
         child.draw(available)
         if borderTop > 0 && !StyledBox.isTransparent(borderColor) {
-            target.drawRectangle(at: PointF.zero, size: size, paint: CanvasPaint(color: borderColor, strokeWidth: borderTop))
+            target.drawRectangle(at: .zero, size: size, paint: CanvasPaint(color: borderColor, strokeWidth: borderTop))
         }
     }
 
@@ -125,7 +125,7 @@ package final class StyledBox: Container {
         }
 
         if let paint = StyledBox.paint(backgroundColor, configuration.backgroundGradientColors, configuration.backgroundGradientAngle, box) {
-            target.drawRectangle(at: PointF.zero, size: box.size, paint: CanvasPaint(paint))
+            target.drawRectangle(at: .zero, size: box.size, paint: CanvasPaint(paint))
         }
 
         child.draw(available)
@@ -198,7 +198,7 @@ package final class StyledBox: Container {
 
     static fn grown(_ radius: SizeF, _ across: F32, _ down: F32) -> SizeF {
         if radius.width <= 0 || radius.height <= 0 {
-            return SizeF.zero
+            return .zero
         }
 
         let width = radius.width + across
@@ -267,7 +267,7 @@ package final class StyledBox: Container {
 
         let borderGradient = !(configuration?.borderGradientColors.isEmpty ?? true)
         if borderLeft > 0 || borderTop > 0 || borderRight > 0 || borderBottom > 0 {
-            var widths: (String, F32)[] = [("L", borderLeft), ("T", borderTop), ("R", borderRight), ("B", borderBottom)]
+            var widths = [("L", borderLeft), ("T", borderTop), ("R", borderRight), ("B", borderBottom)]
             if borderLeft == borderTop && borderRight == borderTop && borderBottom == borderTop {
                 widths = [("A", borderTop)]
             }

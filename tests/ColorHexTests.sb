@@ -57,7 +57,7 @@ fn anyTextIsReadOrRefusedWithoutStopping() {
 
 @test
 fn everyValueReadsBackFromItsText() {
-    forAll(Gen<U32>.number(in: (0 as U32)...U32.max), cases: 10000) { (bits: U32) in
+    forAll(Gen.number(in: (0 as U32)...U32.max), cases: 10000) { bits in
         expect(try! Color.fromHex(Color(bits).description) == Color(bits))
     }
 }
@@ -134,7 +134,7 @@ fn equalityAndHashingAreByValue() {
 
 @test
 fn bytesAreKeptExactlyBySableDrawing() {
-    forAll(Gen<U32>.number(in: (0 as U32)...U32.max), cases: 10000) { (bits: U32) in
+    forAll(Gen.number(in: (0 as U32)...U32.max), cases: 10000) { bits in
         let color = Color(bits)
         expect(color.argb == bits)
         expect(color.rgba8 == Rgba8(r: U8.truncating(bits >> 16), g: U8.truncating(bits >> 8), b: U8.truncating(bits), a: U8.truncating(bits >> 24)))

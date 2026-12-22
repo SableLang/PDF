@@ -101,15 +101,15 @@ final class Box: Element {
 
     override fn measure(_ available: Size) -> SpacePlan {
         if width > available.width + Size.epsilon || height > available.height + Size.epsilon {
-            return SpacePlan.wrap("The box does not fit.")
+            return .wrap("The box does not fit.")
         }
 
-        return SpacePlan.fullRender(width: width, height: height)
+        return .fullRender(width: width, height: height)
     }
 
     override fn draw(_ available: Size) {
-        var target = canvas!
-        target.drawRectangle(at: PointF.zero, size: SizeF(width: width, height: height), paint: CanvasPaint(color: color))
+        let target = canvas!
+        target.drawRectangle(at: .zero, size: SizeF(width: width, height: height), paint: CanvasPaint(color: color))
     }
 }
 
@@ -130,23 +130,23 @@ final class Lines: Element, Stateful {
     override fn measure(_ available: Size) -> SpacePlan {
         let left = count - next
         if left == 0 {
-            return SpacePlan.empty()
+            return .empty()
         }
 
         let fits = (available.height / lineHeight + Size.epsilon).floor() as Int
         if fits <= 0 {
-            return SpacePlan.wrap("No line fits.")
+            return .wrap("No line fits.")
         }
 
         if fits < left {
-            return SpacePlan.partialRender(width: 50, height: (fits as F32) * lineHeight)
+            return .partialRender(width: 50, height: (fits as F32) * lineHeight)
         }
 
-        return SpacePlan.fullRender(width: 50, height: (left as F32) * lineHeight)
+        return .fullRender(width: 50, height: (left as F32) * lineHeight)
     }
 
     override fn draw(_ available: Size) {
-        var target = canvas!
+        let target = canvas!
         var y: F32 = 0
         while next < count && y + lineHeight <= available.height + Size.epsilon {
             target.drawRectangle(at: PointF(x: 0, y: y), size: SizeF(width: 50, height: lineHeight), paint: CanvasPaint(color: color))
@@ -234,7 +234,7 @@ fn headerWhenContentIsEmpty() {
         container.page { page in
             page.minSize(PageSize(0, 0))
             page.maxSize(PageSize(500, 500))
-            _ = page.header().attach(Box(100, 20, Color.red))
+            _ = page.header().attach(Box(100, 20, .red))
         }
     }
 
@@ -248,7 +248,7 @@ fn footerWhenContentIsEmpty() {
         container.page { page in
             page.minSize(PageSize(0, 0))
             page.maxSize(PageSize(500, 500))
-            _ = page.footer().attach(Box(100, 20, Color.red))
+            _ = page.footer().attach(Box(100, 20, .red))
         }
     }
 
@@ -261,8 +261,8 @@ fn footerWhenContentIsEmpty2() {
     let canvas = generated { container in
         container.page { page in
             page.size(200, 300)
-            _ = page.header().attach(Box(100, 20, Color.green))
-            _ = page.footer().attach(Box(100, 20, Color.red))
+            _ = page.header().attach(Box(100, 20, .green))
+            _ = page.footer().attach(Box(100, 20, .red))
         }
     }
 
@@ -313,7 +313,7 @@ fn theFooterOfAPageOfConstantSizeSitsAtItsBottom() {
             page.size(200, 100)
             page.margin(10)
             _ = page.content().attach(Lines(2))
-            _ = page.footer().attach(Box(30, 10, Color.red))
+            _ = page.footer().attach(Box(30, 10, .red))
         }
     }
 
@@ -329,7 +329,7 @@ fn theFooterFollowsTheContentOfAFlexiblePage() {
         container.page { page in
             page.continuousSize(200)
             _ = page.content().attach(Lines(2))
-            _ = page.footer().attach(Box(30, 10, Color.red))
+            _ = page.footer().attach(Box(30, 10, .red))
         }
     }
 
@@ -347,7 +347,7 @@ fn theHeaderContentAndFooterOfAFlexiblePageAreAsWideAsTheWidestAndAlignedToTheDi
             page.maxSize(PageSize(400, 500))
             page.contentFromRightToLeft()
             _ = page.content().attach(Lines(1))
-            _ = page.footer().attach(Box(80, 10, Color.red))
+            _ = page.footer().attach(Box(80, 10, .red))
         }
     }
 
@@ -376,7 +376,7 @@ fn theLimitsOfAPageAreKeptWhateverItsBounds() {
         container.page { page in
             page.minSize(PageSize(1, 1))
             page.maxSize(PageSize(20_000, 20_000))
-            _ = page.content().attach(Box(14_400, 2, Color.red))
+            _ = page.content().attach(Box(14_400, 2, .red))
         }
     }
 
@@ -389,7 +389,7 @@ fn contentLargerThanThePageIsALayoutError() {
         let document = Document.create { container in
             container.page { page in
                 page.size(100, 100)
-                _ = page.content().attach(Box(200, 10, Color.red))
+                _ = page.content().attach(Box(200, 10, .red))
             }
         }
 
@@ -431,12 +431,12 @@ fn everySlotIsDrawnOnEveryPageInItsOrder() {
             page.size(100, 100)
             page.marginHorizontal(5)
             page.marginVertical(10)
-            page.pageColor(Color.yellow)
-            _ = page.background().attach(Box(100, 100, Color.gray))
-            _ = page.header().attach(Box(90, 10, Color.green))
+            page.pageColor(.yellow)
+            _ = page.background().attach(Box(100, 100, .gray))
+            _ = page.header().attach(Box(90, 10, .green))
             _ = page.content().attach(Lines(14))
-            _ = page.footer().attach(Box(90, 10, Color.red))
-            _ = page.foreground().attach(Box(20, 20, Color.black))
+            _ = page.footer().attach(Box(90, 10, .red))
+            _ = page.foreground().attach(Box(20, 20, .black))
         }
     }
 
@@ -459,8 +459,8 @@ fn thePageColourIsUnderContentOnAnyLayer() {
     let canvas = generated { container in
         container.page { page in
             page.size(50, 50)
-            page.pageColor(Color.yellow)
-            _ = page.content().attach(Box(10, 10, Color.red))
+            page.pageColor(.yellow)
+            _ = page.content().attach(Box(10, 10, .red))
         }
     }
 

@@ -44,8 +44,8 @@ package final class PageLimitGuard: Element, PageContextAware {
 
     package override fn measure(_ available: Size) -> SpacePlan {
         if pageContext.currentPage > PageLimitGuard.pageLimit {
-            pageContext.fail(DocumentError.Layout(message: PageLimitGuard.message))
-            return SpacePlan.wrap(PageLimitGuard.message)
+            pageContext.fail(.Layout(message: PageLimitGuard.message))
+            return .wrap(PageLimitGuard.message)
         }
 
         let plan = child.measure(available)
@@ -54,7 +54,7 @@ package final class PageLimitGuard: Element, PageContextAware {
         }
 
         if plan.type == .Empty {
-            return SpacePlan.fullRender(width: 0, height: 0)
+            return .fullRender(width: 0, height: 0)
         }
 
         return plan

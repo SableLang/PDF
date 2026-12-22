@@ -59,7 +59,7 @@ public struct CryptFilter: Sendable {
             dictionary.set(CosName("AuthEvent"), .Name(authEvent))
             dictionary.set(CosName("CFM"), .Name(method.name))
             if method != .None {
-                dictionary.set(CosName.Length, .Integer(length as I64))
+                dictionary.set(.Length, .Integer(length as I64))
             }
 
             return dictionary
@@ -74,27 +74,27 @@ public struct CryptFilter: Sendable {
         var method = CryptMethod.None
         if let value = dictionary.get(CosName("CFM")) {
             guard let name = value.nameValue else {
-                throw SecurityError.Corrupt("a crypt filter's /CFM is not a name")
+                throw .Corrupt("a crypt filter's /CFM is not a name")
             }
 
             guard let named = CryptMethod.named(name) else {
-                throw SecurityError.Unsupported("the crypt filter method /\(name.text)")
+                throw .Unsupported("the crypt filter method /\(name.text)")
             }
 
             method = named
         }
 
         var length = defaultLength
-        if let value = dictionary.get(CosName.Length) {
+        if let value = dictionary.get(.Length) {
             guard let stated = value.intValue else {
-                throw SecurityError.Corrupt("a crypt filter's /Length is not an integer")
+                throw .Corrupt("a crypt filter's /Length is not an integer")
             }
 
             length = stated > 32 ? stated / 8 : stated
         }
 
         if method == .Rc4 && (length < 5 || length > 16) {
-            throw SecurityError.Corrupt("an RC4 crypt filter's key is \(length) bytes, not 5 to 16")
+            throw .Corrupt("an RC4 crypt filter's key is \(length) bytes, not 5 to 16")
         }
 
         let authEvent = dictionary.name(CosName("AuthEvent")) ?? CosName("DocOpen")

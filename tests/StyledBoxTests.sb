@@ -33,10 +33,10 @@ final class Swatch: Element {
         super.init()
     }
 
-    override fn measure(_ available: Size) -> SpacePlan => SpacePlan.fullRender(width: 40, height: 30)
+    override fn measure(_ available: Size) -> SpacePlan => .fullRender(width: 40, height: 30)
 
     override fn draw(_ available: Size) {
-        canvas!.drawRectangle(at: PointF.zero, size: SizeF(width: available.width, height: available.height), paint: CanvasPaint(color: color))
+        canvas!.drawRectangle(at: .zero, size: SizeF(width: available.width, height: available.height), paint: CanvasPaint(color: color))
     }
 }
 
@@ -604,7 +604,7 @@ fn aCardWithLinesGoesToPdf() {
     let file = try! CosDocument.parse(bytes)
     let pages = file.pages
     require(pages.count == 1)
-    let stream = file.resolve(pages[0].dictionary.get(CosName.Contents)!.referenceValue!)!.streamValue!
+    let stream = file.resolve(pages[0].dictionary.get(.Contents)!.referenceValue!)!.streamValue!
     let operators = try! ContentParser.operators(stream.data.toArray())
     // The clip to the corners, the dash, the strokes, and the gradient
     // ring: clipped even-odd and shaded, or filled even-odd with a pattern.

@@ -32,10 +32,10 @@ fn glyphs() -> PositionedGlyph[] {
 }
 
 fn page(_ canvas: RecordingCanvas, _ run: CanvasGlyphRun) {
-    let fill = CanvasPaint(color: Color.rgb(hex: 0xEEEEEE))
-    let hairline = CanvasPaint(color: Color.rgb(hex: 0x999999), strokeWidth: 0.5)
+    let fill = CanvasPaint(color: .rgb(hex: 0xEEEEEE))
+    let hairline = CanvasPaint(color: .rgb(hex: 0x999999), strokeWidth: 0.5)
     let icon = ImageHandle(1, width: 12, height: 12)
-    let shadow = BoxShadow(box: RectF(x: 0, y: 0, width: 500, height: 18), color: Color.black, offsetY: 1, blur: 2)
+    let shadow = BoxShadow(box: RectF(x: 0, y: 0, width: 500, height: 18), color: .black, offsetY: 1, blur: 2)
     canvas.zIndex = 0
     for row in 0..<rows {
         canvas.semanticNodeId = row + 1
@@ -43,7 +43,7 @@ fn page(_ canvas: RecordingCanvas, _ run: CanvasGlyphRun) {
         canvas.translate(PointF(x: 40, y: 40 + F32(row) * 20))
         canvas.clipRectangle(RectF(x: 0, y: 0, width: 515, height: 20))
         canvas.drawShadow(shadow)
-        canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 500, height: 18), paint: fill)
+        canvas.drawRectangle(at: .zero, size: SizeF(width: 500, height: 18), paint: fill)
         canvas.drawLine(from: PointF(x: 0, y: 18), to: PointF(x: 500, y: 18), paint: hairline)
         canvas.drawImage(icon, size: SizeF(width: 12, height: 12))
         canvas.drawGlyphRun(run)
@@ -60,7 +60,7 @@ fn page(_ canvas: RecordingCanvas, _ run: CanvasGlyphRun) {
 /// A page recorded into a canvas that is reused.
 @bench
 fn recordingAPage(_ b: Bencher) {
-    let run = CanvasGlyphRun(font: FontHandle(1), size: 11, glyphs: glyphs(), paint: .Solid(Color.black))
+    let run = CanvasGlyphRun(font: FontHandle(1), size: 11, glyphs: glyphs(), paint: .Solid(.black))
     let canvas = RecordingCanvas(width: 595, height: 842)
     canvas.reserve(commands: 512)
     page(canvas, run)

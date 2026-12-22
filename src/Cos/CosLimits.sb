@@ -72,46 +72,46 @@ public struct CosLimits: Sendable {
     /// The integer, if it is within 32 bits.
     public fn checkInteger(_ value: I64) throws(CosError) {
         if value > maxInteger || value < -maxInteger - 1 {
-            throw CosError.LimitExceeded(what: "integer", value: value as F64, limit: maxInteger as F64)
+            throw .LimitExceeded(what: "integer", value: value as F64, limit: maxInteger as F64)
         }
     }
 
     /// The real, if it is finite and its magnitude within the limit.
     public fn checkReal(_ value: F64) throws(CosError) {
         if !value.isFinite {
-            throw CosError.NonFiniteNumber
+            throw .NonFiniteNumber
         }
 
         if value > maxReal || value < -maxReal {
-            throw CosError.LimitExceeded(what: "real", value: value, limit: maxReal)
+            throw .LimitExceeded(what: "real", value: value, limit: maxReal)
         }
     }
 
     /// A name of so many bytes, if it is not too long.
     public fn checkNameLength(_ count: Int) throws(CosError) {
         if count > maxNameLength {
-            throw CosError.LimitExceeded(what: "name length", value: count as F64, limit: maxNameLength as F64)
+            throw .LimitExceeded(what: "name length", value: count as F64, limit: maxNameLength as F64)
         }
     }
 
     /// A string of so many bytes, if it is not too long.
     public fn checkStringLength(_ count: Int) throws(CosError) {
         if let limit = maxStringLength, count > limit {
-            throw CosError.LimitExceeded(what: "string length", value: count as F64, limit: limit as F64)
+            throw .LimitExceeded(what: "string length", value: count as F64, limit: limit as F64)
         }
     }
 
     /// So many indirect objects, if they are not too many.
     public fn checkIndirectObjects(_ count: Int) throws(CosError) {
         if count > maxIndirectObjects {
-            throw CosError.LimitExceeded(what: "indirect object count", value: count as F64, limit: maxIndirectObjects as F64)
+            throw .LimitExceeded(what: "indirect object count", value: count as F64, limit: maxIndirectObjects as F64)
         }
     }
 
     /// `q` nested so deep, if it is not too deep.
     public fn checkGraphicsStateNesting(_ depth: Int) throws(CosError) {
         if depth > maxGraphicsStateNesting {
-            throw CosError.LimitExceeded(what: "graphics state nesting", value: depth as F64, limit: maxGraphicsStateNesting as F64)
+            throw .LimitExceeded(what: "graphics state nesting", value: depth as F64, limit: maxGraphicsStateNesting as F64)
         }
     }
 
@@ -119,14 +119,14 @@ public struct CosLimits: Sendable {
     /// many.
     public fn checkColourants(_ count: Int) throws(CosError) {
         if let limit = maxDeviceNColourants, count > limit {
-            throw CosError.LimitExceeded(what: "DeviceN colourant count", value: count as F64, limit: limit as F64)
+            throw .LimitExceeded(what: "DeviceN colourant count", value: count as F64, limit: limit as F64)
         }
     }
 
     /// The CID, if it is not too large.
     public fn checkCid(_ cid: Int) throws(CosError) {
         if cid > maxCid {
-            throw CosError.LimitExceeded(what: "CID", value: cid as F64, limit: maxCid as F64)
+            throw .LimitExceeded(what: "CID", value: cid as F64, limit: maxCid as F64)
         }
     }
 }

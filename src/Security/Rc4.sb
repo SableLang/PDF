@@ -17,7 +17,7 @@ package struct Rc4: Sendable {
 
     // The cipher under the key, of 1 to 256 bytes.
     package init(key: U8[:]) {
-        precondition(key.count >= 1 && key.count <= 256, "an RC4 key is 1 to 256 bytes")
+        precondition(!key.isEmpty && key.count <= 256, "an RC4 key is 1 to 256 bytes")
         var permutation = U8[](repeating: 0, count: 256)
         for k in 0..<256 {
             permutation[k] = k as U8

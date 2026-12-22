@@ -31,7 +31,7 @@ extension CosDocument {
     /// An encrypted file (7.6) is `CosParseError.Encrypted`: it is read
     /// with `Pdf.Security`'s `CosDocument.parse(_:password:options:)`.
     public static fn parse(_ bytes: U8[], options: ParseOptions = ParseOptions()) throws(CosParseError) -> CosDocument {
-        return try CosDocument.parse(bytes, options: options, opener: none)
+        return try .parse(bytes, options: options, opener: none)
     }
 
     // The document, an encrypted file's handler opened by the opener
@@ -43,16 +43,16 @@ extension CosDocument {
 
     /// The document of the file at the path, mapped rather than read.
     public static fn open(_ path: some PathLike, options: ParseOptions = ParseOptions()) throws(CosParseError) -> CosDocument {
-        return try CosDocument.open(path, options: options, opener: none)
+        return try .open(path, options: options, opener: none)
     }
 
     // The document of the file at the path, as `parse(_:options:opener:)`.
     package static fn open(_ path: some PathLike, options: ParseOptions, opener: (any SecurityOpener)?) throws(CosParseError) -> CosDocument {
         var mapped: MappedFile? = none
         do {
-            mapped = try MappedFile.open(path)
+            mapped = try .open(path)
         } catch {
-            throw CosParseError.Io(error)
+            throw .Io(error)
         }
 
         let file = mapped!
@@ -70,7 +70,7 @@ extension CosDocument {
     /// its changing string, or none.
     public var fileIdentifier: (U8[], U8[])? {
         get {
-            guard let identifier = trailer.array(CosName.ID, resolver: self), identifier.count == 2 else {
+            guard let identifier = trailer.array(.ID, resolver: self), identifier.count == 2 else {
                 return none
             }
 
@@ -84,13 +84,13 @@ extension CosDocument {
 
     /// Whether the file was encrypted (7.6): it was decrypted with
     /// `security`, or its trailer has `/Encrypt`.
-    public var isEncrypted: Bool => security != none || trailer.contains(CosName.Encrypt)
+    public var isEncrypted: Bool => security != none || trailer.contains(.Encrypt)
 
     /// The Adobe extension level the catalog's `/Extensions` states for
     /// `/ADBE` (7.12), or none.
     public var adobeExtensionLevel: Int? {
         get {
-            return catalog?.dictionary(CosName.Extensions, resolver: self)?.dictionary(CosName("ADBE"), resolver: self)?.int(CosName("ExtensionLevel"), resolver: self)
+            return catalog?.dictionary(.Extensions, resolver: self)?.dictionary(CosName("ADBE"), resolver: self)?.int(CosName("ExtensionLevel"), resolver: self)
         }
     }
 }

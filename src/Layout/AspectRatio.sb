@@ -65,31 +65,31 @@ package final class AspectRatio: Container, ContentDirectionAware {
     /// than the space or there is no space.
     package override fn measure(_ available: Size) -> SpacePlan {
         if ratio == 0 {
-            return SpacePlan.fullRender(width: 0, height: 0)
+            return .fullRender(width: 0, height: 0)
         }
 
         if child.isEmpty {
-            return SpacePlan.empty()
+            return .empty()
         }
 
         if available.isCloseToZero {
-            return SpacePlan.wrap("The available space is zero.")
+            return .wrap("The available space is zero.")
         }
 
         let target = targetSize(available)
         if target.height.isGreater(than: available.height) {
-            return SpacePlan.wrap("To preserve the target aspect ratio, the content requires more vertical space than available.")
+            return .wrap("To preserve the target aspect ratio, the content requires more vertical space than available.")
         }
 
         if target.width.isGreater(than: available.width) {
-            return SpacePlan.wrap("To preserve the target aspect ratio, the content requires more horizontal space than available.")
+            return .wrap("To preserve the target aspect ratio, the content requires more horizontal space than available.")
         }
 
         let plan = child.measure(target)
         return match plan.type {
             case .Wrap          => plan.forwarded(through: child.elementName)
-            case .PartialRender => SpacePlan.partialRender(target)
-            default             => SpacePlan.fullRender(target)
+            case .PartialRender => .partialRender(target)
+            default             => .fullRender(target)
         }
     }
 

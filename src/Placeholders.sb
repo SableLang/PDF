@@ -287,7 +287,7 @@ public struct Placeholders {
     /// A price drawn from the generator.
     public static fn price<G: RandomNumberGenerator>(currency: String = "USD", locale: Locale, using generator: inout G) -> String {
         let value = (Placeholders.unit(using: &generator) * 100).rounded() + 0.99
-        return value.format(NumberFormat.currency(currency), locale: locale)
+        return value.format(.currency(currency), locale: locale)
     }
 
     // ---- Dates ------------------------------------------------------------
@@ -538,7 +538,7 @@ public struct Placeholders {
     // The moment moved by up to 500 days either way.
     static fn instant<G: RandomNumberGenerator>(near moment: OffsetDateTime, using generator: inout G) -> OffsetDateTime {
         let days = Placeholders.unit(using: &generator) * 1000 - 500
-        return moment.adding(Duration.seconds(days * 86_400))
+        return moment.adding(.seconds(days * 86_400))
     }
 
     // The byte a fraction t of the way from a to b.

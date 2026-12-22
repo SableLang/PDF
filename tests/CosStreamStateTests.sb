@@ -12,13 +12,13 @@ fn written(_ stream: CosStream) -> String {
     let reference = try! writer.reserve()
     try! writer.writeStream(stream, as: reference)
     try! writer.finish(root: reference, info: none)
-    return String.fromUtf8Lossy(writer.sink.bytes)
+    return .fromUtf8Lossy(writer.sink.bytes)
 }
 
 @test
 fn decodedDataIsFilteredByTheWriter() {
     var dictionary = CosDictionary()
-    dictionary.set(CosName.Filter, .name("ASCIIHexDecode"))
+    dictionary.set(.Filter, .name("ASCIIHexDecode"))
     let file = written(CosStream(dictionary: dictionary, data: "abc".utf8.toArray()))
     expect(file.contains("<</Filter/FlateDecode/Length "))
     expect(!file.contains("ASCIIHexDecode"))
@@ -27,7 +27,7 @@ fn decodedDataIsFilteredByTheWriter() {
 @test
 fn encodedDataKeepsItsFilter() {
     var dictionary = CosDictionary()
-    dictionary.set(CosName.Filter, .name("ASCIIHexDecode"))
+    dictionary.set(.Filter, .name("ASCIIHexDecode"))
     let file = written(CosStream(dictionary: dictionary, data: "616263>".utf8.toArray(), state: .Encoded))
     expect(file.contains("<</Filter/ASCIIHexDecode/Length 7>>\nstream\n616263>\nendstream"))
 }

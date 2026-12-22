@@ -127,7 +127,7 @@ public final class RecordingCanvas: DrawingCanvas {
         for taken in snapshot.layers {
             zIndex = taken.zIndex
             let at = layer()
-            layers[at].settle(Matrix3x2.identity)
+            layers[at].settle(.identity)
             layers[at].recorder.append(taken.list)
             layers[at].marks.append(contentsOf: taken.marks)
         }
@@ -148,7 +148,7 @@ public final class RecordingCanvas: DrawingCanvas {
         let saved = layers[at].saves.removeLast()
         layers[at].matrix = saved.matrix
         while layers[at].clips.count > saved.clips {
-            _ = layers[at].clips.removeLast()
+            layers[at].clips.removeLast()
         }
     }
 
@@ -183,7 +183,7 @@ public final class RecordingCanvas: DrawingCanvas {
                 return layers[at].matrix
             }
 
-            return Matrix3x2.identity
+            return .identity
         }
         set {
             let at = layer()
@@ -285,7 +285,7 @@ public final class RecordingCanvas: DrawingCanvas {
 
     /// The overflow stripes' colour: QuestPDF's `Colors.Red.Medium`
     /// [inferred: QuestPDF draws its overflow area in native code].
-    public static var overflowColor: Color => Color.rgb(hex: 0xF44336)
+    public static var overflowColor: Color => .rgb(hex: 0xF44336)
 
     /// How wide each overflow stripe is, and the gap after it, in points
     /// [inferred, as `overflowColor`].
@@ -325,7 +325,7 @@ public final class RecordingCanvas: DrawingCanvas {
 
     public fn clipOverflowArea(availableSpace: RectF, requiredSpace: RectF) {
         var path = Path2D.rect(requiredSpace)
-        path.append(Path2D.rect(availableSpace))
+        path.append(.rect(availableSpace))
         clip(path, .EvenOdd)
     }
 
@@ -336,7 +336,7 @@ public final class RecordingCanvas: DrawingCanvas {
             // A translation and a scale keep a rectangle one.
             add(.Rect(m.transform(rect)))
         } else {
-            clip(Path2D.rect(rect), .NonZero)
+            clip(.rect(rect), .NonZero)
         }
     }
 
@@ -488,7 +488,7 @@ struct CanvasLayer {
         self.recorder = recorder
         live = false
         marks = []
-        matrix = Matrix3x2.identity
+        matrix = .identity
         saves = []
         clips = []
         semanticNodeId = 0
@@ -502,7 +502,7 @@ struct CanvasLayer {
         recorder.restart()
         live = false
         marks.removeAll(keepingCapacity: true)
-        matrix = Matrix3x2.identity
+        matrix = .identity
         saves.removeAll(keepingCapacity: true)
         clips.removeAll(keepingCapacity: true)
         semanticNodeId = 0
@@ -541,7 +541,7 @@ struct CanvasLayer {
             transformed = none
         }
 
-        if transform != Matrix3x2.identity {
+        if transform != .identity {
             recorder.pushTransform(transform)
             transformed = transform
         }
@@ -550,7 +550,7 @@ struct CanvasLayer {
     // The recorder given the semantic node in force: a marker, outside the
     // clips and the transform, which are taken off to change it.
     mutating fn settleNode() {
-        let wanted: Int? = semanticNodeId != 0 ? semanticNodeId : none
+        let wanted = semanticNodeId != 0 ? semanticNodeId : none
         if marker == wanted {
             return
         }
@@ -575,7 +575,7 @@ struct CanvasLayer {
         }
 
         while applied.count > count {
-            _ = applied.removeLast()
+            applied.removeLast()
             recorder.popClip()
         }
     }

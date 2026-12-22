@@ -49,9 +49,11 @@ import Pdf.Canvas
 /// ```
 package final class MultiColumn: Element, ContentDirectionAware {
     /// The content poured into the columns.
+    @sideways
     package var content: Element = Empty()
 
     /// What is drawn in each gap between two used columns.
+    @sideways
     package var spacer: Element = Empty()
 
     /// How many columns: 2 unless set.
@@ -101,11 +103,11 @@ package final class MultiColumn: Element, ContentDirectionAware {
         }
 
         if columns.last.type == .PartialRender || columns.last.type == .Wrap {
-            return SpacePlan.partialRender(width: available.width, height: columns.tallest)
+            return .partialRender(width: available.width, height: columns.tallest)
         }
 
         if !balanceHeight {
-            return SpacePlan.fullRender(width: available.width, height: columns.tallest)
+            return .fullRender(width: available.width, height: columns.tallest)
         }
 
         var low: F32 = 0
@@ -123,7 +125,7 @@ package final class MultiColumn: Element, ContentDirectionAware {
         }
 
         let balanced = measureColumns(Size(width: width, height: best))
-        return SpacePlan.fullRender(width: available.width, height: balanced.tallest)
+        return .fullRender(width: available.width, height: balanced.tallest)
     }
 
     /// Draws the content column by column in all the space given, and the

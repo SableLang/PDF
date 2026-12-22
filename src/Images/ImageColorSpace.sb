@@ -87,10 +87,10 @@ public union ImageColorSpace: Sendable {
     public static fn read(_ object: CosObject, resolver: (any CosResolver)? = none) throws(ImageXObjectError) -> ImageColorSpace {
         let resolved = object.resolved(resolver)
         if let name = resolved.nameValue {
-            return try ImageColorSpace.family(name)
+            return try .family(name)
         }
 
-        guard let array = resolved.arrayValue, array.count >= 1, let family = array[0].resolved(resolver).nameValue else {
+        guard let array = resolved.arrayValue, !array.isEmpty, let family = array[0].resolved(resolver).nameValue else {
             throw .Invalid(what: "a /ColorSpace that is neither a name nor an array starting with one")
         }
 
@@ -109,7 +109,7 @@ public union ImageColorSpace: Sendable {
         }
 
         if text == "DeviceN" {
-            guard array.count >= 2, let names = array[1].resolved(resolver).arrayValue, names.count >= 1 else {
+            guard array.count >= 2, let names = array[1].resolved(resolver).arrayValue, !names.isEmpty else {
                 throw .Invalid(what: "a /DeviceN colour space without its names")
             }
 
@@ -124,7 +124,7 @@ public union ImageColorSpace: Sendable {
             return .Other(resolved, components: 3)
         }
 
-        return try ImageColorSpace.family(family)
+        return try .family(family)
     }
 
     // A space named alone: a device one, by its name or its abbreviation

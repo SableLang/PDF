@@ -77,7 +77,7 @@ fn aLayoutErrorIsFoundByTheContentsWrapReason() {
 
 // Content that never ends: a part of no height on every page.
 final class Stuck: Element {
-    override fn measure(_ available: Size) -> SpacePlan => SpacePlan.partialRender(width: 10, height: 0)
+    override fn measure(_ available: Size) -> SpacePlan => .partialRender(width: 10, height: 0)
 
     override fn draw(_ available: Size) { }
 }
@@ -99,9 +99,9 @@ fn thePageGuardStopsAtAHundredPages() {
 
 @test
 fn positionsAndSizesMatchWithinTheTolerance() {
-    let expected: PageLayout[] = [PageLayout(requiredArea: Size(width: 10, height: 10), mocks: [MockLayoutPosition(mockId: "a", position: Position(x: 1, y: 2), size: Size(width: 3, height: 4))])]
-    let near: PageLayout[] = [PageLayout(requiredArea: Size(width: 10.005, height: 10), mocks: [MockLayoutPosition(mockId: "a", position: Position(x: 1.005, y: 2), size: Size(width: 3, height: 4.005))])]
-    let far: PageLayout[] = [PageLayout(requiredArea: Size(width: 10, height: 10), mocks: [MockLayoutPosition(mockId: "a", position: Position(x: 1.1, y: 2), size: Size(width: 3, height: 4))])]
+    let expected = [PageLayout(requiredArea: Size(width: 10, height: 10), mocks: [MockLayoutPosition(mockId: "a", position: Position(x: 1, y: 2), size: Size(width: 3, height: 4))])]
+    let near = [PageLayout(requiredArea: Size(width: 10.005, height: 10), mocks: [MockLayoutPosition(mockId: "a", position: Position(x: 1.005, y: 2), size: Size(width: 3, height: 4.005))])]
+    let far = [PageLayout(requiredArea: Size(width: 10, height: 10), mocks: [MockLayoutPosition(mockId: "a", position: Position(x: 1.1, y: 2), size: Size(width: 3, height: 4))])]
     expect(LayoutTest.matches(expected, near))
     expect(!LayoutTest.matches(expected, far))
     let nothing: PageLayout[] = []
@@ -110,11 +110,11 @@ fn positionsAndSizesMatchWithinTheTolerance() {
 
 @test
 fn theReportHasThreeTables() {
-    let a = MockLayoutPosition(mockId: "a", position: Position.zero, size: Size(width: 10, height: 10))
+    let a = MockLayoutPosition(mockId: "a", position: .zero, size: Size(width: 10, height: 10))
     let b = MockLayoutPosition(mockId: "b", position: Position(x: 0, y: 10), size: Size(width: 10, height: 10))
     let moved = MockLayoutPosition(mockId: "b", position: Position(x: 0, y: 20), size: Size(width: 10, height: 10))
-    let expected: PageLayout[] = [PageLayout(requiredArea: Size(width: 10, height: 20), mocks: [a, b])]
-    let actual: PageLayout[] = [PageLayout(requiredArea: Size(width: 10, height: 20), mocks: [a, moved])]
+    let expected = [PageLayout(requiredArea: Size(width: 10, height: 20), mocks: [a, b])]
+    let actual = [PageLayout(requiredArea: Size(width: 10, height: 20), mocks: [a, moved])]
     let report = LayoutTest.report(expected: expected, actual: actual)
     expect(report.hasPrefix("The layout differs from the expected one: 1 page(s) expected, 1 drawn."))
     expect(report.contains("Identical:\n  page 1  (required area)"))
@@ -125,9 +125,9 @@ fn theReportHasThreeTables() {
 
 @test
 fn theReportSaysWhenOnlyTheOrderDiffers() {
-    let a = MockLayoutPosition(mockId: "a", position: Position.zero, size: Size.zero)
-    let b = MockLayoutPosition(mockId: "b", position: Position.zero, size: Size.zero)
-    let report = LayoutTest.report(expected: [PageLayout(requiredArea: Size.zero, mocks: [a, b])], actual: [PageLayout(requiredArea: Size.zero, mocks: [b, a])])
+    let a = MockLayoutPosition(mockId: "a", position: .zero, size: .zero)
+    let b = MockLayoutPosition(mockId: "b", position: .zero, size: .zero)
+    let report = LayoutTest.report(expected: [PageLayout(requiredArea: .zero, mocks: [a, b])], actual: [PageLayout(requiredArea: .zero, mocks: [b, a])])
     expect(report.contains("The same rows, drawn in another order."))
     expect(report.contains("Expected only:\n  (none)"))
 }

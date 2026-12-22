@@ -40,23 +40,23 @@ package final class ContinuousBlock: Element, Stateful {
 
     package override fn measure(_ available: Size) -> SpacePlan {
         if width.isGreater(than: available.width) {
-            return SpacePlan.wrap("The content requires more horizontal space than available.")
+            return .wrap("The content requires more horizontal space than available.")
         }
 
         if available.height < Size.epsilon {
-            return SpacePlan.wrap("The content requires more vertical space than available.")
+            return .wrap("The content requires more vertical space than available.")
         }
 
         let remaining = height - drawnHeight
         if remaining < Size.epsilon {
-            return SpacePlan.fullRender(width: 0, height: 0)
+            return .fullRender(width: 0, height: 0)
         }
 
         if remaining > available.height {
-            return SpacePlan.partialRender(width: width, height: available.height)
+            return .partialRender(width: width, height: available.height)
         }
 
-        return SpacePlan.fullRender(width: width, height: remaining)
+        return .fullRender(width: width, height: remaining)
     }
 
     package override fn draw(_ available: Size) {

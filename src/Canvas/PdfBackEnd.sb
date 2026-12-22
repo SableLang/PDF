@@ -117,8 +117,8 @@ public final class PdfBackEnd<W: Writer> {
         self.embedded = [:]
         self.writers = []
         self.levels = []
-        self.matrix = Matrix3x2.identity
-        self.area = RectF.zero
+        self.matrix = .identity
+        self.area = .zero
     }
 
     // ---- Playing a list -----------------------------------------------------
@@ -130,7 +130,7 @@ public final class PdfBackEnd<W: Writer> {
         precondition(list.isBalanced, "a list whose pushes and pops do not pair up cannot be played back")
         writers = [content]
         levels = []
-        matrix = Matrix3x2.identity
+        matrix = .identity
         area = RectF(x: 0, y: 0, width: page.width, height: page.height)
         for index in 0..<list.count {
             try play(list.command(at: index), list)
@@ -156,7 +156,7 @@ public final class PdfBackEnd<W: Writer> {
     /// along the axes, clockwise on the screen from the top left, and a
     /// close; none for any other path.
     static fn rectangles(_ path: DrawPath, _ geometry: DrawGeometry) -> RectF[]? {
-        if path.verbs.count == 0 || path.verbs.count % 5 != 0 || path.points.count != path.verbs.count / 5 * 4 {
+        if path.verbs.isEmpty || path.verbs.count % 5 != 0 || path.points.count != path.verbs.count / 5 * 4 {
             return none
         }
 
@@ -215,7 +215,7 @@ public final class PdfBackEnd<W: Writer> {
                 try content.save()
                 if path.isEmpty {
                     // Nothing is inside an empty path.
-                    content.rect(RectF.zero)
+                    content.rect(.zero)
                 } else {
                     shape(path, list)
                 }
@@ -535,13 +535,13 @@ public final class PdfBackEnd<W: Writer> {
 
     fn renumbered(_ object: CosObject, depth: Int) throws(CosError) -> CosObject {
         if depth > 64 {
-            throw CosError.Invalid(what: "a shared object nested deeper than 64")
+            throw .Invalid(what: "a shared object nested deeper than 64")
         }
 
         match object {
             case .Reference(let reference) => {
                 guard let number = numbers[reference] else {
-                    throw CosError.Invalid(what: "object \(reference.number) of the pool was not written")
+                    throw .Invalid(what: "object \(reference.number) of the pool was not written")
                 }
 
                 return .Reference(number)

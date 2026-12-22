@@ -31,11 +31,13 @@ fn theClosureRunsAtEachGenerationNotAtCreate() {
 fn metadataAndSettingsByDefaultAndReplaced() {
     let document = Document.create { _ in }
     expect(document.metadata.title == none && document.settings.compressDocument)
-    expect(document.metadata === document.metadata && document.settings === document.settings)
+    // The same object on each read.
+    let (firstMetadata, firstSettings) = (document.metadata, document.settings)
+    expect(firstMetadata === document.metadata && firstSettings === document.settings)
 
     let metadata = DocumentMetadata()
     metadata.author = "A. Writer"
-    metadata.creationDate = OffsetDateTime.of(year: 2026, month: 12, day: 5, offset: UtcOffset.utc)!
+    metadata.creationDate = OffsetDateTime.of(year: 2026, month: 12, day: 5, offset: .utc)!
     let settings = DocumentSettings()
     settings.imageRasterDpi = 144
     let chained = document.withMetadata(metadata).withSettings(settings)

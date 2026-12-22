@@ -48,11 +48,11 @@ fn wholeNumbersAndFloatsAndDoublesGiveTheSameResult() {
 fn conversionUsesSinglePrecisionArithmetic() {
     // In double precision 0.1 mm is 0.28346456692913385; QuestPDF rounds
     // 0.1 to single precision first and multiplies there.
-    let value: F64 = 0.1
+    let value = 0.1
     expect(Length.mm(value).bits == (F32(value) * Length.pointsPerMillimetre).bits)
     expect(Length.cm(value).bits == (F32(value) * Length.pointsPerCentimetre).bits)
     expect(Length.inch(value).bits == (F32(value) * 72).bits)
-    forAll(Gen<F64>.float(in: -10_000.0...10_000.0), cases: 2000) { (x: F64) in
+    forAll(Gen.float(in: -10_000.0...10_000.0), cases: 2000) { x in
         expect(Length.mm(x).bits == (F32(x) * Length.pointsPerMillimetre).bits)
     }
 }

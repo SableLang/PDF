@@ -54,7 +54,7 @@ fn anEmptyContainerMeasuresAsEmptyDoes() {
 fn aChildsWrapKeepsItsReasonAndGainsThePath() {
     let outer = Container.detached()
     let inner = outer.container()
-    _ = inner.attach(Leaf(SpacePlan.wrap("The leaf does not fit.")))
+    _ = inner.attach(Leaf(.wrap("The leaf does not fit.")))
     let plan = outer.measure(Size(width: 10, height: 10))
     expect(plan.type == .Wrap)
     expect(plan.wrapReason == "The leaf does not fit.")
@@ -65,7 +65,7 @@ fn aChildsWrapKeepsItsReasonAndGainsThePath() {
 @test
 fn drawGivesTheChildTheSameSpace() {
     let container = Container.detached()
-    let leaf = container.attach(Leaf(SpacePlan.fullRender(width: 1, height: 1)))
+    let leaf = container.attach(Leaf(.fullRender(width: 1, height: 1)))
     container.draw(Size(width: 50, height: 60))
     expect(leaf.drawn == [Size(width: 50, height: 60)])
     expect(leaf.measured.isEmpty)
@@ -74,8 +74,8 @@ fn drawGivesTheChildTheSameSpace() {
 @test
 fn aSecondChildIsAComposeError() {
     let container = Container.detached()
-    let first = container.attach(Leaf(SpacePlan.empty()))
-    let second = container.attach(Leaf(SpacePlan.empty()))
+    let first = container.attach(Leaf(.empty()))
+    let second = container.attach(Leaf(.empty()))
     // The first child stays; the second is handed back unattached, so the
     // chain goes on.
     expect(container.child === first)
@@ -111,7 +111,7 @@ fn theMergePatternKeepsTheSameElement() {
 @test
 fn attachRecordsWhereTheCallWasMade() {
     let container = Container.detached()
-    let leaf = container.attach(Leaf(SpacePlan.empty()), named: "header", file: "Invoice.sb", line: 12, function: "compose(_:)")
+    let leaf = container.attach(Leaf(.empty()), named: "header", file: "Invoice.sb", line: 12, function: "compose(_:)")
     expect(leaf.codeLocation == SourceLocation(file: "Invoice.sb", line: 12, function: "compose(_:)", name: "header"))
     let inner = Container.detached().container()
     let location = require(inner.codeLocation)
@@ -143,7 +143,7 @@ fn childrenAreTheOneChild() {
 @test
 fn createProxyWrapsTheChild() {
     let container = Container.detached()
-    let leaf = container.attach(Leaf(SpacePlan.fullRender(width: 5, height: 5)))
+    let leaf = container.attach(Leaf(.fullRender(width: 5, height: 5)))
     let proxy = Container.detached()
     container.createProxy { child in
         proxy.child = child

@@ -50,9 +50,9 @@ fn mount(_ root: Element) -> TrackingCanvas {
     return canvas
 }
 
-fn full(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.fullRender(width: width, height: height)
+fn full(_ width: F32, _ height: F32) -> SpacePlan => .fullRender(width: width, height: height)
 
-fn partial(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.partialRender(width: width, height: height)
+fn partial(_ width: F32, _ height: F32) -> SpacePlan => .partialRender(width: width, height: height)
 
 fn size(_ width: F32, _ height: F32) -> Size => Size(width: width, height: height)
 
@@ -97,7 +97,7 @@ fn measureMaxHeightPartialRender() {
 
 @test
 fn measureMaxHeightExpectWrap() {
-    let plan = constrained(Probe(SpacePlan.wrap("Child.")), maxHeight: 100).measure(size(400, 200))
+    let plan = constrained(Probe(.wrap("Child.")), maxHeight: 100).measure(size(400, 200))
     expect(plan.wrapReason == "Child." && plan.wrapPath == ["Probe"])
 }
 
@@ -131,7 +131,7 @@ fn measureMaxWidthPartialRender() {
 
 @test
 fn measureMaxWidthExpectWrap() {
-    let plan = constrained(Probe(SpacePlan.wrap("Child.")), maxWidth: 100).measure(size(200, 400))
+    let plan = constrained(Probe(.wrap("Child.")), maxWidth: 100).measure(size(200, 400))
     expect(plan.type == .Wrap && plan.wrapReason == "Child.")
 }
 
@@ -147,7 +147,7 @@ fn aMinimumAboveTheMaximumWrapsSayingBoth() {
 
 @test
 fn anEnforcedSizeIsTakenByAnEmptyChild() {
-    let element = constrained(Probe(SpacePlan.empty()), minWidth: 30, minHeight: 40)
+    let element = constrained(Probe(.empty()), minWidth: 30, minHeight: 40)
     element.enforceSizeWhenEmpty = true
     expect(element.measure(size(200, 200)) == full(30, 40))
     element.enforceSizeWhenEmpty = false

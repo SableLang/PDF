@@ -90,7 +90,7 @@ public struct FormXObject: Sendable {
     /// ```
     public static fn fromPage(_ page: PageView, in document: CosDocument) throws(ContentError) -> FormXObject {
         var streams: CosStream[] = []
-        if let contents = page.dictionary.get(CosName.Contents) {
+        if let contents = page.dictionary.get(.Contents) {
             match contents.resolved(document) {
                 case .Stream(let stream) => streams.append(stream)
                 case .Array(let array) => {
@@ -110,7 +110,7 @@ public struct FormXObject: Sendable {
             do {
                 data = try stream.decodedData(resolver: document)
             } catch {
-                throw ContentError.Filter(error)
+                throw .Filter(error)
             }
 
             if !joined.isEmpty {
@@ -134,14 +134,14 @@ public struct FormXObject: Sendable {
     public var stream: CosStream {
         get {
             var dictionary = CosDictionary()
-            dictionary.set(CosName.Type, .name("XObject"))
-            dictionary.set(CosName.Subtype, .name("Form"))
+            dictionary.set(.Type, .name("XObject"))
+            dictionary.set(.Subtype, .name("Form"))
             dictionary.set(CosName("BBox"), .Array(ContentWriter.box(bounds)))
             if !ContentWriter.isIdentity(matrix) {
                 dictionary.set(CosName("Matrix"), .Array(ContentWriter.matrixArray(matrix)))
             }
 
-            dictionary.set(CosName.Resources, .Dictionary(resources))
+            dictionary.set(.Resources, .Dictionary(resources))
             if let attributes = group {
                 dictionary.set(CosName("Group"), .Dictionary(attributes.dictionary))
             }

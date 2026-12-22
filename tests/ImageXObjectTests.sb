@@ -30,8 +30,8 @@ fn sized(_ more: (String, CosObject)[]) -> CosDictionary {
 
 fn dictionary(_ entries: (String, CosObject)[]) -> CosDictionary {
     var result = CosDictionary()
-    result.set(CosName.Type, .name("XObject"))
-    result.set(CosName.Subtype, .name("Image"))
+    result.set(.Type, .name("XObject"))
+    result.set(.Subtype, .name("Image"))
     for (key, value) in entries {
         result.set(CosName(key), value)
     }
@@ -60,7 +60,7 @@ fn aStencilMaskHasNoColourSpace() throws {
     expect(back.isImageMask && back.colorSpace == none && back.bitsPerComponent == 1)
 
     // Read without /BitsPerComponent, a stencil mask is still 1 bit.
-    _ = written.remove(CosName("BitsPerComponent"))
+    written.remove(CosName("BitsPerComponent"))
     expect(try ImageXObject.read(written).bitsPerComponent == 1)
 }
 
@@ -89,8 +89,8 @@ fn invalidDictionariesAreRefused() {
     let space: (String, CosObject) = ("ColorSpace", .name("DeviceRGB"))
     let bits: (String, CosObject) = ("BitsPerComponent", .Integer(8))
     var notImage = sized([])
-    notImage.set(CosName.Subtype, .name("Form"))
-    let cases: (CosDictionary, String)[] = [
+    notImage.set(.Subtype, .name("Form"))
+    let cases = [
         (notImage, "an image XObject's /Subtype is not /Image"),
         (dictionary([("Width", .Integer(0)), ("Height", .Integer(2)), space, bits]), "an image of 0 by 2 samples"),
         (dictionary([("Width", .Integer(2)), space, bits]), "an image of 2 by 0 samples"),
@@ -98,7 +98,7 @@ fn invalidDictionariesAreRefused() {
         (sized([space, ("BitsPerComponent", .Integer(3))]), "an image of 3 bits a component"),
         (sized([space]), "an image of 0 bits a component"),
         (sized([("ImageMask", .Boolean(true)), bits]), "an image of 8 bits a component"),
-        (sized([space, bits, ("Decode", .Array(CosArray.numbers([0, 1])))]), "a /Decode of 2 numbers for 3 component(s)"),
+        (sized([space, bits, ("Decode", .Array(.numbers([0, 1])))]), "a /Decode of 2 numbers for 3 component(s)"),
         (sized([space, bits, ("Decode", .Array(CosArray([.name("x")])))]), "a /Decode entry that is not a number"),
         (sized([space, bits, ("SMask", .Dictionary(CosDictionary()))]), "an /SMask that is not a reference to a stream"),
         (sized([("ColorSpace", .name("Pattern")), bits]), "/Pattern is not an image's colour space"),
@@ -149,9 +149,9 @@ fn filteredSamplesAreDecodedAndTheirErrorsCarried() throws {
     let image = ImageXObject(width: 2, height: 1, colorSpace: .DeviceGray)
     var written = CosDictionary()
     image.write(to: &written)
-    written.set(CosName.Filter, .name("ASCIIHexDecode"))
+    written.set(.Filter, .name("ASCIIHexDecode"))
     expect(try image.samples(of: CosStream(dictionary: written, data: "0A0B>".utf8.toArray(), state: .Encoded)) == [10, 11])
-    written.set(CosName.Filter, .name("NoSuchDecode"))
+    written.set(.Filter, .name("NoSuchDecode"))
     let error = expectThrows(ImageXObjectError.self) {
         _ = try image.samples(of: CosStream(dictionary: written, data: [0], state: .Encoded))
     }

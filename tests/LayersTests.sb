@@ -14,7 +14,7 @@ let space = Size(width: 800, height: 600)
 
 // Background, main (primary) and foreground layers over the plan's children.
 fn layers() -> TestPlan {
-    return TestPlan.of { plan in
+    return .of { plan in
         let layers = Layers()
         let background = Layer(isPrimary: false)
         let main = Layer(isPrimary: true)
@@ -33,35 +33,35 @@ fn layers() -> TestPlan {
 fn measureWrap() {
     layers()
         .measureElement(space)
-        .expectChildMeasure("main", expectedInput: space, returns: SpacePlan.wrap("Mock"))
-        .checkMeasureResult(SpacePlan.wrap("The content of the primary layer does not fit (even partially) the available space."))
+        .expectChildMeasure("main", expectedInput: space, returns: .wrap("Mock"))
+        .checkMeasureResult(.wrap("The content of the primary layer does not fit (even partially) the available space."))
 }
 
 @test
 fn measurePartialRender() {
     layers()
         .measureElement(space)
-        .expectChildMeasure("main", expectedInput: space, returns: SpacePlan.partialRender(width: 700, height: 500))
-        .checkMeasureResult(SpacePlan.partialRender(width: 700, height: 500))
+        .expectChildMeasure("main", expectedInput: space, returns: .partialRender(width: 700, height: 500))
+        .checkMeasureResult(.partialRender(width: 700, height: 500))
 }
 
 @test
 fn measureFullRender() {
     layers()
         .measureElement(space)
-        .expectChildMeasure("main", expectedInput: space, returns: SpacePlan.fullRender(width: 500, height: 400))
-        .checkMeasureResult(SpacePlan.fullRender(width: 500, height: 400))
+        .expectChildMeasure("main", expectedInput: space, returns: .fullRender(width: 500, height: 400))
+        .checkMeasureResult(.fullRender(width: 500, height: 400))
 }
 
 @test
 fn drawSimple() {
     layers()
         .drawElement(space)
-        .expectChildMeasure("background", expectedInput: space, returns: SpacePlan.fullRender(width: 100, height: 200))
+        .expectChildMeasure("background", expectedInput: space, returns: .fullRender(width: 100, height: 200))
         .expectChildDraw("background", expectedInput: space)
-        .expectChildMeasure("main", expectedInput: space, returns: SpacePlan.partialRender(width: 200, height: 300))
+        .expectChildMeasure("main", expectedInput: space, returns: .partialRender(width: 200, height: 300))
         .expectChildDraw("main", expectedInput: space)
-        .expectChildMeasure("foreground", expectedInput: space, returns: SpacePlan.fullRender(width: 300, height: 400))
+        .expectChildMeasure("foreground", expectedInput: space, returns: .fullRender(width: 300, height: 400))
         .expectChildDraw("foreground", expectedInput: space)
         .checkDrawResult()
 }
@@ -70,11 +70,11 @@ fn drawSimple() {
 fn drawWhenSecondaryLayerWrapsSkipsThatLayer1() {
     layers()
         .drawElement(space)
-        .expectChildMeasure("background", expectedInput: space, returns: SpacePlan.partialRender(width: 100, height: 200))
+        .expectChildMeasure("background", expectedInput: space, returns: .partialRender(width: 100, height: 200))
         .expectChildDraw("background", expectedInput: space)
-        .expectChildMeasure("main", expectedInput: space, returns: SpacePlan.partialRender(width: 200, height: 300))
+        .expectChildMeasure("main", expectedInput: space, returns: .partialRender(width: 200, height: 300))
         .expectChildDraw("main", expectedInput: space)
-        .expectChildMeasure("foreground", expectedInput: space, returns: SpacePlan.wrap("Mock"))
+        .expectChildMeasure("foreground", expectedInput: space, returns: .wrap("Mock"))
         .checkDrawResult()
 }
 
@@ -82,10 +82,10 @@ fn drawWhenSecondaryLayerWrapsSkipsThatLayer1() {
 fn drawWhenSecondaryLayerWrapsSkipsThatLayer2() {
     layers()
         .drawElement(space)
-        .expectChildMeasure("background", expectedInput: space, returns: SpacePlan.wrap("Mock"))
-        .expectChildMeasure("main", expectedInput: space, returns: SpacePlan.partialRender(width: 200, height: 300))
+        .expectChildMeasure("background", expectedInput: space, returns: .wrap("Mock"))
+        .expectChildMeasure("main", expectedInput: space, returns: .partialRender(width: 200, height: 300))
         .expectChildDraw("main", expectedInput: space)
-        .expectChildMeasure("foreground", expectedInput: space, returns: SpacePlan.partialRender(width: 300, height: 400))
+        .expectChildMeasure("foreground", expectedInput: space, returns: .partialRender(width: 300, height: 400))
         .expectChildDraw("foreground", expectedInput: space)
         .checkDrawResult()
 }

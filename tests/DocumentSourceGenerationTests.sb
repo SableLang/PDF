@@ -40,16 +40,16 @@ final class Artwork: Element {
 
     override fn measure(_ available: Pdf.Layout.Size) -> SpacePlan {
         if available.width < 200 || available.height < 120 {
-            return SpacePlan.wrap("The artwork does not fit.")
+            return .wrap("The artwork does not fit.")
         }
 
-        return SpacePlan.fullRender(width: 200, height: 120)
+        return .fullRender(width: 200, height: 120)
     }
 
     override fn draw(_ available: Pdf.Layout.Size) {
-        var target = canvas!
-        target.drawRectangle(at: PointF(x: 0, y: 0), size: SizeF(width: 60, height: 40), paint: CanvasPaint(color: Color.blue, strokeWidth: 1))
-        target.drawLine(from: PointF(x: 0, y: 50), to: PointF(x: 200, y: 50), paint: CanvasPaint(color: Color.rgba(1, 0, 0, 0.5), strokeWidth: 2))
+        let target = canvas!
+        target.drawRectangle(at: PointF(x: 0, y: 0), size: SizeF(width: 60, height: 40), paint: CanvasPaint(color: .blue, strokeWidth: 1))
+        target.drawLine(from: PointF(x: 0, y: 50), to: PointF(x: 200, y: 50), paint: CanvasPaint(color: .rgba(1, 0, 0, 0.5), strokeWidth: 2))
         target.drawRectangle(at: PointF(x: 70, y: 0), size: SizeF(width: 120, height: 40), paint: CanvasPaint(CanvasPaint.linearGradient(from: PointF(x: 70, y: 0), to: PointF(x: 190, y: 0), colors: [Color.red, Color.blue])))
         target.save()
         target.translate(PointF(x: 0, y: 60))
@@ -60,7 +60,7 @@ final class Artwork: Element {
 
 fn artwork(_ settings: DocumentSettings) -> Document {
     let document = Document.create { container in
-        let picture = container.images.add(Image<Rgba8>(width: 4, height: 4) { (x, y) in Rgba8(r: (x * 60) as U8, g: (y * 60) as U8, b: 200) })
+        let picture = container.images.add(Image(width: 4, height: 4) { (x, y) in Rgba8(r: (x * 60) as U8, g: (y * 60) as U8, b: 200) })
         container.page { page in
             page.size(PageSizes.a5)
             page.margin(20)
@@ -84,8 +84,8 @@ fn settings(compress: Bool) -> DocumentSettings {
 }
 
 fn contentOf(_ page: PageView, in file: CosDocument) -> String {
-    let stream = file.resolve(page.dictionary.get(CosName.Contents)!.referenceValue!)!.streamValue!
-    return String.fromUtf8Lossy(stream.data)
+    let stream = file.resolve(page.dictionary.get(.Contents)!.referenceValue!)!.streamValue!
+    return .fromUtf8Lossy(stream.data)
 }
 
 @test
@@ -148,9 +148,9 @@ fn memoryFileAndWriterGiveTheSameBytes() {
 @test
 fn theSameDocumentIsTheSameBytesInParallel() {
     let serial = try! artwork(settings(compress: true)).generatePdf()
-    let first = Thread.spawn { () -> U8[] in try! artwork(settings(compress: true)).generatePdf() }
-    let second = Thread.spawn { () -> U8[] in try! artwork(settings(compress: true)).generatePdf() }
-    let third = Thread.spawn { () -> U8[] in try! artwork(settings(compress: true)).generatePdf() }
+    let first = Thread.spawn { try! artwork(settings(compress: true)).generatePdf() }
+    let second = Thread.spawn { try! artwork(settings(compress: true)).generatePdf() }
+    let third = Thread.spawn { try! artwork(settings(compress: true)).generatePdf() }
     expect(first.join() == serial && second.join() == serial && third.join() == serial)
 }
 
@@ -162,7 +162,7 @@ struct FailingWriter: Writer {
 
     mutating fn write(_ bytes: U8[:]) throws(IoError) {
         if taken > 100 {
-            throw IoError.Failed(path: "the sink")
+            throw .Failed(path: "the sink")
         }
 
         taken += bytes.count
@@ -247,10 +247,10 @@ fn thePreviewIsWrittenAndOpenedAndOldOnesAreTakenAway() {
     let place = directory.path.string!
     let old = directory.path.appending("\(TemporaryStorage.previewPrefix)1.pdf")
     try! File.writeBytes(old, [1, 2, 3])
-    try! File.setModified(old, UtcDateTime.fromUnix(946_684_800))
+    try! File.setModified(old, .fromUnix(946_684_800))
     let kept = directory.path.appending("notes.pdf")
     try! File.writeBytes(kept, [1])
-    try! File.setModified(kept, UtcDateTime.fromUnix(946_684_800))
+    try! File.setModified(kept, .fromUnix(946_684_800))
 
     let setting = Settings.temporaryStoragePath
     let opener = DefaultProgram.opener
@@ -281,7 +281,7 @@ fn anOpenerThatFailsIsAnIoError() {
     let opener = DefaultProgram.opener
     Settings.temporaryStoragePath = directory.path.string!
     DefaultProgram.opener = { path in
-        throw IoError.Failed(path: path)
+        throw .Failed(path: path)
     }
 
     let document = Document.create { container in
@@ -315,7 +315,7 @@ fn imageSettings(_ format: Pdf.ImageFormat = .Png, dpi: Int = 72, transparent: B
 
 // A page of 100 by 50 points with a red square of 10 at its top left.
 fn squarePage() -> Document {
-    return Document.create { container in
+    return .create { container in
         container.page { page in
             page.size(100, 50)
             _ = page.content().attach(Square())
@@ -324,11 +324,11 @@ fn squarePage() -> Document {
 }
 
 final class Square: Element {
-    override fn measure(_ available: Pdf.Layout.Size) -> SpacePlan => SpacePlan.fullRender(width: 10, height: 10)
+    override fn measure(_ available: Pdf.Layout.Size) -> SpacePlan => .fullRender(width: 10, height: 10)
 
     override fn draw(_ available: Pdf.Layout.Size) {
-        var target = canvas!
-        target.drawRectangle(at: PointF.zero, size: SizeF(width: 10, height: 10), paint: CanvasPaint(color: Color.red))
+        let target = canvas!
+        target.drawRectangle(at: .zero, size: SizeF(width: 10, height: 10), paint: CanvasPaint(color: .red))
     }
 }
 

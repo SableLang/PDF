@@ -44,8 +44,8 @@ public union ClipShape: Sendable {
     public var path: Path2D {
         get {
             return match self {
-                case .Rectangle(let rect)                   => Path2D.rect(rect)
-                case .RoundedRectangle(let rect, let radii) => radii.isZero ? Path2D.rect(rect) : radii.path(in: rect)
+                case .Rectangle(let rect)                   => .rect(rect)
+                case .RoundedRectangle(let rect, let radii) => radii.isZero ? .rect(rect) : radii.path(in: rect)
                 case .Path(let path, _)                     => path
                 case .Overflow(let needed, let given)       => ClipShape.both(needed, given)
             }
@@ -54,7 +54,7 @@ public union ClipShape: Sendable {
 
     static fn both(_ first: RectF, _ second: RectF) -> Path2D {
         var path = Path2D.rect(first)
-        path.append(Path2D.rect(second))
+        path.append(.rect(second))
         return path
     }
 }

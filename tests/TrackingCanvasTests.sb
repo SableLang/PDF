@@ -58,7 +58,7 @@ fn theKindIsReported() {
 fn theZIndexIsKept() {
     let canvas = TrackingCanvas(kind: .Discard)
     expect(canvas.zIndex == 0)
-    canvas.zIndex = Int.min
+    canvas.zIndex = .min
     expect(canvas.zIndex == Int.min)
 }
 
@@ -72,17 +72,17 @@ fn theSemanticNodeIsAlwaysNone() {
 @test
 fn drawingIsIgnoredAndTheSnapshotIsEmpty() {
     let canvas = TrackingCanvas(kind: .Discard)
-    let paint = CanvasPaint(color: Color.red)
+    let paint = CanvasPaint(color: .red)
     let box = RectF(x: 0, y: 0, width: 4, height: 4)
     let rounded = RoundedRect(box)
-    canvas.drawLine(from: PointF.zero, to: PointF(x: 1, y: 1), paint: paint)
-    canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 1, height: 1), paint: paint)
+    canvas.drawLine(from: .zero, to: PointF(x: 1, y: 1), paint: paint)
+    canvas.drawRectangle(at: .zero, size: SizeF(width: 1, height: 1), paint: paint)
     canvas.drawComplexBorder(inner: rounded, outer: rounded, paint: paint)
-    canvas.drawShadow(BoxShadow(box: box, color: Color.black, blur: 2))
-    canvas.drawGlyphRun(CanvasGlyphRun(font: FontHandle(1), size: 10, glyphs: [], paint: .Solid(Color.black)))
+    canvas.drawShadow(BoxShadow(box: box, color: .black, blur: 2))
+    canvas.drawGlyphRun(CanvasGlyphRun(font: FontHandle(1), size: 10, glyphs: [], paint: .Solid(.black)))
     canvas.drawImage(ImageHandle(1, width: 1, height: 1), size: SizeF(width: 1, height: 1))
     // Data that would not parse is not even read.
-    canvas.drawSvgPath("not a path", color: Color.red)
+    canvas.drawSvgPath("not a path", color: .red)
     canvas.drawOverflowArea(box)
     canvas.clipOverflowArea(availableSpace: box, requiredSpace: box)
     canvas.clipRectangle(box)
@@ -92,7 +92,7 @@ fn drawingIsIgnoredAndTheSnapshotIsEmpty() {
     canvas.drawSection("a")
     let recorded = RecordingCanvas(width: 4, height: 4)
     recorded.zIndex = 0
-    recorded.drawRectangle(at: PointF.zero, size: SizeF(width: 1, height: 1), paint: paint)
+    recorded.drawRectangle(at: .zero, size: SizeF(width: 1, height: 1), paint: paint)
     canvas.draw(snapshot: recorded.snapshot())
     let snapshot = canvas.snapshot()
     expect(snapshot.layers.isEmpty && snapshot.isEmpty)

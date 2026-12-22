@@ -8,7 +8,7 @@ import Sable.Testing
 import Pdf.Layout
 
 final class Leaf: Element, Stateful {
-    var plan: SpacePlan = SpacePlan.fullRender(width: 1, height: 1)
+    var plan: SpacePlan = .fullRender(width: 1, height: 1)
     var released = 0
     var resets: Bool[] = []
 
@@ -37,7 +37,7 @@ final class Leaf: Element, Stateful {
 final class Dynamic: Element {
     var asked = 0
 
-    override fn measure(_ available: Size) -> SpacePlan => SpacePlan.empty()
+    override fn measure(_ available: Size) -> SpacePlan => .empty()
 
     override fn draw(_ available: Size) { }
 
@@ -65,7 +65,7 @@ final class Pair: Element {
         second = wrap(second)
     }
 
-    override fn measure(_ available: Size) -> SpacePlan => SpacePlan.empty()
+    override fn measure(_ available: Size) -> SpacePlan => .empty()
 
     override fn draw(_ available: Size) { }
 }
@@ -104,7 +104,7 @@ fn nameIsTheTypesWithoutItsModule() {
 fn isEmptyMeansAnEmptyPlanInNoSpace() {
     let leaf = Leaf()
     expect(!leaf.isEmpty)
-    leaf.plan = SpacePlan.empty()
+    leaf.plan = .empty()
     expect(leaf.isEmpty)
 }
 

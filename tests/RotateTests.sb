@@ -31,14 +31,6 @@ final class Probe: Element {
         drawn.append(available)
         matrices.append(canvas!.matrix)
     }
-
-    // Where the child's top-left corner was drawn, on the page.
-    var drawnAt: Position {
-        get {
-            let matrix = matrices[matrices.count - 1]
-            return Position(x: matrix.m31, y: matrix.m32)
-        }
-    }
 }
 
 // Gives every element of the tree a canvas that keeps the matrix.
@@ -48,9 +40,7 @@ fn mount(_ root: Element) -> TrackingCanvas {
     return canvas
 }
 
-fn full(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.fullRender(width: width, height: height)
-
-fn partial(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.partialRender(width: width, height: height)
+fn full(_ width: F32, _ height: F32) -> SpacePlan => .fullRender(width: width, height: height)
 
 fn size(_ width: F32, _ height: F32) -> Size => Size(width: width, height: height)
 

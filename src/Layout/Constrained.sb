@@ -27,13 +27,13 @@ package final class Constrained: Container, ContentDirectionAware {
     package var minWidth: F32 = 0
 
     /// The greatest width; infinite for none.
-    package var maxWidth: F32 = F32.infinity
+    package var maxWidth: F32 = .infinity
 
     /// The least height; 0 for none.
     package var minHeight: F32 = 0
 
     /// The greatest height; infinite for none.
-    package var maxHeight: F32 = F32.infinity
+    package var maxHeight: F32 = .infinity
 
     /// Whether an empty child still takes the minimum size: a page's
     /// content box (#44).
@@ -62,23 +62,23 @@ package final class Constrained: Container, ContentDirectionAware {
     /// minima.
     package override fn measure(_ available: Size) -> SpacePlan {
         if minWidth > maxWidth {
-            return SpacePlan.wrap("The minimum width \(minWidth.hintText) is greater than the maximum width \(maxWidth.hintText).")
+            return .wrap("The minimum width \(minWidth.hintText) is greater than the maximum width \(maxWidth.hintText).")
         }
 
         if minHeight > maxHeight {
-            return SpacePlan.wrap("The minimum height \(minHeight.hintText) is greater than the maximum height \(maxHeight.hintText).")
+            return .wrap("The minimum height \(minHeight.hintText) is greater than the maximum height \(maxHeight.hintText).")
         }
 
         if !enforceSizeWhenEmpty && child.isEmpty {
-            return SpacePlan.empty()
+            return .empty()
         }
 
         if minWidth.isGreater(than: available.width) {
-            return SpacePlan.wrap("The available horizontal space is less than the minimum width.")
+            return .wrap("The available horizontal space is less than the minimum width.")
         }
 
         if minHeight.isGreater(than: available.height) {
-            return SpacePlan.wrap("The available vertical space is less than the minimum height.")
+            return .wrap("The available vertical space is less than the minimum height.")
         }
 
         let plan = child.measure(innerSpace(available))
@@ -88,9 +88,9 @@ package final class Constrained: Container, ContentDirectionAware {
 
         let size = Size(width: minWidth.max(other: plan.width), height: minHeight.max(other: plan.height))
         return match plan.type {
-            case .Empty         => enforceSizeWhenEmpty ? SpacePlan.fullRender(size) : SpacePlan.empty()
-            case .PartialRender => SpacePlan.partialRender(size)
-            default             => SpacePlan.fullRender(size)
+            case .Empty         => enforceSizeWhenEmpty ? .fullRender(size) : .empty()
+            case .PartialRender => .partialRender(size)
+            default             => .fullRender(size)
         }
     }
 

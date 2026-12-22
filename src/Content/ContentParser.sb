@@ -54,7 +54,7 @@ public struct ContentParser: Sendable {
             let offset = reader.position
             if let keyword = try reader.operand(into: &operands) {
                 if operands.count > ContentParser.maxOperands {
-                    throw ContentError.Malformed(what: "more than \(ContentParser.maxOperands) operands", offset: offset)
+                    throw .Malformed(what: "more than \(ContentParser.maxOperands) operands", offset: offset)
                 }
 
                 if keyword == "BI" {
@@ -75,7 +75,7 @@ public struct ContentParser: Sendable {
                 operations.append(ContentOperation(keyword, operands: operands))
                 operands = []
             } else if operands.count > ContentParser.maxOperands {
-                throw ContentError.Malformed(what: "more than \(ContentParser.maxOperands) operands", offset: offset)
+                throw .Malformed(what: "more than \(ContentParser.maxOperands) operands", offset: offset)
             }
         }
 
@@ -208,11 +208,11 @@ struct ContentReader {
         let start = position
         let byte = data[position]
         if byte == 0x5D || byte == 0x7B || byte == 0x7D || byte == 0x29 {
-            throw ContentError.Malformed(what: "unexpected '\(String.fromUtf8Lossy([byte]))'", offset: start)
+            throw .Malformed(what: "unexpected '\(String.fromUtf8Lossy([byte]))'", offset: start)
         }
 
         if byte == 0x3E {
-            throw ContentError.Malformed(what: "unexpected '>'", offset: start)
+            throw .Malformed(what: "unexpected '>'", offset: start)
         }
 
         if ContentReader.isRegular(byte) && !ContentReader.startsNumber(byte) {
@@ -235,12 +235,12 @@ struct ContentReader {
     // here, inside an array or a dictionary.
     mutating fn object(depth: Int) throws(ContentError) -> CosObject {
         if depth > ContentReader.maxDepth {
-            throw ContentError.Malformed(what: "arrays and dictionaries nested deeper than \(ContentReader.maxDepth)", offset: position)
+            throw .Malformed(what: "arrays and dictionaries nested deeper than \(ContentReader.maxDepth)", offset: position)
         }
 
         skipSpace()
         if atEnd {
-            throw ContentError.Malformed(what: "an object is cut short by the end of the stream", offset: position)
+            throw .Malformed(what: "an object is cut short by the end of the stream", offset: position)
         }
 
         let start = position
@@ -254,7 +254,7 @@ struct ContentReader {
                 while true {
                     skipSpace()
                     if atEnd {
-                        throw ContentError.Malformed(what: "an array is not closed", offset: start)
+                        throw .Malformed(what: "an array is not closed", offset: start)
                     }
 
                     if data[position] == 0x5D {
@@ -283,11 +283,11 @@ struct ContentReader {
                         case "true"  => return .Boolean(true)
                         case "false" => return .Boolean(false)
                         case "null"  => return .Null
-                        case _       => throw ContentError.Malformed(what: "operator '\(word)' inside an array or a dictionary", offset: start)
+                        case _       => throw .Malformed(what: "operator '\(word)' inside an array or a dictionary", offset: start)
                     }
                 }
 
-                throw ContentError.Malformed(what: "unexpected '\(String.fromUtf8Lossy([byte]))'", offset: start)
+                throw .Malformed(what: "unexpected '\(String.fromUtf8Lossy([byte]))'", offset: start)
             }
         }
     }
@@ -308,7 +308,7 @@ struct ContentReader {
         while true {
             skipSpace()
             if atEnd {
-                throw ContentError.Malformed(what: closing == none ? "a dictionary is not closed" : "an inline image has no ID", offset: start)
+                throw .Malformed(what: closing == none ? "a dictionary is not closed" : "an inline image has no ID", offset: start)
             }
 
             let byte = data[position]
@@ -318,7 +318,7 @@ struct ContentReader {
                     return dictionary
                 }
 
-                throw ContentError.Malformed(what: "a dictionary is not closed", offset: start)
+                throw .Malformed(what: "a dictionary is not closed", offset: start)
             }
 
             if byte != 0x2F {
@@ -329,10 +329,10 @@ struct ContentReader {
                         return dictionary
                     }
 
-                    throw ContentError.Malformed(what: "'\(word)' where an inline image's key was expected", offset: at)
+                    throw .Malformed(what: "'\(word)' where an inline image's key was expected", offset: at)
                 }
 
-                throw ContentError.Malformed(what: "a dictionary key is not a name", offset: position)
+                throw .Malformed(what: "a dictionary key is not a name", offset: position)
             }
 
             let key = name()
@@ -426,7 +426,7 @@ struct ContentReader {
             }
         }
 
-        throw ContentError.Malformed(what: "a string is not closed", offset: start)
+        throw .Malformed(what: "a string is not closed", offset: start)
     }
 
     // A hexadecimal string (7.3.4.3): white space skipped, an odd last
@@ -452,7 +452,7 @@ struct ContentReader {
             }
 
             guard let value = ContentReader.hexValue(byte) else {
-                throw ContentError.Malformed(what: "'\(String.fromUtf8Lossy([byte]))' in a hexadecimal string", offset: position - 1)
+                throw .Malformed(what: "'\(String.fromUtf8Lossy([byte]))' in a hexadecimal string", offset: position - 1)
             }
 
             if let digit = high {
@@ -463,7 +463,7 @@ struct ContentReader {
             }
         }
 
-        throw ContentError.Malformed(what: "a hexadecimal string is not closed", offset: start)
+        throw .Malformed(what: "a hexadecimal string is not closed", offset: start)
     }
 
     // A number (7.3.3): an integer without a point, a real with one. Digits
@@ -499,8 +499,8 @@ struct ContentReader {
             return .Integer(negative ? -value : value)
         }
 
-        let whole = digits.isEmpty ? "0" : String.fromUtf8Lossy(digits)
-        let part = fraction.isEmpty ? "0" : String.fromUtf8Lossy(fraction)
+        let whole = digits.isEmpty ? "0" : .fromUtf8Lossy(digits)
+        let part = fraction.isEmpty ? "0" : .fromUtf8Lossy(fraction)
         let text = "\(negative ? "-" : "")\(whole).\(part)"
         return .Real((try? F64.parse(text)) ?? 0)
     }
@@ -542,7 +542,7 @@ struct ContentReader {
             at += 1
         }
 
-        throw ContentError.Malformed(what: "an inline image has no EI", offset: start)
+        throw .Malformed(what: "an inline image has no EI", offset: start)
     }
 
     // Whether `EI` is at the offset, followed by white space, a delimiter or
@@ -559,7 +559,7 @@ struct ContentReader {
     // components × bits, each padded to a byte, times the height; none when
     // it is filtered or its dimensions are not plain.
     static fn dataLength(_ image: CosDictionary) -> Int? {
-        if image.contains(CosName.Filter) {
+        if image.contains(.Filter) {
             return none
         }
 
@@ -571,14 +571,14 @@ struct ContentReader {
         var bits = image.int(CosName("BitsPerComponent")) ?? 1
         if image.bool(CosName("ImageMask")) == true {
             bits = 1
-        } else if let space = image.name(CosName.ColorSpace) {
+        } else if let space = image.name(.ColorSpace) {
             match space.text {
                 case "DeviceGray" => components = 1
                 case "DeviceRGB"  => components = 3
                 case "DeviceCMYK" => components = 4
                 case _            => return none
             }
-        } else if image.array(CosName.ColorSpace) == none {
+        } else if image.array(.ColorSpace) == none {
             return none
         }
 
@@ -657,7 +657,7 @@ struct ContentReader {
             position += 1
         }
 
-        return String.fromUtf8Lossy(data[start..<position])
+        return .fromUtf8Lossy(data[start..<position])
     }
 
     // White space (7.2.3, Table 1).

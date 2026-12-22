@@ -50,7 +50,7 @@ struct ObjectCipher: SecurityHandler {
             }
         }
 
-        throw FilterError.Unsupported("the encryption dictionary has no crypt filter /\(name.text)")
+        throw .Unsupported("the encryption dictionary has no crypt filter /\(name.text)")
     }
 
     fn aesEncrypt(_ data: U8[:], key: U8[:]) -> U8[] {
@@ -75,15 +75,15 @@ struct ObjectCipher: SecurityHandler {
     // whole, as readers keep it.
     static fn aesDecrypt(_ data: U8[:], key: U8[:]) throws(FilterError) -> U8[] {
         if data.count <= 16 {
-            if data.count == 0 || data.count == 16 {
+            if data.isEmpty || data.count == 16 {
                 return []
             }
 
-            throw FilterError.Corrupt(.Crypt, "AES data of \(data.count) bytes is shorter than its 16-byte initialisation vector")
+            throw .Corrupt(.Crypt, "AES data of \(data.count) bytes is shorter than its 16-byte initialisation vector")
         }
 
         if data.count % 16 != 0 {
-            throw FilterError.Corrupt(.Crypt, "AES data of \(data.count) bytes is not a whole number of 16-byte blocks")
+            throw .Corrupt(.Crypt, "AES data of \(data.count) bytes is not a whole number of 16-byte blocks")
         }
 
         let cipher = try! Hazmat.AesCbc(key: SymmetricKey(key))

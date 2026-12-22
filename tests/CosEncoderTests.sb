@@ -133,7 +133,7 @@ fn tokensAreSeparatedOnlyWhereTheyWouldRunTogether() throws {
     dictionary.set(CosName("A"), .Array(CosArray([.Reference(ObjectReference(number: 1)), .Reference(ObjectReference(number: 2))])))
     dictionary.set(CosName("D"), .Dictionary(inner))
     dictionary.set(CosName("E"), .name("F"))
-    dictionary.set(CosName("H"), .String(CosString.binary([0xAB])))
+    dictionary.set(CosName("H"), .String(.binary([0xAB])))
     dictionary.set(CosName("I"), .Integer(1))
     expect(try encoded(.Dictionary(dictionary)) == "<</A[1 0 R 2 0 R]/D<</B false>>/E/F/H<AB>/I 1>>")
 }
@@ -177,7 +177,7 @@ fn integersOutside32BitsAreRefused() {
 
 @test
 fn realsAreWrittenInPlainNotation() throws {
-    let cases: (F64, String)[] = [
+    let cases = [
         (1.0, "1"), (-1.0, "-1"), (0.5, "0.5"), (-0.5, "-0.5"), (100.25, "100.25"),
         (1e20, "100000000000000000000.0"), (1.5e20, "150000000000000000000.0"),
         (0.000001, "0.000001"), (0.0000015, "0.0000015"), (0.00012, "0.00012"),
@@ -209,7 +209,7 @@ fn f32RealsAreWrittenInTheirOwnShortestDigits() {
 @test
 fn nonFiniteAndHugeRealsAreRefused() {
     expectThrows(saying: "a number is NaN or infinite, which PDF cannot write") {
-        _ = try encoded(.Real(F64.nan))
+        _ = try encoded(.Real(.nan))
     }
 
     expectThrows(saying: "a number is NaN or infinite, which PDF cannot write") {
@@ -224,7 +224,7 @@ fn nonFiniteAndHugeRealsAreRefused() {
 
 @test
 fn randomF32ValuesReadBackEqualAndNeverWithAnExponent() {
-    forAll(Gen<U32>.number(in: (0 as U32)...U32.max), cases: 10000) { (bits: U32) in
+    forAll(Gen.number(in: (0 as U32)...U32.max), cases: 10000) { bits in
         let value = F32.fromBits(bits)
         if !value.isFinite || value.abs() > 3.403e38 {
             return
@@ -245,7 +245,7 @@ fn randomF32ValuesReadBackEqualAndNeverWithAnExponent() {
 
 @test
 fn randomF64ValuesReadBackEqualAndNeverWithAnExponent() {
-    forAll(Gen<U64>.number(in: (0 as U64)...U64.max), cases: 10000) { (bits: U64) in
+    forAll(Gen.number(in: (0 as U64)...U64.max), cases: 10000) { bits in
         let value = F64.fromBits(bits)
         if !value.isFinite || value.abs() > 3.403e38 {
             return
@@ -355,7 +355,7 @@ fn pdfAStringsAreAtMost32767Bytes() {
     let longer = CosString(bytes: U8[](repeating: 0x41, count: 32768))
     expect((try? encoded(.String(longer))) != none)
     expectThrows(saying: "string length is 32768, past the limit of 32767") {
-        _ = try encoded(.String(longer), limits: CosLimits.PdfA)
+        _ = try encoded(.String(longer), limits: .PdfA)
     }
 }
 

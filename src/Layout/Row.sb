@@ -92,13 +92,13 @@ package final class Row: Element, Stateful, ContentDirectionAware {
     /// The row's size on this page, as the type describes.
     package override fn measure(_ available: Size) -> SpacePlan {
         if isDone {
-            return SpacePlan.empty()
+            return .empty()
         }
 
         updateItemWidths(available.width)
         for item in items {
             if item.width < -Size.epsilon {
-                return SpacePlan.wrap("One of the items has a negative size, indicating insufficient horizontal space. Usually, fixed items require more space than is available, potentially causing other content to overflow.")
+                return .wrap("One of the items has a negative size, indicating insufficient horizontal space. Usually, fixed items require more space than is available, potentially causing other content to overflow.")
             }
         }
 
@@ -117,22 +117,22 @@ package final class Row: Element, Stateful, ContentDirectionAware {
         let last = placed[placed.count - 1]
         let width = last.offset + last.item.width
         if wraps {
-            return SpacePlan.wrap("One of the items does not fit (even partially) in the available space.")
+            return .wrap("One of the items does not fit (even partially) in the available space.")
         }
 
         if width.isGreater(than: available.width) {
-            return SpacePlan.wrap("The content requires more horizontal space than available.")
+            return .wrap("The content requires more horizontal space than available.")
         }
 
         if height.isGreater(than: available.height) {
-            return SpacePlan.wrap("The content requires more vertical space than available.")
+            return .wrap("The content requires more vertical space than available.")
         }
 
         if partial {
-            return SpacePlan.partialRender(width: width, height: height)
+            return .partialRender(width: width, height: height)
         }
 
-        return SpacePlan.fullRender(width: width, height: height)
+        return .fullRender(width: width, height: height)
     }
 
     /// Draws every item that fits at its offset, in its width and the row's
@@ -213,7 +213,7 @@ package final class Row: Element, Stateful, ContentDirectionAware {
         var constant: F32 = 0
         for item in items {
             if item.type == .Auto && item.size == 0 {
-                item.size = item.measure(Size.max).width
+                item.size = item.measure(.max).width
             }
 
             if item.type == .Flex {

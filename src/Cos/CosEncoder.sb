@@ -50,7 +50,7 @@ public struct CosEncoder: Sendable {
     }
 
     /// What has been written, as text (bytes that are not UTF-8 replaced).
-    public var text: String => String.fromUtf8Lossy(bytes)
+    public var text: String => .fromUtf8Lossy(bytes)
 
     /// Any object but a stream, which only an indirect object can be
     /// (`CosError.StreamNotIndirect`).
@@ -64,7 +64,7 @@ public struct CosEncoder: Sendable {
             case .Name(let value)       => try name(value)
             case .Array(let value)      => try array(value)
             case .Dictionary(let value) => try dictionary(value)
-            case .Stream(_)             => throw CosError.StreamNotIndirect
+            case .Stream(_)             => throw .StreamNotIndirect
             case .Reference(let value)  => reference(value)
         }
     }
@@ -174,7 +174,7 @@ public struct CosEncoder: Sendable {
         bytes.append(0x2F)
         for byte in name.bytes {
             if byte == 0 {
-                throw CosError.Invalid(what: "a name cannot hold the null byte")
+                throw .Invalid(what: "a name cannot hold the null byte")
             }
 
             if byte < 0x21 || byte > 0x7E || byte == 0x23 || CosEncoder.isDelimiter(byte) {

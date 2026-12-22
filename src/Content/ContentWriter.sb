@@ -123,13 +123,13 @@ public final class ContentWriter {
     /// `ContentError.UnbalancedMarkedContent`.
     public fn finish() throws(ContentError) -> U8[] {
         if !marked.isEmpty {
-            throw ContentError.UnbalancedMarkedContent(what: "\(marked.count) sequence(s) left open")
+            throw .UnbalancedMarkedContent(what: "\(marked.count) sequence(s) left open")
         }
 
         endText()
         popMaterialised(to: base)
         if !levels.isEmpty {
-            throw ContentError.UnbalancedSaveRestore(what: "\(levels.count) q left open")
+            throw .UnbalancedSaveRestore(what: "\(levels.count) q left open")
         }
 
         return stream.bytes
@@ -149,11 +149,11 @@ public final class ContentWriter {
         endText()
         popMaterialised(to: base)
         if levels.isEmpty {
-            throw ContentError.UnbalancedSaveRestore(what: "Q with no q open")
+            throw .UnbalancedSaveRestore(what: "Q with no q open")
         }
 
         if let last = marked.last, last >= levels.count {
-            throw ContentError.UnbalancedMarkedContent(what: "Q inside a sequence begun after its q")
+            throw .UnbalancedMarkedContent(what: "Q inside a sequence begun after its q")
         }
 
         pop()
@@ -240,7 +240,7 @@ public final class ContentWriter {
                 try shape(.Path(clip.outline))
             }
 
-            stream.keyword(clip.shape.rule == FillRule.EvenOdd ? "W* n" : "W n")
+            stream.keyword(clip.shape.rule == .EvenOdd ? "W* n" : "W n")
             stream.raw([0x0A])
         }
 
@@ -290,8 +290,8 @@ public final class ContentWriter {
     public fn setGraphicsState(_ name: CosName) throws(ContentError) {
         try nameOperand(name)
         stream.keyword("gs")
-        inEffect.fillAlpha = F32.nan
-        inEffect.strokeAlpha = F32.nan
+        inEffect.fillAlpha = .nan
+        inEffect.strokeAlpha = .nan
     }
 
     /// The blend mode the next drawing is composited with (11.3.5), set by
@@ -532,7 +532,7 @@ public final class ContentWriter {
         }
 
         guard let font = wanted.font else {
-            throw ContentError.Cos(CosError.Invalid(what: "a glyph run is shown with no font set"))
+            throw .Cos(.Invalid(what: "a glyph run is shown with no font set"))
         }
 
         beginText()
@@ -682,16 +682,16 @@ public final class ContentWriter {
     /// `ContentError.UnbalancedMarkedContent`.
     public fn endMarkedContent() throws(ContentError) {
         guard let began = marked.last else {
-            throw ContentError.UnbalancedMarkedContent(what: "EMC with no sequence open")
+            throw .UnbalancedMarkedContent(what: "EMC with no sequence open")
         }
 
         endText()
         popMaterialised(to: began)
         if levels.count != began {
-            throw ContentError.UnbalancedMarkedContent(what: "EMC with a q opened inside the sequence still open")
+            throw .UnbalancedMarkedContent(what: "EMC with a q opened inside the sequence still open")
         }
 
-        _ = marked.removeLast()
+        marked.removeLast()
         stream.keyword("EMC")
         stream.raw([0x0A])
     }
@@ -718,7 +718,7 @@ public final class ContentWriter {
 
     fn checkDepth(_ depth: Int) throws(ContentError) {
         if depth > limits.maxGraphicsStateNesting {
-            throw ContentError.NestingTooDeep(depth: depth)
+            throw .NestingTooDeep(depth: depth)
         }
     }
 
@@ -731,7 +731,7 @@ public final class ContentWriter {
 
     fn pop() {
         stream.keyword("Q")
-        _ = levels.removeLast()
+        levels.removeLast()
         inEffect = saved.removeLast()
     }
 
@@ -821,7 +821,7 @@ public final class ContentWriter {
                 }
                 case .Pattern(let name, _) => {
                     if !inEffect.fill.isPattern {
-                        try nameOperand(CosName.Pattern)
+                        try nameOperand(.Pattern)
                         stream.keyword("cs")
                     }
 
@@ -847,7 +847,7 @@ public final class ContentWriter {
                 }
                 case .Pattern(let name, _) => {
                     if !inEffect.stroke.isPattern {
-                        try nameOperand(CosName.Pattern)
+                        try nameOperand(.Pattern)
                         stream.keyword("CS")
                     }
 
@@ -911,7 +911,7 @@ public final class ContentWriter {
         }
 
         var state = CosDictionary()
-        state.set(CosName.Type, .name("ExtGState"))
+        state.set(.Type, .name("ExtGState"))
         state.set(CosName("ca"), .Real(F64(ContentWriter.unit(fill))))
         state.set(CosName("CA"), .Real(F64(ContentWriter.unit(stroke))))
         let name = resources.name(for: .Dictionary(state), as: .ExtGState)
@@ -1007,7 +1007,7 @@ public final class ContentWriter {
         do {
             try stream.real(value)
         } catch {
-            throw ContentError.from(error)
+            throw .from(error)
         }
     }
 
@@ -1015,7 +1015,7 @@ public final class ContentWriter {
         do {
             try stream.integer(value)
         } catch {
-            throw ContentError.from(error)
+            throw .from(error)
         }
     }
 
@@ -1023,7 +1023,7 @@ public final class ContentWriter {
         do {
             try stream.name(name)
         } catch {
-            throw ContentError.from(error)
+            throw .from(error)
         }
     }
 
@@ -1031,7 +1031,7 @@ public final class ContentWriter {
         do {
             try stream.dictionary(dictionary)
         } catch {
-            throw ContentError.from(error)
+            throw .from(error)
         }
     }
 
@@ -1039,7 +1039,7 @@ public final class ContentWriter {
         do {
             try stream.array(array)
         } catch {
-            throw ContentError.from(error)
+            throw .from(error)
         }
     }
 
@@ -1166,8 +1166,8 @@ struct GraphicsParameters: Sendable {
     var ctm: Matrix3x2
 
     init() {
-        self.fill = .Solid(Color.black)
-        self.stroke = .Solid(Color.black)
+        self.fill = .Solid(.black)
+        self.stroke = .Solid(.black)
         self.fillAlpha = 1
         self.strokeAlpha = 1
         self.lineWidth = 1
@@ -1180,7 +1180,7 @@ struct GraphicsParameters: Sendable {
         self.fontSize = 0
         self.mode = .Fill
         self.blend = .Normal
-        self.ctm = Matrix3x2.identity
+        self.ctm = .identity
     }
 }
 

@@ -64,7 +64,7 @@ extension DocumentSource {
         do {
             try File.writeBytes(path, bytes)
         } catch {
-            throw DocumentError.Io(error)
+            throw .Io(error)
         }
     }
 
@@ -108,7 +108,7 @@ extension DocumentSource {
         do {
             directory = try TemporaryStorage.directory()
         } catch {
-            throw DocumentError.Io(error)
+            throw .Io(error)
         }
 
         TemporaryStorage.removeOldPreviewsOnce(in: directory)
@@ -118,7 +118,7 @@ extension DocumentSource {
         do {
             try DefaultProgram.opener(path.string ?? "")
         } catch {
-            throw DocumentError.Io(error)
+            throw .Io(error)
         }
     }
 
@@ -159,7 +159,7 @@ extension DocumentSource {
     /// ```
     public fn generateImages(settings: ImageGenerationSettings = ImageGenerationSettings()) throws(DocumentError) -> U8[][] {
         if settings.rasterDpi <= 0 {
-            throw DocumentError.Initialization(message: "The raster DPI must be greater than zero.", cause: none)
+            throw .Initialization(message: "The raster DPI must be greater than zero.", cause: none)
         }
 
         let documentSettings = self.settings.copy()
@@ -169,7 +169,7 @@ extension DocumentSource {
         let quality = settings.imageCompressionQuality.jpegQuality
         let canvas = ImageDocumentCanvas(
             rasterDpi: F32(settings.rasterDpi),
-            transparentBackground: settings.useTransparentBackground && format != ImageFormat.Jpeg,
+            transparentBackground: settings.useTransparentBackground && format != .Jpeg,
             images: container.images,
             encode: { pixels in
                 return match format {
@@ -216,7 +216,7 @@ extension DocumentSource {
             do {
                 try File.writeBytes(path(index), images[index])
             } catch {
-                throw DocumentError.Io(error)
+                throw .Io(error)
             }
         }
     }
@@ -228,7 +228,7 @@ extension DocumentSource {
             return none
         }
 
-        return DocumentError.Drawing(
+        return .Drawing(
             message: "Page \(index + 1) would be an image of \(width) by \(height) pixels at \(dpi) DPI, larger than an image may be.",
             cause: image
         )

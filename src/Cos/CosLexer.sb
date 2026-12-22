@@ -32,7 +32,7 @@ struct CosLexer {
     mutating fn reset(_ mark: (Int, Int)) {
         position = mark.0
         while warnings.count > mark.1 {
-            _ = warnings.removeLast()
+            warnings.removeLast()
         }
     }
 
@@ -91,17 +91,6 @@ struct CosLexer {
             } else {
                 return
             }
-        }
-    }
-
-    // An end of line skipped, if one is here: CR LF, LF or CR.
-    mutating fn skipEndOfLine() {
-        if position < data.count && data[position] == 0x0D {
-            position += 1
-        }
-
-        if position < data.count && data[position] == 0x0A {
-            position += 1
         }
     }
 
@@ -187,7 +176,7 @@ struct CosLexer {
                 // No keyword is 32 bytes long, so a longer run is kept no
                 // longer, and is still none of them.
                 let end = position - start > 32 ? start + 32 : position
-                return .Keyword(String.fromUtf8Lossy(data[start..<end]))
+                return .Keyword(.fromUtf8Lossy(data[start..<end]))
             }
         }
     }
@@ -247,7 +236,7 @@ struct CosLexer {
                 let (sum, carry) = times.overflowingAdd((data[k] - 0x30) as I64)
                 if over || carry {
                     warn("the integer \(String.fromUtf8Lossy(data[start..<end])) is past what 64 bits hold; read as the largest", at: start)
-                    return .Integer(negative ? I64.min : I64.max)
+                    return .Integer(negative ? .min : .max)
                 }
 
                 value = sum

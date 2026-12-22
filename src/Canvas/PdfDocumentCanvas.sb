@@ -96,7 +96,7 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
         self.initial = sink
         self.back = none
         self.recording = none
-        self.size = SizeF.zero
+        self.size = .zero
         self.pagesReference = none
         self.pages = []
         self.destinationNames = []
@@ -239,11 +239,11 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
         }
 
         var dictionary = CosDictionary()
-        dictionary.set(CosName.Type, .name("Page"))
+        dictionary.set(.Type, .name("Page"))
         dictionary.set(CosName("Parent"), .Reference(parent))
-        dictionary.set(CosName.MediaBox, .Array(CosArray([PdfDocumentCanvas.number(0), PdfDocumentCanvas.number(0), PdfDocumentCanvas.number(size.width), PdfDocumentCanvas.number(size.height)])))
-        dictionary.set(CosName.Resources, resources)
-        dictionary.set(CosName.Contents, .Reference(contents))
+        dictionary.set(.MediaBox, .Array(CosArray([PdfDocumentCanvas.number(0), PdfDocumentCanvas.number(0), PdfDocumentCanvas.number(size.width), PdfDocumentCanvas.number(size.height)])))
+        dictionary.set(.Resources, resources)
+        dictionary.set(.Contents, .Reference(contents))
         if !annotations.isEmpty {
             dictionary.set(CosName("Annots"), .Array(annotations))
         }
@@ -265,14 +265,14 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
         }
 
         var tree = CosDictionary()
-        tree.set(CosName.Type, .name("Pages"))
-        tree.set(CosName.Kids, .Array(kids))
-        tree.set(CosName.Count, .Integer(pages.count as I64))
+        tree.set(.Type, .name("Pages"))
+        tree.set(.Kids, .Array(kids))
+        tree.set(.Count, .Integer(pages.count as I64))
         try writer.write(.Dictionary(tree), as: parent)
 
         var catalog = CosDictionary()
-        catalog.set(CosName.Type, .name("Catalog"))
-        catalog.set(CosName.Pages, .Reference(parent))
+        catalog.set(.Type, .name("Catalog"))
+        catalog.set(.Pages, .Reference(parent))
         if !destinationNames.isEmpty {
             var names = CosDictionary()
             names.set(CosName("Dests"), .Dictionary(namedDestinations))
@@ -372,13 +372,13 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
     /// ```
     public static fn annotation(_ mark: CanvasMark, page: ObjectReference, height: F32) -> CosDictionary? {
         var dictionary = CosDictionary()
-        dictionary.set(CosName.Type, .name("Annot"))
-        dictionary.set(CosName.Subtype, .name("Link"))
+        dictionary.set(.Type, .name("Annot"))
+        dictionary.set(.Subtype, .name("Link"))
         match mark {
             case .Hyperlink(let area, let url, let description) => {
                 dictionary.set(CosName("Rect"), .Array(rectangle(area, height: height)))
                 var action = CosDictionary()
-                action.set(CosName.Type, .name("Action"))
+                action.set(.Type, .name("Action"))
                 action.set(CosName("S"), .name("URI"))
                 action.set(CosName("URI"), .String(CosString(bytes: url.utf8.toArray())))
                 dictionary.set(CosName("A"), .Dictionary(action))

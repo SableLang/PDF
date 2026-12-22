@@ -13,7 +13,7 @@ import Pdf.Canvas
 // One of every call, through the canvas given.
 fn everything(_ canvas: any DrawingCanvas) {
     var held = canvas
-    let paint = CanvasPaint(color: Color.red)
+    let paint = CanvasPaint(color: .red)
     let box = RectF(x: 0, y: 0, width: 4, height: 4)
     let rounded = RoundedRect(box, radii: CornerRadii(all: 1))
     held.zIndex = 0
@@ -26,13 +26,13 @@ fn everything(_ canvas: any DrawingCanvas) {
     canvas.clipRectangle(RectF(x: 0, y: 0, width: 50, height: 50))
     canvas.clipRoundedRectangle(RoundedRect(RectF(x: 0, y: 0, width: 50, height: 50), radii: CornerRadii(all: 3)))
     canvas.clipOverflowArea(availableSpace: box, requiredSpace: RectF(x: 0, y: 0, width: 60, height: 60))
-    canvas.drawLine(from: PointF.zero, to: PointF(x: 1, y: 1), paint: paint)
-    canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 1, height: 1), paint: paint)
+    canvas.drawLine(from: .zero, to: PointF(x: 1, y: 1), paint: paint)
+    canvas.drawRectangle(at: .zero, size: SizeF(width: 1, height: 1), paint: paint)
     canvas.drawComplexBorder(inner: RoundedRect(RectF(x: 1, y: 1, width: 2, height: 2)), outer: rounded, paint: paint)
-    canvas.drawShadow(BoxShadow(box: box, color: Color.black, blur: 2))
-    canvas.drawGlyphRun(CanvasGlyphRun(font: FontHandle(1), size: 10, glyphs: [PositionedGlyph(id: 3, at: PointF.zero)], paint: .Solid(Color.black)))
+    canvas.drawShadow(BoxShadow(box: box, color: .black, blur: 2))
+    canvas.drawGlyphRun(CanvasGlyphRun(font: FontHandle(1), size: 10, glyphs: [PositionedGlyph(id: 3, at: .zero)], paint: .Solid(.black)))
     canvas.drawImage(ImageHandle(1, width: 1, height: 1), size: SizeF(width: 1, height: 1))
-    canvas.drawSvgPath("M 0 0 L 1 0 L 1 1 Z", color: Color.red)
+    canvas.drawSvgPath("M 0 0 L 1 0 L 1 1 Z", color: .red)
     canvas.drawOverflowArea(box)
     canvas.drawHyperlink(size: SizeF(width: 1, height: 1), url: "https://example.com", description: "Example")
     canvas.drawSectionLink(size: SizeF(width: 1, height: 1), name: "a", description: none)
@@ -59,7 +59,7 @@ fn everyCallReachesTheTarget() {
 fn aSnapshotIsDrawnThroughIt() {
     let source = RecordingCanvas(width: 10, height: 10)
     source.zIndex = 3
-    source.drawRectangle(at: PointF.zero, size: SizeF(width: 1, height: 1), paint: CanvasPaint(color: Color.red))
+    source.drawRectangle(at: .zero, size: SizeF(width: 1, height: 1), paint: CanvasPaint(color: .red))
     let snapshot = source.snapshot()
     let target = RecordingCanvas(width: 10, height: 10)
     let proxy = ProxyCanvas(target: target)
@@ -79,7 +79,7 @@ fn theTargetCanBeSwapped() {
     let first = RecordingCanvas(width: 10, height: 10)
     proxy.target = first
     proxy.zIndex = 0
-    proxy.drawRectangle(at: PointF.zero, size: SizeF(width: 1, height: 1), paint: CanvasPaint(color: Color.red))
+    proxy.drawRectangle(at: .zero, size: SizeF(width: 1, height: 1), paint: CanvasPaint(color: .red))
     let second = RecordingCanvas(width: 20, height: 20)
     proxy.target = second
     proxy.zIndex = 0

@@ -114,16 +114,16 @@ final class CosParser {
         if let (what, offset) = damage {
             if !options.repair {
                 if header == none {
-                    throw CosParseError.NotPdf
+                    throw .NotPdf
                 }
 
-                throw CosParseError.Damaged(what: what, offset: offset)
+                throw .Damaged(what: what, offset: offset)
             }
 
             try rebuild(because: what, at: offset)
         }
 
-        if let encrypt = trailer.get(CosName.Encrypt) {
+        if let encrypt = trailer.get(.Encrypt) {
             try openSecurity(encrypt)
         }
 
@@ -132,7 +132,7 @@ final class CosParser {
 
         if document.catalog == none {
             if repaired || !options.repair {
-                throw CosParseError.NoCatalog
+                throw .NoCatalog
             }
 
             try rebuild(because: "/Root names no dictionary", at: 0)
@@ -140,13 +140,13 @@ final class CosParser {
             document = CosDocument(version: header ?? .V1_7)
             try load(into: &document)
             if document.catalog == none {
-                throw CosParseError.NoCatalog
+                throw .NoCatalog
             }
         }
 
         // The version is the later of the header's and the catalog's
         // (7.2.2, 7.7.2).
-        if let catalog = document.catalog, let name = catalog.name(CosName.Version, resolver: document) {
+        if let catalog = document.catalog, let name = catalog.name(.Version, resolver: document) {
             if let version = PdfVersion.parse(name.text) {
                 if version > document.version {
                     document.version = version
@@ -161,7 +161,7 @@ final class CosParser {
         _ = document.walkPages(warnings: &warnings, corrections: &corrections)
         for (reference, count) in corrections {
             if var node = document.objects[reference]?.dictionaryValue {
-                node.set(CosName.Count, .Integer(count as I64))
+                node.set(.Count, .Integer(count as I64))
                 document.set(.Dictionary(node), at: reference)
             }
         }
@@ -185,12 +185,12 @@ final class CosParser {
         }
 
         var dictionary = resolve(encrypt).dictionaryValue ?? CosDictionary()
-        if let value = dictionary.get(CosName.Filter), let name = resolve(value).nameValue, name != CosName("Standard") {
-            throw CosParseError.UnsupportedSecurityHandler(name: name.text)
+        if let value = dictionary.get(.Filter), let name = resolve(value).nameValue, name != CosName("Standard") {
+            throw .UnsupportedSecurityHandler(name: name.text)
         }
 
         guard let opener = opener else {
-            throw CosParseError.Encrypted
+            throw .Encrypted
         }
 
         dictionary = resolvedEntries(dictionary)
@@ -209,7 +209,7 @@ final class CosParser {
         }
 
         var identifier: U8[] = []
-        if let array = resolve(trailer.get(CosName.ID) ?? .Null).arrayValue, array.count >= 1, let first = resolve(array[0]).stringValue {
+        if let array = resolve(trailer.get(.ID) ?? .Null).arrayValue, !array.isEmpty, let first = resolve(array[0]).stringValue {
             identifier = first.bytes
         } else {
             warn("the file is encrypted and has no /ID; its first string is taken as empty", at: 0)
@@ -248,20 +248,20 @@ final class CosParser {
 
         let cipher = security.securityHandler(for: ObjectReference(number: number, generation: generation))
         if case .Stream(var stream) = object {
-            if stream.dictionary.name(CosName.Type) == CosName("XRef") {
+            if stream.dictionary.name(.Type) == CosName("XRef") {
                 return object
             }
 
             stream.dictionary = decryptedStrings(stream.dictionary, cipher, security, number)
             var cryptFilter = security.streamFilter
-            if stream.dictionary.name(CosName.Type) == CosName.Metadata && !security.encryptsMetadata {
+            if stream.dictionary.name(.Type) == .Metadata && !security.encryptsMetadata {
                 cryptFilter = CosName("Identity")
             }
 
             if let (name, rest, parameters) = CosParser.ownCryptFilter(stream.dictionary) {
                 cryptFilter = name
-                stream.dictionary.set(CosName.Filter, rest)
-                stream.dictionary.set(CosName.DecodeParms, parameters)
+                stream.dictionary.set(.Filter, rest)
+                stream.dictionary.set(.DecodeParms, parameters)
             }
 
             do {
@@ -271,7 +271,7 @@ final class CosParser {
                 stream.data = []
             }
 
-            stream.dictionary.set(CosName.Length, .Integer(stream.data.count as I64))
+            stream.dictionary.set(.Length, .Integer(stream.data.count as I64))
             return .Stream(stream)
         }
 
@@ -310,7 +310,7 @@ final class CosParser {
         for i in 0..<dictionary.count {
             let key = dictionary.key(at: i)
             let value = dictionary.value(at: i)
-            result.set(key, signature && key == CosName.Contents ? value : decryptedStrings(value, cipher, security, number))
+            result.set(key, signature && key == .Contents ? value : decryptedStrings(value, cipher, security, number))
         }
 
         return result
@@ -320,24 +320,24 @@ final class CosParser {
     // (7.4.10): its name (/Identity by default), and /Filter and
     // /DecodeParms without it.
     static fn ownCryptFilter(_ dictionary: CosDictionary) -> (CosName, CosObject, CosObject)? {
-        guard let filter = dictionary.get(CosName.Filter) else {
+        guard let filter = dictionary.get(.Filter) else {
             return none
         }
 
         let crypt = CosName("Crypt")
-        let parameters = dictionary.get(CosName.DecodeParms) ?? .Null
+        let parameters = dictionary.get(.DecodeParms) ?? .Null
         if filter.nameValue == crypt {
             let name = parameters.dictionaryValue?.name(CosName("Name")) ?? CosName("Identity")
             return (name, .Null, .Null)
         }
 
-        guard let filters = filter.arrayValue, filters.count >= 1, filters[0].nameValue == crypt else {
+        guard let filters = filter.arrayValue, !filters.isEmpty, filters[0].nameValue == crypt else {
             return none
         }
 
         var first = CosObject.Null
         var restParameters = CosObject.Null
-        if let list = parameters.arrayValue, list.count >= 1 {
+        if let list = parameters.arrayValue, !list.isEmpty {
             first = list[0]
             let rest = CosParser.dropFirst(list)
             restParameters = rest.isEmpty || CosParser.allNull(rest) ? .Null : .Array(rest)
@@ -402,7 +402,7 @@ final class CosParser {
     // first, along `/Prev` (and `/XRefStm`) to the first; or what is wrong
     // with them, for repair.
     fn readCrossReference() throws(CosParseError) -> (String, Int)? {
-        let keyword: U8[] = "startxref".utf8.toArray()
+        let keyword = "startxref".utf8.toArray()
         guard let at = CosParser.findLast(keyword, in: data) else {
             return ("there is no startxref", data.count)
         }
@@ -433,7 +433,7 @@ final class CosParser {
             }
 
             if xref.count > options.maximumObjects {
-                throw CosParseError.TooLarge(what: "more than \(options.maximumObjects) objects")
+                throw .TooLarge(what: "more than \(options.maximumObjects) objects")
             }
 
             if newest {
@@ -449,7 +449,7 @@ final class CosParser {
             }
 
             next = none
-            if let prev = section.trailer.get(CosName.Prev) {
+            if let prev = section.trailer.get(.Prev) {
                 guard let previous = prev.intValue, previous >= 0, previous < data.count else {
                     return ("/Prev is not an offset in the file", offset)
                 }
@@ -464,7 +464,7 @@ final class CosParser {
     // The section at the offset, or the offset past the header's shift: a
     // table and its trailer, or a cross-reference stream.
     fn readSection(at offset: Int) -> XrefSection? {
-        var candidates: Int[] = [offset]
+        var candidates = [offset]
         if shift > 0 && offset + shift < data.count {
             candidates.append(offset + shift)
         }
@@ -680,7 +680,7 @@ final class CosParser {
             return none
         }
 
-        if dictionary.name(CosName.Type) != CosName("XRef") {
+        if dictionary.name(.Type) != CosName("XRef") {
             warn("a cross-reference stream is not of /Type /XRef", at: offset, object: number)
         }
 
@@ -695,7 +695,7 @@ final class CosParser {
             w.append(value)
         }
 
-        let size = dictionary.int(CosName.Size) ?? 0
+        let size = dictionary.int(.Size) ?? 0
         var index: (Int, Int)[] = []
         if let array = dictionary.array(CosName("Index")) {
             var i = 0
@@ -769,7 +769,7 @@ final class CosParser {
         var i = 0
         while i < width {
             if value > (Int.max >> 8) {
-                return Int.max
+                return .max
             }
 
             value = (value << 8) | (data[start + i] as Int)
@@ -805,7 +805,7 @@ final class CosParser {
     // past the header's shift), or an object in a stream the data does not
     // place.
     fn check() -> (String, Int)? {
-        if !trailer.contains(CosName.Root) {
+        if !trailer.contains(.Root) {
             return ("the trailer has no /Root", data.count)
         }
 
@@ -874,18 +874,18 @@ final class CosParser {
                             found += 1
                             if found > options.maximumObjects {
                                 scanning = false
-                                throw CosParseError.TooLarge(what: "more than \(options.maximumObjects) objects")
+                                throw .TooLarge(what: "more than \(options.maximumObjects) objects")
                             }
                         }
 
                         xref[number] = .InUse(offset: start, generation: generation)
-                        let type = object.dictionaryValue?.name(CosName.Type)
+                        let type = object.dictionaryValue?.name(.Type)
                         if type == CosName("XRef") && object.streamValue != none {
                             streamTrailer = object.dictionaryValue
                             structural[number] = true
                         } else if type == CosName("ObjStm") && object.streamValue != none {
                             streams.append(number)
-                        } else if type == CosName.Catalog {
+                        } else if type == .Catalog {
                             catalogs.append(number)
                         }
 
@@ -934,16 +934,16 @@ final class CosParser {
 
         if xref.isEmpty {
             if header == none {
-                throw CosParseError.NotPdf
+                throw .NotPdf
             }
 
-            throw CosParseError.NoCatalog
+            throw .NoCatalog
         }
 
         trailer = lastTrailer ?? streamTrailer ?? CosDictionary()
-        if trailer.get(CosName.Root) == none || resolve(trailer.get(CosName.Root)!).dictionaryValue == none {
-            if let other = streamTrailer, let root = other.get(CosName.Root), resolve(root).dictionaryValue != none {
-                trailer.set(CosName.Root, root)
+        if trailer.get(.Root) == none || resolve(trailer.get(.Root)!).dictionaryValue == none {
+            if let other = streamTrailer, let root = other.get(.Root), resolve(root).dictionaryValue != none {
+                trailer.set(.Root, root)
             } else {
                 // A catalog in the file itself, the last one; or else in an
                 // object stream.
@@ -952,18 +952,18 @@ final class CosParser {
                     chosen = ObjectReference(number: catalog, generation: generation)
                 } else {
                     for number in sortedNumbers() {
-                        if inStreams[number] != none && load(number).dictionaryValue?.name(CosName.Type) == CosName.Catalog {
+                        if inStreams[number] != none && load(number).dictionaryValue?.name(.Type) == .Catalog {
                             chosen = ObjectReference(number: number)
                         }
                     }
                 }
 
                 guard let catalog = chosen else {
-                    throw CosParseError.NoCatalog
+                    throw .NoCatalog
                 }
 
                 warn("no trailer names the catalog; object \(catalog.number) of /Type /Catalog is taken", at: 0, object: catalog.number)
-                trailer.set(CosName.Root, .Reference(catalog))
+                trailer.set(.Root, .Reference(catalog))
             }
         }
     }
@@ -1045,15 +1045,15 @@ final class CosParser {
         }
 
         if inFile.count + inStreams.count > options.maximumObjects {
-            throw CosParseError.TooLarge(what: "more than \(options.maximumObjects) objects")
+            throw .TooLarge(what: "more than \(options.maximumObjects) objects")
         }
 
-        inStreams.sort(by: { (a: (Int, Int, Int), b: (Int, Int, Int)) -> Bool in a.0 < b.0 || (a.0 == b.0 && a.1 < b.1) })
+        inStreams.sort(by: { a, b in a.0 < b.0 || (a.0 == b.0 && a.1 < b.1) })
 
         for number in inFile {
             let object = load(number)
             if let stream = object.streamValue {
-                let type = stream.dictionary.name(CosName.Type)
+                let type = stream.dictionary.name(.Type)
                 if type == CosName("XRef") || type == CosName("ObjStm") {
                     structural[number] = true
                 }
@@ -1068,7 +1068,7 @@ final class CosParser {
         for (stream, _, number) in inStreams {
             if stream != current {
                 if current >= 0 {
-                    _ = objectStreams.remove(current)
+                    objectStreams.remove(current)
                 }
 
                 current = stream
@@ -1083,18 +1083,18 @@ final class CosParser {
         objectStreams = [:]
 
         var cleaned = trailer
-        for key in [CosName.Prev, CosName("XRefStm")] {
+        for key in [.Prev, CosName("XRefStm")] {
             cleaned.remove(key)
         }
 
         // A decrypted document has no encryption dictionary: `security`
         // stands for it.
         if security != none {
-            cleaned.remove(CosName.Encrypt)
+            cleaned.remove(.Encrypt)
         }
 
-        if cleaned.name(CosName.Type) == CosName("XRef") {
-            for key in [CosName.Type, CosName("W"), CosName("Index"), CosName.Length, CosName.Filter, CosName.DecodeParms, CosName.DL] {
+        if cleaned.name(.Type) == CosName("XRef") {
+            for key in [.Type, CosName("W"), CosName("Index"), .Length, .Filter, .DecodeParms, .DL] {
                 cleaned.remove(key)
             }
         }
@@ -1174,7 +1174,7 @@ final class CosParser {
         }
 
         chain -= 1
-        _ = loading.remove(number)
+        loading.remove(number)
         cache[number] = object
         return object
     }
@@ -1286,7 +1286,7 @@ final class CosParser {
         }
 
         var length: Int? = none
-        if let value = dictionary.get(CosName.Length) {
+        if let value = dictionary.get(.Length) {
             if case .Reference(_) = value {
                 if !scanning {
                     length = resolve(value).intValue

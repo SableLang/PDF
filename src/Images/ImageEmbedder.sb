@@ -94,10 +94,10 @@ public final class ImageEmbedder {
         }
 
         var profile: U8[] = []
-        var image = Image<Rgba8>(width: 1, height: 1, fill: Rgba8(r: 0, g: 0, b: 0))
+        var image = Image(width: 1, height: 1, fill: Rgba8(r: 0, g: 0, b: 0))
         do {
             profile = try ImageInfo.read(bytes).iccProfile
-            image = try Image<Rgba8>.decode(bytes, limits: options.limits, applyOrientation: true)
+            image = try .decode(bytes, limits: options.limits, applyOrientation: true)
         } catch {
             throw .Image(error)
         }
@@ -159,7 +159,7 @@ public final class ImageEmbedder {
 
         var info = ImageInfo(width: 0, height: 0, format: .Jpeg, bitDepth: 8, hasAlpha: false)
         do {
-            info = try ImageInfo.read(bytes)
+            info = try .read(bytes)
         } catch {
             throw .Image(error)
         }
@@ -169,7 +169,7 @@ public final class ImageEmbedder {
             // No CMYK output intent to give device CMYK a meaning (ISO
             // 19005-2 6.2.4.3): Sable's decoder converts it, without colour
             // management.
-            var decoded = Image<Rgb8>(width: 1, height: 1, fill: Rgb8(r: 0, g: 0, b: 0))
+            var decoded = Image(width: 1, height: 1, fill: Rgb8(r: 0, g: 0, b: 0))
             do {
                 decoded = try Jpeg.decode(bytes, limits: options.limits, applyOrientation: true) as Image<Rgb8>
             } catch {
@@ -196,11 +196,11 @@ public final class ImageEmbedder {
 
         var dictionary = CosDictionary()
         image.write(to: &dictionary)
-        dictionary.set(CosName.Filter, .Name(CosName.DCTDecode))
+        dictionary.set(.Filter, .Name(.DCTDecode))
         if components == 3 && header.adobeTransform == none && !header.jfif && header.rgbIdentifiers {
             var parameters = CosDictionary()
             parameters.set(CosName("ColorTransform"), .Integer(0))
-            dictionary.set(CosName.DecodeParms, .Dictionary(parameters))
+            dictionary.set(.DecodeParms, .Dictionary(parameters))
         }
 
         let reference = try reserve(writer)

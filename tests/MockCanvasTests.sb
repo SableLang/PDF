@@ -21,7 +21,7 @@ fn reportsTheExpectedCommands() {
         .expectCanvasScale(x: 2, y: 2)
         .expectCanvasRotate(90)
         .expectCanvasClipRectangle(rect)
-        .expectCanvasDrawRectangle(position: PointF(x: 0, y: 0), size: SizeF(width: 1, height: 1), color: Color.black)
+        .expectCanvasDrawRectangle(position: PointF(x: 0, y: 0), size: SizeF(width: 1, height: 1), color: .black)
         .expectCanvasDrawImage(ImageHandle(1, width: 1, height: 1), size: SizeF(width: 1, height: 1))
         .expectCanvasRestore()
     let canvas = MockCanvas(plan)
@@ -30,13 +30,13 @@ fn reportsTheExpectedCommands() {
     canvas.scale(x: 2, y: 2)
     canvas.rotate(degrees: 90)
     canvas.clipRectangle(rect)
-    canvas.drawRectangle(at: PointF(x: 0, y: 0), size: SizeF(width: 1, height: 1), paint: CanvasPaint(color: Color.black))
+    canvas.drawRectangle(at: PointF(x: 0, y: 0), size: SizeF(width: 1, height: 1), paint: CanvasPaint(color: .black))
     canvas.drawImage(ImageHandle(1, width: 1, height: 1), size: SizeF(width: 1, height: 1))
     expect(canvas.matrix != Matrix3x2.identity)
     canvas.restore()
     expect(canvas.matrix == Matrix3x2.identity && plan.isComplete)
     canvas.zIndex = 2
-    canvas.matrix = Matrix3x2.identity
+    canvas.matrix = .identity
     canvas.semanticNodeId = 4
     expect(canvas.zIndex == 2 && canvas.semanticNodeId == 0 && canvas.kind == .Semantic)
 }
@@ -53,14 +53,14 @@ fn aCommandNotExpectedIsAFailure() {
 fn everyOtherCommandIsAFailureNamingIt() {
     let plan = TestPlan.of { _ in Container.detached() }
     let canvas = MockCanvas(plan)
-    let paint = CanvasPaint(color: Color.black)
+    let paint = CanvasPaint(color: .black)
     let rect = RectF(x: 0, y: 0, width: 1, height: 1)
     _ = canvas.snapshot()
-    canvas.draw(snapshot: PageSnapshot.empty)
+    canvas.draw(snapshot: .empty)
     canvas.drawLine(from: PointF(x: 0, y: 0), to: PointF(x: 1, y: 1), paint: paint)
     canvas.drawComplexBorder(inner: RoundedRect(rect), outer: RoundedRect(rect), paint: paint)
-    canvas.drawShadow(BoxShadow(box: rect, color: Color.black))
-    canvas.drawSvgPath("M0 0", color: Color.black)
+    canvas.drawShadow(BoxShadow(box: rect, color: .black))
+    canvas.drawSvgPath("M0 0", color: .black)
     canvas.drawOverflowArea(rect)
     canvas.clipOverflowArea(availableSpace: rect, requiredSpace: rect)
     canvas.clipRoundedRectangle(RoundedRect(rect))

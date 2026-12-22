@@ -87,7 +87,7 @@ public final class LayoutTest {
             preconditionFailure("a layout test needs its content: call forContent(_:) first")
         }
 
-        let log: DrawingRecorder? = recording ? recorder : none
+        let log = recording ? recorder : none
         content.visitChildren { element in
             if let observer = element as? ElementObserver {
                 observer.recorder = log
@@ -108,7 +108,7 @@ public final class LayoutTest {
             let context = try DocumentGenerator.renderDocument(content, to: DiscardDocumentCanvas(), options: options)
             var pages: PageLayout[] = []
             for number in 1..<(context.documentLength + 1) {
-                var page = PageLayout(requiredArea: Size.zero)
+                var page = PageLayout(requiredArea: .zero)
                 for row in recorder.mocks(onPage: number) {
                     if row.mockId == LayoutTest.documentMockId {
                         page.requiredArea = row.size
@@ -262,7 +262,7 @@ public final class LayoutTest {
     static fn rows(_ pages: PageLayout[]) -> (Int, MockLayoutPosition)[] {
         var all: (Int, MockLayoutPosition)[] = []
         for index in 0..<pages.count {
-            let area = MockLayoutPosition(mockId: "(required area)", position: Position.zero, size: pages[index].requiredArea)
+            let area = MockLayoutPosition(mockId: "(required area)", position: .zero, size: pages[index].requiredArea)
             all.append((index + 1, area))
             for mock in pages[index].mocks {
                 all.append((index + 1, mock))

@@ -24,7 +24,7 @@ fn dictionary(_ entries: (String, CosObject)[]) -> CosObject {
 fn written(_ document: CosDocument, options: CosWriteOptions = CosWriteOptions(compress: false)) throws(CosError) -> String {
     var sink = MemoryStream()
     try document.write(to: &sink, options: options)
-    return String.fromUtf8Lossy(sink.bytes)
+    return .fromUtf8Lossy(sink.bytes)
 }
 
 // A page tree of a root, an intermediate node and three leaves, as a
@@ -36,7 +36,7 @@ fn tree() -> CosDocument {
         ("Type", .name("Pages")),
         ("Kids", .Array(CosArray([reference(3), reference(4)]))),
         ("Count", .Integer(3)),
-        ("MediaBox", .Array(CosArray.numbers([0.0, 0, 612, 792]))),
+        ("MediaBox", .Array(.numbers([0.0, 0, 612, 792]))),
         ("Resources", dictionary([("ProcSet", .Array(CosArray([.name("PDF")])))])),
         ("Rotate", .Integer(90)),
     ]), at: ObjectReference(number: 2))
@@ -46,11 +46,11 @@ fn tree() -> CosDocument {
         ("Parent", reference(2)),
         ("Kids", .Array(CosArray([reference(5), reference(6)]))),
         ("Count", .Integer(2)),
-        ("CropBox", .Array(CosArray.numbers([10.0, 10, 600, 780]))),
+        ("CropBox", .Array(.numbers([10.0, 10, 600, 780]))),
     ]), at: ObjectReference(number: 4))
     document.set(dictionary([("Type", .name("Page")), ("Parent", reference(4))]), at: ObjectReference(number: 5))
-    document.set(dictionary([("Type", .name("Page")), ("Parent", reference(4)), ("MediaBox", .Array(CosArray.numbers([0.0, 0, 100, 100])))]), at: ObjectReference(number: 6))
-    document.trailer.set(CosName.Root, reference(1))
+    document.set(dictionary([("Type", .name("Page")), ("Parent", reference(4)), ("MediaBox", .Array(.numbers([0.0, 0, 100, 100])))]), at: ObjectReference(number: 6))
+    document.trailer.set(.Root, reference(1))
     return document
 }
 
@@ -75,7 +75,7 @@ fn theCatalogAndTheInfoAreFoundThroughTheTrailer() {
     expect(document.catalog?.name(CosName.Type) == CosName.Catalog)
     expect(document.info == none)
     let info = document.add(dictionary([("Title", .text("T"))]))
-    document.trailer.set(CosName.Info, .Reference(info))
+    document.trailer.set(.Info, .Reference(info))
     expect(document.info?.string(CosName.Title)?.textValue == "T")
 }
 
@@ -124,7 +124,7 @@ fn aPageTreeTooDeepIsCutShort() {
     }
 
     document.set(dictionary([("Type", .name("Page"))]), at: ObjectReference(number: 1300))
-    document.trailer.set(CosName.Root, reference(1))
+    document.trailer.set(.Root, reference(1))
     expect(document.pages.isEmpty)
 }
 
@@ -136,9 +136,9 @@ fn objectsAreRenumberedInTheOrderAWalkFromTheTrailerReachesThem() throws {
     document.set(dictionary([("Type", .name("Page")), ("Parent", reference(20))]), at: ObjectReference(number: 5))
     document.set(.text("nothing reaches me"), at: ObjectReference(number: 7))
     document.set(dictionary([("Producer", .text("P"))]), at: ObjectReference(number: 8))
-    document.trailer.set(CosName.Root, reference(10))
-    document.trailer.set(CosName.Info, reference(8))
-    document.trailer.set(CosName.Size, .Integer(100))
+    document.trailer.set(.Root, reference(10))
+    document.trailer.set(.Info, reference(8))
+    document.trailer.set(.Size, .Integer(100))
 
     let file = try written(document)
     expect(file.contains("1 0 obj\n<</Type/Catalog/Pages 3 0 R>>\nendobj\n"))
@@ -155,7 +155,7 @@ fn streamsAreWrittenAsStreams() throws {
     let contents = document.add(.Stream(CosStream(data: "q Q".utf8.toArray())))
     var pages = CosDictionary()
     pages.set(CosName("Contents"), .Reference(contents))
-    document.trailer.set(CosName.Root, .Reference(document.add(.Dictionary(pages))))
+    document.trailer.set(.Root, .Reference(document.add(.Dictionary(pages))))
     let file = try written(document)
     expect(file.contains("2 0 obj\n<</Length 3>>\nstream\nq Q\nendstream\nendobj\n"))
     expect(file.contains("1 0 obj\n<</Contents 2 0 R>>"))
@@ -165,7 +165,7 @@ fn streamsAreWrittenAsStreams() throws {
 fn theFirstIdentifierIsKept() throws {
     var document = tree()
     let permanent: U8[] = [0xAB, 0xCD]
-    document.trailer.set(CosName.ID, .Array(CosArray([.String(CosString.binary(permanent)), .String(CosString.binary([0x01]))])))
+    document.trailer.set(.ID, .Array(CosArray([.String(.binary(permanent)), .String(.binary([0x01]))])))
     let file = try written(document)
     expect(file.contains("/ID[<ABCD><"))
 
@@ -185,7 +185,7 @@ fn aDocumentWithoutARootIsRefused() {
     }
 
     var dangling = CosDocument()
-    dangling.trailer.set(CosName.Root, reference(3))
+    dangling.trailer.set(.Root, reference(3))
     expectThrows(saying: "the trailer has no /Root") {
         _ = try written(dangling)
     }
@@ -201,7 +201,7 @@ fn anObjectNestedTooDeepIsRefused() {
     }
 
     var document = CosDocument()
-    document.trailer.set(CosName.Root, .Reference(document.add(nested)))
+    document.trailer.set(.Root, .Reference(document.add(nested)))
     expectThrows(saying: "an object is nested deeper than 512") {
         _ = try written(document)
     }
@@ -210,7 +210,7 @@ fn anObjectNestedTooDeepIsRefused() {
 @test
 fn aStreamInsideADictionaryIsRefused() {
     var document = CosDocument()
-    document.trailer.set(CosName.Root, .Reference(document.add(dictionary([("S", .Stream(CosStream(data: [])))]))))
+    document.trailer.set(.Root, .Reference(document.add(dictionary([("S", .Stream(CosStream(data: [])))]))))
     expectThrows(saying: "a stream can only be an indirect object") {
         _ = try written(document)
     }

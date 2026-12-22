@@ -31,14 +31,6 @@ final class Probe: Element {
         drawn.append(available)
         matrices.append(canvas!.matrix)
     }
-
-    // Where the child's top-left corner was drawn, on the page.
-    var drawnAt: Position {
-        get {
-            let matrix = matrices[matrices.count - 1]
-            return Position(x: matrix.m31, y: matrix.m32)
-        }
-    }
 }
 
 // Gives every element of the tree a canvas that keeps the matrix.
@@ -48,9 +40,9 @@ fn mount(_ root: Element) -> TrackingCanvas {
     return canvas
 }
 
-fn full(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.fullRender(width: width, height: height)
+fn full(_ width: F32, _ height: F32) -> SpacePlan => .fullRender(width: width, height: height)
 
-fn partial(_ width: F32, _ height: F32) -> SpacePlan => SpacePlan.partialRender(width: width, height: height)
+fn partial(_ width: F32, _ height: F32) -> SpacePlan => .partialRender(width: width, height: height)
 
 fn size(_ width: F32, _ height: F32) -> Size => Size(width: width, height: height)
 
@@ -67,10 +59,10 @@ final class Block: Element {
 
     override fn measure(_ available: Size) -> SpacePlan {
         if needed.width.isGreater(than: available.width) || needed.height.isGreater(than: available.height) {
-            return SpacePlan.wrap("Too small.")
+            return .wrap("Too small.")
         }
 
-        return SpacePlan.fullRender(needed)
+        return .fullRender(needed)
     }
 
     override fn draw(_ available: Size) {
@@ -121,7 +113,7 @@ fn neverEnlarges() {
 
 @test
 fn cannotFit() {
-    let probe = Probe(SpacePlan.wrap("Never."))
+    let probe = Probe(.wrap("Never."))
     let element = fitted(probe)
     expect(element.findScale(size(100, 100)) == none)
     expect(element.measure(size(100, 100)) == SpacePlan.wrap("Cannot find the perfect scale to fit the child element in the available space."))
@@ -137,7 +129,7 @@ fn aPartOnlyIsNoFit() {
 
 @test
 fn anEmptyChildFitsAtOneAndRendersInFull() {
-    let probe = Probe(SpacePlan.empty())
+    let probe = Probe(.empty())
     let element = fitted(probe)
     expect(element.findScale(size(100, 100)) == 1)
     expect(element.measure(size(100, 100)) == full(0, 0))
