@@ -6,6 +6,7 @@ module PlaceholdersTests
 // source is the same after the same seed. Nothing here reads the clock, the
 // system's locale or its random numbers: every call is given a generator.
 
+import Pdf.Canvas
 import Sable.Testing
 import Sable.Drawing.{ Image, Png, Rgba8 }
 import Sable.Globalization
@@ -16,7 +17,7 @@ let english: Locale = Locale.of("en-US")!
 let moment: OffsetDateTime = OffsetDateTime.of(year: 2026, month: 6, day: 15, hour: 12, minute: 30, offset: UtcOffset.utc)!
 
 // The words of the list, and those of more than eight letters.
-fn words(_ text: String) -> String[>..] {
+fn words(_ text: String) -> String[] {
     return text.split(separator: ' ').map { String($0) }
 }
 
@@ -37,9 +38,9 @@ fn number(_ text: String) -> Int {
     return try! Int.parse(text)
 }
 
-let hues: String[>..] = ["Red", "Pink", "Purple", "DeepPurple", "Indigo", "Blue", "LightBlue", "Cyan", "Teal", "Green", "LightGreen", "Lime", "Yellow", "Amber", "Orange", "DeepOrange", "Brown", "Grey", "BlueGrey"]
+let hues: String[] = ["Red", "Pink", "Purple", "DeepPurple", "Indigo", "Blue", "LightBlue", "Cyan", "Teal", "Green", "LightGreen", "Lime", "Yellow", "Amber", "Orange", "DeepOrange", "Brown", "Grey", "BlueGrey"]
 
-let lightShades: Color[>..] = [
+let lightShades: Color[] = [
     Colors.Red.lighten3, Colors.Pink.lighten3, Colors.Purple.lighten3, Colors.DeepPurple.lighten3,
     Colors.Indigo.lighten3, Colors.Blue.lighten3, Colors.LightBlue.lighten3, Colors.Cyan.lighten3,
     Colors.Teal.lighten3, Colors.Green.lighten3, Colors.LightGreen.lighten3, Colors.Lime.lighten3,
@@ -47,7 +48,7 @@ let lightShades: Color[>..] = [
     Colors.Brown.lighten3, Colors.Grey.lighten3, Colors.BlueGrey.lighten3,
 ]
 
-let mediumShades: Color[>..] = [
+let mediumShades: Color[] = [
     Colors.Red.medium, Colors.Pink.medium, Colors.Purple.medium, Colors.DeepPurple.medium,
     Colors.Indigo.medium, Colors.Blue.medium, Colors.LightBlue.medium, Colors.Cyan.medium,
     Colors.Teal.medium, Colors.Green.medium, Colors.LightGreen.medium, Colors.Lime.medium,
@@ -62,7 +63,7 @@ let draws = 10_000
 // Every generator, in turn, from one seeded generator.
 fn everything(seed: U64) -> String {
     var g = Pcg64(seed: seed)
-    let lines: String[>..] = [
+    let lines: String[] = [
         Placeholders.label(using: &g),
         Placeholders.sentence(using: &g),
         Placeholders.question(using: &g),

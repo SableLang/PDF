@@ -16,6 +16,8 @@ import Sable.Math.Geometry
 /// puts the matrix in effect where it is used after the pattern's own.
 ///
 /// ```sable
+/// import Sable.Text
+///
 /// let cell = ContentWriter()
 /// cell.setFillColor(Color.rgba(1, 0, 0))
 /// cell.rect(RectF(x: 0, y: 0, width: 2, height: 4))
@@ -41,14 +43,14 @@ public struct TilingPattern: Sendable {
     public var matrix: Matrix3x2
 
     /// The content stream that draws the cell.
-    public var content: U8[>..]
+    public var content: U8[]
 
     /// The resources the content names.
     public var resources: CosDictionary
 
     /// The pattern of the cell's content, the cells side by side unless
     /// steps are given.
-    public init(bounds: RectF, content: U8[>..], resources: CosDictionary = CosDictionary(), xStep: F32? = none, yStep: F32? = none, matrix: Matrix3x2 = Matrix3x2.identity) {
+    public init(bounds: RectF, content: U8[], resources: CosDictionary = CosDictionary(), xStep: F32? = none, yStep: F32? = none, matrix: Matrix3x2 = Matrix3x2.identity) {
         self.bounds = bounds
         self.xStep = xStep ?? bounds.width
         self.yStep = yStep ?? bounds.height
@@ -69,6 +71,8 @@ public struct TilingPattern: Sendable {
     /// content overflows with them, in its own colour.
     ///
     /// ```sable
+    /// import Sable.Text
+    ///
     /// let stripes = TilingPattern.stripes(color: Color.rgba(1, 0, 0, 0.5), width: 2, gap: 3)
     /// assert(stripes.xStep == 5 && stripes.bounds == RectF(x: 0, y: 0, width: 5, height: 5))
     /// assert(String.fromUtf8Lossy(stripes.content) == "1 0 0 rg/G0 gs 0 0 2 5 re f\n")

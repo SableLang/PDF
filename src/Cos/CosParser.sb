@@ -1,5 +1,7 @@
 module Pdf.Cos
 
+import Sable.Text
+
 // The parser: a file's bytes read into a `CosDocument` (ISO 32000-2 7.5),
 // through classic cross-reference tables (7.5.4), cross-reference streams
 // (7.5.8) and object streams (7.5.7), hybrid files (7.5.8.4) and
@@ -17,9 +19,9 @@ module Pdf.Cos
 //
 // `CosDocument.parse(_:options:)` is the way in.
 final class CosParser {
-    let data: U8[>..]
+    let data: U8[]
     let options: ParseOptions
-    var warnings: ParseWarning[>..]
+    var warnings: ParseWarning[]
 
     // Bytes before the header: offsets that do not hold what they should
     // are tried this much further on (7.5.2).
@@ -49,8 +51,8 @@ final class CosParser {
     var tooDeep: Bool
 
     // Where `endstream` and `endobj` are, found once when first needed.
-    var endstreams: Int[>..]?
-    var endobjs: Int[>..]?
+    var endstreams: Int[]?
+    var endobjs: Int[]?
 
     // What opens an encrypted file (#15), the handler it opened, and the
     // number of the encryption dictionary, which is never decrypted
@@ -65,7 +67,7 @@ final class CosParser {
     // is not kept.
     static var maxNumber: Int => 2147483647
 
-    init(_ data: U8[>..], options: ParseOptions, opener: (any SecurityOpener)? = none) {
+    init(_ data: U8[], options: ParseOptions, opener: (any SecurityOpener)? = none) {
         self.data = data
         self.options = options
         self.opener = opener
@@ -155,7 +157,7 @@ final class CosParser {
         }
 
         document.isLinearized = linearized()
-        var corrections: (ObjectReference, Int)[>..] = []
+        var corrections: (ObjectReference, Int)[] = []
         _ = document.walkPages(warnings: &warnings, corrections: &corrections)
         for (reference, count) in corrections {
             if var node = document.objects[reference]?.dictionaryValue {
@@ -206,7 +208,7 @@ final class CosParser {
             dictionary.set(CosName("CF"), .Dictionary(filters))
         }
 
-        var identifier: U8[>..] = []
+        var identifier: U8[] = []
         if let array = resolve(trailer.get(CosName.ID) ?? .Null).arrayValue, array.count >= 1, let first = resolve(array[0]).stringValue {
             identifier = first.bytes
         } else {
@@ -370,7 +372,7 @@ final class CosParser {
     // The header (7.5.2): `%PDF-` and a version, within the first 1,024
     // bytes. Bytes before it shift the offsets that count from it.
     fn readHeader() {
-        let marker: U8[>..] = [0x25, 0x50, 0x44, 0x46, 0x2D]
+        let marker: U8[] = [0x25, 0x50, 0x44, 0x46, 0x2D]
         let window = data.count < 1024 ? data.count : 1024
         guard let at = CosParser.find(marker, in: data, from: 0, to: window) else {
             warn("there is no %PDF- header in the first 1024 bytes", at: 0)
@@ -400,7 +402,7 @@ final class CosParser {
     // first, along `/Prev` (and `/XRefStm`) to the first; or what is wrong
     // with them, for repair.
     fn readCrossReference() throws(CosParseError) -> (String, Int)? {
-        let keyword: U8[>..] = "startxref".utf8.toArray()
+        let keyword: U8[] = "startxref".utf8.toArray()
         guard let at = CosParser.findLast(keyword, in: data) else {
             return ("there is no startxref", data.count)
         }
@@ -462,7 +464,7 @@ final class CosParser {
     // The section at the offset, or the offset past the header's shift: a
     // table and its trailer, or a cross-reference stream.
     fn readSection(at offset: Int) -> XrefSection? {
-        var candidates: Int[>..] = [offset]
+        var candidates: Int[] = [offset]
         if shift > 0 && offset + shift < data.count {
             candidates.append(offset + shift)
         }
@@ -489,7 +491,7 @@ final class CosParser {
     // (7.5.5); in a hybrid file, the stream `/XRefStm` names too (7.5.8.4),
     // whose entries stand for objects the table does not have in use.
     fn readTable(_ lexer: inout CosLexer) -> XrefSection? {
-        var entries: (Int, CrossReferenceEntry)[>..] = []
+        var entries: (Int, CrossReferenceEntry)[] = []
         var used: [Int: Bool] = [:]
         var odd = false
         let start = lexer.position
@@ -579,7 +581,7 @@ final class CosParser {
             }
 
             if let hidden = hidden {
-                var merged: (Int, CrossReferenceEntry)[>..] = []
+                var merged: (Int, CrossReferenceEntry)[] = []
                 for (number, location) in hidden.entries {
                     if !used.contains(number) {
                         merged.append((number, location))
@@ -612,7 +614,7 @@ final class CosParser {
     // real files have them, with any count of digits, and with one byte or
     // three of end of line. Its offset, generation, whether it is in use,
     // and its length.
-    static fn tableEntry(_ data: U8[>..], at start: Int) -> (Int, Int, Bool, Int)? {
+    static fn tableEntry(_ data: U8[], at start: Int) -> (Int, Int, Bool, Int)? {
         var i = start
         var offset = 0
         var digits = 0
@@ -683,7 +685,7 @@ final class CosParser {
         }
 
         structural[number] = true
-        var w: Int[>..] = []
+        var w: Int[] = []
         for width in widths.elements {
             guard let value = width.intValue, value >= 0, value <= 8 else {
                 warn("a cross-reference stream's /W has a width that is not 0 to 8", at: offset, object: number)
@@ -694,7 +696,7 @@ final class CosParser {
         }
 
         let size = dictionary.int(CosName.Size) ?? 0
-        var index: (Int, Int)[>..] = []
+        var index: (Int, Int)[] = []
         if let array = dictionary.array(CosName("Index")) {
             var i = 0
             while i + 1 < array.count {
@@ -710,7 +712,7 @@ final class CosParser {
 
         let decoded = decode(stream, at: offset, object: number)
         let width = w[0] + w[1] + w[2]
-        var entries: (Int, CrossReferenceEntry)[>..] = []
+        var entries: (Int, CrossReferenceEntry)[] = []
         if width == 0 {
             warn("a cross-reference stream's entries are 0 bytes wide", at: offset, object: number)
             return XrefSection { entries: entries, trailer: dictionary }
@@ -762,7 +764,7 @@ final class CosParser {
 
     // A big-endian field of so many bytes; past 7 bytes, too large to be
     // an offset, and so read as the largest.
-    static fn field(_ data: U8[>..], at start: Int, width: Int) -> Int {
+    static fn field(_ data: U8[], at start: Int, width: Int) -> Int {
         var value = 0
         var i = 0
         while i < width {
@@ -780,8 +782,8 @@ final class CosParser {
     // A stream's data decoded leniently: what the filters made before any
     // damage, with a warning; nothing, with a warning, if they could not
     // run at all.
-    fn decode(_ stream: CosStream, at offset: Int, object: Int) -> U8[>..] {
-        var filterWarnings: FilterWarning[>..] = []
+    fn decode(_ stream: CosStream, at offset: Int, object: Int) -> U8[] {
+        var filterWarnings: FilterWarning[] = []
         do {
             let chain = try FilterChain(dictionary: stream.dictionary, resolver: none)
             let decoded = try chain.decode(stream.data, limits: options.filterLimits, warnings: &filterWarnings)
@@ -857,8 +859,8 @@ final class CosParser {
         structural = [:]
         var lastTrailer: CosDictionary? = none
         var streamTrailer: CosDictionary? = none
-        var streams: Int[>..] = []
-        var catalogs: Int[>..] = []
+        var streams: Int[] = []
+        var catalogs: Int[] = []
         var found = 0
 
         scanning = true
@@ -968,7 +970,7 @@ final class CosParser {
 
     // The start, number and generation of `N G obj` whose `obj` is at the
     // offset, read backwards, or none.
-    static fn objectBefore(_ data: U8[>..], keyword: Int) -> (Int, Int, Int)? {
+    static fn objectBefore(_ data: U8[], keyword: Int) -> (Int, Int, Int)? {
         var i = keyword - 1
         var spaces = 0
         while i >= 0 && CosLexer.isSpace(data[i]) && spaces < 16 {
@@ -1029,8 +1031,8 @@ final class CosParser {
     // read. The trailer goes with them, without the entries only the
     // cross-reference data needs.
     fn load(into document: inout CosDocument) throws(CosParseError) {
-        var inFile: Int[>..] = []
-        var inStreams: (Int, Int, Int)[>..] = []
+        var inFile: Int[] = []
+        var inStreams: (Int, Int, Int)[] = []
         for number in sortedNumbers() {
             match xref[number]! {
                 case .InUse(_, _) => inFile.append(number)
@@ -1100,8 +1102,8 @@ final class CosParser {
         document.trailer = cleaned
     }
 
-    fn sortedNumbers() -> Int[>..] {
-        var numbers: Int[>..] = []
+    fn sortedNumbers() -> Int[] {
+        var numbers: Int[] = []
         for (number, _) in xref {
             numbers.append(number)
         }
@@ -1647,7 +1649,7 @@ final class CosParser {
         return false
     }
 
-    static fn holds(_ data: U8[>..], _ text: String, at offset: Int) -> Bool {
+    static fn holds(_ data: U8[], _ text: String, at offset: Int) -> Bool {
         let bytes = text.utf8.toArray()
         if offset < 0 || offset + bytes.count > data.count {
             return false
@@ -1667,7 +1669,7 @@ final class CosParser {
     }
 
     // The first offset in [from, to) where the pattern starts, or none.
-    static fn find(_ pattern: U8[>..], in data: U8[>..], from: Int, to: Int) -> Int? {
+    static fn find(_ pattern: U8[], in data: U8[], from: Int, to: Int) -> Int? {
         var i = from
         while i + pattern.count <= to {
             var j = 0
@@ -1686,7 +1688,7 @@ final class CosParser {
     }
 
     // The last offset where the pattern starts, or none.
-    static fn findLast(_ pattern: U8[>..], in data: U8[>..]) -> Int? {
+    static fn findLast(_ pattern: U8[], in data: U8[]) -> Int? {
         var i = data.count - pattern.count
         while i >= 0 {
             var j = 0
@@ -1705,8 +1707,8 @@ final class CosParser {
     }
 
     // Every offset where the pattern starts, in order.
-    static fn findAll(_ pattern: U8[>..], in data: U8[>..]) -> Int[>..] {
-        var found: Int[>..] = []
+    static fn findAll(_ pattern: U8[], in data: U8[]) -> Int[] {
+        var found: Int[] = []
         var i = 0
         while i + pattern.count <= data.count {
             if data[i] == pattern[0] {
@@ -1729,7 +1731,7 @@ final class CosParser {
     }
 
     // The first of the sorted offsets at or after the offset, or none.
-    static fn firstAtOrAfter(_ offset: Int, in sorted: Int[>..]) -> Int? {
+    static fn firstAtOrAfter(_ offset: Int, in sorted: Int[]) -> Int? {
         var low = 0
         var high = sorted.count
         while low < high {
@@ -1748,14 +1750,14 @@ final class CosParser {
 // One cross-reference section: its entries, the table's or stream's own
 // first, and its trailer.
 struct XrefSection {
-    let entries: (Int, CrossReferenceEntry)[>..]
+    let entries: (Int, CrossReferenceEntry)[]
     let trailer: CosDictionary
 }
 
 // An object stream's decoded data, its objects in order with their
 // offsets in it, and the first offset of each number.
 struct ObjectStreamData {
-    let data: U8[>..]
-    var order: (Int, Int)[>..]
+    let data: U8[]
+    var order: (Int, Int)[]
     var offsets: [Int: Int]
 }

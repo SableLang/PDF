@@ -37,7 +37,7 @@ public struct Placeholders {
     init() { }
 
     // The words, each once, in the order the passage has them.
-    static let words: String[>..] = [
+    static let words: String[] = [
         "sed", "ut", "perspiciatis", "unde", "omnis", "iste", "natus", "error", "sit",
         "voluptatem", "accusantium", "doloremque", "laudantium", "totam", "rem", "aperiam",
         "eaque", "ipsa", "quae", "ab", "illo", "inventore", "veritatis", "et", "quasi",
@@ -65,10 +65,10 @@ public struct Placeholders {
     ]
 
     // The words of more than eight letters.
-    static let longWords: String[>..] = Placeholders.words.filter { $0.count > 8 }
+    static let longWords: String[] = Placeholders.words.filter { $0.count > 8 }
 
     // The 19 hues of the palette, each as its lighten3 and its medium shade.
-    static let backgroundColors: Color[>..] = [
+    static let backgroundColors: Color[] = [
         Colors.Red.lighten3, Colors.Pink.lighten3, Colors.Purple.lighten3, Colors.DeepPurple.lighten3,
         Colors.Indigo.lighten3, Colors.Blue.lighten3, Colors.LightBlue.lighten3, Colors.Cyan.lighten3,
         Colors.Teal.lighten3, Colors.Green.lighten3, Colors.LightGreen.lighten3, Colors.Lime.lighten3,
@@ -76,7 +76,7 @@ public struct Placeholders {
         Colors.Brown.lighten3, Colors.Grey.lighten3, Colors.BlueGrey.lighten3,
     ]
 
-    static let mediumColors: Color[>..] = [
+    static let mediumColors: Color[] = [
         Colors.Red.medium, Colors.Pink.medium, Colors.Purple.medium, Colors.DeepPurple.medium,
         Colors.Indigo.medium, Colors.Blue.medium, Colors.LightBlue.medium, Colors.Cyan.medium,
         Colors.Teal.medium, Colors.Green.medium, Colors.LightGreen.medium, Colors.Lime.medium,
@@ -175,7 +175,7 @@ public struct Placeholders {
     /// A paragraph drawn from the generator.
     public static fn paragraph<G: RandomNumberGenerator>(using generator: inout G) -> String {
         let count = Placeholders.between(3, 5, using: &generator)
-        var sentences: String[>..] = []
+        var sentences: String[] = []
         for _ in 0..<count {
             sentences.append(Placeholders.sentence(using: &generator))
         }
@@ -195,7 +195,7 @@ public struct Placeholders {
     /// Paragraphs drawn from the generator.
     public static fn paragraphs<G: RandomNumberGenerator>(using generator: inout G) -> String {
         let count = Placeholders.between(2, 4, using: &generator)
-        var paragraphs: String[>..] = []
+        var paragraphs: String[] = []
         for _ in 0..<count {
             paragraphs.append(Placeholders.paragraph(using: &generator))
         }
@@ -466,12 +466,12 @@ public struct Placeholders {
     /// let image: Image<Rgba8> = try! Png.decode(Placeholders.image(400, 200))
     /// assert(image.width == 64 && image.height == 32)
     /// ```
-    public static fn image(_ width: Int, _ height: Int) -> U8[>..] {
+    public static fn image(_ width: Int, _ height: Int) -> U8[] {
         return Placeholders.shared.withLock { Placeholders.image(width, height, using: &$0) }
     }
 
     /// An image drawn from the generator.
-    public static fn image<G: RandomNumberGenerator>(_ width: Int, _ height: Int, using generator: inout G) -> U8[>..] {
+    public static fn image<G: RandomNumberGenerator>(_ width: Int, _ height: Int, using generator: inout G) -> U8[] {
         precondition(width > 0 && height > 0, "Image width and height must be greater than 0.")
         var w = width
         var h = height
@@ -515,7 +515,7 @@ public struct Placeholders {
 
     static fn randomWords<G: RandomNumberGenerator>(_ fewest: Int, _ most: Int, using generator: inout G) -> String {
         let count = Placeholders.between(fewest, most, using: &generator)
-        var chosen: String[>..] = []
+        var chosen: String[] = []
         for _ in 0..<count {
             chosen.append(Placeholders.words[Placeholders.below(Placeholders.words.count, using: &generator)])
         }

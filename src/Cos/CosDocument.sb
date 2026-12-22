@@ -8,6 +8,8 @@ import Sable.IO
 /// writes one whole.
 ///
 /// ```sable
+/// import Sable.Text
+///
 /// var document = CosDocument()
 /// var page = CosDictionary()
 /// page.set(CosName.Type, .name("Page"))
@@ -48,7 +50,7 @@ public struct CosDocument: CosResolver, Sendable {
 
     /// What the parser read past, in the order it was found: none for a
     /// document made in memory.
-    public var warnings: ParseWarning[>..]
+    public var warnings: ParseWarning[]
 
     /// Whether the file the document was read from is linearised: its
     /// first object is a linearization dictionary (Annex F).
@@ -117,21 +119,21 @@ public struct CosDocument: CosResolver, Sendable {
     /// once: a node reached a second time (a loop, or a page in two places)
     /// is skipped, as qpdf skips it, and so is what is deeper. The parser
     /// warns of each when it reads the file.
-    public var pages: PageView[>..] {
+    public var pages: PageView[] {
         get {
-            var warnings: ParseWarning[>..] = []
-            var corrections: (ObjectReference, Int)[>..] = []
+            var warnings: ParseWarning[] = []
+            var corrections: (ObjectReference, Int)[] = []
             return walkPages(warnings: &warnings, corrections: &corrections)
         }
     }
 
-    static let inheritable: CosName[>..] = [CosName.Resources, CosName.MediaBox, CosName.CropBox, CosName.Rotate]
+    static let inheritable: CosName[] = [CosName.Resources, CosName.MediaBox, CosName.CropBox, CosName.Rotate]
 
     // The pages, with a warning for each node skipped, each `/Count` that
     // is wrong and each page with no media box; and the `/Count` each node
     // whose count is wrong should have.
-    fn walkPages(warnings: inout ParseWarning[>..], corrections: inout (ObjectReference, Int)[>..]) -> PageView[>..] {
-        var views: PageView[>..] = []
+    fn walkPages(warnings: inout ParseWarning[], corrections: inout (ObjectReference, Int)[]) -> PageView[] {
+        var views: PageView[] = []
         guard let root = catalog?.get(CosName.Pages) else {
             return views
         }
@@ -142,7 +144,7 @@ public struct CosDocument: CosResolver, Sendable {
     }
 
     // The node walked; how many pages are under it.
-    fn walk(_ node: CosObject, inherited: CosDictionary, depth: Int, seen: inout [ObjectReference: Bool], views: inout PageView[>..], warnings: inout ParseWarning[>..], corrections: inout (ObjectReference, Int)[>..]) -> Int {
+    fn walk(_ node: CosObject, inherited: CosDictionary, depth: Int, seen: inout [ObjectReference: Bool], views: inout PageView[], warnings: inout ParseWarning[], corrections: inout (ObjectReference, Int)[]) -> Int {
         let reference = node.referenceValue
         let number = reference?.number
         if depth > 256 {
@@ -225,7 +227,7 @@ public struct CosDocument: CosResolver, Sendable {
 
         // Numbers in the order the walk reaches each object, breadth first.
         var numbers: [ObjectReference: Int] = [:]
-        var order: ObjectReference[>..] = []
+        var order: ObjectReference[] = []
         CosDocument.reach(.Dictionary(trailer), depth: 0, objects: objects, numbers: &numbers, order: &order)
         var next = 0
         while next < order.count {
@@ -281,7 +283,7 @@ public struct CosDocument: CosResolver, Sendable {
     // Each reference to an existing object not yet numbered is numbered,
     // and kept to be walked in its turn. Objects deeper than 512 are not
     // walked; `renumbered` refuses them.
-    static fn reach(_ object: CosObject, depth: Int, objects: [ObjectReference: CosObject], numbers: inout [ObjectReference: Int], order: inout ObjectReference[>..]) {
+    static fn reach(_ object: CosObject, depth: Int, objects: [ObjectReference: CosObject], numbers: inout [ObjectReference: Int], order: inout ObjectReference[]) {
         if depth > 512 {
             return
         }
@@ -328,7 +330,7 @@ public struct CosDocument: CosResolver, Sendable {
                 return .Null
             }
             case .Array(let array) => {
-                var elements: CosObject[>..] = []
+                var elements: CosObject[] = []
                 for element in array.elements {
                     elements.append(try CosDocument.renumbered(element, depth: depth + 1, numbers: numbers))
                 }

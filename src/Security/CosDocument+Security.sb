@@ -18,13 +18,15 @@ extension CosDocument {
     /// `security`, and the trailer keeps no `/Encrypt`.
     ///
     /// ```sable
+    /// import Sable.Text
+    ///
     /// var document = CosDocument()
     /// var catalog = CosDictionary()
     /// catalog.set(CosName.Type, .name("Catalog"))
     /// catalog.set(CosName.Title, .text("Secret"))
     /// document.trailer.set(CosName.Root, .Reference(document.add(.Dictionary(catalog))))
     ///
-    /// let identifier: U8[>..] = [9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6]
+    /// let identifier: U8[] = [9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6]
     /// let encryption = try! StandardSecurityHandler.standard(revision: .R4, userPassword: "open", fileIdentifier: identifier)
     /// var file = MemoryStream()
     /// try! document.write(to: &file, options: CosWriteOptions(compress: false, security: encryption))
@@ -35,7 +37,7 @@ extension CosDocument {
     /// assert(read.isEncrypted && !read.trailer.contains(CosName.Encrypt))
     /// assert((try? CosDocument.parse(file.bytes, password: "shut")) == none)
     /// ```
-    public static fn parse(_ bytes: U8[>..], password: String, options: ParseOptions = ParseOptions()) throws(CosParseError) -> CosDocument {
+    public static fn parse(_ bytes: U8[], password: String, options: ParseOptions = ParseOptions()) throws(CosParseError) -> CosDocument {
         return try CosDocument.parse(bytes, options: options, opener: PasswordOpener { password: password })
     }
 
@@ -51,7 +53,7 @@ extension CosDocument {
 struct PasswordOpener: SecurityOpener {
     let password: String
 
-    fn open(_ dictionary: CosDictionary, fileIdentifier: U8[>..]) throws(CosParseError) -> any DocumentSecurity {
+    fn open(_ dictionary: CosDictionary, fileIdentifier: U8[]) throws(CosParseError) -> any DocumentSecurity {
         do {
             return try StandardSecurityHandler.open(dictionary: dictionary, fileIdentifier: fileIdentifier, password: password)
         } catch {

@@ -54,9 +54,9 @@ fn isIo(_ error: DocumentError?) -> Bool {
 final class PagesCanvas: DocumentCanvas {
     let proxy = ProxyCanvas(target: TrackingCanvas(kind: .Discard))
     var recorder: RecordingCanvas? = none
-    var sizes: SizeF[>..] = []
-    var pages: PageSnapshot[>..] = []
-    var events: String[>..] = []
+    var sizes: SizeF[] = []
+    var pages: PageSnapshot[] = []
+    var events: String[] = []
     var failEndPage: (any Error)? = none
     var failEndDocument = false
 
@@ -100,9 +100,9 @@ struct Drawn {
     let bounds: RectF
 }
 
-fn drawn(_ page: PageSnapshot) -> Drawn[>..] {
+fn drawn(_ page: PageSnapshot) -> Drawn[] {
     let list = page.list
-    var all: Drawn[>..] = []
+    var all: Drawn[] = []
     for index in 0..<list.count {
         if case .FillPath(_, let paint, _) = list.command(at: index) {
             all.append(Drawn(paint: list.paint(at: paint), bounds: list.bounds(at: index)))
@@ -112,8 +112,8 @@ fn drawn(_ page: PageSnapshot) -> Drawn[>..] {
     return all
 }
 
-fn drawn(_ canvas: PagesCanvas) -> Drawn[>..][>..] {
-    var all: Drawn[>..][>..] = []
+fn drawn(_ canvas: PagesCanvas) -> Drawn[][] {
+    var all: Drawn[][] = []
     for page in canvas.pages {
         all.append(drawn(page))
     }
@@ -134,7 +134,7 @@ final class Page: Element {
         super.init()
     }
 
-    override fn children() -> Element[>..] => [child]
+    override fn children() -> Element[] => [child]
 
     override fn createProxy(_ wrap: (Element) -> Element) {
         child = wrap(child)
@@ -225,7 +225,7 @@ fn headed(header: Element, body: Element) -> Element {
 final class PageNumber: Element, PageContextAware {
     var pageContext = PageContext()
     let growsWithTotal: Bool
-    var seen: String[>..] = []
+    var seen: String[] = []
     var calls = 0
 
     init(growsWithTotal: Bool = false) {
@@ -256,7 +256,7 @@ final class Sectioned: Element, PageContextAware {
     var pageContext = PageContext()
     let name: String
     let reads: String
-    var read: String[>..] = []
+    var read: String[] = []
 
     init(_ name: String, reads: String) {
         self.name = name
@@ -279,7 +279,7 @@ final class Sectioned: Element, PageContextAware {
 
 // Elements one after another, each on pages of its own until it is drawn
 // in full: a column with a page break between its items.
-fn sequence(_ items: Element[>..]) -> Element {
+fn sequence(_ items: Element[]) -> Element {
     let root = Container.detached()
     root.column { column in
         for index in 0..<items.count {

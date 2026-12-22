@@ -6,10 +6,11 @@ module Ascii85CodecTests
 
 import Sable.Testing
 import Pdf.Cos
+import Sable.Text
 
-fn bytes(_ text: String) -> U8[>..] => text.utf8.toArray()
+fn bytes(_ text: String) -> U8[] => text.utf8.toArray()
 
-fn decode(_ text: String) throws(FilterError) -> U8[>..] {
+fn decode(_ text: String) throws(FilterError) -> U8[] {
     return try FilterChain([.Ascii85]).decode(bytes(text))
 }
 
@@ -52,7 +53,7 @@ fn whatFollowsTheEndIsIgnored() throws {
 @test
 fn aMissingOrBrokenEndIsAWarning() throws {
     let chain = try FilterChain([.Ascii85])
-    var warnings: FilterWarning[>..] = []
+    var warnings: FilterWarning[] = []
     expect(try chain.decode(bytes("9jqo^"), warnings: &warnings) == bytes("Man "))
     expect(warnings == [FilterWarning(filter: .Ascii85, message: "the data ends without ~>")])
     warnings = []
@@ -75,7 +76,7 @@ fn damageIsCorrupt(_ text: String, _ what: String) {
 
 @test
 fn damageKeepsWhatCameBeforeIt() throws {
-    var warnings: FilterWarning[>..] = []
+    var warnings: FilterWarning[] = []
     let data = try FilterChain([.Ascii85]).decode(bytes("9jqo^9jz~>"), warnings: &warnings)
     expect(data == bytes("Man "))
     expect(warnings == [FilterWarning(filter: .Ascii85, message: "the data is corrupt: z inside a group, at 7")])
@@ -83,7 +84,7 @@ fn damageKeepsWhatCameBeforeIt() throws {
 
 @test
 fn randomBytesRoundTrip() {
-    forAll { (data: U8[>..]) in
+    forAll { (data: U8[]) in
         expect(try! decode(encode(data)) == data)
     }
 

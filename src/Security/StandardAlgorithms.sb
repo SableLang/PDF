@@ -10,15 +10,15 @@ import Sable.Crypto
 package struct StandardAlgorithms {
     // The 32 bytes a password of revisions 2 to 4 is padded with
     // (7.6.4.3.2, Algorithm 2, step a).
-    package static let padding: U8[>..] = [
+    package static let padding: U8[] = [
         0x28, 0xBF, 0x4E, 0x5E, 0x4E, 0x75, 0x8A, 0x41, 0x64, 0x00, 0x4E, 0x56, 0xFF, 0xFA, 0x01, 0x08,
         0x2E, 0x2E, 0x00, 0xB6, 0xD0, 0x68, 0x3E, 0x80, 0x2F, 0x0C, 0xA9, 0xFE, 0x64, 0x53, 0x69, 0x7A,
     ]
 
     // The password cut to 32 bytes, or made up to 32 with the start of the
     // padding.
-    package static fn padded(_ password: U8[:]) -> U8[>..] {
-        var result: U8[>..] = []
+    package static fn padded(_ password: U8[:]) -> U8[] {
+        var result: U8[] = []
         result.reserveCapacity(32)
         var i = 0
         while i < password.count && i < 32 {
@@ -34,7 +34,7 @@ package struct StandardAlgorithms {
     // for RC4 and AES-128: MD5 of the file key, the low three bytes of the
     // object number and the low two of the generation (low first), and
     // for AES "sAlT"; its first n + 5 bytes, at most 16.
-    package static fn objectKey(fileKey: U8[:], object: ObjectReference, aes: Bool) -> U8[>..] {
+    package static fn objectKey(fileKey: U8[:], object: ObjectReference, aes: Bool) -> U8[] {
         var md5 = Insecure.Md5()
         md5.update(fileKey)
         md5.update([(object.number & 0xFF) as U8, ((object.number >> 8) & 0xFF) as U8, ((object.number >> 16) & 0xFF) as U8, (object.generation & 0xFF) as U8, ((object.generation >> 8) & 0xFF) as U8])
@@ -52,7 +52,7 @@ package struct StandardAlgorithms {
     // first), the first string of `/ID`, and for revision 4 with
     // unencrypted metadata FF FF FF FF; for revisions 3 and 4, MD5 of its
     // first n bytes 50 times more; the first n bytes.
-    package static fn fileKey(password: U8[:], owner: U8[:], permissions: I32, fileIdentifier: U8[:], revision: SecurityRevision, length: Int, encryptMetadata: Bool) -> U8[>..] {
+    package static fn fileKey(password: U8[:], owner: U8[:], permissions: I32, fileIdentifier: U8[:], revision: SecurityRevision, length: Int, encryptMetadata: Bool) -> U8[] {
         var md5 = Insecure.Md5()
         md5.update(StandardAlgorithms.padded(password))
         md5.update(owner[0..<(owner.count < 32 ? owner.count : 32)])
@@ -74,7 +74,7 @@ package struct StandardAlgorithms {
 
     // Algorithm 3, steps a to d: the RC4 key `/O` is made with, from the
     // owner password (or the user password when the owner's is empty).
-    package static fn ownerKey(password: U8[:], revision: SecurityRevision, length: Int) -> U8[>..] {
+    package static fn ownerKey(password: U8[:], revision: SecurityRevision, length: Int) -> U8[] {
         var digest = Insecure.Md5.hash(StandardAlgorithms.padded(password)).bytes
         if revision >= .R3 {
             for _ in 0..<50 {
@@ -89,7 +89,7 @@ package struct StandardAlgorithms {
     // Algorithm 3 (7.6.4.4.2): `/O`, the padded user password encrypted
     // with RC4 under the owner key; for revisions 3 and 4, 19 times more,
     // the key's every byte XORed with the pass's number.
-    package static fn ownerValue(ownerPassword: U8[:], userPassword: U8[:], revision: SecurityRevision, length: Int) -> U8[>..] {
+    package static fn ownerValue(ownerPassword: U8[:], userPassword: U8[:], revision: SecurityRevision, length: Int) -> U8[] {
         let key = StandardAlgorithms.ownerKey(password: ownerPassword.isEmpty ? userPassword : ownerPassword, revision: revision, length: length)
         var value = Rc4.apply(key: key, StandardAlgorithms.padded(userPassword))
         if revision >= .R3 {
@@ -105,7 +105,7 @@ package struct StandardAlgorithms {
     // Revision 2: the padding encrypted with RC4. Revisions 3 and 4: MD5
     // of the padding and the first `/ID` string, encrypted 20 times as in
     // Algorithm 3, then 16 bytes of the padding, which are arbitrary.
-    package static fn userValue(fileKey: U8[:], revision: SecurityRevision, fileIdentifier: U8[:]) -> U8[>..] {
+    package static fn userValue(fileKey: U8[:], revision: SecurityRevision, fileIdentifier: U8[:]) -> U8[] {
         if revision == .R2 {
             return Rc4.apply(key: fileKey, StandardAlgorithms.padding)
         }
@@ -125,7 +125,7 @@ package struct StandardAlgorithms {
     // Algorithm 6 (7.6.4.4.5): the file key, if the password is the user
     // password: `/U` made from it matches the file's, all 32 bytes for
     // revision 2 and the first 16 for 3 and 4.
-    package static fn authenticateUser(password: U8[:], owner: U8[:], user: U8[:], permissions: I32, fileIdentifier: U8[:], revision: SecurityRevision, length: Int, encryptMetadata: Bool) -> U8[>..]? {
+    package static fn authenticateUser(password: U8[:], owner: U8[:], user: U8[:], permissions: I32, fileIdentifier: U8[:], revision: SecurityRevision, length: Int, encryptMetadata: Bool) -> U8[]? {
         let key = StandardAlgorithms.fileKey(password: password, owner: owner, permissions: permissions, fileIdentifier: fileIdentifier, revision: revision, length: length, encryptMetadata: encryptMetadata)
         let made = StandardAlgorithms.userValue(fileKey: key, revision: revision, fileIdentifier: fileIdentifier)
         let compared = revision == .R2 ? 32 : 16
@@ -140,7 +140,7 @@ package struct StandardAlgorithms {
     // password is the owner password: `/O` decrypted with the owner key
     // (19 down to 0 XORed into it for revisions 3 and 4); whether it is,
     // Algorithm 6 then tells.
-    package static fn userPassword(fromOwner password: U8[:], owner: U8[:], revision: SecurityRevision, length: Int) -> U8[>..] {
+    package static fn userPassword(fromOwner password: U8[:], owner: U8[:], revision: SecurityRevision, length: Int) -> U8[] {
         let key = StandardAlgorithms.ownerKey(password: password, revision: revision, length: length)
         var value = owner[0..<(owner.count < 32 ? owner.count : 32)].toArray()
         if revision == .R2 {
@@ -165,7 +165,7 @@ package struct StandardAlgorithms {
     // picks SHA-256, -384 or -512 of E for the next K; after the 64th
     // round, it stops once E's last byte is at most the round's number
     // less 32. The hash is K's first 32 bytes.
-    package static fn hash(password: U8[:], salt: U8[:], userData: U8[:], revision: SecurityRevision) -> U8[>..] {
+    package static fn hash(password: U8[:], salt: U8[:], userData: U8[:], revision: SecurityRevision) -> U8[] {
         var sha = Sha256()
         sha.update(password)
         sha.update(salt)
@@ -177,11 +177,11 @@ package struct StandardAlgorithms {
 
         var round = 0
         while true {
-            var block: U8[>..] = []
+            var block: U8[] = []
             block.append(contentsOf: password)
             block.append(contentsOf: k)
             block.append(contentsOf: userData)
-            var k1: U8[>..] = []
+            var k1: U8[] = []
             k1.reserveCapacity(block.count * 64)
             for _ in 0..<64 {
                 k1.append(contentsOf: block)
@@ -215,7 +215,7 @@ package struct StandardAlgorithms {
     // first 32 bytes, and the key is `/OE` decrypted under its hash with
     // the owner key salt (bytes 40 to 47); or the same with `/U`, `/UE`
     // and no user data for the user password; or the password is wrong.
-    package static fn fileKey(password: U8[:], owner: U8[:], user: U8[:], ownerEncrypted: U8[:], userEncrypted: U8[:], revision: SecurityRevision) -> (U8[>..], Bool)? {
+    package static fn fileKey(password: U8[:], owner: U8[:], user: U8[:], ownerEncrypted: U8[:], userEncrypted: U8[:], revision: SecurityRevision) -> (U8[], Bool)? {
         let prepared = password[0..<(password.count < 127 ? password.count : 127)]
         let udata = user[0..<48]
         if constantTimeEquals(StandardAlgorithms.hash(password: prepared, salt: owner[32..<40], userData: udata, revision: revision)[0..<32], owner[0..<32]) {
@@ -234,7 +234,7 @@ package struct StandardAlgorithms {
     // Algorithm 8 (7.6.4.4.7): `/U`, the user password's hash with the
     // validation salt, then both salts; and `/UE`, the file key encrypted
     // under its hash with the key salt.
-    package static fn userValues(password: U8[:], fileKey: U8[:], validationSalt: U8[:], keySalt: U8[:]) -> (U8[>..], U8[>..]) {
+    package static fn userValues(password: U8[:], fileKey: U8[:], validationSalt: U8[:], keySalt: U8[:]) -> (U8[], U8[]) {
         var user = StandardAlgorithms.hash(password: password, salt: validationSalt, userData: [], revision: .R6)
         user.append(contentsOf: validationSalt)
         user.append(contentsOf: keySalt)
@@ -244,7 +244,7 @@ package struct StandardAlgorithms {
 
     // Algorithm 9 (7.6.4.4.8): `/O` and `/OE`, as Algorithm 8 with the
     // owner password and the 48 bytes of `/U` as user data.
-    package static fn ownerValues(password: U8[:], fileKey: U8[:], validationSalt: U8[:], keySalt: U8[:], user: U8[:]) -> (U8[>..], U8[>..]) {
+    package static fn ownerValues(password: U8[:], fileKey: U8[:], validationSalt: U8[:], keySalt: U8[:], user: U8[:]) -> (U8[], U8[]) {
         var owner = StandardAlgorithms.hash(password: password, salt: validationSalt, userData: user, revision: .R6)
         owner.append(contentsOf: validationSalt)
         owner.append(contentsOf: keySalt)
@@ -256,7 +256,7 @@ package struct StandardAlgorithms {
     // first, then FF FF FF FF), T or F for `/EncryptMetadata`, "adb" and
     // four arbitrary bytes, encrypted with AES-256 in ECB mode under the
     // file key.
-    package static fn perms(permissions: I32, encryptMetadata: Bool, fileKey: U8[:], filler: U8[:]) -> U8[>..] {
+    package static fn perms(permissions: I32, encryptMetadata: Bool, fileKey: U8[:], filler: U8[:]) -> U8[] {
         var block = StandardAlgorithms.littleEndian(permissions)
         block.append(contentsOf: [0xFF, 0xFF, 0xFF, 0xFF])
         block.append(encryptMetadata ? 0x54 : 0x46)
@@ -285,24 +285,24 @@ package struct StandardAlgorithms {
 
     // 32 bytes encrypted or decrypted with AES-256-CBC, the vector zero and
     // no padding (`/OE`, `/UE`).
-    package static fn aes256(encrypt data: U8[:], key: U8[:]) -> U8[>..] {
+    package static fn aes256(encrypt data: U8[:], key: U8[:]) -> U8[] {
         let cipher = try! Hazmat.AesCbc(key: SymmetricKey(key))
-        return try! cipher.encrypt(data, iv: U8[>..](repeating: 0, count: 16), padding: .None)
+        return try! cipher.encrypt(data, iv: U8[](repeating: 0, count: 16), padding: .None)
     }
 
-    package static fn aes256(decrypt data: U8[:], key: U8[:]) -> U8[>..] {
+    package static fn aes256(decrypt data: U8[:], key: U8[:]) -> U8[] {
         let cipher = try! Hazmat.AesCbc(key: SymmetricKey(key))
-        return try! cipher.decrypt(data, iv: U8[>..](repeating: 0, count: 16), padding: .None)
+        return try! cipher.decrypt(data, iv: U8[](repeating: 0, count: 16), padding: .None)
     }
 
     // The value as four bytes, low first.
-    package static fn littleEndian(_ value: I32) -> U8[>..] {
+    package static fn littleEndian(_ value: I32) -> U8[] {
         let bits = U32.truncating(value)
         return [(bits & 0xFF) as U8, ((bits >> 8) & 0xFF) as U8, ((bits >> 16) & 0xFF) as U8, ((bits >> 24) & 0xFF) as U8]
     }
 
     // The key with every byte XORed with the number.
-    static fn xor(_ key: U8[:], _ pass: Int) -> U8[>..] {
+    static fn xor(_ key: U8[:], _ pass: Int) -> U8[] {
         var result = key.toArray()
         for i in 0..<result.count {
             result[i] = result[i] ^ (pass as U8)

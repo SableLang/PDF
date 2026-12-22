@@ -42,15 +42,15 @@ fn at(_ id: String, _ x: F32, _ y: F32, _ width: F32, _ height: F32) -> Drawn {
 struct Page {
     let width: F32
     let height: F32
-    let drawn: Drawn[>..]
+    let drawn: Drawn[]
 }
 
-fn page(_ width: F32, _ height: F32, _ drawn: Drawn[>..] = []) -> Page {
+fn page(_ width: F32, _ height: F32, _ drawn: Drawn[] = []) -> Page {
     return Page(width: width, height: height, drawn: drawn)
 }
 
 final class Log {
-    var drawn: Drawn[>..] = []
+    var drawn: Drawn[] = []
 }
 
 // Records where it is drawn and passes everything to its child: QuestPDF's
@@ -66,7 +66,7 @@ final class Mock: Element {
         super.init()
     }
 
-    override fn children() -> Element[>..] => [child]
+    override fn children() -> Element[] => [child]
 
     override fn createProxy(_ wrap: (Element) -> Element) {
         child = wrap(child)
@@ -181,7 +181,7 @@ final class Continuous: Element, Stateful {
 }
 
 struct Outcome {
-    let pages: Page[>..]
+    let pages: Page[]
     let error: String?
 }
 
@@ -200,7 +200,7 @@ fn run(_ root: Element, _ log: Log, _ width: F32, _ height: F32, direction: Cont
 
     root.resetStatefulElements(hard: true)
     let space = Size(width: width, height: height)
-    var pages: Page[>..] = []
+    var pages: Page[] = []
     for number in 1..<21 {
         log.drawn = []
         let plan = root.measure(space)
@@ -231,7 +231,7 @@ fn run(_ root: Element, _ log: Log, _ width: F32, _ height: F32, direction: Cont
 // Whether two lengths are the same within Size.epsilon.
 fn near(_ a: F32, _ b: F32) -> Bool => (a - b).abs() <= Size.epsilon
 
-fn same(_ actual: Page[>..], _ expected: Page[>..]) -> Bool {
+fn same(_ actual: Page[], _ expected: Page[]) -> Bool {
     if actual.count != expected.count {
         return false
     }
@@ -256,7 +256,7 @@ fn same(_ actual: Page[>..], _ expected: Page[>..]) -> Bool {
 }
 
 // Lays the content out and checks the pages against `expected`.
-fn expectPages(_ outcome: Outcome, _ expected: Page[>..], file: String = #file, line: Int = #line) {
+fn expectPages(_ outcome: Outcome, _ expected: Page[], file: String = #file, line: Int = #line) {
     expect(outcome.error == none, "no layout error: \(outcome.error ?? "")", file: file, line: line)
     expect(same(outcome.pages, expected), "pages: \(outcome.pages)\nexpected: \(expected)", file: file, line: line)
 }
@@ -298,8 +298,8 @@ fn bodyOf(_ root: Container) -> Table {
 }
 
 // The cells' places, as (row, column) pairs, in declaration order.
-fn places(_ part: Table) -> (Int, Int)[>..] {
-    var all: (Int, Int)[>..] = []
+fn places(_ part: Table) -> (Int, Int)[] {
+    var all: (Int, Int)[] = []
     for cell in part.cells {
         all.append((cell.rowNumber, cell.columnNumber))
     }
@@ -307,7 +307,7 @@ fn places(_ part: Table) -> (Int, Int)[>..] {
     return all
 }
 
-fn samePlaces(_ actual: (Int, Int)[>..], _ expected: (Int, Int)[>..]) -> Bool {
+fn samePlaces(_ actual: (Int, Int)[], _ expected: (Int, Int)[]) -> Bool {
     if actual.count != expected.count {
         return false
     }
@@ -733,7 +733,7 @@ fn onlyTheRowTakesTheFirstFreeColumnOrTheFirst() {
     let body = Table()
     body.columns = [TableColumnDefinition(fixed: 10, weight: 0), TableColumnDefinition(fixed: 10, weight: 0), TableColumnDefinition(fixed: 10, weight: 0)]
     let errors = ComposeErrors()
-    let rows: U32[>..] = [1, 1, 1, 1, 2]
+    let rows: U32[] = [1, 1, 1, 1, 2]
     for row in rows {
         _ = body.add(errors: errors, file: "", line: 0, function: "").row(row)
     }

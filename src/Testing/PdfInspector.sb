@@ -27,10 +27,10 @@ public final class PdfInspector {
     public let document: CosDocument?
 
     /// The pages, in order.
-    public let pages: InspectedPage[>..]
+    public let pages: InspectedPage[]
 
     /// Reads `bytes`; a file that does not parse fails the test.
-    public init(bytes: U8[>..], file: String = #file, line: Int = #line) {
+    public init(bytes: U8[], file: String = #file, line: Int = #line) {
         var parsed: CosDocument? = none
         do {
             parsed = try CosDocument.parse(bytes)
@@ -39,7 +39,7 @@ public final class PdfInspector {
         }
 
         document = parsed
-        var all: InspectedPage[>..] = []
+        var all: InspectedPage[] = []
         if let read = parsed {
             for view in read.pages {
                 all.append(PdfInspector.inspect(view, in: read, file: file, line: line))
@@ -73,13 +73,13 @@ public final class PdfInspector {
     }
 
     static fn inspect(_ view: PageView, in document: CosDocument, file: String, line: Int) -> InspectedPage {
-        var box: F64[>..] = []
+        var box: F64[] = []
         for element in view.mediaBox.elements {
             box.append(element.resolved(document).numberValue ?? 0)
         }
 
-        var fonts: String[>..] = []
-        var images: String[>..] = []
+        var fonts: String[] = []
+        var images: String[] = []
         if let resources = view.resources {
             if let entries = resources.dictionary(CosName.Font, resolver: document) {
                 for key in entries.keys {
@@ -94,7 +94,7 @@ public final class PdfInspector {
             }
         }
 
-        var parts: CosStream[>..] = []
+        var parts: CosStream[] = []
         if let contents = view.dictionary.resolved(CosName.Contents, resolver: document) {
             if let one = contents.streamValue {
                 parts.append(one)
@@ -107,7 +107,7 @@ public final class PdfInspector {
             }
         }
 
-        var streams: U8[>..][>..] = []
+        var streams: U8[][] = []
         for part in parts {
             do {
                 streams.append(try part.decodedData(resolver: document))
@@ -116,7 +116,7 @@ public final class PdfInspector {
             }
         }
 
-        var operations: ContentOperation[>..] = []
+        var operations: ContentOperation[] = []
         var parser = ContentParser()
         do {
             operations = try parser.parse(streams: streams)

@@ -13,7 +13,7 @@ struct Objects: CosResolver {
     fn resolve(_ reference: ObjectReference) -> CosObject? => objects[reference]
 }
 
-fn array(_ elements: CosObject[>..]) -> CosObject => .Array(CosArray(elements))
+fn array(_ elements: CosObject[]) -> CosObject => .Array(CosArray(elements))
 
 fn profile(_ n: Int) -> CosObject {
     var dictionary = CosDictionary()
@@ -62,7 +62,7 @@ fn anIccProfileIsReadThroughItsReference() throws {
 
 @test
 fn otherFamiliesAreKeptWithTheirComponents() throws {
-    let cases: (CosObject, Int)[>..] = [
+    let cases: (CosObject, Int)[] = [
         (array([.name("CalGray"), .Dictionary(CosDictionary())]), 1),
         (array([.name("CalRGB"), .Dictionary(CosDictionary())]), 3),
         (array([.name("Lab"), .Dictionary(CosDictionary())]), 3),
@@ -80,7 +80,7 @@ fn otherFamiliesAreKeptWithTheirComponents() throws {
 
 @test
 fn whatIsNoColourSpaceIsRefused() {
-    let cases: (CosObject, String)[>..] = [
+    let cases: (CosObject, String)[] = [
         (.name("Pattern"), "/Pattern is not an image's colour space"),
         (.Integer(3), "a /ColorSpace that is neither a name nor an array starting with one"),
         (array([]), "a /ColorSpace that is neither a name nor an array starting with one"),

@@ -17,6 +17,7 @@ import Pdf.Cos
 import Pdf.Content
 import Pdf.Canvas
 import Pdf.Testing
+import Sable.Text
 
 let red = CanvasPaint(color: Color.red)
 
@@ -33,8 +34,8 @@ fn contentOf(_ page: PageView, in file: CosDocument) -> String {
     return String.fromUtf8Lossy(stream.data)
 }
 
-fn annotations(_ page: PageView, in file: CosDocument) -> CosDictionary[>..] {
-    var found: CosDictionary[>..] = []
+fn annotations(_ page: PageView, in file: CosDocument) -> CosDictionary[] {
+    var found: CosDictionary[] = []
     if let array = page.dictionary.array(CosName("Annots"), resolver: file) {
         for element in array.elements {
             found.append(file.resolve(element.referenceValue!)!.dictionaryValue!)
@@ -44,8 +45,8 @@ fn annotations(_ page: PageView, in file: CosDocument) -> CosDictionary[>..] {
     return found
 }
 
-fn numbers(_ array: CosArray) -> F64[>..] {
-    var values: F64[>..] = []
+fn numbers(_ array: CosArray) -> F64[] {
+    var values: F64[] = []
     for element in array.elements {
         values.append(element.numberValue!)
     }
@@ -53,7 +54,7 @@ fn numbers(_ array: CosArray) -> F64[>..] {
     return values
 }
 
-fn near(_ actual: F64[>..], _ wanted: F64[>..]) -> Bool {
+fn near(_ actual: F64[], _ wanted: F64[]) -> Bool {
     if actual.count != wanted.count {
         return false
     }
@@ -67,7 +68,7 @@ fn near(_ actual: F64[>..], _ wanted: F64[>..]) -> Bool {
     return true
 }
 
-fn rect(_ annotation: CosDictionary) -> F64[>..] => numbers(annotation.get(CosName("Rect"))!.arrayValue!)
+fn rect(_ annotation: CosDictionary) -> F64[] => numbers(annotation.get(CosName("Rect"))!.arrayValue!)
 
 // ---- Pages ------------------------------------------------------------------
 
@@ -270,7 +271,7 @@ fn anImageOnEveryPageIsWrittenOnce() {
 
     try! pdf.endDocument()
     let file = parsed(pdf)
-    var references: ObjectReference[>..] = []
+    var references: ObjectReference[] = []
     for page in file.pages {
         references.append(page.resources!.dictionary(CosName.XObject, resolver: file)!.value(at: 0).referenceValue!)
     }
@@ -283,7 +284,7 @@ fn anImageOnEveryPageIsWrittenOnce() {
 
 // A sink whose third write fails, and that counts what it is given after.
 final class ThirdWriteFails: Writer {
-    var accepted: U8[>..] = []
+    var accepted: U8[] = []
     var writes = 0
     var callsAfterFailure = 0
 
@@ -363,7 +364,7 @@ fn anErrorOfTheContentIsThrownAsItIs() {
 // A page with every canvas call in three Z-index layers, a transparency
 // group, an image and a JPEG, shadows, gradients, clips and links, on two
 // pages of different sizes.
-fn everyCommand(compress: Bool) -> U8[>..] {
+fn everyCommand(compress: Bool) -> U8[] {
     let table = ImageTable()
     let pixels = table.add(Image<Rgba8>(width: 4, height: 4) { (x, y) in Rgba8(r: (x * 60) as U8, g: (y * 60) as U8, b: 200, a: (x == 0 ? 128 : 255) as U8) })
     let photo = try! table.add(encoded: Jpeg.encode(Image<Rgba8>(width: 8, height: 8, fill: Rgba8(r: 90, g: 140, b: 30)), quality: 85), named: "photo.jpg")
@@ -452,10 +453,10 @@ fn everyCommandPassesQpdfCheck() throws {
 fn theSameDocumentIsTheSameBytesSeriallyAndInParallel() {
     let serial = everyCommand(compress: true)
     expect(everyCommand(compress: true) == serial)
-    let first = Thread.spawn { () -> U8[>..] in everyCommand(compress: true) }
-    let second = Thread.spawn { () -> U8[>..] in everyCommand(compress: true) }
-    let third = Thread.spawn { () -> U8[>..] in everyCommand(compress: true) }
-    let fourth = Thread.spawn { () -> U8[>..] in everyCommand(compress: true) }
+    let first = Thread.spawn { () -> U8[] in everyCommand(compress: true) }
+    let second = Thread.spawn { () -> U8[] in everyCommand(compress: true) }
+    let third = Thread.spawn { () -> U8[] in everyCommand(compress: true) }
+    let fourth = Thread.spawn { () -> U8[] in everyCommand(compress: true) }
     expect(first.join() == serial && second.join() == serial && third.join() == serial && fourth.join() == serial)
 
     expect(everyCommand(compress: false) != serial)

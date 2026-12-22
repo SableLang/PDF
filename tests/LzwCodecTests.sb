@@ -22,8 +22,8 @@ fn lzw(earlyChange: Int? = none) -> FilterChain {
 // Codes packed most significant bit first at the widths a decoder with
 // EarlyChange 1 reads them, as it adds a string for every code but the
 // first after Clear-Table.
-fn pack(_ codes: Int[>..]) -> U8[>..] {
-    var result: U8[>..] = []
+fn pack(_ codes: Int[]) -> U8[] {
+    var result: U8[] = []
     var bits = 0
     var held = 0
     var next = 258
@@ -58,9 +58,9 @@ fn pack(_ codes: Int[>..]) -> U8[>..] {
 
 // The bytes libtiff was given: a linear congruential sequence, every
 // third byte a slow count, so that some strings repeat.
-fn libtiffInput() -> U8[>..] {
+fn libtiffInput() -> U8[] {
     var x = 7
-    var result: U8[>..] = []
+    var result: U8[] = []
     for i in 0..<6000 {
         x = (x * 1103515245 + 12345) % 2147483648
         result.append(i % 3 != 0 ? ((x >> 16) & 0xFF) as U8 : ((i / 50) % 256) as U8)
@@ -74,7 +74,7 @@ fn theStandardsExampleEncodesAndDecodes() throws {
     // ISO 32000-1 7.4.4.2: 45 45 45 45 45 65 45 45 45 66 is
     // 256 45 258 258 65 259 66 257.
     let input = "-----A---B".utf8.toArray()
-    let encoded: U8[>..] = [0x80, 0x0B, 0x60, 0x50, 0x22, 0x0C, 0x0C, 0x85, 0x01]
+    let encoded: U8[] = [0x80, 0x0B, 0x60, 0x50, 0x22, 0x0C, 0x0C, 0x85, 0x01]
     expect(try lzw().encode(input) == encoded)
     expect(try lzw().decode(encoded) == input)
     expect(pack([256, 45, 258, 258, 65, 259, 66, 257]) == encoded)
@@ -95,7 +95,7 @@ fn theWidthGrowsOneCodeEarlyOrNot() throws {
     expect(try lzw().decode(early) == input)
     expect(try lzw(earlyChange: 0).decode(late) == input)
     expect(try lzw(earlyChange: 1).decode(early) == input)
-    var warnings: FilterWarning[>..] = []
+    var warnings: FilterWarning[] = []
     expect(try lzw(earlyChange: 0).decode(early, warnings: &warnings) != input)
 }
 
@@ -103,7 +103,7 @@ fn theWidthGrowsOneCodeEarlyOrNot() throws {
 fn aFullTableWithoutClearKeepsTwelveBitCodes() throws {
     // 65, then 65 again and again: each adds a string, until the table is
     // full at 4096; then B and C at 12 bits.
-    var codes: Int[>..] = [256, 65]
+    var codes: Int[] = [256, 65]
     for _ in 0..<3900 {
         codes.append(65)
     }
@@ -111,7 +111,7 @@ fn aFullTableWithoutClearKeepsTwelveBitCodes() throws {
     codes.append(66)
     codes.append(67)
     codes.append(257)
-    var expected = U8[>..](repeating: 65, count: 3901)
+    var expected = U8[](repeating: 65, count: 3901)
     expected.append(66)
     expected.append(67)
     expect(try lzw().decode(pack(codes)) == expected)
@@ -138,7 +138,7 @@ fn aCodeNotInTheTableIsCorrupt() throws {
         _ = try lzw().decode(pack([256, 258, 257]))
     }
 
-    var warnings: FilterWarning[>..] = []
+    var warnings: FilterWarning[] = []
     expect(try lzw().decode(pack([256, 65, 66, 300, 257]), warnings: &warnings) == [65, 66])
     expect(warnings.count == 1)
 }
@@ -154,7 +154,7 @@ fn badEarlyChangeIsRefused() {
 
 @test
 fn randomBytesRoundTrip() {
-    forAll { (data: U8[>..]) in
+    forAll { (data: U8[]) in
         expect(try! lzw().decode(try! lzw().encode(data)) == data)
         expect(try! lzw(earlyChange: 0).decode(try! lzw(earlyChange: 0).encode(data)) == data)
     }
@@ -167,7 +167,7 @@ fn randomBytesRoundTrip() {
 
 @test
 fn aBombStopsAtTheLimit() throws {
-    let bomb = try lzw().encode(U8[>..](repeating: 0, count: 4 << 20))
+    let bomb = try lzw().encode(U8[](repeating: 0, count: 4 << 20))
     expect(bomb.count < 16 << 10)
     expectThrows(FilterError.TooLarge) {
         _ = try lzw().decode(bomb, limits: FilterLimits(maximumLength: 1 << 20))

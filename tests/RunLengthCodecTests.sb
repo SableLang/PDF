@@ -11,7 +11,7 @@ fn chain() -> FilterChain => try! FilterChain([.RunLength])
 @test
 fn literalsAndRepeatsDecode() throws {
     expect(try chain().decode([2, 1, 2, 3, 253, 9, 128]) == [1, 2, 3, 9, 9, 9, 9])
-    expect(try chain().decode([129, 7, 128]) == U8[>..](repeating: 7, count: 128))
+    expect(try chain().decode([129, 7, 128]) == U8[](repeating: 7, count: 128))
     expect(try chain().decode([128, 0, 5]) == [])
 }
 
@@ -19,7 +19,7 @@ fn literalsAndRepeatsDecode() throws {
 fn runsAreRepeatsAndTheRestLiterals() throws {
     expect(try chain().encode([1, 2, 3, 9, 9, 9, 9]) == [2, 1, 2, 3, 253, 9, 128])
     expect(try chain().encode([]) == [128])
-    var long = U8[>..](repeating: 4, count: 130)
+    var long = U8[](repeating: 4, count: 130)
     expect(try chain().encode(long) == [129, 4, 255, 4, 128])
     long = []
     for i in 0..<130 {
@@ -32,7 +32,7 @@ fn runsAreRepeatsAndTheRestLiterals() throws {
 
 @test
 fn aMissingEndIsAWarning() throws {
-    var warnings: FilterWarning[>..] = []
+    var warnings: FilterWarning[] = []
     expect(try chain().decode([0, 65], warnings: &warnings) == [65])
     expect(warnings == [FilterWarning(filter: .RunLength, message: "the data ends without the end-of-data byte 128")])
 }
@@ -43,14 +43,14 @@ fn aTruncatedRunIsCorrupt() throws {
         _ = try chain().decode([0, 65, 250])
     }
 
-    var warnings: FilterWarning[>..] = []
+    var warnings: FilterWarning[] = []
     expect(try chain().decode([0, 65, 3, 66], warnings: &warnings) == [65, 66])
     expect(warnings[0].message == "the data is corrupt: the data ends inside a run of 4 bytes")
 }
 
 @test
 fn randomBytesRoundTrip() {
-    forAll { (data: U8[>..]) in
+    forAll { (data: U8[]) in
         expect(try! chain().decode(try! chain().encode(data)) == data)
     }
 

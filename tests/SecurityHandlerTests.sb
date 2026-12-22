@@ -8,11 +8,11 @@ import Pdf.Cos
 
 // XORs with a byte, naming the filter it was asked for.
 final class Xor: SecurityHandler {
-    var asked: CosName[>..] = []
+    var asked: CosName[] = []
 
-    fn decrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[>..] {
+    fn decrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[] {
         asked.append(cryptFilter)
-        var result: U8[>..] = []
+        var result: U8[] = []
         for byte in data {
             result.append(byte ^ 0x5A)
         }
@@ -20,7 +20,7 @@ final class Xor: SecurityHandler {
         return result
     }
 
-    fn encrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[>..] {
+    fn encrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[] {
         return try decrypt(data, cryptFilter: cryptFilter)
     }
 }

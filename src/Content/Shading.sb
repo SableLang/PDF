@@ -37,14 +37,14 @@ public struct Shading: Sendable {
     /// `[x0 y0 x1 y1]` for an axial shading, the line from where the
     /// parameter is the domain's start to where it is its end;
     /// `[x0 y0 r0 x1 y1 r1]` for a radial one, the two circles.
-    public var coords: F32[>..]
+    public var coords: F32[]
 
     /// The colour, or the grey, at each value of the parameter.
     public var function: PdfFunction
 
     /// The parameter's values at the start and the end of `coords`, two
     /// numbers: 0 and 1 unless a spread widened them.
-    public var domain: F32[>..]
+    public var domain: F32[]
 
     /// Whether the colours at the ends are held beyond them.
     public var extend: Bool
@@ -55,7 +55,7 @@ public struct Shading: Sendable {
 
     /// The axial shading along the line, or the radial one between two
     /// circles when `coords` has six entries.
-    public init(coords: F32[>..], function: PdfFunction, domain: F32[>..] = [0, 1], extend: Bool = true, isGray: Bool = false) {
+    public init(coords: F32[], function: PdfFunction, domain: F32[] = [0, 1], extend: Bool = true, isGray: Bool = false) {
         self.coords = coords
         self.function = function
         self.domain = domain
@@ -244,9 +244,9 @@ public struct Shading: Sendable {
 
     // The area's corners moved into the gradient's coordinates: by the
     // inverse of its transform, or as they are when it has none.
-    static fn corners(_ area: RectF, in transform: Matrix3x2) -> PointF[>..] {
+    static fn corners(_ area: RectF, in transform: Matrix3x2) -> PointF[] {
         let inverse = transform.inverted() ?? Matrix3x2.identity
-        var result: PointF[>..] = []
+        var result: PointF[] = []
         for corner in [PointF(x: area.minX, y: area.minY), PointF(x: area.maxX, y: area.minY), PointF(x: area.maxX, y: area.maxY), PointF(x: area.minX, y: area.maxY)] {
             let moved = inverse.transformPosition(Vector2(corner.x, corner.y))
             result.append(PointF(x: moved.x, y: moved.y))

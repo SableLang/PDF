@@ -45,7 +45,7 @@ import Pdf.Canvas
 /// ```
 package final class Row: Element, Stateful, ContentDirectionAware {
     /// The items, from the start of the line.
-    package var items: RowItem[>..] = []
+    package var items: RowItem[] = []
 
     /// The room between two items, in points.
     package var spacing: F32 = 0
@@ -55,8 +55,8 @@ package final class Row: Element, Stateful, ContentDirectionAware {
     package var contentDirection: ContentDirection = .LeftToRight
 
     /// The items.
-    package override fn children() -> Element[>..] {
-        var all: Element[>..] = []
+    package override fn children() -> Element[] {
+        var all: Element[] = []
         for item in items {
             all.append(item)
         }
@@ -175,9 +175,9 @@ package final class Row: Element, Stateful, ContentDirectionAware {
         }
     }
 
-    /// Whether each item was drawn in full, a `Bool[>..]` in item order.
+    /// Whether each item was drawn in full, a `Bool[]` in item order.
     package fn saveState() -> any Any {
-        var flags: Bool[>..] = []
+        var flags: Bool[] = []
         for item in items {
             flags.append(item.isRendered)
         }
@@ -187,7 +187,7 @@ package final class Row: Element, Stateful, ContentDirectionAware {
 
     /// Puts back flags `saveState()` gave.
     package fn restoreState(_ state: any Any) {
-        let flags = state as! Bool[>..]
+        let flags = state as! Bool[]
         for index in 0..<items.count {
             items[index].isRendered = flags[index]
         }
@@ -233,8 +233,8 @@ package final class Row: Element, Stateful, ContentDirectionAware {
     // Every item measured in its width at its offset from the start: in the
     // height available, and, unless an unfinished item wraps, again in the
     // height of the tallest unfinished one.
-    fn plan(_ available: Size) -> RowPlacement[>..] {
-        var placed: RowPlacement[>..] = []
+    fn plan(_ available: Size) -> RowPlacement[] {
+        var placed: RowPlacement[] = []
         var offset: F32 = 0
         var height: F32 = 0
         var wraps = false

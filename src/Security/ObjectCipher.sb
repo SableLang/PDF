@@ -15,12 +15,12 @@ import Sable.Crypto
 // the data, so that the same document gives the same bytes and different
 // data under one key never share a vector.
 struct ObjectCipher: SecurityHandler {
-    let fileKey: U8[>..]
+    let fileKey: U8[]
     let object: ObjectReference
-    let filters: (CosName, CryptFilter)[>..]
+    let filters: (CosName, CryptFilter)[]
     let random: Bool
 
-    fn decrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[>..] {
+    fn decrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[] {
         return match try method(cryptFilter) {
             case .None  => data.toArray()
             case .Rc4   => Rc4.apply(key: StandardAlgorithms.objectKey(fileKey: fileKey, object: object, aes: false), data)
@@ -29,7 +29,7 @@ struct ObjectCipher: SecurityHandler {
         }
     }
 
-    fn encrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[>..] {
+    fn encrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[] {
         return match try method(cryptFilter) {
             case .None  => data.toArray()
             case .Rc4   => Rc4.apply(key: StandardAlgorithms.objectKey(fileKey: fileKey, object: object, aes: false), data)
@@ -53,8 +53,8 @@ struct ObjectCipher: SecurityHandler {
         throw FilterError.Unsupported("the encryption dictionary has no crypt filter /\(name.text)")
     }
 
-    fn aesEncrypt(_ data: U8[:], key: U8[:]) -> U8[>..] {
-        var iv: U8[>..] = []
+    fn aesEncrypt(_ data: U8[:], key: U8[:]) -> U8[] {
+        var iv: U8[] = []
         if random {
             iv = SecureRandom.bytes(16)
         } else {
@@ -73,7 +73,7 @@ struct ObjectCipher: SecurityHandler {
     // The vector and the blocks after it decrypted. No data at all, or the
     // vector alone, is empty; a final block whose padding is wrong is kept
     // whole, as readers keep it.
-    static fn aesDecrypt(_ data: U8[:], key: U8[:]) throws(FilterError) -> U8[>..] {
+    static fn aesDecrypt(_ data: U8[:], key: U8[:]) throws(FilterError) -> U8[] {
         if data.count <= 16 {
             if data.count == 0 || data.count == 16 {
                 return []

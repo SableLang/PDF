@@ -7,13 +7,13 @@ module CosLexerTests
 import Sable.Testing
 import Pdf.Cos
 
-fn bytes(_ text: String) -> U8[>..] => text.utf8.toArray()
+fn bytes(_ text: String) -> U8[] => text.utf8.toArray()
 
 // A file whose object 3 is the text, with a correct table.
-fn file(third: String) -> U8[>..] {
-    let bodies: String[>..] = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[]/Count 0>>", third]
+fn file(third: String) -> U8[] {
+    let bodies: String[] = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[]/Count 0>>", third]
     var data = bytes("%PDF-1.7\n")
-    var offsets: Int[>..] = []
+    var offsets: Int[] = []
     var number = 1
     for body in bodies {
         offsets.append(data.count)
@@ -32,9 +32,9 @@ fn file(third: String) -> U8[>..] {
 }
 
 // Object 3 as read, and the warnings.
-fn read(_ text: String) -> (CosObject, String[>..]) {
+fn read(_ text: String) -> (CosObject, String[]) {
     let document = try! CosDocument.parse(file(third: text))
-    var messages: String[>..] = []
+    var messages: String[] = []
     for warning in document.warnings {
         messages.append(warning.message)
     }

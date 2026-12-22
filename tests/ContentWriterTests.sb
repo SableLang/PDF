@@ -15,20 +15,21 @@ import Sable.IO
 import Pdf.Cos
 import Pdf.Content
 import Pdf.Testing
+import Sable.Text
 
 fn text(_ writer: ContentWriter) -> String {
     return String.fromUtf8Lossy(try! writer.finish())
 }
 
-fn operations(_ writer: ContentWriter) -> ContentOperation[>..] {
+fn operations(_ writer: ContentWriter) -> ContentOperation[] {
     var parser = ContentParser()
     let parsed = try! parser.parse(try! writer.finish())
     expect(parser.warnings.isEmpty, "\(parser.warnings)")
     return parsed
 }
 
-fn names(_ operations: ContentOperation[:]) -> String[>..] {
-    var result: String[>..] = []
+fn names(_ operations: ContentOperation[:]) -> String[] {
+    var result: String[] = []
     for operation in operations {
         result.append(operation.operatorName)
     }
@@ -54,11 +55,11 @@ fn glyph(_ code: U16, _ x: F32, _ text: String, width: F32 = 500, actualText: Bo
 // "fly and fight" at 10 pt, each glyph 500/1000 em wide and placed where
 // its width puts it, with the standard ligatures fl and fi or without.
 fn flyAndFight(ligatures: Bool) -> ContentGlyphRun {
-    var glyphs: ContentGlyph[>..] = []
+    var glyphs: ContentGlyph[] = []
     var x: F32 = 0
     var code: U16 = 1
     var index = 0
-    let characters: String[>..] = ["f", "l", "y", " ", "a", "n", "d", " ", "f", "i", "g", "h", "t"]
+    let characters: String[] = ["f", "l", "y", " ", "a", "n", "d", " ", "f", "i", "g", "h", "t"]
     while index < characters.count {
         let here = characters[index]
         if ligatures && here == "f" && index + 1 < characters.count && (characters[index + 1] == "l" || characters[index + 1] == "i") {
@@ -217,7 +218,7 @@ fn flyAndFightIsFourTJWithLigaturesEachMarkedWithActualText() {
     expect(content.contains("/Span<</ActualText(fi)>>BDC"))
 
     // fl, "y and ", fi, "ght": the ligatures alone in their spans.
-    var shown: Int[>..] = []
+    var shown: Int[] = []
     for operation in operations {
         if operation.operatorName == "TJ" {
             var codes = 0
@@ -241,7 +242,7 @@ fn glyphsOffTheirWidthsAreAdjustedAndRoundingDoesNotAccumulate() {
     writer.setFont(CosName("F0"), size: 10)
     // Each glyph 0.04 pt further than its width puts it: 4 thousandths of
     // an em, written each time, never drifting.
-    var glyphs: ContentGlyph[>..] = []
+    var glyphs: ContentGlyph[] = []
     for index in 0..<5 {
         glyphs.append(glyph(U16(index + 1), F32(index) * 5.04, "x"))
     }
@@ -508,7 +509,7 @@ fn aHundredLevelsWithAClipEveryTenthStayWithinTheLimit() {
     for rotated in [false, true] {
         let writer = ContentWriter(pageHeight: 842)
         var matrix = Matrix3x2.identity
-        var clips: ContentClip[>..] = []
+        var clips: ContentClip[] = []
         var deepest = 0
         for level in 1...100 {
             matrix = Matrix3x2(translation: Vector2(1, 1)) * matrix
@@ -536,7 +537,7 @@ fn aHundredLevelsWithAClipEveryTenthStayWithinTheLimit() {
 @test
 fn clipsDeeperThanTheLimitAreRefused() {
     let writer = ContentWriter()
-    var clips: ContentClip[>..] = []
+    var clips: ContentClip[] = []
     for index in 0..<28 {
         clips.append(ContentClip(.Rectangle(RectF(x: 0, y: 0, width: 10, height: 10)), transform: Matrix3x2(rotation: F32(index + 1) * 0.01)))
     }
@@ -683,7 +684,7 @@ fn markedContentNestsWithTheClipsAndTextAroundIt() {
     expect(ContentParser.isMarkedContentBalanced(operations))
     // Each sequence opens and closes at the same depth, outside the text.
     var depth = 0
-    var opened: Int[>..] = []
+    var opened: Int[] = []
     var inText = false
     for operation in operations {
         match operation.operatorName {
@@ -851,9 +852,9 @@ fn axial() -> CosDictionary {
 
 // ---- Gradients, patterns, masks, forms and shadows (#17) --------------------
 
-fn stops(_ count: Int, alpha: F32 = 1) -> GradientStop[>..] {
+fn stops(_ count: Int, alpha: F32 = 1) -> GradientStop[] {
     let colours = [Color.rgba(1, 0, 0, alpha), Color.rgba(0, 1, 0, alpha), Color.rgba(0, 0, 1, alpha), Color.rgba(1, 1, 0, alpha), Color.rgba(0, 1, 1, alpha)]
-    var result: GradientStop[>..] = []
+    var result: GradientStop[] = []
     for index in 0..<count {
         result.append(GradientStop(F32(index) / F32(count - 1), colours[index]))
     }
@@ -981,7 +982,7 @@ fn aGradientWithAUniformAlphaUsesTheConstantAlphaOnly() {
 fn aGradientWithVaryingAlphaIsDrawnUnderALuminositySoftMask() {
     let writer = ContentWriter()
     var pool = ResourcePool()
-    let stops: GradientStop[>..] = [GradientStop(0, Color.rgba(1, 0, 0, 1)), GradientStop(1, Color.rgba(0, 0, 1, 0))]
+    let stops: GradientStop[] = [GradientStop(0, Color.rgba(1, 0, 0, 1)), GradientStop(1, Color.rgba(0, 0, 1, 0))]
     writer.rect(RectF(x: 0, y: 0, width: 10, height: 10))
     try! writer.fill(.Linear(LinearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 10, y: 0), stops: stops)), rule: .NonZero, pool: &pool)
     expect(text(writer) == "q/G0 gs 0 0 10 10 re W n\n/S0 sh\nQ")
@@ -1004,7 +1005,7 @@ fn aGradientWithVaryingAlphaIsDrawnUnderALuminositySoftMask() {
 fn aStrokeWithVaryingAlphaIsMaskedInsideItsOwnSave() {
     let writer = ContentWriter()
     var pool = ResourcePool()
-    let stops: GradientStop[>..] = [GradientStop(0, Color.rgba(1, 0, 0, 1)), GradientStop(1, Color.rgba(0, 0, 1, 0))]
+    let stops: GradientStop[] = [GradientStop(0, Color.rgba(1, 0, 0, 1)), GradientStop(1, Color.rgba(0, 0, 1, 0))]
     writer.setLineWidth(2)
     writer.path(Path2D.parse("M0 0 L10 0")!)
     try! writer.stroke(.Linear(LinearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 10, y: 0), stops: stops)), pool: &pool)
@@ -1253,7 +1254,7 @@ fn transparencyDocument() throws -> CosDocument {
     return document
 }
 
-fn written(_ document: CosDocument, compress: Bool) throws -> U8[>..] {
+fn written(_ document: CosDocument, compress: Bool) throws -> U8[] {
     var file = MemoryStream()
     try document.write(to: &file, options: CosWriteOptions(compress: compress))
     return file.bytes

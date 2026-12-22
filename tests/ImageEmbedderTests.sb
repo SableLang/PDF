@@ -18,12 +18,12 @@ import Pdf.Testing
 
 // ---- Fixtures ---------------------------------------------------------------
 
-fn bytes(_ text: String) -> U8[>..] => text.utf8.toArray()
+fn bytes(_ text: String) -> U8[] => text.utf8.toArray()
 
-fn big(_ value: Int) -> U8[>..] => [((value >> 8) & 0xFF) as U8, (value & 0xFF) as U8]
+fn big(_ value: Int) -> U8[] => [((value >> 8) & 0xFF) as U8, (value & 0xFF) as U8]
 
-fn segment(_ marker: U8, _ body: U8[:]) -> U8[>..] {
-    var made: U8[>..] = [0xFF, marker]
+fn segment(_ marker: U8, _ body: U8[:]) -> U8[] {
+    var made: U8[] = [0xFF, marker]
     made.append(contentsOf: big(body.count + 2))
     made.append(contentsOf: body)
     return made
@@ -33,9 +33,9 @@ fn segment(_ marker: U8, _ body: U8[:]) -> U8[>..] {
 // the value given: a quantisation table of ones, a DC table coding the
 // categories 0 to 11 in four bits each, an AC table of end-of-block alone.
 // Sable's encoder writes neither Adobe markers nor CMYK, so these stand in.
-fn handMade(_ values: Int[>..], adobe: Int? = none, jfif: Bool = false, rgbIdentifiers: Bool = false, extra: U8[>..] = [], frame: U8 = 0xC0, precision: U8 = 8, height: Int = 8) -> U8[>..] {
+fn handMade(_ values: Int[], adobe: Int? = none, jfif: Bool = false, rgbIdentifiers: Bool = false, extra: U8[] = [], frame: U8 = 0xC0, precision: U8 = 8, height: Int = 8) -> U8[] {
     let n = values.count
-    var made: U8[>..] = [0xFF, 0xD8]
+    var made: U8[] = [0xFF, 0xD8]
     if jfif {
         made.append(contentsOf: segment(0xE0, [0x4A, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0]))
     }
@@ -45,17 +45,17 @@ fn handMade(_ values: Int[>..], adobe: Int? = none, jfif: Bool = false, rgbIdent
         made.append(contentsOf: segment(0xEE, [0x41, 0x64, 0x6F, 0x62, 0x65, 0, 100, 0, 0, 0, 0, transform as U8]))
     }
 
-    var table: U8[>..] = [0]
+    var table: U8[] = [0]
     for _ in 0..<64 {
         table.append(1)
     }
 
     made.append(contentsOf: segment(0xDB, table))
-    var sof: U8[>..] = [precision]
+    var sof: U8[] = [precision]
     sof.append(contentsOf: big(height))
     sof.append(contentsOf: big(8))
     sof.append(n as U8)
-    let ids: U8[>..] = [0x52, 0x47, 0x42]
+    let ids: U8[] = [0x52, 0x47, 0x42]
     for i in 0..<n {
         sof.append(rgbIdentifiers && n == 3 ? ids[i] : (i + 1) as U8)
         sof.append(0x11)
@@ -63,14 +63,14 @@ fn handMade(_ values: Int[>..], adobe: Int? = none, jfif: Bool = false, rgbIdent
     }
 
     made.append(contentsOf: segment(frame, sof))
-    var dc: U8[>..] = [0x00, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    var dc: U8[] = [0x00, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     for symbol in 0..<12 {
         dc.append(symbol as U8)
     }
 
     made.append(contentsOf: segment(0xC4, dc))
     made.append(contentsOf: segment(0xC4, [0x10, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00]))
-    var sos: U8[>..] = [n as U8]
+    var sos: U8[] = [n as U8]
     for i in 0..<n {
         sos.append(rgbIdentifiers && n == 3 ? ids[i] : (i + 1) as U8)
         sos.append(0x00)
@@ -81,7 +81,7 @@ fn handMade(_ values: Int[>..], adobe: Int? = none, jfif: Bool = false, rgbIdent
 
     // The scan: for each component, its DC category in four bits, the
     // difference's bits, and end-of-block, '0'.
-    var bits: Bool[>..] = []
+    var bits: Bool[] = []
     for value in values {
         let difference = (value - 128) * 8
         var magnitude = difference < 0 ? -difference : difference
@@ -129,15 +129,15 @@ fn handMade(_ values: Int[>..], adobe: Int? = none, jfif: Bool = false, rgbIdent
 }
 
 // An APP1 EXIF segment saying the orientation, little-endian.
-fn exif(_ orientation: Int) -> U8[>..] {
+fn exif(_ orientation: Int) -> U8[] {
     var body = bytes("Exif")
     body.append(contentsOf: [0, 0, 0x49, 0x49, 0x2A, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, orientation as U8, 0, 0, 0, 0, 0, 0, 0])
     return segment(0xE1, body)
 }
 
 // An ICC profile's header and a little more: the space, the version.
-fn profile(_ space: String, version: U8 = 2, filler: U8 = 0) -> U8[>..] {
-    var data = U8[>..](repeating: filler, count: 160)
+fn profile(_ space: String, version: U8 = 2, filler: U8 = 0) -> U8[] {
+    var data = U8[](repeating: filler, count: 160)
     data[8] = version
     data[9] = 0x10
     let name = bytes(space)
@@ -151,7 +151,7 @@ fn profile(_ space: String, version: U8 = 2, filler: U8 = 0) -> U8[>..] {
 }
 
 // An APP2 ICC_PROFILE segment holding the profile whole.
-fn iccSegment(_ data: U8[:]) -> U8[>..] {
+fn iccSegment(_ data: U8[:]) -> U8[] {
     var body = bytes("ICC_PROFILE")
     body.append(contentsOf: [0, 1, 1])
     body.append(contentsOf: data)
@@ -163,7 +163,7 @@ fn iccSegment(_ data: U8[:]) -> U8[>..] {
 final class Output {
     let writer: CosWriter<MemoryStream>
     let embedder: ImageEmbedder
-    var drawn: EmbeddedImage[>..]
+    var drawn: EmbeddedImage[]
 
     init(options: ImageEmbedOptions = ImageEmbedOptions(), compress: Bool = false) {
         self.writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: compress))
@@ -176,7 +176,7 @@ final class Output {
         return image
     }
 
-    fn file(pages: Int = 1) throws -> U8[>..] {
+    fn file(pages: Int = 1) throws -> U8[] {
         let catalog = try writer.reserve()
         let tree = try writer.reserve()
         var kids = CosArray()
@@ -441,7 +441,7 @@ fn jpegsSableCannotDecodeAreRefused(_ frame: U8, _ precision: U8, _ message: Str
 @test
 fn malformedJpegsAreRefused() {
     let output = Output()
-    let cases: (U8[>..], String)[>..] = [
+    let cases: (U8[], String)[] = [
         ([0xFF, 0xD8, 0xFF, 0xD9], "a JPEG with no frame header"),
         ([0x00, 0x01, 0x02, 0x03], "a JPEG with no frame header"),
         ([0xFF, 0xD8, 0x00, 0x00, 0x00, 0x00], "a JPEG with no frame header"),
@@ -461,7 +461,7 @@ fn malformedJpegsAreRefused() {
 
 @test
 fn fillBytesBeforeAMarkerAreSkipped() throws {
-    var jpeg: U8[>..] = [0xFF, 0xD8, 0xFF]
+    var jpeg: U8[] = [0xFF, 0xD8, 0xFF]
     let plain = handMade([90])
     jpeg.append(contentsOf: plain[2..<plain.count])
     let output = Output()
@@ -685,7 +685,7 @@ fn theSameBytesLoadedTwiceAreOneXObject() throws {
 
 @test
 fn theSameImagesGiveTheSameBytes() throws {
-    fn make() throws -> U8[>..] {
+    fn make() throws -> U8[] {
         let output = Output(compress: true)
         _ = output.add(try output.embedder.embed(jpeg: Jpeg.encode(photo(), quality: 75), into: output.writer))
         _ = output.add(try output.embedder.embed(Image<La8>(width: 3, height: 3) { (x, y) in La8(value: (x * 9) as U8, a: (y * 90) as U8) }, into: output.writer))

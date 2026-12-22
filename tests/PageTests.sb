@@ -20,8 +20,8 @@ import Pdf.Layout
 final class PagesCanvas: DocumentCanvas {
     let proxy = ProxyCanvas(target: TrackingCanvas(kind: .Discard))
     var recorder: RecordingCanvas? = none
-    var sizes: SizeF[>..] = []
-    var pages: PageSnapshot[>..] = []
+    var sizes: SizeF[] = []
+    var pages: PageSnapshot[] = []
 
     var drawingCanvas: any DrawingCanvas => proxy
 
@@ -49,9 +49,9 @@ struct Drawn {
     let bounds: RectF
 }
 
-fn drawn(_ page: PageSnapshot) -> Drawn[>..] {
+fn drawn(_ page: PageSnapshot) -> Drawn[] {
     let list = page.list
-    var all: Drawn[>..] = []
+    var all: Drawn[] = []
     for index in 0..<list.count {
         if case .FillPath(_, let paint, _) = list.command(at: index) {
             if case .Solid(let color) = list.paint(at: paint) {

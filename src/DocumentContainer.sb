@@ -31,10 +31,10 @@ public final class DocumentContainer {
     package let images = ImageTable()
 
     /// The page sets, in order.
-    package private(set) var pages: Page[>..] = []
+    package private(set) var pages: Page[] = []
 
     // The index of the first page set of each part of a merged document.
-    var partStarts: Int[>..] = []
+    var partStarts: Int[] = []
 
     /// An empty container: made only by generation.
     package init() { }
@@ -70,13 +70,13 @@ public final class DocumentContainer {
 
     /// The parts of a merged document, each as one element; the whole
     /// document as the one part when no part was begun.
-    package var parts: DocumentContent[>..] {
+    package var parts: DocumentContent[] {
         get {
             if partStarts.isEmpty {
                 return [content]
             }
 
-            var found: DocumentContent[>..] = []
+            var found: DocumentContent[] = []
             for index in 0..<partStarts.count {
                 let end = index + 1 < partStarts.count ? partStarts[index + 1] : pages.count
                 found.append(DocumentContent(elements(partStarts[index], end)))
@@ -86,8 +86,8 @@ public final class DocumentContainer {
         }
     }
 
-    fn elements(_ start: Int, _ end: Int) -> Element[>..] {
-        var found: Element[>..] = []
+    fn elements(_ start: Int, _ end: Int) -> Element[] {
+        var found: Element[] = []
         for index in start..<end {
             found.append(pages[index])
         }

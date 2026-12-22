@@ -17,8 +17,8 @@ module Pdf.Cos
 /// ```sable
 /// // A handler that XORs, for the example; Pdf.Security's is the real one.
 /// struct Flip: SecurityHandler {
-///     fn decrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[>..] {
-///         var result: U8[>..] = []
+///     fn decrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[] {
+///         var result: U8[] = []
 ///         for byte in data {
 ///             result.append(byte ^ 0xFF)
 ///         }
@@ -26,7 +26,7 @@ module Pdf.Cos
 ///         return result
 ///     }
 ///
-///     fn encrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[>..] {
+///     fn encrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[] {
 ///         return try decrypt(data, cryptFilter: cryptFilter)
 ///     }
 /// }
@@ -41,13 +41,13 @@ module Pdf.Cos
 ///         }
 ///     }
 ///
-///     var fileIdentifier: U8[>..] => [1, 2, 3, 4]
+///     var fileIdentifier: U8[] => [1, 2, 3, 4]
 ///     var requiredVersion: PdfVersion => .V1_4
 ///     var extensionLevel: Int? => none
 ///     var encryptsMetadata: Bool => true
 ///     var stringFilter: CosName => CosName("StdCF")
 ///     var streamFilter: CosName => CosName("StdCF")
-///     var warnings: String[>..] => []
+///     var warnings: String[] => []
 ///
 ///     fn securityHandler(for object: ObjectReference) -> any SecurityHandler {
 ///         return Flip()
@@ -67,7 +67,7 @@ public protocol DocumentSecurity: Sendable, Debug {
 
     /// The first string of the file identifier (14.4) the keys are made
     /// with (7.6.4.3.2): the file must be written with it.
-    var fileIdentifier: U8[>..] { get }
+    var fileIdentifier: U8[] { get }
 
     /// The earliest version of PDF a file so encrypted may have.
     var requiredVersion: PdfVersion { get }
@@ -88,7 +88,7 @@ public protocol DocumentSecurity: Sendable, Debug {
 
     /// What opening an encrypted file read past, as sentences: none for a
     /// handler made to write one.
-    var warnings: String[>..] { get }
+    var warnings: String[] { get }
 
     /// The handler for one object's strings and streams, whose keys
     /// depend on its number (7.6.3.3, Algorithm 1).

@@ -26,7 +26,7 @@ let suite = "qpdf"
 // A page's drawing, through ContentWriter: state saved and restored, a
 // transformation, every line attribute, colours, a path, a rectangle filled
 // and stroked, a clip, and marked content with its properties.
-fn drawing(page: Int) -> U8[>..] {
+fn drawing(page: Int) -> U8[] {
     let writer = ContentWriter(pageHeight: 842)
     try! writer.save()
     try! writer.concat(Matrix3x2(1, 0, 0, 1, 40, 40 + (page as F32)))
@@ -63,12 +63,12 @@ fn drawing(page: Int) -> U8[>..] {
 
 // A line of text in the standard Helvetica, written as a second stream of
 // the page's contents, so that /Contents is an array (7.7.3.3, Table 31).
-fn text(page: Int) -> U8[>..] {
+fn text(page: Int) -> U8[] {
     return "BT /F1 12 Tf 72 720 Td (Page \(page + 1): \\(qpdf\\) \\\\ caf\\351) Tj ET\n".utf8.toArray()
 }
 
 // A document of the given pages, its dates and its file identifier fixed.
-fn document(pages: Int, options: CosWriteOptions) throws -> U8[>..] {
+fn document(pages: Int, options: CosWriteOptions) throws -> U8[] {
     var fixed = options
     fixed.fileIdentifier = [0x50, 0x44, 0x46, 0x2D, 0x71, 0x70, 0x64, 0x66, 0, 1, 2, 3, 4, 5, 6, 7]
     let writer = CosWriter(sink: MemoryStream(), options: fixed)
@@ -125,7 +125,7 @@ fn document(pages: Int, options: CosWriteOptions) throws -> U8[>..] {
 // Every combination CosWriter accepts, by the name its file is given: a
 // table or a stream, object streams or not (they need the stream), and
 // compressed or not; and the oldest and newest versions it writes.
-fn combinations() -> (String, CosWriteOptions)[>..] {
+fn combinations() -> (String, CosWriteOptions)[] {
     return [
         ("table", CosWriteOptions(compress: false, crossReference: .Table, objectStreams: false)),
         ("table-compressed", CosWriteOptions(compress: true, crossReference: .Table, objectStreams: false)),
@@ -139,7 +139,7 @@ fn combinations() -> (String, CosWriteOptions)[>..] {
 }
 
 // What qpdf says of the bytes, written as the file of that name.
-fn check(_ bytes: U8[>..], named name: String) throws -> ValidatorReport {
+fn check(_ bytes: U8[], named name: String) throws -> ValidatorReport {
     let path = try ExternalValidator.file(bytes, named: name, suite: suite)
     return try ExternalValidator.qpdf.validate(path, ["--check"])
 }

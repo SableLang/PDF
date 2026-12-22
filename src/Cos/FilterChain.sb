@@ -41,7 +41,7 @@ module Pdf.Cos
 /// ```
 @derive(Equatable, Debug)
 public struct FilterChain: Sendable {
-    var stages: FilterStage[>..]
+    var stages: FilterStage[]
 
     /// Whether the stream's data is in an external file (`/F`, 7.3.8.2),
     /// which is not supported: its data is taken as empty, with a warning.
@@ -59,10 +59,10 @@ public struct FilterChain: Sendable {
     /// parameters.set(CosName("Predictor"), .Integer(12))
     /// parameters.set(CosName("Columns"), .Integer(3))
     /// let chain = try! FilterChain([.Flate], parameters: [parameters])
-    /// let rows: U8[>..] = [1, 2, 3, 1, 2, 4, 9, 9, 9]
+    /// let rows: U8[] = [1, 2, 3, 1, 2, 4, 9, 9, 9]
     /// assert(try! chain.decode(try! chain.encode(rows)) == rows)
     /// ```
-    public init(_ filters: StandardFilter[>..], parameters: CosDictionary?[>..] = [], resolver: (any CosResolver)? = none) throws(FilterError) {
+    public init(_ filters: StandardFilter[], parameters: CosDictionary?[] = [], resolver: (any CosResolver)? = none) throws(FilterError) {
         if filters.count > FilterChain.maximumFilters {
             throw FilterError.BadParameters("a chain of \(filters.count) filters, past the limit of \(FilterChain.maximumFilters)")
         }
@@ -71,7 +71,7 @@ public struct FilterChain: Sendable {
             throw FilterError.BadParameters("/DecodeParms has \(parameters.count) entries for \(filters.count) filters")
         }
 
-        var stages: FilterStage[>..] = []
+        var stages: FilterStage[] = []
         var i = 0
         while i < filters.count {
             if filters[i] == .Crypt && i != 0 {
@@ -113,7 +113,7 @@ public struct FilterChain: Sendable {
             }
         }
 
-        var names: CosName[>..] = []
+        var names: CosName[] = []
         match filterValue ?? .Null {
             case .Null           => { }
             case .Name(let name) => names.append(name)
@@ -133,7 +133,7 @@ public struct FilterChain: Sendable {
             case _ => throw FilterError.BadParameters("/Filter is neither a name nor an array")
         }
 
-        var parameters: CosDictionary?[>..] = []
+        var parameters: CosDictionary?[] = []
         match parametersValue ?? .Null {
             case .Null => { }
             case .Dictionary(let value) => {
@@ -159,7 +159,7 @@ public struct FilterChain: Sendable {
             case _ => throw FilterError.BadParameters("/DecodeParms is neither a dictionary, an array nor null")
         }
 
-        var filters: StandardFilter[>..] = []
+        var filters: StandardFilter[] = []
         for name in names {
             guard let filter = StandardFilter.named(name, inlineImage: inlineImage) else {
                 throw FilterError.Unsupported("the filter /\(name.text) is none of the standard filters")
@@ -173,9 +173,9 @@ public struct FilterChain: Sendable {
     }
 
     /// The filters, in the order they are decoded.
-    public var filters: StandardFilter[>..] {
+    public var filters: StandardFilter[] {
         get {
-            var filters: StandardFilter[>..] = []
+            var filters: StandardFilter[] = []
             for stage in stages {
                 filters.append(stage.filter)
             }
@@ -185,9 +185,9 @@ public struct FilterChain: Sendable {
     }
 
     /// Each filter's parameters, or none.
-    public var parameters: CosDictionary?[>..] {
+    public var parameters: CosDictionary?[] {
         get {
-            var parameters: CosDictionary?[>..] = []
+            var parameters: CosDictionary?[] = []
             for stage in stages {
                 parameters.append(stage.parameters)
             }
@@ -215,8 +215,8 @@ public struct FilterChain: Sendable {
 
     /// The data decoded, strictly: damage is `FilterError.Corrupt`; lesser
     /// faults are let pass.
-    public fn decode(_ encoded: U8[:], limits: FilterLimits = FilterLimits(), security: (any SecurityHandler)? = none) throws(FilterError) -> U8[>..] {
-        var warnings: FilterWarning[>..] = []
+    public fn decode(_ encoded: U8[:], limits: FilterLimits = FilterLimits(), security: (any SecurityHandler)? = none) throws(FilterError) -> U8[] {
+        var warnings: FilterWarning[] = []
         return try run(encoded, limits, security, &warnings, strict: true)
     }
 
@@ -226,12 +226,12 @@ public struct FilterChain: Sendable {
     ///
     /// ```sable
     /// let chain = try! FilterChain([.RunLength])
-    /// var warnings: FilterWarning[>..] = []
+    /// var warnings: FilterWarning[] = []
     /// let data = try! chain.decode([2, 65, 66], warnings: &warnings)
     /// assert(data == [65, 66])
     /// assert(warnings[0].message == "the data is corrupt: the data ends inside a run of 3 bytes")
     /// ```
-    public fn decode(_ encoded: U8[:], limits: FilterLimits = FilterLimits(), security: (any SecurityHandler)? = none, warnings: inout FilterWarning[>..]) throws(FilterError) -> U8[>..] {
+    public fn decode(_ encoded: U8[:], limits: FilterLimits = FilterLimits(), security: (any SecurityHandler)? = none, warnings: inout FilterWarning[]) throws(FilterError) -> U8[] {
         return try run(encoded, limits, security, &warnings, strict: false)
     }
 
@@ -240,7 +240,7 @@ public struct FilterChain: Sendable {
     /// predictor if it has one. CCITT fax, JBIG2, JPEG 2000 and DCT cannot
     /// be encoded here (`FilterError.Unsupported`): a JPEG is made by
     /// `Sable.Drawing.Jpeg.encode` and written as an encoded stream.
-    public fn encode(_ decoded: U8[:], compressionLevel: Int = 3, security: (any SecurityHandler)? = none) throws(FilterError) -> U8[>..] {
+    public fn encode(_ decoded: U8[:], compressionLevel: Int = 3, security: (any SecurityHandler)? = none) throws(FilterError) -> U8[] {
         var data = decoded.toArray()
         var i = stages.count - 1
         while i >= 0 {
@@ -304,7 +304,7 @@ public struct FilterChain: Sendable {
         }
     }
 
-    fn run(_ encoded: U8[:], _ limits: FilterLimits, _ security: (any SecurityHandler)?, _ warnings: inout FilterWarning[>..], strict: Bool) throws(FilterError) -> U8[>..] {
+    fn run(_ encoded: U8[:], _ limits: FilterLimits, _ security: (any SecurityHandler)?, _ warnings: inout FilterWarning[], strict: Bool) throws(FilterError) -> U8[] {
         for stage in stages {
             if !stage.filter.canDecode {
                 throw FilterError.Unsupported("\(stage.filter.name.text) is passed through, never decoded")
@@ -415,7 +415,7 @@ struct FilterStage: Sendable {
         self.cryptFilter = cryptFilter
     }
 
-    fn decode(_ data: U8[:], _ budget: Int, _ security: (any SecurityHandler)?, _ report: inout FilterReport) throws(FilterError) -> U8[>..] {
+    fn decode(_ data: U8[:], _ budget: Int, _ security: (any SecurityHandler)?, _ report: inout FilterReport) throws(FilterError) -> U8[] {
         return match filter {
             case .AsciiHex  => try AsciiHexCodec.decode(data, budget: budget, report: &report)
             case .Ascii85   => try Ascii85Codec.decode(data, budget: budget, report: &report)
@@ -428,7 +428,7 @@ struct FilterStage: Sendable {
         }
     }
 
-    fn encode(_ data: U8[:], _ level: Int, _ security: (any SecurityHandler)?) throws(FilterError) -> U8[>..] {
+    fn encode(_ data: U8[:], _ level: Int, _ security: (any SecurityHandler)?) throws(FilterError) -> U8[] {
         return match filter {
             case .AsciiHex  => AsciiHexCodec.encode(data)
             case .Ascii85   => Ascii85Codec.encode(data)
@@ -440,7 +440,7 @@ struct FilterStage: Sendable {
         }
     }
 
-    fn crypt(_ data: U8[:], _ security: (any SecurityHandler)?, decrypting: Bool) throws(FilterError) -> U8[>..] {
+    fn crypt(_ data: U8[:], _ security: (any SecurityHandler)?, decrypting: Bool) throws(FilterError) -> U8[] {
         if cryptFilter == CosName("Identity") {
             return data.toArray()
         }

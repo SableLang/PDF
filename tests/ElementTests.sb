@@ -10,7 +10,7 @@ import Pdf.Layout
 final class Leaf: Element, Stateful {
     var plan: SpacePlan = SpacePlan.fullRender(width: 1, height: 1)
     var released = 0
-    var resets: Bool[>..] = []
+    var resets: Bool[] = []
 
     override fn measure(_ available: Size) -> SpacePlan {
         return plan
@@ -58,7 +58,7 @@ final class Pair: Element {
         super.init()
     }
 
-    override fn children() -> Element[>..] => [first, second]
+    override fn children() -> Element[] => [first, second]
 
     override fn createProxy(_ wrap: (Element) -> Element) {
         first = wrap(first)
@@ -113,7 +113,7 @@ fn visitChildrenIsPostOrder() {
     let root = Container.detached()
     let middle = root.container()
     let leaf = middle.attach(Leaf())
-    var visited: Element[>..] = []
+    var visited: Element[] = []
     root.visitChildren { element in
         visited.append(element)
     }

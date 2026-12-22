@@ -20,13 +20,13 @@ struct ObjectStreamWriter: Sendable {
     let number: Int
 
     // The number of each object, in the order packed.
-    var objects: Int[>..]
+    var objects: Int[]
 
     // The offset of each object within `data`.
-    var offsets: Int[>..]
+    var offsets: Int[]
 
     // The objects, one after another.
-    var data: U8[>..]
+    var data: U8[]
 
     // An empty stream to be written as object `number`.
     init(number: Int) {
@@ -55,7 +55,7 @@ struct ObjectStreamWriter: Sendable {
     // The stream, its data compressed and its dictionary complete but for
     // `/Length`, which the writer sets.
     fn stream(compressionLevel: Int) -> CosStream {
-        var header: U8[>..] = []
+        var header: U8[] = []
         var i = 0
         while i < objects.count {
             if i > 0 {

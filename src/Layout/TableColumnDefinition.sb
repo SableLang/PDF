@@ -31,10 +31,10 @@ package struct TableColumnDefinition: Sendable {
     /// than `available` give the flexible columns negative widths.
     ///
     /// ```sable
-    /// let columns: TableColumnDefinition[>..] = [TableColumnDefinition(fixed: 100, weight: 0), TableColumnDefinition(fixed: 0, weight: 1)]
+    /// let columns: TableColumnDefinition[] = [TableColumnDefinition(fixed: 100, weight: 0), TableColumnDefinition(fixed: 0, weight: 1)]
     /// assert(TableColumnDefinition.widths(of: columns, in: 80) == [100, -20])
     /// ```
-    package static fn widths(of columns: TableColumnDefinition[>..], in available: F32) -> F32[>..] {
+    package static fn widths(of columns: TableColumnDefinition[], in available: F32) -> F32[] {
         var fixed: F32 = 0
         var weights: F32 = 0
         for column in columns {
@@ -43,7 +43,7 @@ package struct TableColumnDefinition: Sendable {
         }
 
         let perUnit: F32 = weights > 0 ? (available - fixed) / weights : 0
-        var widths: F32[>..] = []
+        var widths: F32[] = []
         for column in columns {
             widths.append(column.fixed + column.weight * perUnit)
         }

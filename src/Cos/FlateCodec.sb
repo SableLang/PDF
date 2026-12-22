@@ -10,7 +10,7 @@ import Sable.IO.Hashing
 // since many writers get it wrong and qpdf tolerates it. Raw deflate,
 // without the zlib header, is accepted with a warning.
 struct FlateCodec {
-    static fn decode(_ input: U8[:], budget: Int, report: inout FilterReport) throws(FilterError) -> U8[>..] {
+    static fn decode(_ input: U8[:], budget: Int, report: inout FilterReport) throws(FilterError) -> U8[] {
         if input.isEmpty {
             report.warn("the stream is empty")
             return []
@@ -79,7 +79,7 @@ struct FlateCodec {
         return data
     }
 
-    static fn encode(_ input: U8[:], level: Int) -> U8[>..] {
+    static fn encode(_ input: U8[:], level: Int) -> U8[] {
         return Zlib.compress(input, level: level)
     }
 }

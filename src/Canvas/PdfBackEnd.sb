@@ -8,6 +8,7 @@ import Anbu.Draw as Draw
 import Pdf.Cos
 import Pdf.Content
 import Pdf.Images.{ EmbeddedImage, ImageEmbedder }
+import Sable.Text
 
 /// Plays recorded pages into a PDF file (#33): the PDF back end beside
 /// Anbu's `SoftwareBackEnd` and `SvgBackEnd`, written here so that Anbu
@@ -94,8 +95,8 @@ public final class PdfBackEnd<W: Writer> {
 
     // The state of the list being played: the writers, the page's first,
     // each layer's after it; what each push opened; the matrix in force.
-    var writers: ContentWriter[>..]
-    var levels: ReplayLevel[>..]
+    var writers: ContentWriter[]
+    var levels: ReplayLevel[]
     var matrix: Matrix3x2
     var area: RectF
 
@@ -154,12 +155,12 @@ public final class PdfBackEnd<W: Writer> {
     /// The rectangles the path is, each a contour of a move, three lines
     /// along the axes, clockwise on the screen from the top left, and a
     /// close; none for any other path.
-    static fn rectangles(_ path: DrawPath, _ geometry: DrawGeometry) -> RectF[>..]? {
+    static fn rectangles(_ path: DrawPath, _ geometry: DrawGeometry) -> RectF[]? {
         if path.verbs.count == 0 || path.verbs.count % 5 != 0 || path.points.count != path.verbs.count / 5 * 4 {
             return none
         }
 
-        var rects: RectF[>..] = []
+        var rects: RectF[] = []
         var verb = path.verbs.first
         var point = path.points.first
         while verb < path.verbs.end {
@@ -432,7 +433,7 @@ public final class PdfBackEnd<W: Writer> {
 
         let texts = PdfBackEnd.clusterTexts(run, text, list)
         let origin = list.glyph(at: run.first).position
-        var glyphs: ContentGlyph[>..] = []
+        var glyphs: ContentGlyph[] = []
         glyphs.reserveCapacity(run.count)
         for offset in 0..<run.count {
             let placed = list.glyph(at: run.first + offset)
@@ -502,7 +503,7 @@ public final class PdfBackEnd<W: Writer> {
     /// the pool, written to the file, each under a number of the file's
     /// given in the order the pool numbered them.
     public fn writeShared() throws {
-        var fresh: ObjectReference[>..] = []
+        var fresh: ObjectReference[] = []
         var next = scanned + 1
         while pool.document.resolve(ObjectReference(number: next)) != none {
             let reference = ObjectReference(number: next)
@@ -546,7 +547,7 @@ public final class PdfBackEnd<W: Writer> {
                 return .Reference(number)
             }
             case .Array(let array) => {
-                var elements: CosObject[>..] = []
+                var elements: CosObject[] = []
                 for element in array.elements {
                     elements.append(try renumbered(element, depth: depth + 1))
                 }
@@ -582,8 +583,8 @@ union ReplayLevel {
 
 // Each glyph's text in a run, and whether it is `/ActualText`.
 struct ClusterTexts {
-    var text: String[>..]
-    var actual: Bool[>..]
+    var text: String[]
+    var actual: Bool[]
 
     init(count: Int) {
         text = []

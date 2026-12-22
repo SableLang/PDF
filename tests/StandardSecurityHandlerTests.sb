@@ -11,11 +11,11 @@ import Sable.Text
 import Pdf.Cos
 import Pdf.Security
 
-fn hex(_ text: String) -> U8[>..] => try! Hex.decode(text)
+fn hex(_ text: String) -> U8[] => try! Hex.decode(text)
 
-fn id1() -> U8[>..] => hex("f6c6af17f372528d524d9a80d1efdf18")
+fn id1() -> U8[] => hex("f6c6af17f372528d524d9a80d1efdf18")
 
-fn id2() -> U8[>..] => hex("3c4c5f3a4496af409a9db33c781c76ac")
+fn id2() -> U8[] => hex("3c4c5f3a4496af409a9db33c781c76ac")
 
 fn standard(_ v: Int, _ r: Int, _ o: String, _ u: String, _ p: Int, length: Int? = none) -> CosDictionary {
     var dictionary = CosDictionary()
@@ -58,7 +58,7 @@ fn revision6SaslPrep() -> CosDictionary => aes256(6, "2114dff5892a5f97b6b7ebf850
 
 fn revision6Raw() -> CosDictionary => aes256(6, "b14fa641bde91909ecff75473cbe575a2c4ef6c7437a9ae184150c3636aeb4e6c0c1c2c3c4c5c6c7d0d1d2d3d4d5d6d7", "690cb0b9b790aa584ec93136452ec2cfbe47de1d71668f3abf92fbfac86f2311a0a1a2a3a4a5a6a7b0b1b2b3b4b5b6b7", "0b4522a4aa58dac5d4da4ca091513e3a45eeb79757cf6db8ac8a6b80b45deb0f", "d0c0e4724df7e7d2faa0907bbcbe867035b527a1108a8686952b92b4e1f4a59a", "edd45f4ded9edef982c8a97fc1ccc4b4", -4)
 
-fn opens(_ dictionary: CosDictionary, _ identifier: U8[>..], _ password: String?, owner: Bool) -> Bool {
+fn opens(_ dictionary: CosDictionary, _ identifier: U8[], _ password: String?, owner: Bool) -> Bool {
     guard let encryption = try? StandardSecurityHandler.open(dictionary: dictionary, fileIdentifier: identifier, password: password) else {
         return false
     }
@@ -66,7 +66,7 @@ fn opens(_ dictionary: CosDictionary, _ identifier: U8[>..], _ password: String?
     return encryption.isOwner == owner
 }
 
-fn refuses(_ dictionary: CosDictionary, _ identifier: U8[>..], _ password: String?) -> Bool {
+fn refuses(_ dictionary: CosDictionary, _ identifier: U8[], _ password: String?) -> Bool {
     do {
         _ = try StandardSecurityHandler.open(dictionary: dictionary, fileIdentifier: identifier, password: password)
         return false
@@ -152,7 +152,7 @@ fn aTamperedPermsIsAWarning() {
 
 @test
 fn revision2IsWrittenAsTheAlgorithmsSay() throws {
-    let identifier: U8[>..] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    let identifier: U8[] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     let encryption = try StandardSecurityHandler.standard(revision: .R2, userPassword: "user", ownerPassword: "owner", fileIdentifier: identifier)
     let dictionary = encryption.dictionary
     var encoder = CosEncoder()
@@ -165,7 +165,7 @@ fn revision2IsWrittenAsTheAlgorithmsSay() throws {
 
 @test
 fn revision4IsWrittenAsTheAlgorithmsSay() throws {
-    let identifier: U8[>..] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    let identifier: U8[] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     let encryption = try StandardSecurityHandler.standard(revision: .R4, userPassword: "user", ownerPassword: "owner", fileIdentifier: identifier)
     var encoder = CosEncoder()
     try encoder.dictionary(encryption.dictionary)
@@ -181,7 +181,7 @@ fn revision4IsWrittenAsTheAlgorithmsSay() throws {
 
 @test
 fn revision6IsWrittenDeterministicallyUnlessRandomIsAsked() throws {
-    let identifier: U8[>..] = [7, 7, 7, 7]
+    let identifier: U8[] = [7, 7, 7, 7]
     let a = try StandardSecurityHandler.standard(revision: .R6, userPassword: "user", ownerPassword: "owner", permissions: Permissions(printing: false), fileIdentifier: identifier)
     let b = try StandardSecurityHandler.standard(revision: .R6, userPassword: "user", ownerPassword: "owner", permissions: Permissions(printing: false), fileIdentifier: identifier)
     expect(a.dictionary.string(CosName("U")) == b.dictionary.string(CosName("U")))
@@ -203,7 +203,7 @@ fn revision6IsWrittenDeterministicallyUnlessRandomIsAsked() throws {
 
 @test
 fn revision6TakesAGivenFileKeyAndAnyUnicodePassword() throws {
-    var key: U8[>..] = []
+    var key: U8[] = []
     for i in 0..<32 {
         key.append((i * 7) as U8)
     }
@@ -303,7 +303,7 @@ fn readingErrors() {
 
 @test
 fn eachMethodEncryptsAndDecrypts() throws {
-    let identifier: U8[>..] = [3, 1, 4, 1, 5, 9, 2, 6]
+    let identifier: U8[] = [3, 1, 4, 1, 5, 9, 2, 6]
     let message = "Hello, encrypted world".utf8.toArray()
     for revision in [SecurityRevision.R2, .R4, .R6] {
         let encryption = try StandardSecurityHandler.standard(revision: revision, userPassword: "u", ownerPassword: "o", fileIdentifier: identifier)
@@ -328,17 +328,17 @@ fn aesDataThatIsDamaged() throws {
     let cipher = encryption.securityHandler(for: ObjectReference(number: 1))
     let filter = encryption.stringFilter
     expect(try cipher.decrypt([], cryptFilter: filter) == [])
-    expect(try cipher.decrypt(U8[>..](repeating: 1, count: 16), cryptFilter: filter) == [])
+    expect(try cipher.decrypt(U8[](repeating: 1, count: 16), cryptFilter: filter) == [])
     expectThrows(FilterError.Corrupt(.Crypt, "AES data of 5 bytes is shorter than its 16-byte initialisation vector")) {
         _ = try cipher.decrypt([1, 2, 3, 4, 5], cryptFilter: filter)
     }
 
     expectThrows(FilterError.Corrupt(.Crypt, "AES data of 40 bytes is not a whole number of 16-byte blocks")) {
-        _ = try cipher.decrypt(U8[>..](repeating: 1, count: 40), cryptFilter: filter)
+        _ = try cipher.decrypt(U8[](repeating: 1, count: 40), cryptFilter: filter)
     }
 
     // A block whose padding is wrong is kept whole.
-    expect((try cipher.decrypt(U8[>..](repeating: 1, count: 32), cryptFilter: filter)).count == 16)
+    expect((try cipher.decrypt(U8[](repeating: 1, count: 32), cryptFilter: filter)).count == 16)
     // Random vectors differ each time, and still decrypt.
     let random = try StandardSecurityHandler.standard(revision: .R4, fileIdentifier: [1], random: true)
     let one = try random.securityHandler(for: ObjectReference(number: 1)).encrypt([9], cryptFilter: filter)

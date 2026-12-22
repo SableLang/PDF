@@ -8,6 +8,7 @@ import Sable.Testing
 import Sable.IO
 import Sable.IO.Compression
 import Pdf.Cos
+import Sable.Text
 
 fn find(_ needle: String, in bytes: U8[:], from start: Int = 0) -> Int? {
     let pattern = needle.utf8.toArray()
@@ -30,7 +31,7 @@ fn find(_ needle: String, in bytes: U8[:], from start: Int = 0) -> Int? {
 
 // The first object stream of a file: its dictionary as text, and its data
 // inflated.
-fn firstObjectStream(_ file: U8[:]) throws -> (String, U8[>..]) {
+fn firstObjectStream(_ file: U8[:]) throws -> (String, U8[]) {
     let at = find("<</Type/ObjStm", in: file)!
     let start = find("\nstream\n", in: file, from: at)!
     let dictionary = String.fromUtf8Lossy(file[at..<start])
@@ -39,7 +40,7 @@ fn firstObjectStream(_ file: U8[:]) throws -> (String, U8[>..]) {
     return (dictionary, try Zlib.decompress(file[(start + 8)..<(start + 8 + length)].toArray()))
 }
 
-fn written(_ objects: CosObject[>..], compressionLevel: Int = 3) -> U8[>..] {
+fn written(_ objects: CosObject[], compressionLevel: Int = 3) -> U8[] {
     let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compressionLevel: compressionLevel))
     let root = try! writer.reserve()
     try! writer.write(.Dictionary(CosDictionary()), as: root, inObjectStream: false)
@@ -64,7 +65,7 @@ fn theStreamHoldsTheHeaderThenTheObjects() throws {
 
 @test
 fn itHoldsAHundredAtMost() throws {
-    var objects: CosObject[>..] = []
+    var objects: CosObject[] = []
     var i = 0
     while i < 101 {
         objects.append(.Integer(i as I64))
@@ -80,7 +81,7 @@ fn itHoldsAHundredAtMost() throws {
 
 @test
 fn theCompressionLevelIsTheOptions() throws {
-    let objects: CosObject[>..] = [.text("the quick brown fox jumps over the lazy dog, the quick brown fox")]
+    let objects: CosObject[] = [.text("the quick brown fox jumps over the lazy dog, the quick brown fox")]
     let (_, fast) = try firstObjectStream(written(objects, compressionLevel: 1))
     let (_, best) = try firstObjectStream(written(objects, compressionLevel: 9))
     expect(fast == best)

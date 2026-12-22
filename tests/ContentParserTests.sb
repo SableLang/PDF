@@ -10,14 +10,14 @@ import Sable.Testing
 import Pdf.Cos
 import Pdf.Content
 
-fn parsed(_ text: String) -> ContentOperation[>..] {
+fn parsed(_ text: String) -> ContentOperation[] {
     var parser = ContentParser()
     let operations = try! parser.parse(text.utf8.toArray())
     expect(parser.warnings.isEmpty, "\(parser.warnings)")
     return operations
 }
 
-fn bytes(_ text: String) -> U8[>..] {
+fn bytes(_ text: String) -> U8[] {
     return text.utf8.toArray()
 }
 
@@ -27,7 +27,7 @@ fn everyOperatorOfAnnexAIsRead() {
     var parser = ContentParser()
     let operations = try! parser.parse(bytes(stream))
     expect(parser.warnings.isEmpty, "\(parser.warnings)")
-    var seen: String[>..] = []
+    var seen: String[] = []
     for operation in operations {
         if !seen.contains(operation.operatorName) {
             seen.append(operation.operatorName)
@@ -229,7 +229,7 @@ fn nestingIsBounded() {
 
 @test
 fn operandsAreBounded() {
-    var many: U8[>..] = []
+    var many: U8[] = []
     for _ in 0..<8200 {
         many.append(contentsOf: bytes("1 "))
     }
@@ -248,7 +248,7 @@ fn randomBytesAreReadOrRefused() {
     let pieces = ["q", "Q", "(", ")", "<", ">", "<<", ">>", "[", "]", "/N", "1", "-2.5", "BI", "ID", "EI", "%", "\n", " ", "\\", "#", "BX", "EX", "Tj", "\u{0}", "{", "}"]
     var state: U64 = 0x2545F4914F6CDD1D
     for _ in 0..<2000 {
-        var data: U8[>..] = []
+        var data: U8[] = []
         for _ in 0..<40 {
             state = state &* 6364136223846793005 &+ 1442695040888963407
             let piece = pieces[Int((state >> 33) % U64(pieces.count))]

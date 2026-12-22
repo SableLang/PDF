@@ -1,5 +1,7 @@
 module Pdf.Cos
 
+import Sable.Text
+
 /// PDFDocEncoding (ISO 32000-1 Annex D.2, D.3): the one-byte encoding of
 /// text strings that need no UTF-16. It is ISO Latin-1 with the C1 range
 /// and a few other codes given to typographic characters (`•` is 0x80, `€`
@@ -16,9 +18,9 @@ public struct PdfDocEncoding {
     // The characters of 0x18 to 0x1F and of 0x80 to 0xA0 (Table D.2): the
     // only codes that are not their Latin-1 character, besides those that
     // are undefined.
-    static let low: Int[>..] = [0x02D8, 0x02C7, 0x02C6, 0x02D9, 0x02DD, 0x02DB, 0x02DA, 0x02DC]
+    static let low: Int[] = [0x02D8, 0x02C7, 0x02C6, 0x02D9, 0x02DD, 0x02DB, 0x02DA, 0x02DC]
 
-    static let high: Int[>..] = [
+    static let high: Int[] = [
         0x2022, 0x2020, 0x2021, 0x2026, 0x2014, 0x2013, 0x0192, 0x2044,
         0x2039, 0x203A, 0x2212, 0x2030, 0x201E, 0x201C, 0x201D, 0x2018,
         0x2019, 0x201A, 0x2122, 0xFB01, 0xFB02, 0x0141, 0x0152, 0x0160,
@@ -73,8 +75,8 @@ public struct PdfDocEncoding {
     }
 
     /// The text's codes, or none when a character of it has none.
-    public static fn encode(_ text: String) -> U8[>..]? {
-        var bytes: U8[>..] = []
+    public static fn encode(_ text: String) -> U8[]? {
+        var bytes: U8[] = []
         for character in text {
             guard let code = PdfDocEncoding.code(character) else {
                 return none
@@ -89,7 +91,7 @@ public struct PdfDocEncoding {
     /// The text the codes stand for; a code that stands for nothing is
     /// read as U+FFFD.
     public static fn decode(_ bytes: U8[:]) -> String {
-        var text: U8[>..] = []
+        var text: U8[] = []
         for byte in bytes {
             let character = PdfDocEncoding.character(byte) ?? '\u{FFFD}'
             text.append(utf8: "\(character)")

@@ -25,7 +25,7 @@ public struct ValidatorReport {
     public let path: String
 
     /// What it was asked, before the file.
-    public let arguments: String[>..]
+    public let arguments: String[]
 
     /// Whether it exited with 0.
     public let passed: Bool
@@ -37,7 +37,7 @@ public struct ValidatorReport {
     public let errors: String
 
     /// A verdict.
-    public init(validator: String, path: String, arguments: String[>..], passed: Bool, output: String, errors: String) {
+    public init(validator: String, path: String, arguments: String[], passed: Bool, output: String, errors: String) {
         self.validator = validator
         self.path = path
         self.arguments = arguments
@@ -49,7 +49,7 @@ public struct ValidatorReport {
     /// The command as a person would type it.
     public var command: String {
         get {
-            var words: String[>..] = [validator]
+            var words: String[] = [validator]
             words.append(contentsOf: arguments)
             words.append(path)
             return words.joined(separator: " ")
@@ -58,9 +58,9 @@ public struct ValidatorReport {
 
     /// The lines of its output and its errors that are not empty: for qpdf,
     /// its warnings and errors.
-    public var problems: String[>..] {
+    public var problems: String[] {
         get {
-            var lines: String[>..] = []
+            var lines: String[] = []
             for text in [output, errors] {
                 for line in text.split(separator: '\n') {
                     let trimmed = line.trimmed().toString()

@@ -25,13 +25,13 @@ import Sable.Time
 @derive(Debug)
 public struct CosString: Sendable, Equatable, Hashable {
     /// The string's bytes, unescaped.
-    public let bytes: U8[>..]
+    public let bytes: U8[]
 
     /// How it is written.
     public let form: CosStringForm
 
     /// The string of these bytes, written as `form` says.
-    public init(bytes: U8[>..], form: CosStringForm = .Automatic) {
+    public init(bytes: U8[], form: CosStringForm = .Automatic) {
         self.bytes = bytes
         self.form = form
     }
@@ -49,7 +49,7 @@ public struct CosString: Sendable, Equatable, Hashable {
             return CosString(bytes: encoded)
         }
 
-        var bytes: U8[>..] = [0xFE, 0xFF]
+        var bytes: U8[] = [0xFE, 0xFF]
         for unit in value.utf16Units() {
             bytes.append((unit >> 8) as U8)
             bytes.append((unit & 0xFF) as U8)
@@ -59,7 +59,7 @@ public struct CosString: Sendable, Equatable, Hashable {
     }
 
     /// Bytes that are not text, written hexadecimal.
-    public static fn binary(_ bytes: U8[>..]) -> CosString {
+    public static fn binary(_ bytes: U8[]) -> CosString {
         return CosString(bytes: bytes, form: .Hexadecimal)
     }
 
@@ -110,7 +110,7 @@ public struct CosString: Sendable, Equatable, Hashable {
     public var textValue: String {
         get {
             if bytes.count >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
-                var units: U16[>..] = []
+                var units: U16[] = []
                 var i = 2
                 while i + 1 < bytes.count {
                     units.append((U16(bytes[i]) << 8) | U16(bytes[i + 1]))

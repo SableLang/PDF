@@ -11,20 +11,20 @@ module Pdf.Cos
 // Rikarin/Sable#562): TIFF's in Sable.Drawing needs the decoded size in
 // advance, and GIF's is least significant bit first.
 struct LzwCodec {
-    static fn decode(_ input: U8[:], earlyChange: Bool, budget: Int, report: inout FilterReport) throws(FilterError) -> U8[>..] {
+    static fn decode(_ input: U8[:], earlyChange: Bool, budget: Int, report: inout FilterReport) throws(FilterError) -> U8[] {
         let early = earlyChange ? 1 : 0
         // Each code's string: the code before it, its last byte, its first
         // byte and its length. The bytes are their own codes.
-        var parent = Int[>..](repeating: -1, count: 4096)
-        var last = U8[>..](repeating: 0, count: 4096)
-        var first = U8[>..](repeating: 0, count: 4096)
-        var length = Int[>..](repeating: 1, count: 4096)
+        var parent = Int[](repeating: -1, count: 4096)
+        var last = U8[](repeating: 0, count: 4096)
+        var first = U8[](repeating: 0, count: 4096)
+        var length = Int[](repeating: 1, count: 4096)
         for code in 0..<256 {
             last[code] = code as U8
             first[code] = code as U8
         }
 
-        var output: U8[>..] = []
+        var output: U8[] = []
         output.reserveCapacity(input.count * 2)
         var next = 258
         var previous = -1
@@ -107,9 +107,9 @@ struct LzwCodec {
     }
 
     // Starting with Clear-Table, and again whenever the table is full.
-    static fn encode(_ input: U8[:], earlyChange: Bool) -> U8[>..] {
+    static fn encode(_ input: U8[:], earlyChange: Bool) -> U8[] {
         let early = earlyChange ? 1 : 0
-        var output: U8[>..] = []
+        var output: U8[] = []
         output.reserveCapacity(input.count + 8)
         var bits: U64 = 0
         var held = 0
@@ -181,7 +181,7 @@ struct LzwCodec {
         return n >= 512 ? 10 : 9
     }
 
-    static fn put(_ code: Int, _ width: Int, _ output: inout U8[>..], _ bits: inout U64, _ held: inout Int) {
+    static fn put(_ code: Int, _ width: Int, _ output: inout U8[], _ bits: inout U64, _ held: inout Int) {
         bits = (bits << (width as U64)) | (code as U64)
         held += width
         while held >= 8 {

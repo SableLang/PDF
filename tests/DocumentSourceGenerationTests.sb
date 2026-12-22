@@ -17,6 +17,7 @@ import Sable.Testing
 import Sable.Concurrency
 import Sable.Drawing
 import Sable.IO
+import Sable.Text
 import Sable.Time.{ UtcDateTime }
 import Pdf
 import Pdf.Canvas
@@ -147,9 +148,9 @@ fn memoryFileAndWriterGiveTheSameBytes() {
 @test
 fn theSameDocumentIsTheSameBytesInParallel() {
     let serial = try! artwork(settings(compress: true)).generatePdf()
-    let first = Thread.spawn { () -> U8[>..] in try! artwork(settings(compress: true)).generatePdf() }
-    let second = Thread.spawn { () -> U8[>..] in try! artwork(settings(compress: true)).generatePdf() }
-    let third = Thread.spawn { () -> U8[>..] in try! artwork(settings(compress: true)).generatePdf() }
+    let first = Thread.spawn { () -> U8[] in try! artwork(settings(compress: true)).generatePdf() }
+    let second = Thread.spawn { () -> U8[] in try! artwork(settings(compress: true)).generatePdf() }
+    let third = Thread.spawn { () -> U8[] in try! artwork(settings(compress: true)).generatePdf() }
     expect(first.join() == serial && second.join() == serial && third.join() == serial)
 }
 
@@ -237,7 +238,7 @@ fn aDocumentWithNoPageIsNoBytes() {
 // ---- The preview ----------------------------------------------------------------
 
 final class Opened {
-    var paths: String[>..] = []
+    var paths: String[] = []
 }
 
 @test(collection: "settings")
@@ -361,8 +362,8 @@ fn eachFormatIsWritten() {
     let pngBytes = try! document.generateImages(settings: imageSettings(.Png))[0]
     let jpegBytes = try! document.generateImages(settings: imageSettings(.Jpeg))[0]
     let webpBytes = try! document.generateImages(settings: imageSettings(.Webp))[0]
-    expect(pngBytes[0..<4] == [0x89, 0x50, 0x4E, 0x47] as U8[>..])
-    expect(jpegBytes[0..<3] == [0xFF, 0xD8, 0xFF] as U8[>..])
+    expect(pngBytes[0..<4] == [0x89, 0x50, 0x4E, 0x47] as U8[])
+    expect(jpegBytes[0..<3] == [0xFF, 0xD8, 0xFF] as U8[])
     expect(String.fromUtf8Lossy(webpBytes[0..<4]) == "RIFF" && String.fromUtf8Lossy(webpBytes[8..<12]) == "WEBP")
     let decoded = try! jpeg(jpegBytes)
     expect(decoded.width == 100 && decoded.height == 50)

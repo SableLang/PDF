@@ -14,13 +14,14 @@ import Sable.Testing
 import Sable.IO
 import Pdf.Cos
 import Pdf.Testing
+import Sable.Text
 
-fn bytes(_ text: String) -> U8[>..] => text.utf8.toArray()
+fn bytes(_ text: String) -> U8[] => text.utf8.toArray()
 
 fn text(_ data: U8[:]) -> String => String.fromUtf8Lossy(data)
 
 // The bytes with the first run of `old` changed to `new`.
-fn replaced(_ data: U8[>..], _ old: String, _ new: String) -> U8[>..] {
+fn replaced(_ data: U8[], _ old: String, _ new: String) -> U8[] {
     let pattern = bytes(old)
     var i = 0
     while i + pattern.count <= data.count {
@@ -41,8 +42,8 @@ fn reference(_ number: Int, _ generation: Int = 0) -> ObjectReference {
     return ObjectReference(number: number, generation: generation)
 }
 
-fn messages(_ document: CosDocument) -> String[>..] {
-    var list: String[>..] = []
+fn messages(_ document: CosDocument) -> String[] {
+    var list: String[] = []
     for warning in document.warnings {
         list.append(warning.message)
     }
@@ -53,7 +54,7 @@ fn messages(_ document: CosDocument) -> String[>..] {
 // A file built by hand: objects at offsets it counts, and cross-reference
 // sections of either kind over them.
 struct Builder {
-    var data: U8[>..]
+    var data: U8[]
     var offsets: [Int: Int]
     var lastSection: Int
 
@@ -72,7 +73,7 @@ struct Builder {
         data.append(utf8: "\(number) \(generation) obj\n\(body)\nendobj\n")
     }
 
-    mutating fn stream(_ number: Int, _ dictionary: String, _ content: U8[>..]) {
+    mutating fn stream(_ number: Int, _ dictionary: String, _ content: U8[]) {
         offsets[number] = data.count
         data.append(utf8: "\(number) 0 obj\n<<\(dictionary)/Length \(content.count)>>\nstream\n")
         data.append(contentsOf: content)
@@ -81,7 +82,7 @@ struct Builder {
 
     // A table of the entries, each its own subsection run, an entry `none`
     // free; its trailer; and startxref.
-    mutating fn table(_ entries: (Int, Int?)[>..], trailer: String, entryEnd: String = "\r\n") {
+    mutating fn table(_ entries: (Int, Int?)[], trailer: String, entryEnd: String = "\r\n") {
         let at = data.count
         data.append(utf8: "xref\n")
         var i = 0
@@ -120,7 +121,7 @@ struct Builder {
             }
         }
 
-        var entries: (Int, Int?)[>..] = [(0, none)]
+        var entries: (Int, Int?)[] = [(0, none)]
         var number = 1
         while number <= highest {
             entries.append((number, offsets[number]))
@@ -133,8 +134,8 @@ struct Builder {
     // A cross-reference stream (7.5.8) as object `number` of the entries
     // (type, field 2, field 3) from 0, widths 1 4 2, Flate-compressed with
     // the PNG Up predictor as most producers write it; and startxref.
-    mutating fn xrefStream(_ number: Int, _ entries: (Int, Int, Int)[>..], trailer: String, first: Int = 0, compress: Bool = true) {
-        var rows: U8[>..] = []
+    mutating fn xrefStream(_ number: Int, _ entries: (Int, Int, Int)[], trailer: String, first: Int = 0, compress: Bool = true) {
+        var rows: U8[] = []
         for (type, second, third) in entries {
             rows.append(type as U8)
             rows.append((second >> 24 & 0xFF) as U8)
@@ -164,7 +165,7 @@ struct Builder {
 }
 
 // An object stream's data (7.5.7): the pairs, then the objects.
-fn objectStream(_ members: (Int, String)[>..]) -> (U8[>..], Int) {
+fn objectStream(_ members: (Int, String)[]) -> (U8[], Int) {
     var pairs = ""
     var body = ""
     for (number, object) in members {
@@ -292,7 +293,7 @@ fn objectsOfOtherGenerationsKeepThem() throws {
 fn bytesBeforeTheHeaderShiftTheOffsets() throws {
     // A file whose offsets count from its header, after 7 bytes some tool
     // put before it.
-    var shifted: U8[>..] = bytes("GARBAGE")
+    var shifted: U8[] = bytes("GARBAGE")
     shifted.append(contentsOf: plain().data)
     let document = try CosDocument.parse(shifted, options: strict())
     expect(document.objects.count == 4)
@@ -452,7 +453,7 @@ fn compressed(compress: Bool = true) -> Builder {
     let (contents, first) = objectStream([(1, catalog), (2, pages), (3, page)])
     builder.stream(5, "/Type/ObjStm/N 3/First \(first)", contents)
     builder.stream(4, "", bytes("0 0 m 1 1 l S"))
-    let entries: (Int, Int, Int)[>..] = [
+    let entries: (Int, Int, Int)[] = [
         (0, 0, 65535),
         (2, 5, 0),
         (2, 5, 1),
@@ -509,7 +510,7 @@ fn aCrossReferenceStreamThatStatesTooManyEntriesIsCut() throws {
     builder.object(1, catalog)
     builder.object(2, "<</Type/Pages/Kids[]/Count 0>>")
     let at = builder.data.count
-    var rows: U8[>..] = []
+    var rows: U8[] = []
     for (type, offset) in [(0, 0), (1, builder.offsets[1]!), (1, builder.offsets[2]!), (1, at)] {
         rows.append(contentsOf: [type as U8, 0, 0, (offset >> 8) as U8, (offset & 0xFF) as U8, 0, 0])
     }
@@ -532,7 +533,7 @@ fn offsetsAndNumbersPastWhatIsThereDoNotTrap() {
     hostile.append(utf8: " ")
     builder.stream(3, "/Type/ObjStm/N 3/First \(first)", replaced(hostile, "2 ", "9223372036854775807 9223372036854775807 2 "))
     let at = builder.data.count
-    var rows: U8[>..] = []
+    var rows: U8[] = []
     rows.append(contentsOf: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
     rows.append(contentsOf: [2, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0])
     rows.append(contentsOf: [2, 0, 0, 0, 0, 0, 0, 0, 3, 0, 1])
@@ -557,7 +558,7 @@ fn hybridFilesReadTheHiddenStreamBeforePrev() throws {
     let (contents, first) = objectStream([(2, pages), (3, page)])
     builder.stream(5, "/Type/ObjStm/N 2/First \(first)", contents)
     let hidden = builder.data.count
-    var rows: U8[>..] = []
+    var rows: U8[] = []
     for (type, second, third) in [(2, 5, 0), (2, 5, 1)] {
         rows.append(contentsOf: [type as U8, 0, 0, 0, second as U8, 0, third as U8])
     }
@@ -603,7 +604,7 @@ fn aLinearizedFileIsReadAsAnOrdinaryOne() throws {
 
 // MARK: Streams and objects that are damaged
 
-fn withObject3(_ body: String) -> U8[>..] {
+fn withObject3(_ body: String) -> U8[] {
     var builder = Builder()
     builder.object(1, catalog)
     builder.object(2, "<</Type/Pages/Kids[]/Count 0>>")
@@ -769,7 +770,7 @@ fn aBrokenTableIsRebuilt() throws {
     builder.object(2, pages)
     builder.object(3, page)
     builder.stream(4, "", bytes("0 0 m"))
-    var entries: (Int, Int?)[>..] = [(0, none)]
+    var entries: (Int, Int?)[] = [(0, none)]
     for number in [1, 2, 3, 4] {
         let offset: Int? = builder.offsets[number]! + 3
         entries.append((number, offset))
@@ -968,7 +969,7 @@ fn anIdentifierThatIsNotTwoStringsIsNone() {
 
 // MARK: Page trees
 
-fn tree(_ bodies: String[>..]) -> CosDocument {
+fn tree(_ bodies: String[]) -> CosDocument {
     var builder = Builder()
     var number = 1
     for body in bodies {
@@ -1056,7 +1057,7 @@ fn aNodeWithNoCountGetsOne() {
 // Every type of object, as CosWriterTests writes them: strings of every
 // byte in both forms, names of every byte but 0, text needing UTF-16BE.
 fn everyType() -> CosDictionary {
-    var all: U8[>..] = []
+    var all: U8[] = []
     var byte = 0
     while byte < 256 {
         all.append(byte as U8)
@@ -1218,13 +1219,13 @@ fn aDocumentWrittenReadAndWrittenAgainIsTheSameFile(_ compress: Bool) throws {
 // MARK: qpdf (#4)
 
 // A file whose cross-reference table's offsets are all three bytes off.
-fn brokenTable() -> U8[>..] {
+fn brokenTable() -> U8[] {
     var builder = Builder()
     builder.object(1, catalog)
     builder.object(2, pages)
     builder.object(3, page)
     builder.stream(4, "", bytes("0 0 m"))
-    var entries: (Int, Int?)[>..] = [(0, none)]
+    var entries: (Int, Int?)[] = [(0, none)]
     for number in [1, 2, 3, 4] {
         let offset: Int? = builder.offsets[number]! + 3
         entries.append((number, offset))
@@ -1235,21 +1236,21 @@ fn brokenTable() -> U8[>..] {
 }
 
 // A file whose offsets count from its header, after 7 bytes before it.
-fn shiftedByGarbage() -> U8[>..] {
-    var shifted: U8[>..] = bytes("GARBAGE")
+fn shiftedByGarbage() -> U8[] {
+    var shifted: U8[] = bytes("GARBAGE")
     shifted.append(contentsOf: plain().data)
     return shifted
 }
 
 // A file with a comment after its %%EOF.
-fn afterEof() -> U8[>..] {
+fn afterEof() -> U8[] {
     var builder = plain()
     builder.raw("\n\n% trailing junk a tool appended\n")
     return builder.data
 }
 
 // A file whose first section's /Prev points at its update, which points back.
-fn prevLoop() -> U8[>..] {
+fn prevLoop() -> U8[] {
     var builder = Builder()
     builder.object(1, catalog)
     builder.object(2, pages)
@@ -1264,7 +1265,7 @@ fn prevLoop() -> U8[>..] {
 @test
 fn qpdfAgreesWithTheWarnings() throws {
     try ExternalValidator.qpdf.require()
-    let fixtures: (String, U8[>..])[>..] = [
+    let fixtures: (String, U8[])[] = [
         ("plain.pdf", plain().data),
         ("updated.pdf", updated().data),
         ("streams.pdf", compressed().data),
@@ -1308,7 +1309,7 @@ fn fuzzOptions(repair: Bool) -> ParseOptions {
 
 // Whatever the bytes, the parser gives a document or an error, and what
 // it gives can be walked and written.
-fn parseEverything(_ data: U8[>..]) {
+fn parseEverything(_ data: U8[]) {
     for repair in [true, false] {
         if let document = try? CosDocument.parse(data, options: fuzzOptions(repair: repair)) {
             _ = document.pages
@@ -1320,12 +1321,12 @@ fn parseEverything(_ data: U8[>..]) {
     }
 }
 
-fn seeds() -> U8[>..][>..] {
+fn seeds() -> U8[][] {
     return [plain().data, updated().data, compressed().data, compressed(compress: false).data, withObject3("3 0 obj\n<</Length 3>>\nstream\nabcdef\nendstream\nendobj\n")]
 }
 
 @fuzz
-fn parseAnyBytes(_ data: U8[>..]) {
+fn parseAnyBytes(_ data: U8[]) {
     parseEverything(data)
 }
 
@@ -1342,7 +1343,7 @@ fn parseDamagedFiles(_ which: U8, _ at: U16, _ byte: U8, _ cut: U16) {
 
 // Bytes after a header, so that repair scans them.
 @fuzz
-fn repairAnyBytes(_ data: U8[>..]) {
+fn repairAnyBytes(_ data: U8[]) {
     var file = bytes("%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n")
     file.append(contentsOf: data)
     parseEverything(file)
@@ -1350,7 +1351,7 @@ fn repairAnyBytes(_ data: U8[>..]) {
 
 @test
 fn randomAndDamagedBytesNeverTrap() {
-    forAll { (data: U8[>..]) in
+    forAll { (data: U8[]) in
         parseEverything(data)
         var file = bytes("%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n")
         file.append(contentsOf: data)

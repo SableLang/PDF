@@ -99,14 +99,14 @@ public final class LayoutTest {
 
     /// Generates the document and answers its pages, or the error that
     /// stopped it, with the content's own wrap reason where it did not fit.
-    package fn generate(detailedLayoutErrors: Bool = false) throws(LayoutTestFailure) -> PageLayout[>..] {
+    package fn generate(detailedLayoutErrors: Bool = false) throws(LayoutTestFailure) -> PageLayout[] {
         recorder.reset()
         let content = prepared(recording: true)
         var options = GenerationOptions()
         options.enableDetailedLayoutErrors = detailedLayoutErrors
         do {
             let context = try DocumentGenerator.renderDocument(content, to: DiscardDocumentCanvas(), options: options)
-            var pages: PageLayout[>..] = []
+            var pages: PageLayout[] = []
             for number in 1..<(context.documentLength + 1) {
                 var page = PageLayout(requiredArea: Size.zero)
                 for row in recorder.mocks(onPage: number) {
@@ -137,7 +137,7 @@ public final class LayoutTest {
     public fn expectDrawResult(file: String = #file, line: Int = #line, _ build: (ExpectedDocumentLayoutDescriptor) -> Void) {
         let expected = ExpectedDocumentLayoutDescriptor()
         build(expected)
-        var actual: PageLayout[>..] = []
+        var actual: PageLayout[] = []
         do {
             actual = try generate()
         } catch {
@@ -194,7 +194,7 @@ public final class LayoutTest {
 
     /// Whether `actual` is `expected`, page by page
     /// (`PageLayout.matches(_:)`).
-    package static fn matches(_ expected: PageLayout[>..], _ actual: PageLayout[>..]) -> Bool {
+    package static fn matches(_ expected: PageLayout[], _ actual: PageLayout[]) -> Bool {
         if expected.count != actual.count {
             return false
         }
@@ -212,16 +212,16 @@ public final class LayoutTest {
     /// each a page's required area or one of its mocks, as three tables
     /// (identical, expected only, actual only). Rows are paired by page and
     /// in order; a row only in one table differs or is missing in the other.
-    package static fn report(expected: PageLayout[>..], actual: PageLayout[>..]) -> String {
+    package static fn report(expected: PageLayout[], actual: PageLayout[]) -> String {
         let wanted = LayoutTest.rows(expected)
         let drawn = LayoutTest.rows(actual)
-        var used: Bool[>..] = []
+        var used: Bool[] = []
         for _ in drawn {
             used.append(false)
         }
 
-        var identical: String[>..] = []
-        var expectedOnly: String[>..] = []
+        var identical: String[] = []
+        var expectedOnly: String[] = []
         for row in wanted {
             var found = false
             for index in 0..<drawn.count {
@@ -239,7 +239,7 @@ public final class LayoutTest {
             }
         }
 
-        var actualOnly: String[>..] = []
+        var actualOnly: String[] = []
         for index in 0..<drawn.count {
             if !used[index] {
                 actualOnly.append(LayoutTest.line(drawn[index]))
@@ -259,8 +259,8 @@ public final class LayoutTest {
 
     // Every row of the pages, the required area first on each, with its
     // page number.
-    static fn rows(_ pages: PageLayout[>..]) -> (Int, MockLayoutPosition)[>..] {
-        var all: (Int, MockLayoutPosition)[>..] = []
+    static fn rows(_ pages: PageLayout[]) -> (Int, MockLayoutPosition)[] {
+        var all: (Int, MockLayoutPosition)[] = []
         for index in 0..<pages.count {
             let area = MockLayoutPosition(mockId: "(required area)", position: Position.zero, size: pages[index].requiredArea)
             all.append((index + 1, area))
@@ -274,7 +274,7 @@ public final class LayoutTest {
 
     static fn line(_ row: (Int, MockLayoutPosition)) -> String => "  page \(row.0)  \(row.1.description)"
 
-    static fn table(_ lines: String[>..]) -> String {
+    static fn table(_ lines: String[]) -> String {
         if lines.isEmpty {
             return "  (none)"
         }

@@ -11,14 +11,14 @@ module Pdf.Security
 // `Insecure.Rc4` is to take its place, and this file is to go. Its tests
 // are RFC 6229's vectors, which the Sable version needs too.
 package struct Rc4: Sendable {
-    var permutation: U8[>..]
+    var permutation: U8[]
     var i: Int
     var j: Int
 
     // The cipher under the key, of 1 to 256 bytes.
     package init(key: U8[:]) {
         precondition(key.count >= 1 && key.count <= 256, "an RC4 key is 1 to 256 bytes")
-        var permutation = U8[>..](repeating: 0, count: 256)
+        var permutation = U8[](repeating: 0, count: 256)
         for k in 0..<256 {
             permutation[k] = k as U8
         }
@@ -37,7 +37,7 @@ package struct Rc4: Sendable {
     }
 
     // The bytes XORed with the next bytes of the key stream.
-    package mutating fn process(_ bytes: U8[:]) -> U8[>..] {
+    package mutating fn process(_ bytes: U8[:]) -> U8[] {
         var output = bytes.toArray()
         var n = 0
         while n < output.count {
@@ -54,7 +54,7 @@ package struct Rc4: Sendable {
     }
 
     // The bytes processed by a cipher new under the key.
-    package static fn apply(key: U8[:], _ bytes: U8[:]) -> U8[>..] {
+    package static fn apply(key: U8[:], _ bytes: U8[:]) -> U8[] {
         var cipher = Rc4(key: key)
         return cipher.process(bytes)
     }

@@ -80,8 +80,8 @@ sable fmt --check
   test. That is the one case where the whole suite runs, and it does so
   through `--affected` too.
 - A changed file `--affected` lists as unmapped (a fixture, a golden file, a
-  script) reaches no test: declare it in the manifest's `[tests]` inputs or
-  data, or run the tests that read it by name.
+  script) reaches no test: declare it in the manifest's `tests:` reaches, or
+  run the tests that read it by name.
 - The toolchain is pinned in `sable-toolchain`. Raising it is a change of its
   own, with the reason in the commit message.
 - Before calling a change done, run what `--affected` selects, and every

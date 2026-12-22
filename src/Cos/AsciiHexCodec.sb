@@ -7,8 +7,8 @@ import Sable.Text
 // taken as followed by 0. Any other byte is corrupt. The digits are
 // checked here and decoded by `Sable.Text.Hex`.
 struct AsciiHexCodec {
-    static fn decode(_ input: U8[:], budget: Int, report: inout FilterReport) throws(FilterError) -> U8[>..] {
-        var digits: U8[>..] = []
+    static fn decode(_ input: U8[:], budget: Int, report: inout FilterReport) throws(FilterError) -> U8[] {
+        var digits: U8[] = []
         digits.reserveCapacity(input.count + 1)
         var ended = false
         var i = 0
@@ -51,7 +51,7 @@ struct AsciiHexCodec {
         }
     }
 
-    static fn encode(_ input: U8[:]) -> U8[>..] {
+    static fn encode(_ input: U8[:]) -> U8[] {
         var buffer = ByteBuffer()
         buffer.reserveCapacity(input.count * 2 + 1)
         Hex.encode(input, into: &buffer, uppercase: true)

@@ -26,7 +26,9 @@ public class Container: Element {
     /// QuestPDF's message for a second child given to a container.
     package static let multipleChildrenMessage = "You should not assign multiple child elements to a single-child container. This may happen when a container variable is used outside of its scope/closure OR the container is used in multiple fluent API chains OR the container is used incorrectly in a loop. This exception is thrown to help you detect that some part of the code is overriding fragments of the document layout with a new content - essentially destroying existing content."
 
-    /// The one child: `Empty()` until one is attached.
+    /// The one child: `Empty()` until one is attached. It is below this
+    /// container and never one of its ancestors: elements are a tree.
+    @sideways
     package var child: Element = Empty()
 
     /// The compose errors of the document this container is part of.
@@ -98,7 +100,7 @@ public class Container: Element {
     }
 
     /// The child.
-    package override fn children() -> Element[>..] {
+    package override fn children() -> Element[] {
         return [child]
     }
 

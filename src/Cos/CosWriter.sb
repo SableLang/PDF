@@ -30,6 +30,8 @@ import Sable.IO.Compression
 /// throws the same error and leaves the sink alone.
 ///
 /// ```sable
+/// import Sable.Text
+///
 /// let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
 /// let catalog = try! writer.reserve()
 /// let pages = try! writer.reserve()
@@ -60,6 +62,8 @@ import Sable.IO.Compression
 /// with a cross-reference stream:
 ///
 /// ```sable
+/// import Sable.Text
+///
 /// let writer = CosWriter(sink: MemoryStream())
 /// let catalog = try! writer.reserve()
 /// var root = CosDictionary()
@@ -80,14 +84,14 @@ public final class CosWriter<W: Writer> {
     public let options: CosWriteOptions
 
     // What is written and not yet given to the sink.
-    var pending: U8[>..]
+    var pending: U8[]
 
     // How many bytes the sink has been given.
     var flushed: Int
 
     // Where each object is, by its number less one; none for one reserved
     // and not yet written.
-    var entries: CrossReferenceEntry?[>..]
+    var entries: CrossReferenceEntry?[]
 
     // The object stream being filled; its number is 0 while none is.
     var packer: ObjectStreamWriter
@@ -323,7 +327,7 @@ public final class CosWriter<W: Writer> {
     // trailer, `startxref` and `%%EOF`.
     fn finishTable(root: ObjectReference, info: ObjectReference?, encrypt: ObjectReference?) throws(CosError) {
         let table = bytesWritten
-        var xref: U8[>..] = []
+        var xref: U8[] = []
         xref.append(utf8: "xref\n0 \(entries.count + 1)\n")
         xref.append(utf8: CrossReferenceEntry.Free(next: 0, generation: 65535).tableLine!)
         for entry in entries {
@@ -359,7 +363,7 @@ public final class CosWriter<W: Writer> {
         let offset = bytesWritten
         entries[reference.number - 1] = .InUse(offset: offset, generation: 0)
 
-        var all: CrossReferenceEntry[>..] = [.Free(next: 0, generation: 65535)]
+        var all: CrossReferenceEntry[] = [.Free(next: 0, generation: 65535)]
         for entry in entries {
             all.append(entry!)
         }
@@ -374,7 +378,7 @@ public final class CosWriter<W: Writer> {
 
         let widths = [1, CosWriter.width(second), CosWriter.width(third)]
         let columns = widths[0] + widths[1] + widths[2]
-        var data: U8[>..] = []
+        var data: U8[] = []
         data.reserveCapacity(all.count * columns)
         for entry in all {
             let (a, b, c) = entry.fields
@@ -391,7 +395,7 @@ public final class CosWriter<W: Writer> {
         var parameters = CosDictionary()
         parameters.set(CosName("Predictor"), .Integer(12))
         parameters.set(CosName("Columns"), .Integer(columns as I64))
-        var encoded: U8[>..] = []
+        var encoded: U8[] = []
         do {
             let chain = try FilterChain([.Flate], parameters: [parameters])
             encoded = try chain.encode(data, compressionLevel: options.compressionLevel)
@@ -525,7 +529,7 @@ public final class CosWriter<W: Writer> {
     }
 
     // The value as so many big-endian bytes.
-    static fn field(_ value: Int, width: Int, into data: inout U8[>..]) {
+    static fn field(_ value: Int, width: Int, into data: inout U8[]) {
         var shift = (width - 1) * 8
         while shift >= 0 {
             data.append(((value >> shift) & 0xFF) as U8)
@@ -596,7 +600,7 @@ public final class CosWriter<W: Writer> {
             }
 
             started = true
-            var header: U8[>..] = []
+            var header: U8[] = []
             header.append(utf8: "%PDF-\(version.text)\n")
             header.append(contentsOf: [0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A])
             try emit(header)
@@ -660,6 +664,8 @@ public final class CosWriter<W: Writer> {
     /// then, as `CosError.Sink`.
     ///
     /// ```sable
+    /// import Sable.Text
+    ///
     /// let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
     /// let root = try! writer.reserve()
     /// try! writer.write(.Dictionary(CosDictionary()), as: root)

@@ -1,6 +1,7 @@
 module Pdf.Content
 
 import Pdf.Cos
+import Sable.Text
 
 /// A content stream read back as its operations (ISO 32000-2 7.8.2): for
 /// tests that check what the writer wrote, and for operations that must
@@ -31,7 +32,7 @@ import Pdf.Cos
 public struct ContentParser: Sendable {
     /// What was read and not understood, with its offset: unknown operators
     /// outside `BX`/`EX`, operands left at the end of the stream.
-    public var warnings: String[>..]
+    public var warnings: String[]
 
     /// A parser with no warnings.
     public init() {
@@ -39,10 +40,10 @@ public struct ContentParser: Sendable {
     }
 
     /// The operations of one stream's decoded data.
-    public mutating fn parse(_ data: U8[:]) throws(ContentError) -> ContentOperation[>..] {
+    public mutating fn parse(_ data: U8[:]) throws(ContentError) -> ContentOperation[] {
         var reader = ContentReader(data)
-        var operations: ContentOperation[>..] = []
-        var operands: CosObject[>..] = []
+        var operations: ContentOperation[] = []
+        var operands: CosObject[] = []
         var compatibility = 0
         while true {
             reader.skipSpace()
@@ -88,8 +89,8 @@ public struct ContentParser: Sendable {
     /// The operations of a page whose `/Contents` is an array of streams:
     /// their data joined with a space between, as one stream (7.8.2), so
     /// that a token may not run from one into the next.
-    public mutating fn parse(streams: U8[>..][:]) throws(ContentError) -> ContentOperation[>..] {
-        var joined: U8[>..] = []
+    public mutating fn parse(streams: U8[][:]) throws(ContentError) -> ContentOperation[] {
+        var joined: U8[] = []
         for (index, stream) in streams.enumerated() {
             if index > 0 {
                 joined.append(0x20)
@@ -108,9 +109,9 @@ public struct ContentParser: Sendable {
     /// let names = try! ContentParser.operators("BT/F0 9 Tf[<01>]TJ ET".utf8.toArray())
     /// assert(names == ["BT", "Tf", "TJ", "ET"])
     /// ```
-    public static fn operators(_ data: U8[:]) throws(ContentError) -> String[>..] {
+    public static fn operators(_ data: U8[:]) throws(ContentError) -> String[] {
         var parser = ContentParser()
-        var names: String[>..] = []
+        var names: String[] = []
         for operation in try parser.parse(data) {
             names.append(operation.operatorName)
         }
@@ -161,7 +162,7 @@ public struct ContentParser: Sendable {
     }
 
     /// The operators of Annex A, Table A.1, ISO 32000-2's 73.
-    public static var known: String[>..] {
+    public static var known: String[] {
         get {
             return [
                 "b", "B", "b*", "B*", "BDC", "BI", "BMC", "BT", "BX", "c", "cm", "CS", "cs", "d", "d0", "d1", "Do", "DP", "EI", "EMC", "ET", "EX", "f", "F", "f*", "G", "g", "gs", "h", "i", "ID", "j", "J", "K", "k", "l", "m", "M", "MP", "n", "q", "Q", "re", "RG", "rg", "ri", "s", "S", "SC", "sc", "SCN", "scn", "sh", "T*", "Tc", "Td", "TD", "Tf", "Tj", "TJ", "TL", "Tm", "Tr", "Ts", "Tw", "Tz", "v", "w", "W", "W*", "y", "'", "\"",
@@ -174,7 +175,7 @@ public struct ContentParser: Sendable {
 
 // The bytes of a stream, read token by token (7.2, 7.3).
 struct ContentReader {
-    let data: U8[>..]
+    let data: U8[]
     var position: Int
 
     init(_ data: U8[:]) {
@@ -203,7 +204,7 @@ struct ContentReader {
     }
 
     // The next token: an operand appended, or an operator returned.
-    mutating fn operand(into operands: inout CosObject[>..]) throws(ContentError) -> String? {
+    mutating fn operand(into operands: inout CosObject[]) throws(ContentError) -> String? {
         let start = position
         let byte = data[position]
         if byte == 0x5D || byte == 0x7B || byte == 0x7D || byte == 0x29 {
@@ -343,7 +344,7 @@ struct ContentReader {
     // A name (7.3.5), its #xx escapes decoded.
     mutating fn name() -> CosName {
         position += 1
-        var bytes: U8[>..] = []
+        var bytes: U8[] = []
         while position < data.count && ContentReader.isRegular(data[position]) {
             let byte = data[position]
             if byte == 0x23 && position + 2 < data.count, let high = ContentReader.hexValue(data[position + 1]), let low = ContentReader.hexValue(data[position + 2]) {
@@ -363,7 +364,7 @@ struct ContentReader {
     mutating fn literal() throws(ContentError) -> CosString {
         let start = position
         position += 1
-        var bytes: U8[>..] = []
+        var bytes: U8[] = []
         var nesting = 1
         while position < data.count {
             let byte = data[position]
@@ -433,7 +434,7 @@ struct ContentReader {
     mutating fn hexadecimal() throws(ContentError) -> CosString {
         let start = position
         position += 1
-        var bytes: U8[>..] = []
+        var bytes: U8[] = []
         var high: U8? = none
         while position < data.count {
             let byte = data[position]
@@ -471,8 +472,8 @@ struct ContentReader {
     mutating fn number() -> CosObject {
         let word = regularRun()
         var negative = false
-        var digits: U8[>..] = []
-        var fraction: U8[>..] = []
+        var digits: U8[] = []
+        var fraction: U8[] = []
         var point = false
         var index = 0
         for byte in word.utf8 {
@@ -506,7 +507,7 @@ struct ContentReader {
 
     // The inline image after `BI` (8.9.7): its dictionary up to `ID`, one
     // white-space byte, then its data up to `EI`.
-    mutating fn inlineImage(at start: Int) throws(ContentError) -> CosObject[>..] {
+    mutating fn inlineImage(at start: Int) throws(ContentError) -> CosObject[] {
         let given = try dictionary(depth: 0, closing: "ID")
         let image = ContentReader.expanded(given)
         if position < data.count && ContentReader.isSpace(data[position]) {

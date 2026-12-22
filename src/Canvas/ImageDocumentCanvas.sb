@@ -37,13 +37,13 @@ public final class ImageDocumentCanvas: DocumentCanvas {
     public let transparentBackground: Bool
 
     /// What makes a page's pixels into the bytes kept for it.
-    public let encode: (Image<Rgba8>) -> U8[>..]
+    public let encode: (Image<Rgba8>) -> U8[]
 
     /// What draws the pages.
     public let backEnd: RasterBackEnd
 
     /// Each page drawn so far, encoded, in order.
-    public private(set) var images: U8[>..][>..]
+    public private(set) var images: U8[][]
 
     let proxy: ProxyCanvas
     var recording: RecordingCanvas?
@@ -56,7 +56,7 @@ public final class ImageDocumentCanvas: DocumentCanvas {
         rasterDpi: F32 = 288,
         transparentBackground: Bool = false,
         images: (any ImageResolver)? = none,
-        encode: @escaping (Image<Rgba8>) -> U8[>..] = { Png.encode($0) }
+        encode: @escaping (Image<Rgba8>) -> U8[] = { Png.encode($0) }
     ) {
         self.rasterDpi = rasterDpi
         self.transparentBackground = transparentBackground

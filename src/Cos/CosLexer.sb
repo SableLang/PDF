@@ -1,5 +1,7 @@
 module Pdf.Cos
 
+import Sable.Text
+
 // The bytes of a file read token by token (ISO 32000-2 7.2), as leniently
 // as qpdf reads them: what is not quite PDF is read as the nearest thing
 // that is, with a warning.
@@ -7,14 +9,14 @@ module Pdf.Cos
 // Every read is bounded by the data: a string, a name or a comment that is
 // not closed ends where the data does. Nothing here recurses.
 struct CosLexer {
-    let data: U8[>..]
+    let data: U8[]
     var position: Int
-    var warnings: ParseWarning[>..]
+    var warnings: ParseWarning[]
 
     // The object being read, for the warnings, or none.
     var objectNumber: Int?
 
-    init(_ data: U8[>..], position: Int = 0, objectNumber: Int? = none) {
+    init(_ data: U8[], position: Int = 0, objectNumber: Int? = none) {
         self.data = data
         self.position = position
         self.warnings = []
@@ -257,8 +259,8 @@ struct CosLexer {
 
         // The whole part without its leading zeros, and the fraction to 20
         // digits, which is more than an F64 keeps.
-        var whole: U8[>..] = []
-        var fraction: U8[>..] = []
+        var whole: U8[] = []
+        var fraction: U8[] = []
         var inFraction = false
         var k = i
         while k < end {
@@ -282,7 +284,7 @@ struct CosLexer {
             return .Real(negative ? -limit : limit)
         }
 
-        var text: U8[>..] = []
+        var text: U8[] = []
         if negative {
             text.append(0x2D)
         }
@@ -314,7 +316,7 @@ struct CosLexer {
     // null byte), is kept as it is, with a warning.
     mutating fn name() -> CosName {
         position += 1
-        var bytes: U8[>..] = []
+        var bytes: U8[] = []
         while position < data.count && CosLexer.isRegular(data[position]) {
             let byte = data[position]
             if byte == 0x23 {
@@ -342,7 +344,7 @@ struct CosLexer {
     mutating fn literal() -> CosString {
         let start = position
         position += 1
-        var bytes: U8[>..] = []
+        var bytes: U8[] = []
         var nesting = 1
         while position < data.count {
             let byte = data[position]
@@ -414,7 +416,7 @@ struct CosLexer {
     mutating fn hexadecimal() -> CosString {
         let start = position
         position += 1
-        var bytes: U8[>..] = []
+        var bytes: U8[] = []
         var high: U8? = none
         var warned = false
         while position < data.count {

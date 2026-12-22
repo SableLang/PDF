@@ -28,8 +28,8 @@ fn square(_ canvas: RecordingCanvas) {
     canvas.drawRectangle(at: PointF.zero, size: unit, paint: red)
 }
 
-fn kinds(_ list: DrawList) -> DrawCommandKind[>..] {
-    var all: DrawCommandKind[>..] = []
+fn kinds(_ list: DrawList) -> DrawCommandKind[] {
+    var all: DrawCommandKind[] = []
     for index in 0..<list.count {
         all.append(list.command(at: index).kind)
     }
@@ -48,8 +48,8 @@ fn count(_ list: DrawList, _ kind: DrawCommandKind) -> Int {
     return found
 }
 
-fn transforms(_ list: DrawList) -> Matrix3x2[>..] {
-    var all: Matrix3x2[>..] = []
+fn transforms(_ list: DrawList) -> Matrix3x2[] {
+    var all: Matrix3x2[] = []
     for index in 0..<list.count {
         if case .PushTransform(let matrix) = list.command(at: index) {
             all.append(matrix)
@@ -59,8 +59,8 @@ fn transforms(_ list: DrawList) -> Matrix3x2[>..] {
     return all
 }
 
-fn markers(_ list: DrawList) -> Int[>..] {
-    var all: Int[>..] = []
+fn markers(_ list: DrawList) -> Int[] {
+    var all: Int[] = []
     for index in 0..<list.count {
         if case .PushMarker(let id) = list.command(at: index) {
             all.append(id)
@@ -297,7 +297,7 @@ fn clipsUnderARotationOrRoundedArePaths() {
     canvas.clipOverflowArea(availableSpace: RectF(x: 0, y: 0, width: 10, height: 10), requiredSpace: RectF(x: 0, y: 0, width: 20, height: 20))
     square(canvas)
     let list = canvas.snapshot().list
-    var rules: FillRule[>..] = []
+    var rules: FillRule[] = []
     for index in 0..<list.count {
         if case .PushClip(_, let rule) = list.command(at: index) {
             rules.append(rule)
@@ -509,7 +509,7 @@ fn aShadowIsRecordedWithTheProposedSigma() {
 fn aGlyphRunKeepsItsTextAndClusters() {
     let line = "a fine day"
     let word = line[String.Index(utf8Offset: 2)..<String.Index(utf8Offset: 6)]
-    let glyphs: PositionedGlyph[>..] = [
+    let glyphs: PositionedGlyph[] = [
         PositionedGlyph(id: 192, at: PointF(x: 0, y: 12)),
         PositionedGlyph(id: 81, at: PointF(x: 9, y: 12)),
         PositionedGlyph(id: 72, at: PointF(x: 16, y: 12)),
@@ -627,7 +627,7 @@ fn programmingErrorsStopTheProgram() {
 
 // ---- Allocation and threads ---------------------------------------------------
 
-let glyphs: PositionedGlyph[>..] = [
+let glyphs: PositionedGlyph[] = [
     PositionedGlyph(id: 36, at: PointF(x: 0, y: 11)),
     PositionedGlyph(id: 37, at: PointF(x: 7, y: 11)),
     PositionedGlyph(id: 38, at: PointF(x: 14, y: 11)),

@@ -8,8 +8,8 @@ module Pdf.Cos
 //
 // Written here until Sable has a public ASCII85 (#10, Rikarin/Sable#562).
 struct Ascii85Codec {
-    static fn decode(_ input: U8[:], budget: Int, report: inout FilterReport) throws(FilterError) -> U8[>..] {
-        var output: U8[>..] = []
+    static fn decode(_ input: U8[:], budget: Int, report: inout FilterReport) throws(FilterError) -> U8[] {
+        var output: U8[] = []
         output.reserveCapacity(input.count / 5 * 4 + 4)
         var group: U64 = 0
         var count = 0
@@ -107,8 +107,8 @@ struct Ascii85Codec {
         return output
     }
 
-    static fn encode(_ input: U8[:]) -> U8[>..] {
-        var output: U8[>..] = []
+    static fn encode(_ input: U8[:]) -> U8[] {
+        var output: U8[] = []
         output.reserveCapacity(input.count / 4 * 5 + 7)
         var i = 0
         while i < input.count {
@@ -124,7 +124,7 @@ struct Ascii85Codec {
             if n == 4 && group == 0 {
                 output.append(0x7A)
             } else {
-                var digits: U8[>..] = [0, 0, 0, 0, 0]
+                var digits: U8[] = [0, 0, 0, 0, 0]
                 var k = 4
                 while k >= 0 {
                     digits[k] = ((group % 85) as U8) + 0x21
@@ -143,7 +143,7 @@ struct Ascii85Codec {
     }
 
     // The first so many bytes of a group, most significant first.
-    static fn append(_ group: U64, bytes: Int, to output: inout U8[>..]) {
+    static fn append(_ group: U64, bytes: Int, to output: inout U8[]) {
         for k in 0..<bytes {
             output.append(((group >> ((24 - 8 * k) as U64)) & 0xFF) as U8)
         }

@@ -30,13 +30,13 @@ extension CosDocument {
     ///
     /// An encrypted file (7.6) is `CosParseError.Encrypted`: it is read
     /// with `Pdf.Security`'s `CosDocument.parse(_:password:options:)`.
-    public static fn parse(_ bytes: U8[>..], options: ParseOptions = ParseOptions()) throws(CosParseError) -> CosDocument {
+    public static fn parse(_ bytes: U8[], options: ParseOptions = ParseOptions()) throws(CosParseError) -> CosDocument {
         return try CosDocument.parse(bytes, options: options, opener: none)
     }
 
     // The document, an encrypted file's handler opened by the opener
     // (Pdf.Security's, with the password).
-    package static fn parse(_ bytes: U8[>..], options: ParseOptions, opener: (any SecurityOpener)?) throws(CosParseError) -> CosDocument {
+    package static fn parse(_ bytes: U8[], options: ParseOptions, opener: (any SecurityOpener)?) throws(CosParseError) -> CosDocument {
         let parser = CosParser(bytes, options: options, opener: opener)
         return try parser.run()
     }
@@ -68,7 +68,7 @@ extension CosDocument {
 
     /// The file identifier (14.4): the trailer's `/ID`, its permanent and
     /// its changing string, or none.
-    public var fileIdentifier: (U8[>..], U8[>..])? {
+    public var fileIdentifier: (U8[], U8[])? {
         get {
             guard let identifier = trailer.array(CosName.ID, resolver: self), identifier.count == 2 else {
                 return none

@@ -14,6 +14,7 @@ import Sable.IO
 import Sable.IO.Compression
 import Sable.Concurrency
 import Sable.Crypto
+import Sable.Text
 import Sable.Time
 import Pdf.Cos
 import Pdf.Testing
@@ -21,7 +22,7 @@ import Pdf.Testing
 /// A sink that takes so many bytes and then throws, counting what it is
 /// asked to do after it has.
 final class FailingSink: Writer {
-    var accepted: U8[>..] = []
+    var accepted: U8[] = []
     let capacity: Int
     var failed = false
     var callsAfterFailure = 0
@@ -75,8 +76,8 @@ fn text(_ bytes: U8[:]) -> String {
 }
 
 // A page's content: lines of text, as a report's would be.
-fn content(page: Int, lines: Int) -> U8[>..] {
-    var bytes: U8[>..] = []
+fn content(page: Int, lines: Int) -> U8[] {
+    var bytes: U8[] = []
     bytes.append(utf8: "BT\n/F1 10 Tf\n")
     var line = 0
     while line < lines {
@@ -146,7 +147,7 @@ fn document<W: Writer>(pages: Int, lines: Int = 40, into writer: CosWriter<W>) t
     try writer.finish(root: catalog, info: info)
 }
 
-fn rendered(pages: Int, compress: Bool = true, lines: Int = 40) -> U8[>..] {
+fn rendered(pages: Int, compress: Bool = true, lines: Int = 40) -> U8[] {
     let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: compress))
     try! document(pages: pages, lines: lines, into: writer)
     return writer.sink.bytes
@@ -329,7 +330,7 @@ fn theIdentifierIsDeterministicAndFollowsEveryByte() {
 
 @test
 fn aGivenIdentifierIsTheFirstString() {
-    let permanent: U8[>..] = [0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF]
+    let permanent: U8[] = [0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF]
     let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(fileIdentifier: permanent))
     try! document(pages: 1, into: writer)
     let (first, second) = identifiers(writer.sink.bytes)
@@ -355,7 +356,7 @@ fn aLargeDocumentIsGivenToTheSinkAsItIsWritten() {
     let root = try! writer.reserve()
     try! writer.write(.Dictionary(CosDictionary()), as: root)
     let big = try! writer.reserve()
-    try! writer.writeStream(CosStream(data: U8[>..](repeating: 0x41, count: 70000)), as: big)
+    try! writer.writeStream(CosStream(data: U8[](repeating: 0x41, count: 70000)), as: big)
     expect(writer.sink.bytes.count >= 65536)
     try! writer.finish(root: root, info: none)
     expect(writer.sink.bytes.count == writer.bytesWritten)
@@ -501,7 +502,7 @@ fn pdfALimitsApplyToEveryObjectWritten() {
     let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false, limits: CosLimits.PdfA))
     let root = try! writer.reserve()
     expectThrows(saying: "string length is 40000, past the limit of 32767") {
-        try writer.write(.String(CosString(bytes: U8[>..](repeating: 0x41, count: 40000))), as: root)
+        try writer.write(.String(CosString(bytes: U8[](repeating: 0x41, count: 40000))), as: root)
     }
 
     expectThrows(saying: "integer is 4294967296, past the limit of 2147483647") {
@@ -513,7 +514,7 @@ fn pdfALimitsApplyToEveryObjectWritten() {
     }
 
     expectThrows(saying: "name length is 200, past the limit of 127") {
-        try writer.write(.Name(CosName(bytes: U8[>..](repeating: 0x41, count: 200))), as: root)
+        try writer.write(.Name(CosName(bytes: U8[](repeating: 0x41, count: 200))), as: root)
     }
 
     // An object refused leaves nothing written: its number is still free.
@@ -525,7 +526,7 @@ fn pdfALimitsApplyToEveryObjectWritten() {
 @test
 fn aThousandDocumentsRenderedSixteenAtATimeAreTheSerialRender() {
     let reference = rendered(pages: 2, lines: 20)
-    let renders = (0..<1000).parallel.withDegree(16).map { (_: Int) -> U8[>..] in rendered(pages: 2, lines: 20) }
+    let renders = (0..<1000).parallel.withDegree(16).map { (_: Int) -> U8[] in rendered(pages: 2, lines: 20) }
     expect(renders.count == 1000)
     var differing = 0
     for render in renders {
@@ -539,14 +540,14 @@ fn aThousandDocumentsRenderedSixteenAtATimeAreTheSerialRender() {
 
 // A one-page document whose catalog holds an object of every type: names and
 // strings of every byte, text strings in both encodings, and reals.
-fn everyType() -> U8[>..] {
+fn everyType() -> U8[] {
     let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
     let catalog = try! writer.reserve()
     let tree = try! writer.reserve()
     let page = try! writer.reserve()
     let contents = try! writer.reserve()
 
-    var bytes: U8[>..] = []
+    var bytes: U8[] = []
     var byte = 0
     while byte < 256 {
         bytes.append(byte as U8)
@@ -599,7 +600,7 @@ fn everyType() -> U8[>..] {
 @test
 fn qpdfFindsNothingWrongWithTheFiles() throws {
     try ExternalValidator.qpdf.require()
-    let files: (String, U8[>..])[>..] = [
+    let files: (String, U8[])[] = [
         ("compressed.pdf", rendered(pages: 3, compress: true)),
         ("uncompressed.pdf", rendered(pages: 3, compress: false)),
         ("every-type.pdf", everyType()),
@@ -631,7 +632,7 @@ fn integer(_ key: String, in dictionary: String) -> Int? {
 }
 
 // The dictionary of the stream object at the offset, as text, and its data.
-fn streamObject(at offset: Int, in file: U8[:]) -> (String, U8[>..]) {
+fn streamObject(at offset: Int, in file: U8[:]) -> (String, U8[]) {
     let start = find("\nstream\n", in: file, from: offset)!
     let dictionary = text(file[offset..<start])
     let length = integer("/Length ", in: dictionary)!
@@ -647,12 +648,12 @@ fn startxref(_ file: U8[:]) -> Int {
 
 // The entries of the file's cross-reference stream, each its three fields,
 // and its dictionary.
-fn crossReferenceStream(_ file: U8[:]) throws -> ((Int, Int, Int)[>..], String) {
+fn crossReferenceStream(_ file: U8[:]) throws -> ((Int, Int, Int)[], String) {
     let (dictionary, data) = streamObject(at: startxref(file), in: file)
     let w = dictionary.utf8.toArray()
     let opening = find("/W[", in: w)! + 3
     let closing = find("]", in: w, from: opening)!
-    var widths: Int[>..] = []
+    var widths: Int[] = []
     for part in text(w[opening..<closing]).split(" ") {
         widths.append(try Int.parse(part))
     }
@@ -663,7 +664,7 @@ fn crossReferenceStream(_ file: U8[:]) throws -> ((Int, Int, Int)[>..], String) 
     let decoded = try FilterChain([.Flate], parameters: [parameters]).decode(data)
     let size = widths[0] + widths[1] + widths[2]
     expect(decoded.count % size == 0)
-    var entries: (Int, Int, Int)[>..] = []
+    var entries: (Int, Int, Int)[] = []
     var at = 0
     while at < decoded.count {
         var fields = [0, 0, 0]
@@ -683,7 +684,7 @@ fn crossReferenceStream(_ file: U8[:]) throws -> ((Int, Int, Int)[>..], String) 
 }
 
 // The numbers and objects of the object stream at the offset, each as text.
-fn objectStream(at offset: Int, in file: U8[:]) throws -> (Int, String)[>..] {
+fn objectStream(at offset: Int, in file: U8[:]) throws -> (Int, String)[] {
     let (dictionary, data) = streamObject(at: offset, in: file)
     expect(dictionary.contains("/Type/ObjStm/N "))
     expect(!dictionary.contains("/Extends"))
@@ -692,7 +693,7 @@ fn objectStream(at offset: Int, in file: U8[:]) throws -> (Int, String)[>..] {
     let decoded = try Zlib.decompress(data)
     let header = text(decoded[0..<first]).trimmed().split(" ")
     expect(header.count == 2 * n)
-    var objects: (Int, String)[>..] = []
+    var objects: (Int, String)[] = []
     var i = 0
     while i < n {
         let start = first + (try Int.parse(header[2 * i + 1]))
@@ -783,7 +784,7 @@ fn theWidthsAreTheFewestThatHoldTheFields() throws {
     let root = try writer.reserve()
     try writer.write(.Dictionary(CosDictionary()), as: root)
     let big = try writer.reserve()
-    try writer.writeStream(CosStream(data: U8[>..](repeating: 0x41, count: 100000), state: .Encoded), as: big)
+    try writer.writeStream(CosStream(data: U8[](repeating: 0x41, count: 100000), state: .Encoded), as: big)
     try writer.finish(root: root, info: none)
     let (entries, dictionary) = try crossReferenceStream(writer.sink.bytes)
     expect(dictionary.contains("/W[1 3 2]"))
@@ -1065,7 +1066,7 @@ fn tagged<W: Writer>(pages: Int, into writer: CosWriter<W>) throws(CosError) {
     try writer.finish(root: catalog, info: none)
 }
 
-fn renderedTagged(pages: Int, options: CosWriteOptions) -> U8[>..] {
+fn renderedTagged(pages: Int, options: CosWriteOptions) -> U8[] {
     let writer = CosWriter(sink: MemoryStream(), options: options)
     try! tagged(pages: pages, into: writer)
     return writer.sink.bytes
@@ -1085,7 +1086,7 @@ fn aTaggedHundredPageDocumentIsSmallerWithObjectStreams() throws {
 @test
 fn aDocumentWithObjectStreamsIsTheSameEveryTime() {
     let reference = renderedTagged(pages: 5, options: CosWriteOptions())
-    let renders = (0..<64).parallel.withDegree(16).map { (_: Int) -> U8[>..] in renderedTagged(pages: 5, options: CosWriteOptions()) }
+    let renders = (0..<64).parallel.withDegree(16).map { (_: Int) -> U8[] in renderedTagged(pages: 5, options: CosWriteOptions()) }
     var differing = 0
     for render in renders {
         if render != reference {
@@ -1099,7 +1100,7 @@ fn aDocumentWithObjectStreamsIsTheSameEveryTime() {
 @test
 fn qpdfFindsNothingWrongWithObjectAndCrossReferenceStreams() throws {
     try ExternalValidator.qpdf.require()
-    let files: (String, U8[>..])[>..] = [
+    let files: (String, U8[])[] = [
         ("tagged-object-streams.pdf", renderedTagged(pages: 12, options: CosWriteOptions())),
         ("tagged-stream-only.pdf", renderedTagged(pages: 12, options: CosWriteOptions(objectStreams: false))),
         ("tagged-table.pdf", renderedTagged(pages: 12, options: CosWriteOptions(compress: false))),

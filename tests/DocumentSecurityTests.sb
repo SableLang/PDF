@@ -14,9 +14,9 @@ import Sable.IO
 import Pdf.Cos
 import Pdf.Security
 
-fn hex(_ text: String) -> U8[>..] => try! Hex.decode(text)
+fn hex(_ text: String) -> U8[] => try! Hex.decode(text)
 
-fn identifier() -> U8[>..] => hex("0f1e2d3c4b5a69788796a5b4c3d2e1f0")
+fn identifier() -> U8[] => hex("0f1e2d3c4b5a69788796a5b4c3d2e1f0")
 
 let pageText = "BT /F1 12 Tf 72 720 Td (Hello, encrypted world) Tj ET"
 let metadataText = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><dc:title>Plain metadata</dc:title></x:xmpmeta>"
@@ -60,13 +60,13 @@ fn document() -> CosDocument {
     return document
 }
 
-fn write(_ document: CosDocument, _ options: CosWriteOptions) throws -> U8[>..] {
+fn write(_ document: CosDocument, _ options: CosWriteOptions) throws -> U8[] {
     var sink = MemoryStream()
     try document.write(to: &sink, options: options)
     return sink.bytes
 }
 
-fn contains(_ file: U8[>..], _ text: String) -> Bool => String.fromUtf8Lossy(file).contains(text)
+fn contains(_ file: U8[], _ text: String) -> Bool => String.fromUtf8Lossy(file).contains(text)
 
 // What the document read back must hold.
 fn check(_ read: CosDocument) throws {
@@ -86,7 +86,7 @@ fn check(_ read: CosDocument) throws {
 }
 
 // The handlers written with, each with its user password.
-fn handlers() throws -> (StandardSecurityHandler, String)[>..] {
+fn handlers() throws -> (StandardSecurityHandler, String)[] {
     return [
         (try StandardSecurityHandler.standard(revision: .R2, userPassword: "user", ownerPassword: "owner", fileIdentifier: identifier()), "user"),
         (try StandardSecurityHandler.standard(revision: .R4, userPassword: "user", ownerPassword: "owner", permissions: Permissions(printing: false, highQualityPrinting: false), fileIdentifier: identifier()), "user"),
@@ -96,7 +96,7 @@ fn handlers() throws -> (StandardSecurityHandler, String)[>..] {
     ]
 }
 
-fn forms() -> CosWriteOptions[>..] {
+fn forms() -> CosWriteOptions[] {
     return [
         CosWriteOptions(compress: false),
         CosWriteOptions(compress: true, crossReference: .Table),
@@ -268,7 +268,7 @@ fn aSignaturesContentsIsNotEncrypted() throws {
 }
 
 // The bytes with the first `from` replaced by `to`.
-fn replaced(_ bytes: U8[>..], _ from: String, _ to: String) -> U8[>..] {
+fn replaced(_ bytes: U8[], _ from: String, _ to: String) -> U8[] {
     let pattern = from.utf8.toArray()
     var i = 0
     while i + pattern.count <= bytes.count {
@@ -333,7 +333,7 @@ fn damageAndTamperingAreWarnings() throws {
 // published dictionaries (users "123456" and "user", owners "654321" and
 // "owner"), whose file keys their passwords give. Written uncompressed,
 // so that they can be read as text.
-fn fixtures() throws -> (String, any DocumentSecurity, String, String)[>..] {
+fn fixtures() throws -> (String, any DocumentSecurity, String, String)[] {
     let pdfJs = hex("f6c6af17f372528d524d9a80d1efdf18")
     let aes = try StandardSecurityHandler.standard(revision: .R4, userPassword: "user", ownerPassword: "owner", fileIdentifier: identifier())
     var rc4 = aes.dictionary

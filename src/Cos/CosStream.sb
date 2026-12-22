@@ -21,7 +21,7 @@ public struct CosStream: Sendable {
     public var dictionary: CosDictionary
 
     /// The stream's data, decoded or encoded as `state` says.
-    public var data: U8[>..]
+    public var data: U8[]
 
     /// Whether `data` is filtered already.
     public var state: CosStreamState
@@ -30,7 +30,7 @@ public struct CosStream: Sendable {
     public var compression: CosStreamCompression
 
     /// The stream of the data, with the dictionary's entries.
-    public init(dictionary: CosDictionary = CosDictionary(), data: U8[>..], state: CosStreamState = .Decoded, compression: CosStreamCompression = .FollowSetting) {
+    public init(dictionary: CosDictionary = CosDictionary(), data: U8[], state: CosStreamState = .Decoded, compression: CosStreamCompression = .FollowSetting) {
         self.dictionary = dictionary
         self.data = data
         self.state = state
@@ -47,7 +47,7 @@ public struct CosStream: Sendable {
     /// let stream = CosStream(dictionary: dictionary, data: "30206D>".utf8.toArray(), state: .Encoded)
     /// assert(try! stream.decodedData() == "0 m".utf8.toArray())
     /// ```
-    public fn decodedData(limits: FilterLimits = FilterLimits(), security: (any SecurityHandler)? = none, resolver: (any CosResolver)? = none) throws(FilterError) -> U8[>..] {
+    public fn decodedData(limits: FilterLimits = FilterLimits(), security: (any SecurityHandler)? = none, resolver: (any CosResolver)? = none) throws(FilterError) -> U8[] {
         if state == .Decoded {
             return data
         }

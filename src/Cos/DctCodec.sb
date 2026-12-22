@@ -15,7 +15,7 @@ import Sable.Drawing
 // scan below is the bounded walk #8 names as the workaround until
 // `ImageInfo` gives a JPEG's components and Adobe transform.
 struct DctCodec {
-    static fn decode(_ input: U8[:], colorTransform: Int?, budget: Int, report: inout FilterReport) throws(FilterError) -> U8[>..] {
+    static fn decode(_ input: U8[:], colorTransform: Int?, budget: Int, report: inout FilterReport) throws(FilterError) -> U8[] {
         let header = DctCodec.scan(input)
         guard let components = header.components else {
             report.fail("no frame header")
@@ -47,7 +47,7 @@ struct DctCodec {
         }
 
         let limits = ImageLimits(maximumBytes: budget)
-        var output: U8[>..] = []
+        var output: U8[] = []
         do {
             if components == 1 {
                 let image = try Jpeg.decode(input, limits: limits, applyOrientation: false) as Image<L8>

@@ -52,7 +52,7 @@ public final class RecordingCanvas: DrawingCanvas {
     public let inheritance: LayerInheritance
 
     // The layers, by ascending Z index; only the live ones are the page's.
-    var layers: CanvasLayer[>..]
+    var layers: CanvasLayer[]
     var current: Int?
     var semantic: Int
     var spent: Bool
@@ -110,7 +110,7 @@ public final class RecordingCanvas: DrawingCanvas {
     public fn snapshot() -> PageSnapshot {
         precondition(!spent, "a canvas gives one snapshot")
         spent = true
-        var taken: LayerSnapshot[>..] = []
+        var taken: LayerSnapshot[] = []
         for index in 0..<layers.count {
             if layers[index].live {
                 layers[index].close()
@@ -240,7 +240,7 @@ public final class RecordingCanvas: DrawingCanvas {
         let at = drawing()
         var path = outer.path()
         path.append(inner.path())
-        layers[at].recorder.fill(path: path, with: paint.fill, rule: .EvenOdd)
+        layers[at].recorder.fill(path, with: paint.fill, rule: .EvenOdd)
     }
 
     public fn drawShadow(_ shadow: BoxShadow) {
@@ -273,14 +273,14 @@ public final class RecordingCanvas: DrawingCanvas {
 
     public fn drawImage(_ image: ImageHandle, size: SizeF) {
         let at = drawing()
-        layers[at].recorder.drawImage(image, into: RectF(x: 0, y: 0, width: size.width, height: size.height))
+        layers[at].recorder.drawImage(image, in: RectF(x: 0, y: 0, width: size.width, height: size.height))
     }
 
     public fn drawSvgPath(_ data: String, color: Color) {
         let parsed = Path2D.parse(data)
         precondition(parsed != none, "SVG path data that does not parse: \(data)")
         let at = drawing()
-        layers[at].recorder.fill(path: parsed!, with: .Solid(color), rule: .NonZero)
+        layers[at].recorder.fill(parsed!, with: .Solid(color), rule: .NonZero)
     }
 
     /// The overflow stripes' colour: QuestPDF's `Colors.Red.Medium`
@@ -294,7 +294,7 @@ public final class RecordingCanvas: DrawingCanvas {
     public fn drawOverflowArea(_ rect: RectF) {
         let at = drawing()
         layers[at].recorder.pushClip(rect: rect)
-        layers[at].recorder.fill(path: RecordingCanvas.stripes(rect), with: .Solid(RecordingCanvas.overflowColor), rule: .NonZero)
+        layers[at].recorder.fill(RecordingCanvas.stripes(rect), with: .Solid(RecordingCanvas.overflowColor), rule: .NonZero)
         layers[at].recorder.popClip()
     }
 
@@ -469,18 +469,18 @@ struct CanvasLayer {
     let zIndex: Int
     var recorder: DrawRecorder
     var live: Bool
-    var marks: CanvasMark[>..]
+    var marks: CanvasMark[]
 
     // What is in force.
     var matrix: Matrix3x2
-    var saves: CanvasSave[>..]
-    var clips: CanvasClip[>..]
+    var saves: CanvasSave[]
+    var clips: CanvasClip[]
     var semanticNodeId: Int
 
     // What the recorder has been given, outermost first: a marker, the
     // clips, a transform.
     var marker: Int?
-    var applied: Int[>..]
+    var applied: Int[]
     var transformed: Matrix3x2?
 
     init(zIndex: Int, recorder: DrawRecorder) {
@@ -525,7 +525,7 @@ struct CanvasLayer {
             for index in kept..<clips.count {
                 match clips[index].shape {
                     case .Rect(let rect)           => recorder.pushClip(rect: rect)
-                    case .Path(let path, let rule) => recorder.pushClip(path: path, rule: rule)
+                    case .Path(let path, let rule) => recorder.pushClip(path, rule: rule)
                 }
 
                 applied.append(clips[index].serial)

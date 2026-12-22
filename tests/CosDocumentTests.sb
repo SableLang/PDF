@@ -6,12 +6,13 @@ module CosDocumentTests
 import Sable.Testing
 import Sable.IO
 import Pdf.Cos
+import Sable.Text
 
 fn reference(_ number: Int) -> CosObject {
     return .Reference(ObjectReference(number: number))
 }
 
-fn dictionary(_ entries: (String, CosObject)[>..]) -> CosObject {
+fn dictionary(_ entries: (String, CosObject)[]) -> CosObject {
     var dictionary = CosDictionary()
     for (key, value) in entries {
         dictionary.set(CosName(key), value)
@@ -163,7 +164,7 @@ fn streamsAreWrittenAsStreams() throws {
 @test
 fn theFirstIdentifierIsKept() throws {
     var document = tree()
-    let permanent: U8[>..] = [0xAB, 0xCD]
+    let permanent: U8[] = [0xAB, 0xCD]
     document.trailer.set(CosName.ID, .Array(CosArray([.String(CosString.binary(permanent)), .String(CosString.binary([0x01]))])))
     let file = try written(document)
     expect(file.contains("/ID[<ABCD><"))

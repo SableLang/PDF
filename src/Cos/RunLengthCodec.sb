@@ -8,8 +8,8 @@ module Pdf.Cos
 // Written here until Sable has a public run-length codec (#10,
 // Rikarin/Sable#562).
 struct RunLengthCodec {
-    static fn decode(_ input: U8[:], budget: Int, report: inout FilterReport) throws(FilterError) -> U8[>..] {
-        var output: U8[>..] = []
+    static fn decode(_ input: U8[:], budget: Int, report: inout FilterReport) throws(FilterError) -> U8[] {
+        var output: U8[] = []
         output.reserveCapacity(input.count)
         var i = 0
         while i < input.count {
@@ -55,8 +55,8 @@ struct RunLengthCodec {
 
     // Runs of 2 to 128 equal bytes as repeats, the rest as literals of up
     // to 128, then 128.
-    static fn encode(_ input: U8[:]) -> U8[>..] {
-        var output: U8[>..] = []
+    static fn encode(_ input: U8[:]) -> U8[] {
+        var output: U8[] = []
         output.reserveCapacity(input.count + input.count / 128 + 2)
         var literal = 0
         var i = 0
@@ -87,7 +87,7 @@ struct RunLengthCodec {
         return output
     }
 
-    static fn flush(_ input: U8[:], from start: Int, count: Int, into output: inout U8[>..]) {
+    static fn flush(_ input: U8[:], from start: Int, count: Int, into output: inout U8[]) {
         if count > 0 {
             output.append((count - 1) as U8)
             output.append(contentsOf: input[start..<start + count])

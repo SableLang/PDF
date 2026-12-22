@@ -8,7 +8,7 @@ import Sable.Testing
 import Sable.Text
 import Pdf.Security
 
-fn hex(_ text: String) -> U8[>..] => try! Hex.decode(text)
+fn hex(_ text: String) -> U8[] => try! Hex.decode(text)
 
 // RFC 6229 section 2: the key stream (RC4 of zeros) at offsets 0, 16
 // and 1536.
@@ -19,7 +19,7 @@ fn hex(_ text: String) -> U8[>..] => try! Hex.decode(text)
     ("0102030405060708090a0b0c0d0e0f10", 0, "9ac7cc9a609d1ef7b2932899cde41b97"),
 ])
 fn rfc6229KeyStreams(_ key: String, _ offset: Int, _ expected: String) {
-    let stream = Rc4.apply(key: hex(key), U8[>..](repeating: 0, count: offset + 16))
+    let stream = Rc4.apply(key: hex(key), U8[](repeating: 0, count: offset + 16))
     expect(stream[offset..<offset + 16].toArray() == hex(expected))
 }
 
@@ -37,7 +37,7 @@ fn classicVectors(_ key: String, _ input: String, _ expected: String) {
 @test
 fn piecesAreTheWhole() {
     let key = hex("fb029e3031323334")
-    let data = U8[>..](repeating: 0x5A, count: 300)
+    let data = U8[](repeating: 0x5A, count: 300)
     var cipher = Rc4(key: key)
     var pieces = cipher.process(data[0..<7])
     pieces.append(contentsOf: cipher.process(data[7..<150]))

@@ -15,6 +15,7 @@ import Anbu.Draw as Draw
 import Pdf.Cos
 import Pdf.Content
 import Pdf.Canvas
+import Sable.Text
 
 let red = CanvasPaint(color: Color.red)
 
@@ -61,7 +62,7 @@ fn finished(_ back: PdfBackEnd<MemoryStream>) -> String {
     return String.fromUtf8Lossy(file.sink.bytes)
 }
 
-fn operators(_ text: String) -> String[>..] {
+fn operators(_ text: String) -> String[] {
     return try! ContentParser.operators(text.utf8.toArray())
 }
 
@@ -147,7 +148,7 @@ fn anOverflowClipIsBothRectanglesEvenOdd() {
 @test
 fn anEmptyClipKeepsNothing() {
     var recorder = DrawRecorder()
-    recorder.pushClip(path: Path2D(), rule: .NonZero)
+    recorder.pushClip(Path2D(), rule: .NonZero)
     recorder.fill(rect: RectF(x: 0, y: 0, width: 5, height: 5), with: .Solid(Color.red))
     recorder.popClip()
     let (text, _, _) = playList(recorder.list)
@@ -433,7 +434,7 @@ fn partOfAnImageIsTheWholeOfItUnderAClip() {
     let table = ImageTable()
     let handle = table.add(Image<Rgba8>(width: 4, height: 4, fill: Rgba8(r: 0, g: 0, b: 0)))
     var recorder = DrawRecorder()
-    recorder.drawImage(handle, into: RectF(x: 10, y: 10, width: 20, height: 20), source: Rect(x: 2, y: 2, width: 2, height: 2), opacity: 0.5)
+    recorder.drawImage(handle, in: RectF(x: 10, y: 10, width: 20, height: 20), source: Rect(x: 2, y: 2, width: 2, height: 2), opacity: 0.5)
     let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
     let back = PdfBackEnd(writer: writer, images: table)
     let content = ContentWriter(pageHeight: 100)
@@ -462,7 +463,7 @@ fn anImageNothingResolvesIsSkippedAndCounted() {
 // asked.
 final class FakeFonts: PdfFontResolver {
     let reference: ObjectReference
-    var asked: String[>..] = []
+    var asked: String[] = []
 
     init(_ reference: ObjectReference) {
         self.reference = reference
@@ -486,8 +487,8 @@ fn fakeFonts(_ writer: CosWriter<MemoryStream>) -> FakeFonts {
     return FakeFonts(font)
 }
 
-fn run(_ text: Substring?, clusters: Int[>..], ids: U32[>..], font: FontHandle = FontHandle(1)) -> CanvasGlyphRun {
-    var glyphs: PositionedGlyph[>..] = []
+fn run(_ text: Substring?, clusters: Int[], ids: U32[], font: FontHandle = FontHandle(1)) -> CanvasGlyphRun {
+    var glyphs: PositionedGlyph[] = []
     for index in 0..<ids.count {
         glyphs.append(PositionedGlyph(id: ids[index], at: PointF(x: 10 + F32(index) * 6, y: 50)))
     }
@@ -577,7 +578,7 @@ fn sharedObjectsAreWrittenOnceAndRenumbered() {
     let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
     let back = PdfBackEnd(writer: writer)
     let gradient = CanvasPaint.linearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 10, y: 0), colors: [Color.red, Color.blue])
-    var names: CosObject[>..] = []
+    var names: CosObject[] = []
     for _ in 0..<2 {
         let page = canvas()
         page.drawRectangle(at: PointF.zero, size: SizeF(width: 10, height: 10), paint: CanvasPaint(gradient))

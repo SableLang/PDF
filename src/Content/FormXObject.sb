@@ -34,7 +34,7 @@ public struct FormXObject: Sendable {
     public var matrix: Matrix3x2
 
     /// The content stream that draws it.
-    public var content: U8[>..]
+    public var content: U8[]
 
     /// The resources the content names.
     public var resources: CosDictionary
@@ -43,7 +43,7 @@ public struct FormXObject: Sendable {
     public var group: TransparencyGroup?
 
     /// The form of the content.
-    public init(bounds: RectF, content: U8[>..], resources: CosDictionary = CosDictionary(), matrix: Matrix3x2 = Matrix3x2.identity, group: TransparencyGroup? = none) {
+    public init(bounds: RectF, content: U8[], resources: CosDictionary = CosDictionary(), matrix: Matrix3x2 = Matrix3x2.identity, group: TransparencyGroup? = none) {
         self.bounds = bounds
         self.matrix = matrix
         self.content = content
@@ -74,6 +74,8 @@ public struct FormXObject: Sendable {
     /// is `ContentError.Filter`.
     ///
     /// ```sable
+    /// import Sable.Text
+    ///
     /// var document = CosDocument()
     /// let contents = document.add(.Stream(CosStream(data: "q 0 0 10 10 re f".utf8.toArray())))
     /// var page = CosDictionary()
@@ -87,7 +89,7 @@ public struct FormXObject: Sendable {
     /// assert(form.matrix == Matrix3x2(0, -1, 1, 0, 0, 200))
     /// ```
     public static fn fromPage(_ page: PageView, in document: CosDocument) throws(ContentError) -> FormXObject {
-        var streams: CosStream[>..] = []
+        var streams: CosStream[] = []
         if let contents = page.dictionary.get(CosName.Contents) {
             match contents.resolved(document) {
                 case .Stream(let stream) => streams.append(stream)
@@ -102,9 +104,9 @@ public struct FormXObject: Sendable {
             }
         }
 
-        var joined: U8[>..] = []
+        var joined: U8[] = []
         for stream in streams {
-            var data: U8[>..] = []
+            var data: U8[] = []
             do {
                 data = try stream.decodedData(resolver: document)
             } catch {
@@ -184,7 +186,7 @@ public struct FormXObject: Sendable {
     // in `q … Q`, with a `q` before for each `Q` that closes none and a `Q`
     // after for each `q` left open. Content the parser cannot read is
     // taken as balanced.
-    static fn balanced(_ content: U8[>..]) -> U8[>..] {
+    static fn balanced(_ content: U8[]) -> U8[] {
         if content.isEmpty {
             return content
         }
@@ -208,7 +210,7 @@ public struct FormXObject: Sendable {
             return content
         }
 
-        var result: U8[>..] = []
+        var result: U8[] = []
         for _ in 0..<(1 - lowest) {
             result.append(contentsOf: "q ".utf8)
         }
@@ -228,7 +230,7 @@ public struct FormXObject: Sendable {
             return none
         }
 
-        var values: F32[>..] = []
+        var values: F32[] = []
         for element in box.elements {
             guard let number = element.numberValue else {
                 return none

@@ -11,6 +11,8 @@ module Pdf
 /// its own: the parts' are not read.
 ///
 /// ```sable
+/// import Sable.Text
+///
 /// let part = Document.create { container in
 ///     container.page { page in page.size(PageSizes.a6) }
 /// }
@@ -21,7 +23,7 @@ module Pdf
 /// assert(file.contains("/Count 2"))
 /// ```
 public final class MergedDocument: DocumentSource {
-    let documents: (any DocumentSource)[>..]
+    let documents: (any DocumentSource)[]
     var ownMetadata = DocumentMetadata()
     var ownSettings = DocumentSettings()
 
@@ -30,7 +32,7 @@ public final class MergedDocument: DocumentSource {
 
     /// The documents, in order.
     package init(_ documents: (any DocumentSource)[:]) {
-        var parts: (any DocumentSource)[>..] = []
+        var parts: (any DocumentSource)[] = []
         for document in documents {
             parts.append(document)
         }

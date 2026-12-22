@@ -23,7 +23,7 @@ import Sable.Crypto
 /// alone (Algorithm 2).
 ///
 /// ```sable
-/// let identifier: U8[>..] = [0x5D, 0x1A, 0x9E, 0x37, 0x60, 0x2B, 0xC4, 0x81, 0x0F, 0xE2, 0x73, 0x48, 0xB5, 0x16, 0xDA, 0x29]
+/// let identifier: U8[] = [0x5D, 0x1A, 0x9E, 0x37, 0x60, 0x2B, 0xC4, 0x81, 0x0F, 0xE2, 0x73, 0x48, 0xB5, 0x16, 0xDA, 0x29]
 /// let written = try! StandardSecurityHandler.standard(revision: .R4, userPassword: "user", ownerPassword: "owner", permissions: Permissions(printing: false), fileIdentifier: identifier)
 /// assert(written.dictionary.int(CosName("V")) == 4 && written.dictionary.int(CosName("R")) == 4)
 /// assert(written.requiredVersion == .V1_6)
@@ -59,7 +59,7 @@ public struct StandardSecurityHandler: DocumentSecurity {
     public let encryptsMetadata: Bool
 
     /// The first string of `/ID` the keys are made with.
-    public let fileIdentifier: U8[>..]
+    public let fileIdentifier: U8[]
 
     /// Whether the file was opened with the owner password, or the handler
     /// made to write one: a document operation that would lift the
@@ -68,7 +68,7 @@ public struct StandardSecurityHandler: DocumentSecurity {
 
     /// The crypt filters, `/CF`, by name, in the dictionary's order: for
     /// revisions 2 and 3, which have none, `/StdCF` with RC4.
-    public let cryptFilters: (CosName, CryptFilter)[>..]
+    public let cryptFilters: (CosName, CryptFilter)[]
 
     /// The crypt filter of strings, `/StrF`.
     public let stringFilter: CosName
@@ -82,17 +82,17 @@ public struct StandardSecurityHandler: DocumentSecurity {
 
     /// What opening the file read past: a `/Perms` that disagrees with
     /// `/P` (Algorithm 13).
-    public let warnings: String[>..]
+    public let warnings: String[]
 
     // /V, and the dictionary's strings.
     let algorithm: Int
-    let owner: U8[>..]
-    let user: U8[>..]
-    let ownerEncrypted: U8[>..]
-    let userEncrypted: U8[>..]
-    let perms: U8[>..]
+    let owner: U8[]
+    let user: U8[]
+    let ownerEncrypted: U8[]
+    let userEncrypted: U8[]
+    let perms: U8[]
 
-    let fileKey: U8[>..]
+    let fileKey: U8[]
     let random: Bool
 
     // MARK: Writing
@@ -120,7 +120,7 @@ public struct StandardSecurityHandler: DocumentSecurity {
     /// // The empty user password opens it.
     /// assert(!(try! StandardSecurityHandler.open(dictionary: encryption.dictionary, fileIdentifier: [1, 2, 3, 4])).isOwner)
     /// ```
-    public static fn standard(revision: SecurityRevision, userPassword: String = "", ownerPassword: String = "", permissions: Permissions = Permissions(), encryptMetadata: Bool = true, fileIdentifier: U8[>..], fileKey: U8[>..]? = none, random: Bool = false) throws(SecurityError) -> StandardSecurityHandler {
+    public static fn standard(revision: SecurityRevision, userPassword: String = "", ownerPassword: String = "", permissions: Permissions = Permissions(), encryptMetadata: Bool = true, fileIdentifier: U8[], fileKey: U8[]? = none, random: Bool = false) throws(SecurityError) -> StandardSecurityHandler {
         if !revision.isWritten {
             throw SecurityError.Unsupported("revision \(revision.number) is read, not written; write revision 2, 4 or 6")
         }
@@ -156,7 +156,7 @@ public struct StandardSecurityHandler: DocumentSecurity {
     // 2.B's hash of both passwords with the file identifier for salt, so
     // that learning the file key (from the user password) makes guessing
     // the owner password no cheaper than /O does.
-    static fn revision6(_ userPassword: String, _ ownerPassword: String, _ bits: I32, _ encryptMetadata: Bool, _ fileIdentifier: U8[>..], _ givenKey: U8[>..]?, _ random: Bool) throws(SecurityError) -> StandardSecurityHandler {
+    static fn revision6(_ userPassword: String, _ ownerPassword: String, _ bits: I32, _ encryptMetadata: Bool, _ fileIdentifier: U8[], _ givenKey: U8[]?, _ random: Bool) throws(SecurityError) -> StandardSecurityHandler {
         guard let user = StandardSecurityHandler.prepared(userPassword), let owner = StandardSecurityHandler.prepared(ownerPassword) else {
             throw SecurityError.PasswordNotEncodable
         }
@@ -165,9 +165,9 @@ public struct StandardSecurityHandler: DocumentSecurity {
             throw SecurityError.Unsupported("a file key of revision 6 is 32 bytes, not \(key.count)")
         }
 
-        var key: U8[>..] = []
-        var salts: U8[>..] = []
-        var filler: U8[>..] = []
+        var key: U8[] = []
+        var salts: U8[] = []
+        var filler: U8[] = []
         if random {
             key = givenKey ?? SecureRandom.bytes(32)
             salts = SecureRandom.bytes(32)
@@ -190,7 +190,7 @@ public struct StandardSecurityHandler: DocumentSecurity {
     }
 
     // SHA-256 of a label and the seed.
-    static fn derive(_ label: String, _ seed: U8[:]) -> U8[>..] {
+    static fn derive(_ label: String, _ seed: U8[:]) -> U8[] {
         var sha = Sha256()
         sha.update(utf8: "Pdf.Security revision 6 \(label)")
         sha.update(seed)
@@ -199,7 +199,7 @@ public struct StandardSecurityHandler: DocumentSecurity {
 
     // A password of revisions 5 and 6 (7.6.4.3.3): SASLprep, UTF-8, at
     // most 127 bytes; none if SASLprep refuses it.
-    static fn prepared(_ password: String) -> U8[>..]? {
+    static fn prepared(_ password: String) -> U8[]? {
         guard let text = SaslPrep.prepare(password) else {
             return none
         }
@@ -235,7 +235,7 @@ public struct StandardSecurityHandler: DocumentSecurity {
     ///     assert(error == .Unsupported("the security handler /PubSec"))
     /// }
     /// ```
-    public static fn open(dictionary: CosDictionary, fileIdentifier: U8[>..], password: String? = none) throws(SecurityError) -> StandardSecurityHandler {
+    public static fn open(dictionary: CosDictionary, fileIdentifier: U8[], password: String? = none) throws(SecurityError) -> StandardSecurityHandler {
         let filterName = dictionary.name(CosName.Filter) ?? CosName("Standard")
         if filterName != CosName("Standard") {
             throw SecurityError.Unsupported("the security handler /\(filterName.text)")
@@ -294,7 +294,7 @@ public struct StandardSecurityHandler: DocumentSecurity {
         // The crypt filters: /CF, /StmF, /StrF and /EFF for /V 4 and 5;
         // RC4 for everything before.
         let standardName = CosName("StdCF")
-        var filters: (CosName, CryptFilter)[>..] = []
+        var filters: (CosName, CryptFilter)[] = []
         var stringFilter = standardName
         var streamFilter = standardName
         var embeddedFileFilter = standardName
@@ -321,10 +321,10 @@ public struct StandardSecurityHandler: DocumentSecurity {
             filters.append((standardName, CryptFilter(method: .Rc4, length: length)))
         }
 
-        var ownerEncrypted: U8[>..] = []
-        var userEncrypted: U8[>..] = []
-        var perms: U8[>..] = []
-        var found: (U8[>..], Bool)? = none
+        var ownerEncrypted: U8[] = []
+        var userEncrypted: U8[] = []
+        var perms: U8[] = []
+        var found: (U8[], Bool)? = none
         let text = password ?? ""
         if revision >= .R5 {
             ownerEncrypted = try StandardSecurityHandler.string(dictionary, "OE", at: 32)
@@ -355,7 +355,7 @@ public struct StandardSecurityHandler: DocumentSecurity {
             throw SecurityError.InvalidPassword
         }
 
-        var warnings: String[>..] = []
+        var warnings: String[] = []
         if revision >= .R5 && !StandardAlgorithms.permsAgree(perms, fileKey: key, permissions: bits, encryptMetadata: encryptMetadata) {
             warnings.append("the encryption dictionary's /Perms does not agree with /P and /EncryptMetadata; /P is used")
         }
@@ -366,7 +366,7 @@ public struct StandardSecurityHandler: DocumentSecurity {
     // A string of the dictionary, cut to its length; one shorter is
     // corrupt. Revisions 5 and 6 may have longer /O and /U, which Acrobat
     // cuts to 48 bytes.
-    static fn string(_ dictionary: CosDictionary, _ key: String, at length: Int) throws(SecurityError) -> U8[>..] {
+    static fn string(_ dictionary: CosDictionary, _ key: String, at length: Int) throws(SecurityError) -> U8[] {
         guard let value = dictionary.string(CosName(key)) else {
             throw SecurityError.Corrupt("/\(key) is missing")
         }
@@ -378,7 +378,7 @@ public struct StandardSecurityHandler: DocumentSecurity {
         return value.bytes[0..<length].toArray()
     }
 
-    static fn has(_ filters: (CosName, CryptFilter)[>..], _ name: CosName) -> Bool {
+    static fn has(_ filters: (CosName, CryptFilter)[], _ name: CosName) -> Bool {
         for (filterName, _) in filters {
             if filterName == name {
                 return true
@@ -390,14 +390,14 @@ public struct StandardSecurityHandler: DocumentSecurity {
 
     // The bytes a password of revisions 2 to 4 may have been: in
     // PDFDocEncoding, in UTF-8, in Latin-1; each once.
-    static fn candidates(bytes text: String) -> U8[>..][>..] {
-        var result: U8[>..][>..] = []
+    static fn candidates(bytes text: String) -> U8[][] {
+        var result: U8[][] = []
         if let encoded = PdfDocEncoding.encode(text) {
             result.append(encoded)
         }
 
         StandardSecurityHandler.add(text.utf8.toArray(), to: &result)
-        var latin: U8[>..] = []
+        var latin: U8[] = []
         for character in text {
             if character.codePoint > 0xFF {
                 return result
@@ -412,8 +412,8 @@ public struct StandardSecurityHandler: DocumentSecurity {
 
     // The bytes a password of revisions 5 and 6 may have been: prepared
     // with SASLprep, then as it is; each in UTF-8, at most 127 bytes.
-    static fn candidates(unicode text: String) -> U8[>..][>..] {
-        var result: U8[>..][>..] = []
+    static fn candidates(unicode text: String) -> U8[][] {
+        var result: U8[][] = []
         if let prepared = StandardSecurityHandler.prepared(text) {
             result.append(prepared)
         }
@@ -423,7 +423,7 @@ public struct StandardSecurityHandler: DocumentSecurity {
         return result
     }
 
-    static fn add(_ candidate: U8[>..], to list: inout U8[>..][>..]) {
+    static fn add(_ candidate: U8[], to list: inout U8[][]) {
         for existing in list {
             if existing == candidate {
                 return
@@ -523,7 +523,7 @@ public struct StandardSecurityHandler: DocumentSecurity {
         return "StandardSecurityHandler(R\(revision.number),\(methods), \(keyLength * 8)-bit)"
     }
 
-    static fn usesAes(_ filters: (CosName, CryptFilter)[>..]) -> Bool {
+    static fn usesAes(_ filters: (CosName, CryptFilter)[]) -> Bool {
         for (_, filter) in filters {
             if filter.method == .AesV2 || filter.method == .AesV3 {
                 return true

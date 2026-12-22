@@ -8,6 +8,7 @@ module StyledBoxTests
 // read back by Pdf.Cos and, where qpdf is installed, passed by
 // `qpdf --check`.
 
+import Sable.Math
 import Sable.Testing
 import Sable.Drawing.{ Color, Paint, PointF, RectF, SizeF }
 import Sable.Math.Geometry
@@ -45,7 +46,7 @@ let childColor: Color = Colors.Pink.medium
 // recorded, a word per drawing command: `fill <colour>`, `stroke
 // <colour>`, `border <colour>`, `shadow`, `clip`, `unclip`; `gradient` for
 // a gradient's colour.
-fn drawn(_ styled: StyledBox) -> String[>..] {
+fn drawn(_ styled: StyledBox) -> String[] {
     _ = styled.attach(Swatch(childColor))
     let canvas = RecordingCanvas(width: 200, height: 200)
     canvas.zIndex = 0
@@ -54,8 +55,8 @@ fn drawn(_ styled: StyledBox) -> String[>..] {
     return words(canvas.snapshot().list)
 }
 
-fn words(_ list: DrawList) -> String[>..] {
-    var all: String[>..] = []
+fn words(_ list: DrawList) -> String[] {
+    var all: String[] = []
     for index in 0..<list.count {
         match list.command(at: index) {
             case .FillPath(_, let paint, let rule) => all.append("\(rule == .EvenOdd ? "border" : "fill") \(described(list.paint(at: paint)))")
@@ -180,7 +181,7 @@ fn borderBottomSetsCorrectValue() {
 // QuestPDF names first for the methods that set several.
 @test(arguments: [F32(-5), -Size.epsilon])
 fn bordersCannotBeNegative(_ width: F32) {
-    let cases: (String, (Container) -> Container)[>..] = [
+    let cases: (String, (Container) -> Container)[] = [
         ("left", { container in container.borderLeft(width) }),
         ("right", { container in container.borderRight(width) }),
         ("top", { container in container.borderTop(width) }),
@@ -276,7 +277,7 @@ fn cornerRadiusBottomRightSetsCorrectValue() {
 // CornerRadiusBottomRightCannotBeNegative.
 @test(arguments: [F32(-5), -Size.epsilon])
 fn cornerRadiiCannotBeNegative(_ radius: F32) {
-    let cases: (String, (Container) -> Container)[>..] = [
+    let cases: (String, (Container) -> Container)[] = [
         ("top-left", { container in container.cornerRadius(radius) }),
         ("top-left", { container in container.cornerRadiusTopLeft(radius) }),
         ("top-right", { container in container.cornerRadiusTopRight(radius) }),
@@ -572,7 +573,7 @@ fn companionHints() {
 // A card: a shadow, rounded corners, a gradient border and a background,
 // with a dashed line and a gradient one inside it. No date or metadata is
 // written yet (#24), so the bytes are fixed.
-fn card() -> U8[>..] {
+fn card() -> U8[] {
     let document = Document.create { container in
         container.page { page in
             page.size(PageSizes.a6)

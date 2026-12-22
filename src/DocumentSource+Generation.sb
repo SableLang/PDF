@@ -24,6 +24,9 @@ import Pdf.Canvas.{ DocumentCanvas, ImageDocumentCanvas, PdfDocumentCanvas, PdfD
 /// `generateSvg` is #35's.
 ///
 /// ```sable
+/// import Pdf
+/// import Sable.Text
+///
 /// let document = Document.create { container in
 ///     container.page { page in
 ///         page.size(200, 100)
@@ -36,7 +39,7 @@ import Pdf.Canvas.{ DocumentCanvas, ImageDocumentCanvas, PdfDocumentCanvas, PdfD
 /// ```
 extension DocumentSource {
     /// The document as a PDF file, in memory.
-    public fn generatePdf() throws(DocumentError) -> U8[>..] {
+    public fn generatePdf() throws(DocumentError) -> U8[] {
         var stream = MemoryStream()
         try generatePdf(into: &stream)
         return stream.bytes
@@ -140,6 +143,8 @@ extension DocumentSource {
     /// page and its size in pixels. Text is drawn once fonts are (#18).
     ///
     /// ```sable
+    /// import Pdf
+    ///
     /// let document = Document.create { container in
     ///     container.page { page in
     ///         page.size(100, 50)
@@ -152,7 +157,7 @@ extension DocumentSource {
     /// let page: Image<Rgba8> = try! Png.decode(images[0])
     /// assert(images.count == 1 && page.width == 200 && page.height == 100)
     /// ```
-    public fn generateImages(settings: ImageGenerationSettings = ImageGenerationSettings()) throws(DocumentError) -> U8[>..][>..] {
+    public fn generateImages(settings: ImageGenerationSettings = ImageGenerationSettings()) throws(DocumentError) -> U8[][] {
         if settings.rasterDpi <= 0 {
             throw DocumentError.Initialization(message: "The raster DPI must be greater than zero.", cause: none)
         }
@@ -240,7 +245,7 @@ extension DocumentSource {
 
         let options = Settings.generationOptions()
         if let merged = self as? MergedDocument {
-            var parts: Element[>..] = []
+            var parts: Element[] = []
             for part in container.parts {
                 parts.append(part)
             }

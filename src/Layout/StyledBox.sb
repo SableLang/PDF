@@ -208,7 +208,7 @@ package final class StyledBox: Container {
 
     // A gradient over the area when there are colours for one, else the
     // colour, else nothing for a transparent one.
-    static fn paint(_ color: Color, _ gradient: Color[>..], _ angle: F32, _ area: RectF) -> Paint? {
+    static fn paint(_ color: Color, _ gradient: Color[], _ angle: F32, _ area: RectF) -> Paint? {
         if !gradient.isEmpty {
             let (start, end) = StyledBox.gradientLine(angle: angle, in: area)
             return CanvasPaint.linearGradient(from: start, to: end, colors: gradient)
@@ -251,7 +251,7 @@ package final class StyledBox: Container {
     /// assert(box.companionHint() == "R=4   L=2 #F44336")
     /// ```
     package override fn companionHint() -> String? {
-        var parts: String[>..] = []
+        var parts: String[] = []
         let configuration = extendedConfiguration
         if configuration?.shadow != none {
             parts.append("Shadow")
@@ -267,7 +267,7 @@ package final class StyledBox: Container {
 
         let borderGradient = !(configuration?.borderGradientColors.isEmpty ?? true)
         if borderLeft > 0 || borderTop > 0 || borderRight > 0 || borderBottom > 0 {
-            var widths: (String, F32)[>..] = [("L", borderLeft), ("T", borderTop), ("R", borderRight), ("B", borderBottom)]
+            var widths: (String, F32)[] = [("L", borderLeft), ("T", borderTop), ("R", borderRight), ("B", borderBottom)]
             if borderLeft == borderTop && borderRight == borderTop && borderBottom == borderTop {
                 widths = [("A", borderTop)]
             }

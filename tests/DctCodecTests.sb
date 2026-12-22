@@ -54,7 +54,7 @@ fn aTransformSablesDecoderWouldNotApplyIsUnsupported() {
 @test
 fn aFourComponentJpegIsUnsupported() {
     // A frame header of four components, and no more.
-    let jpeg: U8[>..] = [0xFF, 0xD8, 0xFF, 0xC0, 0, 20, 8, 0, 8, 0, 8, 4, 1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0, 4, 0x11, 0, 0xFF, 0xD9]
+    let jpeg: U8[] = [0xFF, 0xD8, 0xFF, 0xC0, 0, 20, 8, 0, 8, 0, 8, 4, 1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0, 4, 0x11, 0, 0xFF, 0xD9]
     expectThrows(FilterError.Unsupported("DCTDecode of a JPEG of 4 components: Sable's decoder gives RGB only (#8)")) {
         _ = try dct().decode(jpeg)
     }
@@ -65,7 +65,7 @@ fn anAdobeMarkerOverridesColorTransform() throws {
     // An Adobe APP14 marker with transform 1 put after SOI: YCbCr, as
     // ColorTransform 0 would not say.
     let jpeg = Jpeg.encode(colour(), quality: 90)
-    var marked: U8[>..] = [0xFF, 0xD8, 0xFF, 0xEE, 0, 14, 0x41, 0x64, 0x6F, 0x62, 0x65, 0, 100, 0, 0, 0, 0, 1]
+    var marked: U8[] = [0xFF, 0xD8, 0xFF, 0xEE, 0, 14, 0x41, 0x64, 0x6F, 0x62, 0x65, 0, 100, 0, 0, 0, 0, 1]
     marked.append(contentsOf: jpeg[2..<jpeg.count])
     expect(try dct(colorTransform: 0).decode(marked) == try dct().decode(jpeg))
 }
@@ -81,7 +81,7 @@ fn damageIsCorrupt() {
     }
 
     let jpeg = Jpeg.encode(grey())
-    var warnings: FilterWarning[>..] = []
+    var warnings: FilterWarning[] = []
     _ = try! dct().decode(jpeg[0..<jpeg.count / 2], warnings: &warnings)
     expect(warnings.count >= 1 && warnings[warnings.count - 1].message.hasPrefix("the data is corrupt"))
 }

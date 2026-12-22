@@ -35,6 +35,8 @@ import Sable.Math.Geometry
 /// flip would turn upside down, are flipped back where they are drawn.
 ///
 /// ```sable
+/// import Sable.Text
+///
 /// let writer = ContentWriter(pageHeight: 100)
 /// writer.setFillColor(Color.rgba(1, 0, 0))
 /// writer.rect(RectF(x: 10, y: 10, width: 20, height: 5))
@@ -58,20 +60,20 @@ public final class ContentWriter {
     var stream: CosEncoder
 
     // The path being built, written out by the operator that paints it.
-    var pending: PendingShape[>..]
+    var pending: PendingShape[]
 
     // What the next drawing wants.
     var wanted: GraphicsParameters
 
     // What the stream has in effect, and what each open `q` saved.
     var inEffect: GraphicsParameters
-    var saved: GraphicsParameters[>..]
+    var saved: GraphicsParameters[]
 
     // What each open `q` is for.
-    var levels: StateLevel[>..]
+    var levels: StateLevel[]
 
     // Open marked-content sequences: the number of `q` open when each began.
-    var marked: Int[>..]
+    var marked: Int[]
 
     var inText: Bool
 
@@ -109,7 +111,7 @@ public final class ContentWriter {
     }
 
     /// What has been written so far.
-    public var bytes: U8[>..] => stream.bytes
+    public var bytes: U8[] => stream.bytes
 
     /// How many `q` are open.
     public var depth: Int => levels.count
@@ -119,7 +121,7 @@ public final class ContentWriter {
     /// `save()` and not restored is `ContentError.UnbalancedSaveRestore`;
     /// a marked-content sequence left open,
     /// `ContentError.UnbalancedMarkedContent`.
-    public fn finish() throws(ContentError) -> U8[>..] {
+    public fn finish() throws(ContentError) -> U8[] {
         if !marked.isEmpty {
             throw ContentError.UnbalancedMarkedContent(what: "\(marked.count) sequence(s) left open")
         }
@@ -178,6 +180,8 @@ public final class ContentWriter {
     /// has in effect.
     ///
     /// ```sable
+    /// import Sable.Text
+    ///
     /// let writer = ContentWriter()
     /// let clip = ContentClip(.Rectangle(RectF(x: 0, y: 0, width: 50, height: 50)))
     /// try! writer.apply(transform: Matrix3x2(translation: Vector2(10, 0)), clips: [clip])
@@ -294,6 +298,8 @@ public final class ContentWriter {
     /// an ExtGState when it is used: `Normal` until set.
     ///
     /// ```sable
+    /// import Sable.Text
+    ///
     /// let writer = ContentWriter()
     /// writer.setBlendMode(.Multiply)
     /// writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
@@ -500,6 +506,8 @@ public final class ContentWriter {
     /// shown.
     ///
     /// ```sable
+    /// import Sable.Text
+    ///
     /// let writer = ContentWriter()
     /// writer.setFont(CosName("F0"), size: 10)
     /// try! writer.showGlyphs(ContentGlyphRun(origin: PointF(x: 5, y: 20), glyphs: [
@@ -553,7 +561,7 @@ public final class ContentWriter {
         var pen: F32 = 0
         var placed = false
         var array = CosArray()
-        var codes: U8[>..] = []
+        var codes: U8[] = []
         for glyph in run.glyphs {
             if glyph.isHidden {
                 continue
@@ -616,6 +624,8 @@ public final class ContentWriter {
     /// fallback glyphs of #18.
     ///
     /// ```sable
+    /// import Sable.Text
+    ///
     /// let writer = ContentWriter()
     /// try! writer.glyphMetrics(width: 500, bounds: RectF(x: 0, y: -10, width: 480, height: 700))
     /// assert(String.fromUtf8Lossy(try! writer.finish()) == "500 0 0 -10 480 690 d1\n")
@@ -643,6 +653,8 @@ public final class ContentWriter {
     /// closed, so that the sequence begins at the depth it will end at.
     ///
     /// ```sable
+    /// import Sable.Text
+    ///
     /// let writer = ContentWriter()
     /// var properties = CosDictionary()
     /// properties.set(CosName("MCID"), .Integer(0))
@@ -954,7 +966,7 @@ public final class ContentWriter {
     }
 
     // The array so far, with the codes not yet in it, shown with `TJ`.
-    fn flush(_ array: inout CosArray, _ codes: inout U8[>..]) throws(ContentError) {
+    fn flush(_ array: inout CosArray, _ codes: inout U8[]) throws(ContentError) {
         if !codes.isEmpty {
             array.append(.String(CosString(bytes: codes, form: .Hexadecimal)))
             codes = []
@@ -1033,8 +1045,8 @@ public final class ContentWriter {
 
     // Consecutive axis-aligned rectangles intersected into one, in the
     // canvas's coordinates: the clips as the stream writes them.
-    static fn merged(_ clips: ContentClip[:]) -> ContentClip[>..] {
-        var result: ContentClip[>..] = []
+    static fn merged(_ clips: ContentClip[:]) -> ContentClip[] {
+        var result: ContentClip[] = []
         for clip in clips {
             if clip.isAxisAligned {
                 let bounds = clip.bounds
@@ -1142,7 +1154,7 @@ struct GraphicsParameters: Sendable {
     var cap: LineCap
     var join: LineJoin
     var miterLimit: F32
-    var dash: F32[>..]
+    var dash: F32[]
     var phase: F32
     var font: CosName?
     var fontSize: F32

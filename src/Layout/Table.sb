@@ -61,10 +61,10 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
     package var pageContext = PageContext()
 
     /// The columns, shared with the other parts of the table.
-    package var columns: TableColumnDefinition[>..] = []
+    package var columns: TableColumnDefinition[] = []
 
     /// The cells, in the order they were declared.
-    package var cells: TableCellContainer[>..] = []
+    package var cells: TableCellContainer[] = []
 
     /// Whether the last cell of every column reaches the bottom of the
     /// table on each page; the body's only.
@@ -80,7 +80,7 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
     // Prepared once the cells are placed (`prepareRows()`).
     var hasFlexibleColumns = false
     var largestRowSpan = 1
-    var byLastRow: TableCellContainer[>..] = []
+    var byLastRow: TableCellContainer[] = []
 
     /// The first two cells found placed over one another, as the message
     /// detailed layout errors give; `none` if no cells overlap.
@@ -92,8 +92,8 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
     }
 
     /// The cells.
-    package override fn children() -> Element[>..] {
-        var all: Element[>..] = []
+    package override fn children() -> Element[] {
+        var all: Element[] = []
         for cell in cells {
             all.append(cell)
         }
@@ -145,7 +145,7 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
     /// ```
     package fn place() {
         let count = columns.count
-        var firstFree = Int[>..](repeating: 1, count: count + 1)
+        var firstFree = Int[](repeating: 1, count: count + 1)
         var cursorRow = 1
         var cursorColumn = 1
         for cell in cells {
@@ -187,7 +187,7 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
     // columns are free. A row with no place for it is skipped straight to
     // the first row where some place is free, so a cell far down does not
     // make the search walk every row between.
-    fn placeAutomatically(_ cell: TableCellContainer, _ firstFree: Int[>..], _ cursorRow: Int, _ cursorColumn: Int) {
+    fn placeAutomatically(_ cell: TableCellContainer, _ firstFree: Int[], _ cursorRow: Int, _ cursorColumn: Int) {
         let span = cell.spannedColumns
         let lastStart = columns.count - span + 1
         var row = cursorRow.max(other: 1)
@@ -215,7 +215,7 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
 
     // The first row free in every column of `column` to `column + span −
     // 1` that is in the table.
-    static fn firstFreeRow(_ firstFree: Int[>..], _ column: Int, _ span: Int) -> Int {
+    static fn firstFreeRow(_ firstFree: Int[], _ column: Int, _ span: Int) -> Int {
         var row = 1
         let end = (column + span - 1).min(other: firstFree.count - 1)
         if column >= 1 && column <= end {
@@ -315,9 +315,9 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
     fn findOverlap() -> String? {
         var byRow = cells
         byRow.sort(by: { (a: TableCellContainer, b: TableCellContainer) -> Bool in a.rowNumber < b.rowNumber || (a.rowNumber == b.rowNumber && a.order < b.order) })
-        var active: TableCellContainer[>..] = []
+        var active: TableCellContainer[] = []
         for cell in byRow {
-            var still: TableCellContainer[>..] = []
+            var still: TableCellContainer[] = []
             for other in active {
                 if other.lastRow >= cell.rowNumber {
                     still.append(other)
@@ -426,9 +426,9 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
     }
 
     /// The current row and whether each cell was drawn in full, an
-    /// `(Int, Bool[>..])` in declaration order.
+    /// `(Int, Bool[])` in declaration order.
     package fn saveState() -> any Any {
-        var flags: Bool[>..] = []
+        var flags: Bool[] = []
         for cell in cells {
             flags.append(cell.isFullyRendered)
         }
@@ -438,7 +438,7 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
 
     /// Puts back what `saveState()` gave.
     package fn restoreState(_ state: any Any) {
-        let (row, flags) = state as! (Int, Bool[>..])
+        let (row, flags) = state as! (Int, Bool[])
         currentRow = row
         for index in 0..<cells.count {
             cells[index].isFullyRendered = flags[index]
@@ -447,14 +447,14 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
 
     // The cells placed on this page, each with its plan, its place and its
     // size, as the type describes.
-    fn plan(_ available: Size, _ widths: F32[>..]) -> TablePlacement[>..] {
-        var lefts: F32[>..] = [0]
+    fn plan(_ available: Size, _ widths: F32[]) -> TablePlacement[] {
+        var lefts: F32[] = [0]
         for width in widths {
             lefts.append(lefts[lefts.count - 1] + width)
         }
 
         let bottoms = RowBottoms()
-        var placed: TablePlacement[>..] = []
+        var placed: TablePlacement[] = []
         var allowed = lastRow
         var row = currentRow
         var rowBottom: F32 = 0
@@ -500,7 +500,7 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
         }
 
         bottoms.close(row, rowBottom.max(other: bottoms.bottom(of: row - 1)))
-        var kept: TablePlacement[>..] = []
+        var kept: TablePlacement[] = []
         for placement in placed {
             if placement.cell.rowNumber > allowed {
                 continue
@@ -520,9 +520,9 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
 
     // The placements with every cell that is the lowest in any of its
     // columns stretched down to the table's bottom.
-    fn extendedToBottom(_ placed: TablePlacement[>..]) -> TablePlacement[>..] {
+    fn extendedToBottom(_ placed: TablePlacement[]) -> TablePlacement[] {
         var tableHeight: F32 = 0
-        var lowest = Int[>..](repeating: 0, count: columns.count + 1)
+        var lowest = Int[](repeating: 0, count: columns.count + 1)
         for placement in placed {
             tableHeight = tableHeight.max(other: placement.y + placement.height)
             for column in placement.cell.columnNumber..<(placement.cell.lastColumn + 1) {
@@ -530,7 +530,7 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
             }
         }
 
-        var extended: TablePlacement[>..] = []
+        var extended: TablePlacement[] = []
         for placement in placed {
             var isLowest = false
             for column in placement.cell.columnNumber..<(placement.cell.lastColumn + 1) {
@@ -547,8 +547,8 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
     // The row the next page starts on: from the current row, past every
     // row whose cells (those that end on it) are all drawn in full, before
     // or on this page.
-    fn nextRow(_ planned: TablePlacement[>..]) -> Int {
-        var finished = Bool[>..](repeating: false, count: cells.count)
+    fn nextRow(_ planned: TablePlacement[]) -> Int {
+        var finished = Bool[](repeating: false, count: cells.count)
         for placement in planned {
             let type = placement.plan.type
             finished[placement.cell.order] = placement.cell.isFullyRendered || type == .Empty || type == .FullRender
@@ -579,7 +579,7 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
     }
 
     // The sum of the widths.
-    static fn sum(_ widths: F32[>..]) -> F32 {
+    static fn sum(_ widths: F32[]) -> F32 {
         var total: F32 = 0
         for width in widths {
             total += width
@@ -606,8 +606,8 @@ struct TablePlacement {
 // closed has 0. Rows may be numbered in the billions, so none is stored
 // that holds no cell.
 final class RowBottoms {
-    var rows: Int[>..] = []
-    var bottoms: F32[>..] = []
+    var rows: Int[] = []
+    var bottoms: F32[] = []
 
     // Records the bottom of `row`, after every row closed so far.
     fn close(_ row: Int, _ bottom: F32) {

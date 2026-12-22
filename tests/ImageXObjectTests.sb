@@ -22,13 +22,13 @@ fn text(_ dictionary: CosDictionary) -> String {
 }
 
 // A 2-by-2 image's dictionary with the entries.
-fn sized(_ more: (String, CosObject)[>..]) -> CosDictionary {
-    var entries: (String, CosObject)[>..] = [("Width", .Integer(2)), ("Height", .Integer(2))]
+fn sized(_ more: (String, CosObject)[]) -> CosDictionary {
+    var entries: (String, CosObject)[] = [("Width", .Integer(2)), ("Height", .Integer(2))]
     entries.append(contentsOf: more)
     return dictionary(entries)
 }
 
-fn dictionary(_ entries: (String, CosObject)[>..]) -> CosDictionary {
+fn dictionary(_ entries: (String, CosObject)[]) -> CosDictionary {
     var result = CosDictionary()
     result.set(CosName.Type, .name("XObject"))
     result.set(CosName.Subtype, .name("Image"))
@@ -90,7 +90,7 @@ fn invalidDictionariesAreRefused() {
     let bits: (String, CosObject) = ("BitsPerComponent", .Integer(8))
     var notImage = sized([])
     notImage.set(CosName.Subtype, .name("Form"))
-    let cases: (CosDictionary, String)[>..] = [
+    let cases: (CosDictionary, String)[] = [
         (notImage, "an image XObject's /Subtype is not /Image"),
         (dictionary([("Width", .Integer(0)), ("Height", .Integer(2)), space, bits]), "an image of 0 by 2 samples"),
         (dictionary([("Width", .Integer(2)), space, bits]), "an image of 2 by 0 samples"),
@@ -134,13 +134,13 @@ fn samplesMustCoverTheImage() throws {
     let image = ImageXObject(width: 2, height: 2, colorSpace: .DeviceRgb)
     var written = CosDictionary()
     image.write(to: &written)
-    let short = CosStream(dictionary: written, data: U8[>..](repeating: 1, count: 11))
+    let short = CosStream(dictionary: written, data: U8[](repeating: 1, count: 11))
     let error = expectThrows(ImageXObjectError.self) {
         _ = try image.samples(of: short)
     }
 
     expect(error?.description() == "an image of 2 by 2 needs 12 bytes of samples, and its data has 11")
-    let long = CosStream(dictionary: written, data: U8[>..](repeating: 1, count: 20))
+    let long = CosStream(dictionary: written, data: U8[](repeating: 1, count: 20))
     expect(try image.samples(of: long).count == 12)
 }
 

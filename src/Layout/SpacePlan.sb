@@ -43,9 +43,9 @@ package struct SpacePlan: Sendable {
     /// QuestPDF replaces a forwarded reason with "Forwarded from child";
     /// this keeps the child's reason and adds the path (#3, row 14, as
     /// proposed).
-    package let wrapPath: String[>..]
+    package let wrapPath: String[]
 
-    init(type: SpacePlanType, width: F32, height: F32, wrapReason: String?, wrapPath: String[>..]) {
+    init(type: SpacePlanType, width: F32, height: F32, wrapReason: String?, wrapPath: String[]) {
         assert(width.isFinite && height.isFinite, "a space plan's width and height must be finite")
         self.type = type
         self.width = width
@@ -95,7 +95,7 @@ package struct SpacePlan: Sendable {
     /// ```
     package fn forwarded(through child: String) -> SpacePlan {
         precondition(type == .Wrap, "only a wrap is forwarded")
-        var path: String[>..] = [child]
+        var path: String[] = [child]
         for name in wrapPath {
             path.append(name)
         }

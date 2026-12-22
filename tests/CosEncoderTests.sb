@@ -17,7 +17,7 @@ fn encoded(_ object: CosObject, limits: CosLimits = CosLimits.Pdf) throws(CosErr
     return encoder.text
 }
 
-fn encodedBytes(_ body: (inout CosEncoder) throws(CosError) -> Void) -> U8[>..] {
+fn encodedBytes(_ body: (inout CosEncoder) throws(CosError) -> Void) -> U8[] {
     var encoder = CosEncoder()
     try! body(&encoder)
     return encoder.bytes
@@ -36,8 +36,8 @@ fn hexValue(_ byte: U8) -> U8 {
 }
 
 // A name's bytes, as 7.3.5 reads `/` and its #xx escapes.
-fn readName(_ text: U8[:]) -> U8[>..] {
-    var bytes: U8[>..] = []
+fn readName(_ text: U8[:]) -> U8[] {
+    var bytes: U8[] = []
     var i = 1
     while i < text.count {
         if text[i] == 0x23 {
@@ -53,8 +53,8 @@ fn readName(_ text: U8[:]) -> U8[>..] {
 }
 
 // A string's bytes, as 7.3.4 reads a literal or a hexadecimal string.
-fn readString(_ text: U8[:]) -> U8[>..] {
-    var bytes: U8[>..] = []
+fn readString(_ text: U8[:]) -> U8[] {
+    var bytes: U8[] = []
     if text[0] == 0x3C {
         var i = 1
         while text[i] != 0x3E {
@@ -177,7 +177,7 @@ fn integersOutside32BitsAreRefused() {
 
 @test
 fn realsAreWrittenInPlainNotation() throws {
-    let cases: (F64, String)[>..] = [
+    let cases: (F64, String)[] = [
         (1.0, "1"), (-1.0, "-1"), (0.5, "0.5"), (-0.5, "-0.5"), (100.25, "100.25"),
         (1e20, "100000000000000000000.0"), (1.5e20, "150000000000000000000.0"),
         (0.000001, "0.000001"), (0.0000015, "0.0000015"), (0.00012, "0.00012"),
@@ -194,7 +194,7 @@ fn realsAreWrittenInPlainNotation() throws {
 
 @test
 fn f32RealsAreWrittenInTheirOwnShortestDigits() {
-    let cases: (F32, String)[>..] = [
+    let cases: (F32, String)[] = [
         (0.1, "0.1"), (72, "72"), (-595.28, "-595.28"), (16777216, "16777216"), (2147483648, "2147483600.0"),
         (3.4028235e38, "340282350000000000000000000000000000000.0"), (1e-6, "0.000001"),
         (1.17549435e-38, "0"), (-0.0, "0"),
@@ -264,7 +264,7 @@ fn randomF64ValuesReadBackEqualAndNeverWithAnExponent() {
 
 @test
 fn everyByteOfANameReadsBack() throws {
-    var all: U8[>..] = []
+    var all: U8[] = []
     var byte = 1
     while byte < 256 {
         let name = CosName(bytes: [byte as U8])
@@ -304,18 +304,18 @@ fn aNameWithANullByteIsRefused() {
 
 @test
 fn namesAreAtMost127Bytes() {
-    let longest = CosName(bytes: U8[>..](repeating: 0x41, count: 127))
+    let longest = CosName(bytes: U8[](repeating: 0x41, count: 127))
     expect((try? encoded(.Name(longest))) != none)
     for limits in [CosLimits.Pdf, CosLimits.PdfA] {
         expectThrows(saying: "name length is 128, past the limit of 127") {
-            _ = try encoded(.Name(CosName(bytes: U8[>..](repeating: 0x41, count: 128))), limits: limits)
+            _ = try encoded(.Name(CosName(bytes: U8[](repeating: 0x41, count: 128))), limits: limits)
         }
     }
 }
 
 @test
 fn everyByteOfAStringReadsBackInEachForm() throws {
-    var all: U8[>..] = []
+    var all: U8[] = []
     var byte = 0
     while byte < 256 {
         all.append(byte as U8)
@@ -350,9 +350,9 @@ fn aHexadecimalStringHasTwoUppercaseDigitsAByte() throws {
 
 @test
 fn pdfAStringsAreAtMost32767Bytes() {
-    let longest = CosString(bytes: U8[>..](repeating: 0x41, count: 32767))
+    let longest = CosString(bytes: U8[](repeating: 0x41, count: 32767))
     expect((try? encoded(.String(longest), limits: CosLimits.PdfA)) != none)
-    let longer = CosString(bytes: U8[>..](repeating: 0x41, count: 32768))
+    let longer = CosString(bytes: U8[](repeating: 0x41, count: 32768))
     expect((try? encoded(.String(longer))) != none)
     expectThrows(saying: "string length is 32768, past the limit of 32767") {
         _ = try encoded(.String(longer), limits: CosLimits.PdfA)

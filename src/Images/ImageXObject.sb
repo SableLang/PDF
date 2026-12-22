@@ -45,7 +45,7 @@ public struct ImageXObject: Sendable {
 
     /// `/Decode` (8.9.5.2): two numbers a component mapping its samples
     /// into its range, empty for the default.
-    public var decode: F64[>..]
+    public var decode: F64[]
 
     /// Whether it is a stencil mask (8.9.6.2): one bit a sample, painted in
     /// the fill colour.
@@ -65,7 +65,7 @@ public struct ImageXObject: Sendable {
     public var intent: CosName?
 
     /// An image of the size, space and depth, with the rest as given.
-    public init(width: Int, height: Int, colorSpace: ImageColorSpace?, bitsPerComponent: Int = 8, decode: F64[>..] = [], isImageMask: Bool = false, mask: CosObject? = none, softMask: ObjectReference? = none, interpolate: Bool = false, intent: CosName? = none) {
+    public init(width: Int, height: Int, colorSpace: ImageColorSpace?, bitsPerComponent: Int = 8, decode: F64[] = [], isImageMask: Bool = false, mask: CosObject? = none, softMask: ObjectReference? = none, interpolate: Bool = false, intent: CosName? = none) {
         self.width = width
         self.height = height
         self.colorSpace = colorSpace
@@ -154,7 +154,7 @@ public struct ImageXObject: Sendable {
 
         var image = ImageXObject(width: width, height: height, colorSpace: space, bitsPerComponent: bits, isImageMask: isMask)
         if let array = dictionary.array(CosName("Decode"), resolver: resolver) {
-            var values: F64[>..] = []
+            var values: F64[] = []
             for element in array.elements {
                 guard let value = element.resolved(resolver).numberValue else {
                     throw .Invalid(what: "a /Decode entry that is not a number")
@@ -198,9 +198,9 @@ public struct ImageXObject: Sendable {
     /// let stream = CosStream(dictionary: dictionary, data: [1, 2, 3, 4])
     /// assert(try! image.samples(of: stream) == [1, 2, 3])
     /// ```
-    public fn samples(of stream: CosStream, resolver: (any CosResolver)? = none, limits: FilterLimits = FilterLimits()) throws(ImageXObjectError) -> U8[>..] {
+    public fn samples(of stream: CosStream, resolver: (any CosResolver)? = none, limits: FilterLimits = FilterLimits()) throws(ImageXObjectError) -> U8[] {
         let expected = sampleLength
-        var data: U8[>..] = []
+        var data: U8[] = []
         do {
             data = try stream.decodedData(limits: limits, resolver: resolver)
         } catch {

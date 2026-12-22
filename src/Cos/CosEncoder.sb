@@ -1,5 +1,7 @@
 module Pdf.Cos
 
+import Sable.Text
+
 /// Objects written as the bytes of PDF syntax (ISO 32000-1 7.2, 7.3),
 /// appended to `bytes`: what `CosWriter` writes each object with, and what
 /// the content stream writer (#16) writes operands with.
@@ -31,7 +33,7 @@ module Pdf.Cos
 /// ```
 public struct CosEncoder: Sendable {
     /// What has been written.
-    public var bytes: U8[>..]
+    public var bytes: U8[]
 
     /// The limits values are checked against.
     public let limits: CosLimits
@@ -281,7 +283,7 @@ public struct CosEncoder: Sendable {
     }
 
     // A byte of a literal string as 7.3.4.2 escapes it.
-    static fn escaped(_ byte: U8, into bytes: inout U8[>..]) {
+    static fn escaped(_ byte: U8, into bytes: inout U8[]) {
         match byte {
             case 0x5C, 0x28, 0x29 => {
                 bytes.append(0x5C)
@@ -339,8 +341,8 @@ public struct CosEncoder: Sendable {
 
     // The shortest digits of a finite number, as Sable writes them
     // (`1.5`, `1e+20`, `2.5e-07`), in plain notation, appended.
-    static fn plain(_ shortest: String, into bytes: inout U8[>..]) {
-        var digits: U8[>..] = []
+    static fn plain(_ shortest: String, into bytes: inout U8[]) {
+        var digits: U8[] = []
         var point = -1
         var exponent = 0
         var negative = false

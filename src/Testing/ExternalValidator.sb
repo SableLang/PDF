@@ -38,14 +38,14 @@ public struct ExternalValidator {
 
     /// The arguments that make it say its version and exit with 0: how it
     /// is known to be installed and to run.
-    public let probe: String[>..]
+    public let probe: String[]
 
     /// The script, from the repository's root, that installs it at its
     /// pinned version.
     public let script: String
 
     /// A validator of the given program.
-    public init(name: String, program: String, probe: String[>..], script: String) {
+    public init(name: String, program: String, probe: String[], script: String) {
         self.name = name
         self.program = program
         self.probe = probe
@@ -68,7 +68,7 @@ public struct ExternalValidator {
     public static var mutool: ExternalValidator => ExternalValidator(name: "mutool", program: "mutool", probe: ["-v"], script: "tools/conformance/validators/mutool.sh")
 
     /// Every validator the conformance workflow installs.
-    public static var all: ExternalValidator[>..] => [qpdf, veraPdf, mustang, mutool]
+    public static var all: ExternalValidator[] => [qpdf, veraPdf, mustang, mutool]
 
     /// Whether a validator that is not installed fails a test rather than
     /// skipping it: `PDF_REQUIRE_VALIDATORS=1`, as the conformance workflow
@@ -169,13 +169,13 @@ public struct ExternalValidator {
     }
 
     /// Runs it with the arguments.
-    public fn run(_ arguments: String[>..]) throws(ProcessError) -> Completed {
+    public fn run(_ arguments: String[]) throws(ProcessError) -> Completed {
         return try Process.run(command, arguments)
     }
 
     /// Runs it over a file, the arguments first and the file's path last,
     /// and gives its verdict: passed when it exits with 0.
-    public fn validate(_ path: String, _ arguments: String[>..] = []) throws(ProcessError) -> ValidatorReport {
+    public fn validate(_ path: String, _ arguments: String[] = []) throws(ProcessError) -> ValidatorReport {
         var all = arguments
         all.append(path)
         let completed = try run(all)

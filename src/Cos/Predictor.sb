@@ -82,7 +82,7 @@ struct Predictor: Sendable {
     // The bytes of a pixel, at least one: how far back Sub and Paeth look.
     var pixelLength: Int => (colors * bitsPerComponent + 7) / 8
 
-    fn decode(_ input: U8[:], report: inout FilterReport) -> U8[>..] {
+    fn decode(_ input: U8[:], report: inout FilterReport) -> U8[] {
         if predictor == 1 {
             return input.toArray()
         }
@@ -93,10 +93,10 @@ struct Predictor: Sendable {
 
         let row = rowLength
         let bpp = pixelLength
-        var output: U8[>..] = []
+        var output: U8[] = []
         output.reserveCapacity(input.count)
-        var above = U8[>..](repeating: 0, count: row)
-        var current = U8[>..](repeating: 0, count: row)
+        var above = U8[](repeating: 0, count: row)
+        var current = U8[](repeating: 0, count: row)
         var at = 0
         while at < input.count {
             let type = input[at]
@@ -137,7 +137,7 @@ struct Predictor: Sendable {
         return output
     }
 
-    fn encode(_ input: U8[:]) -> U8[>..] {
+    fn encode(_ input: U8[:]) -> U8[] {
         if predictor == 1 {
             return input.toArray()
         }
@@ -149,11 +149,11 @@ struct Predictor: Sendable {
 
         let row = rowLength
         let bpp = pixelLength
-        var output: U8[>..] = []
+        var output: U8[] = []
         output.reserveCapacity(input.count + input.count / row + 1)
         var at = 0
-        var candidate = U8[>..](repeating: 0, count: row)
-        var best = U8[>..](repeating: 0, count: row)
+        var candidate = U8[](repeating: 0, count: row)
+        var best = U8[](repeating: 0, count: row)
         while at < input.count {
             let n = input.count - at < row ? input.count - at : row
             var chosen = predictor - 10
@@ -183,7 +183,7 @@ struct Predictor: Sendable {
 
     // A row of so many bytes at `at` as the type predicts it, into `out`:
     // the sum of its bytes as signed, its cost.
-    fn encodeRow(_ input: U8[:], _ at: Int, _ n: Int, _ row: Int, _ bpp: Int, _ type: Int, _ target: inout U8[>..]) -> Int {
+    fn encodeRow(_ input: U8[:], _ at: Int, _ n: Int, _ row: Int, _ bpp: Int, _ type: Int, _ target: inout U8[]) -> Int {
         var cost = 0
         for i in 0..<n {
             let raw = input[at + i]
@@ -223,7 +223,7 @@ struct Predictor: Sendable {
     // pixel of a row the difference from the same component of the pixel
     // before, modulo 2^BitsPerComponent. A short last row is worked as far
     // as its whole samples go.
-    fn tiff(_ input: U8[:], encoding: Bool, report: inout FilterReport) -> U8[>..] {
+    fn tiff(_ input: U8[:], encoding: Bool, report: inout FilterReport) -> U8[] {
         var output = input.toArray()
         let row = rowLength
         let samples = colors * columns
@@ -260,7 +260,7 @@ struct Predictor: Sendable {
 
     // The k-th sample of the row at `at`: 16-bit ones big-endian, smaller
     // ones packed from the most significant bit.
-    fn sample(_ bytes: U8[>..], _ at: Int, _ k: Int) -> Int {
+    fn sample(_ bytes: U8[], _ at: Int, _ k: Int) -> Int {
         if bitsPerComponent == 16 {
             return (bytes[at + 2 * k] as Int) << 8 | (bytes[at + 2 * k + 1] as Int)
         }
@@ -274,7 +274,7 @@ struct Predictor: Sendable {
         return ((bytes[at + bit / 8] as Int) >> shift) & ((1 << bitsPerComponent) - 1)
     }
 
-    fn setSample(_ bytes: inout U8[>..], _ at: Int, _ k: Int, _ value: Int) {
+    fn setSample(_ bytes: inout U8[], _ at: Int, _ k: Int, _ value: Int) {
         if bitsPerComponent == 16 {
             bytes[at + 2 * k] = (value >> 8) as U8
             bytes[at + 2 * k + 1] = (value & 0xFF) as U8

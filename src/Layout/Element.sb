@@ -39,7 +39,7 @@ public open abstract class Element {
 
     /// The element's children: none, the one child of a container, or the
     /// items of Column, Row, Layers and the others.
-    package open fn children() -> Element[>..] {
+    package open fn children() -> Element[] {
         return []
     }
 
@@ -72,7 +72,7 @@ public open abstract class Element {
 
     /// The element's properties as name and value, for the previewer (#56);
     /// none by default.
-    package open fn companionProperties() -> (String, String)[>..] {
+    package open fn companionProperties() -> (String, String)[] {
         return []
     }
 
@@ -102,7 +102,7 @@ public open abstract class Element {
     /// ```sable
     /// let outer = Container.detached()
     /// let inner = outer.container()
-    /// var visited: Element[>..] = []
+    /// var visited: Element[] = []
     /// outer.visitChildren { element in
     ///     visited.append(element)
     /// }
@@ -149,7 +149,7 @@ public open abstract class Element {
     /// assert(root.child === inner)
     /// ```
     package open fn applyCaching() -> Bool {
-        var cacheable: Element[>..] = []
+        var cacheable: Element[] = []
         var all = true
         for child in children() {
             if child.applyCaching() {
@@ -245,13 +245,13 @@ public open abstract class Element {
     /// let forest = root.extractElements(of: ElementProxy.self)
     /// assert(forest.count == 1 && forest[0].value === proxy && forest[0].children.count == 1)
     /// ```
-    package fn extractElements<T: Element>(of kind: T.Type) -> TreeNode<T>[>..] {
-        var roots: TreeNode<T>[>..] = []
+    package fn extractElements<T: Element>(of kind: T.Type) -> TreeNode<T>[] {
+        var roots: TreeNode<T>[] = []
         extractElements(of: kind, under: none, into: &roots)
         return roots
     }
 
-    fn extractElements<T: Element>(of kind: T.Type, under parent: TreeNode<T>?, into roots: inout TreeNode<T>[>..]) {
+    fn extractElements<T: Element>(of kind: T.Type, under parent: TreeNode<T>?, into roots: inout TreeNode<T>[]) {
         var below = parent
         if let found = self as? T {
             let node = TreeNode(found)

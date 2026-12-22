@@ -34,12 +34,12 @@ import Sable.Drawing
 public union PdfFunction: Sendable {
     /// Type 2, exponential interpolation (7.10.3) over the domain 0 to 1:
     /// `c0 + t^exponent × (c1 − c0)`, a component of each output per entry.
-    Exponential(c0: F32[>..], c1: F32[>..], exponent: F32)
+    Exponential(c0: F32[], c1: F32[], exponent: F32)
 
     /// Type 3, stitching (7.10.4): the domain from `from` to `to` cut at
     /// the bounds, each piece mapped to its function's domain by a pair of
     /// `encode`.
-    Stitching(from: F32, to: F32, functions: PdfFunction[>..], bounds: F32[>..], encode: F32[>..])
+    Stitching(from: F32, to: F32, functions: PdfFunction[], bounds: F32[], encode: F32[])
 
     /// The red, green and blue of the stops, each clamped to 0 to 1: a
     /// function from the gradient's parameter to a `/DeviceRGB` colour.
@@ -57,7 +57,7 @@ public union PdfFunction: Sendable {
     ///     GradientStop(0, Color.rgba(1, 0, 0)),
     ///     GradientStop(0.5, Color.rgba(0, 1, 0)),
     /// ])
-    /// let pieces: PdfFunction[>..] = [
+    /// let pieces: PdfFunction[] = [
     ///     .Exponential(c0: [1, 0, 0], c1: [0, 1, 0], exponent: 1),
     ///     .Exponential(c0: [0, 1, 0], c1: [0, 0, 1], exponent: 1),
     /// ]
@@ -106,9 +106,9 @@ public union PdfFunction: Sendable {
             return self
         }
 
-        var functions: PdfFunction[>..] = []
-        var bounds: F32[>..] = []
-        var encode: F32[>..] = []
+        var functions: PdfFunction[] = []
+        var bounds: F32[] = []
+        var encode: F32[] = []
         var period = from
         while period < last {
             functions.append(self)
@@ -174,13 +174,13 @@ public union PdfFunction: Sendable {
     static fn interpolating(_ stops: GradientStop[:], alpha: Bool) -> PdfFunction {
         let sorted = PdfFunction.sorted(stops)
         if sorted.isEmpty {
-            let black: F32[>..] = alpha ? [1] : [0, 0, 0]
+            let black: F32[] = alpha ? [1] : [0, 0, 0]
             return .Exponential(c0: black, c1: black, exponent: 1)
         }
 
         // The stops with the first's colour held from 0 and the last's to 1.
-        var offsets: F32[>..] = []
-        var values: F32[>..][>..] = []
+        var offsets: F32[] = []
+        var values: F32[][] = []
         if sorted[0].offset > 0 {
             offsets.append(0)
             values.append(PdfFunction.components(sorted[0].color, alpha: alpha))
@@ -202,8 +202,8 @@ public union PdfFunction: Sendable {
 
         // A piece per pair of adjacent stops, but none of zero width: the
         // hard edge is where the pieces either side of it meet.
-        var functions: PdfFunction[>..] = []
-        var starts: F32[>..] = []
+        var functions: PdfFunction[] = []
+        var starts: F32[] = []
         for index in 0..<(offsets.count - 1) {
             if offsets[index + 1] > offsets[index] {
                 functions.append(.Exponential(c0: values[index], c1: values[index + 1], exponent: 1))
@@ -221,8 +221,8 @@ public union PdfFunction: Sendable {
             return functions[0]
         }
 
-        var bounds: F32[>..] = []
-        var encode: F32[>..] = []
+        var bounds: F32[] = []
+        var encode: F32[] = []
         for index in 0..<functions.count {
             if index > 0 {
                 bounds.append(starts[index])
@@ -237,8 +237,8 @@ public union PdfFunction: Sendable {
 
     // The stops with their offsets clamped to 0 to 1, sorted by offset,
     // equal ones in the order given (an insertion sort: stops are few).
-    static fn sorted(_ stops: GradientStop[:]) -> GradientStop[>..] {
-        var result: GradientStop[>..] = []
+    static fn sorted(_ stops: GradientStop[:]) -> GradientStop[] {
+        var result: GradientStop[] = []
         for stop in stops {
             var offset = stop.offset
             if !(offset >= 0) {
@@ -259,7 +259,7 @@ public union PdfFunction: Sendable {
         return result
     }
 
-    static fn components(_ color: Color, alpha: Bool) -> F32[>..] {
+    static fn components(_ color: Color, alpha: Bool) -> F32[] {
         if alpha {
             return [ContentWriter.unit(color.a)]
         }

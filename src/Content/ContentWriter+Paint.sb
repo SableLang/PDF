@@ -28,6 +28,8 @@ extension ContentWriter {
     /// `ContentError.Unsupported`: they are drawn as images (#19).
     ///
     /// ```sable
+    /// import Sable.Text
+    ///
     /// let writer = ContentWriter()
     /// var pool = ResourcePool()
     /// let gradient = LinearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 10, y: 0),
@@ -72,6 +74,8 @@ extension ContentWriter {
     /// the stroke alpha (`/CA`) for a uniform one.
     ///
     /// ```sable
+    /// import Sable.Text
+    ///
     /// let writer = ContentWriter(pageHeight: 100)
     /// var pool = ResourcePool()
     /// let gradient = LinearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 10, y: 0),
@@ -123,6 +127,8 @@ extension ContentWriter {
     /// stripes (#53), an SVG `<pattern>` (#36).
     ///
     /// ```sable
+    /// import Sable.Text
+    ///
     /// let writer = ContentWriter()
     /// var pool = ResourcePool()
     /// writer.rect(RectF(x: 0, y: 0, width: 50, height: 20))
@@ -147,6 +153,8 @@ extension ContentWriter {
     /// drawn is group opacity (11.4.8; SVG's `opacity` on a group).
     ///
     /// ```sable
+    /// import Sable.Text
+    ///
     /// var pool = ResourcePool()
     /// let content = ContentWriter()
     /// content.rect(RectF(x: 0, y: 0, width: 5, height: 5))
@@ -170,6 +178,8 @@ extension ContentWriter {
     /// drawn over its extent. The colour's alpha scales the coverage.
     ///
     /// ```sable
+    /// import Sable.Text
+    ///
     /// let writer = ContentWriter()
     /// var pool = ResourcePool()
     /// let shadow = BoxShadow(box: RectF(x: 0, y: 0, width: 10, height: 10), color: Color.black, blur: 2)
@@ -189,8 +199,8 @@ extension ContentWriter {
 
         let coverage = shadow.coverage(dpi: dpi)
         let alpha = ContentWriter.unit(shadow.color.a)
-        var mask: U8[>..] = []
-        var colour: U8[>..] = []
+        var mask: U8[] = []
+        var colour: U8[] = []
         let r = ContentWriter.byte(shadow.color.r)
         let g = ContentWriter.byte(shadow.color.g)
         let b = ContentWriter.byte(shadow.color.b)
@@ -306,7 +316,7 @@ extension ContentWriter {
     }
 
     // An image XObject of 8-bit samples (8.9.5), always compressed.
-    static fn image(width: Int, height: Int, space: String, data: U8[>..], smask: ObjectReference?) -> CosStream {
+    static fn image(width: Int, height: Int, space: String, data: U8[], smask: ObjectReference?) -> CosStream {
         var dictionary = CosDictionary()
         dictionary.set(CosName.Type, .name("XObject"))
         dictionary.set(CosName.Subtype, .name("Image"))

@@ -11,8 +11,8 @@ module Pdf.Cos
 ///
 /// ```sable
 /// struct Inverting: SecurityHandler {
-///     fn decrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[>..] {
-///         var result: U8[>..] = []
+///     fn decrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[] {
+///         var result: U8[] = []
 ///         for byte in data {
 ///             result.append(~byte)
 ///         }
@@ -20,7 +20,7 @@ module Pdf.Cos
 ///         return result
 ///     }
 ///
-///     fn encrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[>..] {
+///     fn encrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[] {
 ///         return try decrypt(data, cryptFilter: cryptFilter)
 ///     }
 /// }
@@ -32,8 +32,8 @@ module Pdf.Cos
 /// ```
 public protocol SecurityHandler {
     /// The data decrypted with the named crypt filter.
-    fn decrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[>..]
+    fn decrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[]
 
     /// The data encrypted with the named crypt filter.
-    fn encrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[>..]
+    fn encrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[]
 }
