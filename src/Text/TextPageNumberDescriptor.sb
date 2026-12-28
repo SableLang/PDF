@@ -1,0 +1,41 @@
+module Pdf.Text
+
+import Pdf.Layout.{ ComposeErrors }
+
+/// A page number in a text, to be styled and formatted (QuestPDF
+/// `TextPageNumberDescriptor`).
+///
+/// ```sable
+/// import Pdf.Layout
+///
+/// _ = Container.detached().text { text in
+///     text.currentPageNumber().format { number in number.map { "- \($0) -" } }.bold()
+/// }
+/// ```
+public final class TextPageNumberDescriptor: TextSpanStyling {
+    package let span: TextBlockSpan
+    let errors: ComposeErrors
+
+    package init(_ span: TextBlockSpan, errors: ComposeErrors) {
+        self.span = span
+        self.errors = errors
+    }
+
+    @discardable
+    public fn restyle(problem: String?, _ change: (TextStyle) -> TextStyle) -> TextPageNumberDescriptor {
+        if let message = problem {
+            errors.record(message)
+        } else {
+            span.style = change(span.style)
+        }
+
+        return self
+    }
+
+    /// Sets how the number is written; by default in decimal.
+    @discardable
+    public fn format(_ formatter: @escaping PageNumberFormatter) -> TextPageNumberDescriptor {
+        span.formatter = formatter
+        return self
+    }
+}

@@ -1,0 +1,158 @@
+module TextDescriptorTests
+
+// The descriptors of a text and Container.text: what each call adds, what it
+// refuses, and that none adds nothing (#41).
+
+import Sable.Testing
+import Sable.Drawing.{ Color }
+import Pdf.Layout
+import Pdf.Text
+
+fn errors(_ build: (TextDescriptor) -> Void) -> String[] {
+    let container = Container.detached()
+    container.text(build)
+    return container.composeErrors.messages
+}
+
+@test
+fn everySpanIsAdded() {
+    let container = Container.detached()
+    container.text { text in
+        text.span("a")
+        text.line("b")
+        text.line(none)
+        text.emptyLine()
+        text.hyperlink("c", url: "u")
+        text.sectionLink("d", sectionName: "s")
+        text.currentPageNumber()
+        _ = text.element()
+    }
+
+    let block = container.child as! TextBlock
+    expect(block.spans.map { $0.text } == ["a", "b\n", "\n", "\n", "c", "d", "123"] && block.items.count == 8)
+    expect(block.text == "a b\n \n \n c d 123" && block.companionSearchableContent()! == block.text)
+}
+
+@test
+fn noneAddsNothing() {
+    let container = Container.detached()
+    container.text { text in
+        text.span(none).bold().fontSize(20)
+        text.hyperlink(none, url: "u").italic()
+        text.sectionLink(none, sectionName: "s").underline()
+    }
+
+    expect((container.child as! TextBlock).items.isEmpty && container.composeErrors.messages.isEmpty)
+    let empty = Container.detached()
+    empty.text(none).bold().alignCenter().clampLines(1).paragraphSpacing(3)
+    expect(empty.child is Empty)
+}
+
+@test
+fn whatIsWrongIsRecorded() {
+    expect(errors { $0.hyperlink("a", url: " ") } == ["Url cannot be null or whitespace."])
+    expect(errors { $0.sectionLink(none, sectionName: "") } == ["Section name cannot be null or whitespace."])
+    expect(errors { $0.beginPageNumberOfSection(" ") } == ["Section name cannot be null or whitespace."])
+    expect(errors { $0.paragraphSpacing(-1) } == ["Paragraph spacing must be greater or equal to zero"])
+    expect(errors { $0.paragraphFirstLineIndentation(-1) } == ["Paragraph indentation must be greater or equal to zero"])
+    expect(errors { $0.clampLines(-1) } == ["Line clamp must be greater or equal to zero"])
+    expect(errors { $0.span("a").fontSize(0) } == ["Font size must be greater than 0."])
+    expect(errors { $0.span("a").lineHeight(-1) } == ["Line height must be 0, for the font's own, or greater."])
+    expect(errors { $0.currentPageNumber().decorationThickness(0) } == ["Decoration thickness must be greater than 0."])
+    expect(errors { $0.span("a").enableFontFeature("ligature") }.count == 1)
+    let one = Container.detached()
+    one.text("a").clampLines(-1).paragraphSpacing(-1).paragraphFirstLineIndentation(-1).fontSize(-1)
+    expect(one.composeErrors.messages.count == 4)
+}
+
+@test
+fn everySetterStylesTheSpan() {
+    let container = Container.detached()
+    let span = container.text("a")
+        .fontFamily("A", "B").fontSize(20).fontColor(.red).backgroundColor(.blue).lineHeight(2).letterSpacing(0.1).wordSpacing(0.2)
+        .italic().breakAnywhere().strikethrough().underline().overline().decorationColor(.green).decorationThickness(3).decorationWavy()
+        .weight(.Bold).superscript().directionFromRightToLeft().enableFontFeature("liga").disableFontFeature("kern")
+        .span
+    let expected = TextStyle.default
+        .fontFamily("A", "B").fontSize(20).fontColor(.red).backgroundColor(.blue).lineHeight(2).letterSpacing(0.1).wordSpacing(0.2)
+        .italic().breakAnywhere().strikethrough().underline().overline().decorationColor(.green).decorationThickness(3).decorationWavy()
+        .weight(.Bold).superscript().directionFromRightToLeft().enableFontFeature("liga").disableFontFeature("kern")
+    expect(span.style == expected)
+}
+
+@test
+fn everyNamedStyleIsTheStyles() {
+    let descriptor = Container.detached().text("a")
+    let cases = [
+        (descriptor.thin(), TextStyle.default.thin()), (descriptor.extraLight(), TextStyle.default.extraLight()),
+    ]
+    // They share one span, so the last is what it has.
+    expect(cases[1].0.span.style == cases[1].1)
+    expect(descriptor.light().span.style == TextStyle.default.light() && descriptor.normalWeight().span.style == TextStyle.default.normalWeight())
+    expect(descriptor.medium().span.style == TextStyle.default.medium() && descriptor.semiBold().span.style == TextStyle.default.semiBold())
+    expect(descriptor.bold().span.style == TextStyle.default.bold() && descriptor.extraBold().span.style == TextStyle.default.extraBold())
+    expect(descriptor.black().span.style == TextStyle.default.black() && descriptor.extraBlack().span.style == TextStyle.default.extraBlack())
+    let bare = TextStyle.default.extraBlack()
+    expect(descriptor.`subscript`().span.style == bare.`subscript`() && descriptor.normalPosition().span.style == bare.normalPosition())
+    let flat = bare.normalPosition()
+    expect(descriptor.decorationSolid().span.style == flat.decorationSolid() && descriptor.decorationDouble().span.style == flat.decorationDouble())
+    expect(descriptor.decorationDotted().span.style == flat.decorationDotted() && descriptor.decorationDashed().span.style == flat.decorationDashed())
+    let dashed = flat.decorationDashed()
+    expect(descriptor.directionAuto().span.style == dashed.directionAuto() && descriptor.directionFromLeftToRight().span.style == dashed.directionFromLeftToRight())
+    expect(descriptor.style(TextStyle.default.italic()).span.style == dashed.directionFromLeftToRight().italic())
+}
+
+@test
+fn theTextIsArranged() {
+    let container = Container.detached()
+    let descriptor = container.text("a").clampLines(3, ellipsis: "-").paragraphSpacing(4).paragraphFirstLineIndentation(5)
+    let block = container.child as! TextBlock
+    expect(block.lineClamp == 3 && block.ellipsis == "-" && block.paragraphSpacing == 4 && block.firstLineIndentation == 5 && block.alignment == none)
+    descriptor.alignLeft()
+    expect(block.alignment == .Left)
+    descriptor.alignCenter()
+    expect(block.alignment == .Center)
+    descriptor.alignRight()
+    expect(block.alignment == .Right)
+    descriptor.justify()
+    expect(block.alignment == .Justify)
+    descriptor.alignStart()
+    expect(block.alignment == .Start)
+    descriptor.alignEnd()
+    expect(block.alignment == .End)
+    let steps: ((TextDescriptor) -> Void, TextAlignment)[] = [
+        ({ $0.alignLeft() }, .Left), ({ $0.alignCenter() }, .Center), ({ $0.alignRight() }, .Right),
+        ({ $0.justify() }, .Justify), ({ $0.alignStart() }, .Start), ({ $0.alignEnd() }, .End),
+    ]
+    for (step, expected) in steps {
+        let rich = Container.detached()
+        rich.text { step($0) }
+        expect((rich.child as! TextBlock).alignment == expected)
+    }
+}
+
+@test
+fn anAlignmentAroundItIsItsOwn() {
+    let center = Container.detached().alignCenter()
+    center.text("a")
+    expect((center.child as! TextBlock).alignment == .Center)
+    let right = Container.detached().alignRight()
+    right.text { $0.alignLeft() }
+    expect((right.child as! TextBlock).alignment == .Left)
+    let middle = Container.detached().alignMiddle()
+    middle.text("a")
+    expect((middle.child as! TextBlock).alignment == none)
+}
+
+@test
+fn aDefaultStyleWrapsTheText() {
+    let container = Container.detached()
+    container.text { text in
+        text.defaultTextStyle(TextStyle.default.bold())
+        text.defaultTextStyle { $0.italic() }
+        text.span("a")
+    }
+
+    let wrapper = container.child as! DefaultTextStyle
+    expect(wrapper.textStyle == TextStyle.default.italic() && wrapper.child is TextBlock)
+}

@@ -1,0 +1,69 @@
+module Pdf.Text
+
+import Pdf.Layout
+
+// The text of a container (QuestPDF `TextExtensions.Text`).
+
+extension Container {
+    /// Draws a rich text: what `content` adds to the descriptor. Directly in
+    /// an `alignCenter()` or its like the lines are aligned so too, unless
+    /// `content` says otherwise.
+    ///
+    /// ```sable
+    /// import Pdf
+    ///
+    /// let document = Document.create { container in
+    ///     container.page { page in
+    ///         page.content().text { text in
+    ///             text.span("Hello, ")
+    ///             text.span("world").bold()
+    ///         }
+    ///     }
+    /// }
+    /// assert(try! document.generatePdf().count > 0)
+    /// ```
+    public fn text(file: String = #file, line: Int = #line, function: String = #function, _ content: (TextDescriptor) -> Void) {
+        let block = TextBlock()
+        block.alignment = textAlignment
+        let descriptor = TextDescriptor(block, errors: composeErrors)
+        content(descriptor)
+        if let style = descriptor.style {
+            _ = defaultTextStyle(style, file: file, line: line, function: function).attach(block, file: file, line: line, function: function)
+        } else {
+            _ = attach(block, file: file, line: line, function: function)
+        }
+    }
+
+    /// Draws a text in one style, which the descriptor sets. None draws
+    /// nothing.
+    ///
+    /// ```sable
+    /// let container = Container.detached()
+    /// container.text("Hello").fontSize(20).bold()
+    /// assert(!(container.child is Empty))
+    /// ```
+    @discardable
+    public fn text(_ text: String?, file: String = #file, line: Int = #line, function: String = #function) -> TextBlockDescriptor {
+        let block = TextBlock()
+        block.alignment = textAlignment
+        let span = TextBlockSpan(text ?? "")
+        block.items.append(.Span(span))
+        if text != none {
+            _ = attach(block, file: file, line: line, function: function)
+        }
+
+        return TextBlockDescriptor(block, span, errors: composeErrors)
+    }
+
+    // How a text put here is aligned.
+    var textAlignment: TextAlignment? {
+        get {
+            return match (self as? Alignment)?.horizontal {
+                case .Some(.Left)   => .Left
+                case .Some(.Center) => .Center
+                case .Some(.Right)  => .Right
+                default             => none
+            }
+        }
+    }
+}

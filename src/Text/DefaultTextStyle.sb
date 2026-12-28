@@ -27,20 +27,20 @@ package final class DefaultTextStyle: Container {
     /// ```sable
     /// let root = Container.detached()
     /// _ = root.defaultTextStyle(TextStyle.default.bold())
-    /// DefaultTextStyle.apply(to: root, inherited: TextStyle.default)
+    /// DefaultTextStyle.apply(to: root, inherited: TextStyle.default, fonts: DocumentFonts())
     /// ```
-    package static fn apply(to element: Element, inherited: TextStyle) {
+    package static fn apply(to element: Element, inherited: TextStyle, fonts: DocumentFonts) {
         var style = inherited
         if let setter = element as? DefaultTextStyle {
             style = setter.textStyle.inheriting(from: inherited)
         }
 
         if let aware = element as? any TextStyleAware {
-            aware.applyTextStyle(style)
+            aware.applyTextStyle(style, fonts: fonts)
         }
 
         for child in element.children() {
-            apply(to: child, inherited: style)
+            apply(to: child, inherited: style, fonts: fonts)
         }
     }
 }

@@ -1,0 +1,65 @@
+module Pdf.Text
+
+import Pdf.Layout.{ PageContext }
+import Sable.Text
+
+/// A span of a text element: words in one style, which may be a page number
+/// or a link (QuestPDF `TextBlockSpan` and its kinds).
+///
+/// ```sable
+/// let span = TextBlockSpan("Hello")
+/// span.style = span.style.bold()
+/// assert(span.text == "Hello" && !span.isPageNumber)
+/// ```
+package final class TextBlockSpan {
+    /// What a page number shows until it is known.
+    package static let placeholder = "123"
+
+    /// Its words.
+    package var text: String
+
+    /// Its own style, before what it inherits.
+    package var style: TextStyle = .default
+
+    /// What it is.
+    package let kind: TextBlockSpanKind
+
+    /// How a page number is written.
+    package var formatter: PageNumberFormatter = { number in
+        number.map { "\($0)" }
+    }
+
+    /// Where it is in its paragraph's text, once that is built.
+    package var range: Range<String.Index> = String.Index(utf8Offset: 0)..<String.Index(utf8Offset: 0)
+
+    package init(_ text: String, kind: TextBlockSpanKind = .Plain) {
+        self.text = text
+        self.kind = kind
+    }
+
+    /// Whether its words are a page number.
+    package var isPageNumber: Bool {
+        get {
+            if case .PageNumber(_) = kind {
+                return true
+            }
+
+            return false
+        }
+    }
+
+    /// Writes the page number the context gives; whether that changed it.
+    package fn update(from context: PageContext) -> Bool {
+        guard case .PageNumber(let source) = kind else {
+            return false
+        }
+
+        let written = formatter(source(context)) ?? TextBlockSpan.placeholder
+        if written == text {
+            return false
+        }
+
+        text = written
+        return true
+    }
+}

@@ -35,6 +35,7 @@ package final class DocumentFonts {
     // handle.
     var known: [String: TextFonts]
     var handles: [String: FontHandle]
+    var lineHeights: [TextStyle: F32]
 
     /// The fonts of a document, those used put in the table.
     package init(_ table: FontTable = FontTable(), options: FontOptions = FontManager.options) {
@@ -45,6 +46,7 @@ package final class DocumentFonts {
         self.systemCollection = none
         self.known = [:]
         self.handles = [:]
+        self.lineHeights = [:]
     }
 
     /// The registered fonts, found the first time.
@@ -154,6 +156,20 @@ package final class DocumentFonts {
         }
 
         return found
+    }
+
+    /// How tall a line of a resolved style is that has nothing to show.
+    package fn lineHeight(of style: TextStyle) throws(FontRegistrationError) -> F32 {
+        if let height = lineHeights[style] {
+            return height
+        }
+
+        var builder = ParagraphBuilder(fonts: self)
+        builder.addText("\u{A0}", style: style)
+        let paragraph = try builder.build()
+        paragraph.layout(width: 1000)
+        lineHeights[style] = paragraph.size.height
+        return paragraph.size.height
     }
 
     fn systemFace(drawing character: Char, weight: Int, italic: Bool) -> FontFace? {

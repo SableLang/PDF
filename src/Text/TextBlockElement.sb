@@ -1,0 +1,29 @@
+module Pdf.Text
+
+import Pdf.Layout.{ Container, Element, Size }
+
+/// An element put into a line of text (QuestPDF `TextBlockElement`).
+///
+/// ```sable
+/// let item = TextBlockElement(.Middle)
+/// assert(item.alignment == .Middle && item.size.width == 0)
+/// ```
+package final class TextBlockElement {
+    /// The element.
+    @sideways
+    package var element: Element
+
+    /// Where it sits against the text.
+    package let alignment: TextInjectedElementAlignment
+
+    /// How large it was measured to be.
+    package var size: Size = .zero
+
+    /// Which of the paragraph's boxes it is.
+    package var index = 0
+
+    package init(_ alignment: TextInjectedElementAlignment) {
+        self.alignment = alignment
+        element = Container()
+    }
+}

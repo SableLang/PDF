@@ -3,7 +3,7 @@ module Pdf
 import Sable.IO
 import Sable.Drawing.{ Image, ImageError, Jpeg, Png, Rgba8, WebP }
 import Pdf.Layout
-import Pdf.Text.{ DefaultTextStyle }
+import Pdf.Text.{ DefaultTextStyle, DocumentFonts }
 import Pdf.Canvas.{ DocumentCanvas, ImageDocumentCanvas, PdfDocumentCanvas, PdfDocumentOptions }
 
 /// The ways to generate a document (QuestPDF `GenerateExtensions`).
@@ -240,9 +240,10 @@ extension DocumentSource {
     package fn render(to canvas: any DocumentCanvas, settings: DocumentSettings, container: DocumentContainer) throws(DocumentError) {
         compose(container)
         try container.composeErrors.check()
+        let fonts = DocumentFonts(container.fonts)
         for page in container.pages {
             DocumentGenerator.applyContentDirection(page, page.contentDirection ?? settings.contentDirection)
-            DefaultTextStyle.apply(to: page, inherited: .default)
+            DefaultTextStyle.apply(to: page, inherited: .default, fonts: fonts)
         }
 
         let options = Settings.generationOptions()

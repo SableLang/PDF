@@ -1,0 +1,214 @@
+module Pdf.Text
+
+import Pdf.Layout
+
+/// A rich text being described (QuestPDF `TextDescriptor`): spans in styles
+/// of their own, page numbers, links and elements in its lines.
+///
+/// ```sable
+/// _ = Container.detached().text { text in
+///     text.defaultTextStyle(TextStyle.default.fontSize(14))
+///     text.justify()
+///     text.span("Read ")
+///     text.hyperlink("the manual", url: "https://example.com").underline()
+///     text.line(" first.")
+///     text.span("Page ")
+///     text.currentPageNumber().bold()
+/// }
+/// ```
+public final class TextDescriptor {
+    let block: TextBlock
+    let errors: ComposeErrors
+
+    /// The style set for all of it.
+    package private(set) var style: TextStyle? = none
+
+    package init(_ block: TextBlock, errors: ComposeErrors) {
+        self.block = block
+        self.errors = errors
+    }
+
+    // ---- The paragraph -------------------------------------------------------
+
+    /// Sets the style its spans start from.
+    public fn defaultTextStyle(_ style: TextStyle) {
+        self.style = style
+    }
+
+    /// The same, made from an empty style.
+    public fn defaultTextStyle(_ build: (TextStyle) -> TextStyle) {
+        style = build(.default)
+    }
+
+    /// Puts its lines against the left edge.
+    public fn alignLeft() {
+        block.alignment = .Left
+    }
+
+    /// Puts its lines in the middle.
+    public fn alignCenter() {
+        block.alignment = .Center
+    }
+
+    /// Puts its lines against the right edge.
+    public fn alignRight() {
+        block.alignment = .Right
+    }
+
+    /// Widens the spaces of its lines so that they fill the width; the last, and one a line break ends, stays as it is.
+    public fn justify() {
+        block.alignment = .Justify
+    }
+
+    /// Puts its lines where its direction starts: the default.
+    public fn alignStart() {
+        block.alignment = .Start
+    }
+
+    /// Puts its lines where its direction ends.
+    public fn alignEnd() {
+        block.alignment = .End
+    }
+
+    /// Keeps the first lines, so many of them, the last ending in the
+    /// ellipsis where there were more. A negative number is an error.
+    public fn clampLines(_ maxLines: Int, ellipsis: String = "…") {
+        block.clampLines(maxLines, ellipsis: ellipsis, errors)
+    }
+
+    /// Adds room at each line break of the text, in points. A negative one is
+    /// an error.
+    public fn paragraphSpacing(_ value: F32) {
+        block.setParagraphSpacing(value, errors)
+    }
+
+    /// Indents the first line, and the first after each line break, in
+    /// points. A negative one is an error.
+    public fn paragraphFirstLineIndentation(_ value: F32) {
+        block.setFirstLineIndentation(value, errors)
+    }
+
+    // ---- Spans ---------------------------------------------------------------
+
+    // Adds a span, unless there are no words for it: then what is described
+    // is drawn nowhere.
+    fn add(_ text: String?, _ kind: TextBlockSpanKind = .Plain) -> TextSpanDescriptor {
+        let span = TextBlockSpan(text ?? "", kind: kind)
+        if text != none {
+            block.items.append(.Span(span))
+        }
+
+        return TextSpanDescriptor(span, errors: errors)
+    }
+
+    /// Adds words. None adds nothing.
+    @discardable
+    public fn span(_ text: String?) -> TextSpanDescriptor => add(text)
+
+    /// Adds words and ends the line.
+    @discardable
+    public fn line(_ text: String?) -> TextSpanDescriptor => add((text ?? "") + "\n")
+
+    /// Ends the line, leaving an empty one where one was just ended.
+    @discardable
+    public fn emptyLine() -> TextSpanDescriptor => add("\n")
+
+    /// Adds words that link to an address. An empty address is an error.
+    @discardable
+    public fn hyperlink(_ text: String?, url: String) -> TextSpanDescriptor {
+        if url.trimmed().isEmpty {
+            errors.record("Url cannot be null or whitespace.")
+            return add(none)
+        }
+
+        return add(text, .Hyperlink(url: url))
+    }
+
+    /// Adds words that link to a section of the document. An empty name is an
+    /// error.
+    @discardable
+    public fn sectionLink(_ text: String?, sectionName: String) -> TextSpanDescriptor {
+        if TextDescriptor.isMissing(sectionName, errors) {
+            return add(none)
+        }
+
+        return add(text, .SectionLink(name: sectionName))
+    }
+
+    static fn isMissing(_ sectionName: String, _ errors: ComposeErrors) -> Bool {
+        if !sectionName.trimmed().isEmpty {
+            return false
+        }
+
+        errors.record("Section name cannot be null or whitespace.")
+        return true
+    }
+
+    // ---- Page numbers --------------------------------------------------------
+
+    fn pageNumber(_ source: @escaping (PageContext) -> Int?) -> TextPageNumberDescriptor {
+        let span = TextBlockSpan(TextBlockSpan.placeholder, kind: .PageNumber(source))
+        block.items.append(.Span(span))
+        return TextPageNumberDescriptor(span, errors: errors)
+    }
+
+    fn pageNumber(of section: String, _ read: @escaping (DocumentLocation, PageContext) -> Int) -> TextPageNumberDescriptor {
+        if TextDescriptor.isMissing(section, errors) {
+            return TextPageNumberDescriptor(TextBlockSpan(""), errors: errors)
+        }
+
+        return pageNumber { context in
+            context.location(section).map { read($0, context) }
+        }
+    }
+
+    /// Adds the number of the page it is on.
+    @discardable
+    public fn currentPageNumber() -> TextPageNumberDescriptor => pageNumber { $0.currentPage }
+
+    /// Adds how many pages the document has.
+    @discardable
+    public fn totalPages() -> TextPageNumberDescriptor => pageNumber { $0.documentLength }
+
+    /// Adds the number of a section's first page; `123` where there is no
+    /// such section, as for the three below.
+    @discardable
+    public fn beginPageNumberOfSection(_ name: String) -> TextPageNumberDescriptor => pageNumber(of: name) { section, _ in section.pageStart }
+
+    /// Adds the number of a section's last page.
+    @discardable
+    public fn endPageNumberOfSection(_ name: String) -> TextPageNumberDescriptor => pageNumber(of: name) { section, _ in section.pageEnd }
+
+    /// Adds which of a section's pages it is on, from 1.
+    @discardable
+    public fn pageNumberWithinSection(_ name: String) -> TextPageNumberDescriptor => pageNumber(of: name) { section, context in context.currentPage + 1 - section.pageStart }
+
+    /// Adds how many pages a section has.
+    @discardable
+    public fn totalPagesWithinSection(_ name: String) -> TextPageNumberDescriptor => pageNumber(of: name) { section, _ in section.length }
+
+    // ---- Elements ------------------------------------------------------------
+
+    /// Puts an element into the line, as large as its content, and gives the
+    /// container to fill.
+    ///
+    /// ```sable
+    /// _ = Container.detached().text { text in
+    ///     text.span("A box: ")
+    ///     _ = text.element(.Middle).width(10).height(10)
+    /// }
+    /// ```
+    public fn element(_ alignment: TextInjectedElementAlignment = .AboveBaseline) -> Container {
+        let item = TextBlockElement(alignment)
+        let container = Container()
+        container.composeErrors.handOver(to: errors)
+        item.element = container
+        block.items.append(.Element(item))
+        return container.alignBottom().shrink()
+    }
+
+    /// The same, filled by a closure.
+    public fn element(_ alignment: TextInjectedElementAlignment = .AboveBaseline, _ build: (Container) -> Void) {
+        build(element(alignment))
+    }
+}

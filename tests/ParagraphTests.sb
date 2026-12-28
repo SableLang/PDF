@@ -17,11 +17,6 @@ let plain: TextStyle = .libraryDefault
 
 fn style(_ make: (TextStyle) -> TextStyle) -> TextStyle => make(.default).resolved(in: .default)
 
-fn sans(_ make: (TextStyle) -> TextStyle = { $0 }) -> TextStyle {
-    try! FontManager.registerFontFromFile("tests/fonts/SableTestSans.ttf")
-    return style { make($0.fontFamily("Sable Test Sans")) }
-}
-
 fn laid(_ parts: (String, TextStyle)[], width: F32 = 1000, _ options: ParagraphOptions = ParagraphOptions()) -> Paragraph {
     var builder = ParagraphBuilder(options, fonts: DocumentFonts())
     for (text, style) in parts {

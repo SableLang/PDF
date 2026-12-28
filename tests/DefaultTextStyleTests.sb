@@ -16,7 +16,7 @@ final class Kept: Element, TextStyleAware {
         super.init()
     }
 
-    fn applyTextStyle(_ inherited: TextStyle) {
+    fn applyTextStyle(_ inherited: TextStyle, fonts: DocumentFonts) {
         style = inherited
     }
 
@@ -34,7 +34,7 @@ fn theNearestStyleWins() {
         _ = column.item().defaultTextStyle(TextStyle.default.fontSize(20)).padding(3).defaultTextStyle { $0.bold() }.attach(inside)
     }
 
-    DefaultTextStyle.apply(to: root, inherited: TextStyle.default.fontSize(8).italic())
+    DefaultTextStyle.apply(to: root, inherited: TextStyle.default.fontSize(8).italic(), fonts: DocumentFonts())
     expect(outside.style == TextStyle.default.fontSize(8).italic())
     expect(inside.style == TextStyle.default.fontSize(20).italic().bold())
 }

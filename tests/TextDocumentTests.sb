@@ -1,0 +1,116 @@
+module TextDocumentTests
+
+// Text in whole documents: the fonts it embeds, the pages it takes, and its
+// errors thrown by generation (#41).
+
+import Sable.Testing
+import Pdf
+import Pdf.Canvas
+import Pdf.Cos
+import Pdf.Layout
+import Pdf.Testing
+import Pdf.Text
+
+fn document(_ build: @escaping (PageDescriptor) -> Void) -> Document {
+    return .create { container in
+        container.page { page in
+            page.size(300, 200)
+            page.margin(20)
+            build(page)
+        }
+    }
+}
+
+fn sample() -> Document {
+    return document { page in
+        page.defaultTextStyle { $0.fontSize(11) }
+        page.header().text("A document").fontSize(20).bold().fontColor(Colors.Blue.darken2)
+        page.content().column { column in
+            column.spacing(6)
+            column.item().text { text in
+                text.justify()
+                text.paragraphFirstLineIndentation(15)
+                text.span("The quick brown fox jumps over the ")
+                text.span("lazy dog").bold().underline().decorationWavy().decorationColor(Colors.Red.medium)
+                text.span(", and reads ")
+                text.hyperlink("the manual", url: "https://example.com").fontColor(Colors.Blue.medium).underline()
+                text.span(" about H")
+                text.span("2").`subscript`()
+                text.span("O and E=mc")
+                text.span("2").superscript()
+                text.span(". ")
+                text.element(.Middle) { _ = $0.width(12).height(12).background(Colors.Green.medium) }
+                text.span(" A box, a ")
+                text.span("mark").backgroundColor(Colors.Yellow.medium)
+                text.span(" and ")
+                text.span("an error").strikethrough()
+                text.span(". ")
+                text.span("Double").underline().decorationDouble()
+                text.span(" ")
+                text.span("dotted").underline().decorationDotted()
+                text.span(" ")
+                text.span("dashed").overline().decorationDashed()
+                text.span(".\nA second paragraph follows the first, and runs over a line or two of it.")
+            }
+
+            column.item().alignRight().text("On the right, in italics").italic()
+            column.item().alignCenter().text("Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi.").fontSize(9).clampLines(2)
+        }
+
+        page.footer().alignCenter().text { text in
+            text.span("Page ")
+            text.currentPageNumber()
+            text.span(" of ")
+            text.totalPages()
+        }
+    }
+}
+
+@test
+fn aDocumentEmbedsTheFontsItIsWrittenIn() {
+    let bytes = try! sample().generatePdf()
+    let inspector = PdfInspector(bytes: bytes)
+    expect(inspector.pageCount >= 1 && inspector.page(0).fontNames.count >= 3, "\(inspector.page(0).fontNames)")
+    expect(try! sample().generatePdf() == bytes)
+}
+
+@test
+fn aLongTextTakesItsPages() {
+    let long = document { page in
+        page.content().text((1...30).map { "Line \($0)" }.joined(separator: "\n"))
+    }
+
+    // 160 points hold 11 lines of 14.4.
+    expect(PdfInspector(bytes: try! long.generatePdf()).pageCount == 3)
+    expect(try! long.generateImages().count == 3)
+}
+
+@test
+fn aMissingFontIsThrown() {
+    do {
+        _ = try document { $0.content().text("Hi").fontFamily("Nowhere") }.generatePdf()
+        fail("a family there is none of was drawn")
+    } catch {
+        guard case .Drawing(let message, _) = error else {
+            fail("\(error)")
+            return
+        }
+
+        expect(message.contains("'Nowhere'"), message)
+    }
+}
+
+@test
+fn aBadSizeIsThrown() {
+    do {
+        _ = try document { $0.content().text("Hi").fontSize(0) }.generatePdf()
+        fail("a size of 0 was drawn")
+    } catch {
+        guard case .Compose(let message) = error else {
+            fail("\(error)")
+            return
+        }
+
+        expect(message == "Font size must be greater than 0.")
+    }
+}

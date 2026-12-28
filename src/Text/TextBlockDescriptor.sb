@@ -1,0 +1,87 @@
+module Pdf.Text
+
+import Pdf.Layout.{ ComposeErrors }
+
+/// A text of one span, to be styled and arranged (QuestPDF
+/// `TextBlockDescriptor`): what `Container.text(_:)` gives.
+///
+/// ```sable
+/// import Pdf.Layout
+///
+/// Container.detached().text("Hello").fontSize(20).alignCenter().clampLines(2)
+/// ```
+public final class TextBlockDescriptor: TextSpanStyling {
+    package let span: TextBlockSpan
+    let block: TextBlock
+    let errors: ComposeErrors
+
+    package init(_ block: TextBlock, _ span: TextBlockSpan, errors: ComposeErrors) {
+        self.block = block
+        self.span = span
+        self.errors = errors
+    }
+
+    @discardable
+    public fn restyle(problem: String?, _ change: (TextStyle) -> TextStyle) -> TextBlockDescriptor {
+        if let message = problem {
+            errors.record(message)
+        } else {
+            span.style = change(span.style)
+        }
+
+        return self
+    }
+
+    /// Puts its lines against the left edge.
+    @discardable
+    public fn alignLeft() -> TextBlockDescriptor => align(.Left)
+
+    /// Puts its lines in the middle.
+    @discardable
+    public fn alignCenter() -> TextBlockDescriptor => align(.Center)
+
+    /// Puts its lines against the right edge.
+    @discardable
+    public fn alignRight() -> TextBlockDescriptor => align(.Right)
+
+    /// Widens the spaces of its lines so that they fill the width; the last, and one a line break ends, stays as it is.
+    @discardable
+    public fn justify() -> TextBlockDescriptor => align(.Justify)
+
+    /// Puts its lines where its direction starts: the default.
+    @discardable
+    public fn alignStart() -> TextBlockDescriptor => align(.Start)
+
+    /// Puts its lines where its direction ends.
+    @discardable
+    public fn alignEnd() -> TextBlockDescriptor => align(.End)
+
+    fn align(_ alignment: TextAlignment) -> TextBlockDescriptor {
+        block.alignment = alignment
+        return self
+    }
+
+    /// Keeps the first lines, so many of them, the last ending in the
+    /// ellipsis where there were more. A negative number is an error.
+    @discardable
+    public fn clampLines(_ maxLines: Int, ellipsis: String = "…") -> TextBlockDescriptor {
+        block.clampLines(maxLines, ellipsis: ellipsis, errors)
+        return self
+    }
+
+    /// Adds room at each line break of the text, in points. A negative one is
+    /// an error.
+    @discardable
+    public fn paragraphSpacing(_ value: F32) -> TextBlockDescriptor {
+        block.setParagraphSpacing(value, errors)
+        return self
+    }
+
+    /// Indents the first line, and the first after each line break, in
+    /// points. A negative one is an error.
+    @discardable
+    public fn paragraphFirstLineIndentation(_ value: F32) -> TextBlockDescriptor {
+        block.setFirstLineIndentation(value, errors)
+        return self
+    }
+}

@@ -1,0 +1,187 @@
+module Pdf.Text
+
+import Sable.Drawing.{ Color }
+
+/// What describes a span of text and takes its style: `TextSpanDescriptor`,
+/// `TextPageNumberDescriptor` and `TextBlockDescriptor`. Every method of
+/// `TextStyle` is here, on the span itself, and gives back the descriptor it
+/// was called on.
+///
+/// A value `TextStyle` refuses is an error of the document, which its
+/// generation throws.
+///
+/// ```sable
+/// import Pdf
+/// import Pdf.Layout
+///
+/// _ = Container.detached().text { text in
+///     text.span("Loud").bold().fontSize(20).fontColor(Colors.Red.medium)
+/// }
+/// ```
+public protocol TextSpanStyling {
+    /// Gives the span the style made from its own; what `problem` says is
+    /// wrong with the values is recorded instead.
+    @discardable
+    fn restyle(problem: String?, _ change: (TextStyle) -> TextStyle) -> Self
+}
+
+extension TextSpanStyling {
+    /// Sets everything the style sets, over what the span has.
+    @discardable
+    public fn style(_ style: TextStyle) -> Self => restyle(problem: none) { $0.overridden(by: style) }
+
+    /// Sets the font families, the first with a character drawing it.
+    @discardable
+    public fn fontFamily(_ families: String...) -> Self {
+        let all = families.toArray()
+        return restyle(problem: none) { $0.fontFamily(of: all) }
+    }
+
+    /// Sets the colour, and its decorations' colour with it.
+    @discardable
+    public fn fontColor(_ color: Color) -> Self => restyle(problem: none) { $0.fontColor(color) }
+
+    /// Sets the colour behind it.
+    @discardable
+    public fn backgroundColor(_ color: Color) -> Self => restyle(problem: none) { $0.backgroundColor(color) }
+
+    /// Sets the size, in points.
+    @discardable
+    public fn fontSize(_ value: F32) -> Self => restyle(problem: TextStyle.problem(size: value)) { $0.fontSize(value) }
+
+    /// Sets how tall its lines are, in times its size; none or 0 for the font's own.
+    @discardable
+    public fn lineHeight(_ factor: F32?) -> Self => restyle(problem: TextStyle.problem(lineHeight: factor ?? 0)) { $0.lineHeight(factor) }
+
+    /// Adds room after each character, in times its size.
+    @discardable
+    public fn letterSpacing(_ factor: F32 = 0) -> Self => restyle(problem: none) { $0.letterSpacing(factor) }
+
+    /// Adds room to each space, in times its size.
+    @discardable
+    public fn wordSpacing(_ factor: F32 = 0) -> Self => restyle(problem: none) { $0.wordSpacing(factor) }
+
+    /// Slants it, or not.
+    @discardable
+    public fn italic(_ value: Bool = true) -> Self => restyle(problem: none) { $0.italic(value) }
+
+    /// Lets its lines end inside a word, or not.
+    @discardable
+    public fn breakAnywhere(_ value: Bool = true) -> Self => restyle(problem: none) { $0.breakAnywhere(value) }
+
+    /// Strikes it through, or not.
+    @discardable
+    public fn strikethrough(_ value: Bool = true) -> Self => restyle(problem: none) { $0.strikethrough(value) }
+
+    /// Underlines it, or not.
+    @discardable
+    public fn underline(_ value: Bool = true) -> Self => restyle(problem: none) { $0.underline(value) }
+
+    /// Draws a line over it, or not.
+    @discardable
+    public fn overline(_ value: Bool = true) -> Self => restyle(problem: none) { $0.overline(value) }
+
+    /// Sets the colour of the lines under, over and through it.
+    @discardable
+    public fn decorationColor(_ color: Color) -> Self => restyle(problem: none) { $0.decorationColor(color) }
+
+    /// Sets how thick those lines are, in times what its font says.
+    @discardable
+    public fn decorationThickness(_ factor: F32) -> Self => restyle(problem: TextStyle.problem(decorationThickness: factor)) { $0.decorationThickness(factor) }
+
+    /// Draws those lines solid.
+    @discardable
+    public fn decorationSolid() -> Self => restyle(problem: none) { $0.decorationSolid() }
+
+    /// Draws two of each.
+    @discardable
+    public fn decorationDouble() -> Self => restyle(problem: none) { $0.decorationDouble() }
+
+    /// Draws them as waves.
+    @discardable
+    public fn decorationWavy() -> Self => restyle(problem: none) { $0.decorationWavy() }
+
+    /// Draws them dotted.
+    @discardable
+    public fn decorationDotted() -> Self => restyle(problem: none) { $0.decorationDotted() }
+
+    /// Draws them dashed.
+    @discardable
+    public fn decorationDashed() -> Self => restyle(problem: none) { $0.decorationDashed() }
+
+    /// Sets the weight.
+    @discardable
+    public fn weight(_ weight: FontWeight) -> Self => restyle(problem: none) { $0.weight(weight) }
+
+    /// Sets the weight to 100.
+    @discardable
+    public fn thin() -> Self => restyle(problem: none) { $0.thin() }
+
+    /// Sets the weight to 200.
+    @discardable
+    public fn extraLight() -> Self => restyle(problem: none) { $0.extraLight() }
+
+    /// Sets the weight to 300.
+    @discardable
+    public fn light() -> Self => restyle(problem: none) { $0.light() }
+
+    /// Sets the weight to 400.
+    @discardable
+    public fn normalWeight() -> Self => restyle(problem: none) { $0.normalWeight() }
+
+    /// Sets the weight to 500.
+    @discardable
+    public fn medium() -> Self => restyle(problem: none) { $0.medium() }
+
+    /// Sets the weight to 600.
+    @discardable
+    public fn semiBold() -> Self => restyle(problem: none) { $0.semiBold() }
+
+    /// Sets the weight to 700.
+    @discardable
+    public fn bold() -> Self => restyle(problem: none) { $0.bold() }
+
+    /// Sets the weight to 800.
+    @discardable
+    public fn extraBold() -> Self => restyle(problem: none) { $0.extraBold() }
+
+    /// Sets the weight to 900.
+    @discardable
+    public fn black() -> Self => restyle(problem: none) { $0.black() }
+
+    /// Sets the weight to 1000.
+    @discardable
+    public fn extraBlack() -> Self => restyle(problem: none) { $0.extraBlack() }
+
+    /// Sets it on the line.
+    @discardable
+    public fn normalPosition() -> Self => restyle(problem: none) { $0.normalPosition() }
+
+    /// Sets it smaller and below the line.
+    @discardable
+    public fn `subscript`() -> Self => restyle(problem: none) { $0.`subscript`() }
+
+    /// Sets it smaller and above the line.
+    @discardable
+    public fn superscript() -> Self => restyle(problem: none) { $0.superscript() }
+
+    /// Orders it with the text around it.
+    @discardable
+    public fn directionAuto() -> Self => restyle(problem: none) { $0.directionAuto() }
+
+    /// Orders it apart, from left to right.
+    @discardable
+    public fn directionFromLeftToRight() -> Self => restyle(problem: none) { $0.directionFromLeftToRight() }
+
+    /// Orders it apart, from right to left.
+    @discardable
+    public fn directionFromRightToLeft() -> Self => restyle(problem: none) { $0.directionFromRightToLeft() }
+
+    /// Turns a feature of its font on (`FontFeatures`).
+    @discardable
+    public fn enableFontFeature(_ name: String) -> Self => restyle(problem: TextStyle.problem(feature: name)) { $0.enableFontFeature(name) }
+
+    /// Turns a feature of its font off.
+    @discardable
+    public fn disableFontFeature(_ name: String) -> Self => restyle(problem: TextStyle.problem(feature: name)) { $0.disableFontFeature(name) }
+}

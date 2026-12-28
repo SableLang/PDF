@@ -1,0 +1,36 @@
+module Pdf.Text
+
+import Pdf.Layout.{ ComposeErrors }
+
+// What both descriptors of a text element set of it, validated alike (#3,
+// row 19).
+
+extension TextBlock {
+    fn clampLines(_ maxLines: Int, ellipsis: String, _ errors: ComposeErrors) {
+        if maxLines < 0 {
+            errors.record("Line clamp must be greater or equal to zero")
+            return
+        }
+
+        lineClamp = maxLines
+        self.ellipsis = ellipsis
+    }
+
+    fn setParagraphSpacing(_ value: F32, _ errors: ComposeErrors) {
+        if !(value >= 0) || !value.isFinite {
+            errors.record("Paragraph spacing must be greater or equal to zero")
+            return
+        }
+
+        paragraphSpacing = value
+    }
+
+    fn setFirstLineIndentation(_ value: F32, _ errors: ComposeErrors) {
+        if !(value >= 0) || !value.isFinite {
+            errors.record("Paragraph indentation must be greater or equal to zero")
+            return
+        }
+
+        firstLineIndentation = value
+    }
+}
