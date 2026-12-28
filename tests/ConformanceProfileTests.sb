@@ -51,3 +51,84 @@ fn figuresAndFormulasHaveTexts() {
 
     expect((try? ConformanceProfile(pdfAPart: 2, pdfALevel: .A).check(root)) != none)
 }
+
+// An element with what it holds.
+fn node(_ type: StructureType, _ children: SemanticTreeNode[] = [], alt: String? = none) -> SemanticTreeNode {
+    let made = SemanticTreeNode(1, type, alt: alt)
+    for child in children {
+        made.addChild(child)
+    }
+
+    return made
+}
+
+fn warnings(_ children: SemanticTreeNode[], _ profile: ConformanceProfile = ConformanceProfile(isPdfUa: true)) -> ConformanceWarning[] {
+    return profile.warnings(node(.Document, children))
+}
+
+@test
+fn headingLevelsAreNotSkipped() {
+    fn found(_ types: StructureType[]) -> ConformanceWarning[] {
+        return warnings(types.map { node($0, alt: $0.name) })
+    }
+
+    // Any number of levels back up is right.
+    expect(found([.H1, .H2, .H3, .H1, .H2, .H2]).isEmpty && found([.P]).isEmpty)
+    expect(found([.H2, .H3]) == [.FirstHeadingLevel(heading: "H2", level: 2)])
+    expect(found([.H1, .H3, .H4, .H6]) == [.SkippedHeadingLevel(heading: "H3", level: 3, previous: 1), .SkippedHeadingLevel(heading: "H6", level: 6, previous: 4)])
+    // As they are read, however deep each is.
+    expect(warnings([node(.Sect, [node(.H1), node(.Sect, [node(.H2)])]), node(.H3), node(.H5)]) == [.SkippedHeadingLevel(heading: "", level: 5, previous: 3)])
+}
+
+@test(arguments: [
+    (StructureType.LI, StructureType.Sect),
+    (.LBody, .L),
+    (.Lbl, .P),
+    (.TOCI, .Sect),
+    (.THead, .Document),
+    (.TBody, .TR),
+    (.TFoot, .Div),
+    (.TR, .Sect),
+    (.TH, .Table),
+    (.TD, .TBody),
+    (.P, .L),
+    (.P, .LI),
+    (.P, .TOC),
+    (.P, .Table),
+    (.P, .THead),
+    (.P, .TR),
+])
+fn anElementElsewhereIsMisplaced(_ type: StructureType, _ parent: StructureType) {
+    let found = ConformanceProfile(isPdfUa: true).warnings(node(parent, [node(type)]))
+    expect(found == [.MisplacedElement(element: type.name, parent: parent.name)], "\(found)")
+}
+
+@test
+fn whatIsInItsPlaceIsNotSaid() {
+    let row = { (type: StructureType) in node(.TR, [node(type, [node(.P)])]) }
+    let table = node(.Table, [node(.Caption, [node(.P)]), node(.THead, [row(.TH)]), node(.TBody, [row(.TD)]), node(.TFoot, [row(.TD)])])
+    let inner = node(.L, [node(.LI, [node(.Lbl), node(.LBody, [node(.P)])])])
+    let list = node(.L, [node(.LI, [node(.LBody, [inner])]), inner, node(.Caption)])
+    let contents = node(.TOC, [node(.TOCI, [node(.Lbl), node(.Link)]), node(.TOC, [node(.TOCI)])])
+    expect(warnings([table, list, contents, node(.Table, [row(.TD)]), node(.Figure, [node(.Caption)])]).isEmpty)
+    // One that sets a language is looked through.
+    expect(warnings([node(.L, [node(.NonStruct, [node(.LI, [node(.LBody)])])])]).isEmpty)
+    expect(warnings([node(.L, [node(.NonStruct, [node(.P)])])]) == [.MisplacedElement(element: "P", parent: "L")])
+}
+
+@test
+fn aCaptionIsFirstOrLast() {
+    let row = node(.TR, [node(.TD)])
+    expect(warnings([node(.Table, [row, node(.Caption), row])]) == [.CaptionInTheMiddle(parent: "Table")])
+    expect(warnings([node(.Figure, [node(.P), node(.Caption), node(.P)])]) == [.CaptionInTheMiddle(parent: "Figure")])
+    expect(warnings([node(.Sect, [node(.P), node(.Caption), node(.P)])]).isEmpty)
+}
+
+@test
+fn eachStandardAsksItsOwn() {
+    let wrong = [node(.H2), node(.LI)]
+    expect(warnings(wrong).count == 2)
+    // The levels of headings are PDF/UA's.
+    expect(warnings(wrong, ConformanceProfile(pdfAPart: 2, pdfALevel: .A)) == [.MisplacedElement(element: "LI", parent: "Document")])
+    expect(warnings(wrong, ConformanceProfile(pdfAPart: 2, pdfALevel: .B)).isEmpty)
+}

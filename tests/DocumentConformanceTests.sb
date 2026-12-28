@@ -15,6 +15,7 @@ import Pdf.Cos
 import Pdf.Interactive
 import Pdf.Layout
 import Pdf.Metadata
+import Pdf.Testing
 import Pdf.Text
 
 fn document(_ change: (DocumentSettings, DocumentMetadata) -> Void) -> Document {
@@ -167,4 +168,36 @@ fn otherContentHasOtherIds() {
     }
 
     expect(ids("a") != none && ids("a") == ids("a") && ids("a") != ids("b"))
+}
+
+@test
+fn whatLooksWrongIsSaidAndWritten() throws {
+    fn wrong(_ conformance: PdfUaConformance, _ tell: ((ConformanceWarning) -> Void)?) throws -> U8[] {
+        let document = Document.create { container in
+            container.page { page in
+                page.size(200, 200)
+                page.content().column { column in
+                    column.item().semanticHeading1().text("Report")
+                    column.item().semanticHeading3().text("Totals")
+                    column.item().semanticListItem().semanticListItemBody().text("Alone")
+                }
+            }
+        }
+
+        let metadata = DocumentMetadata.fixed
+        metadata.title = "T"
+        metadata.language = "en"
+        document.settings.pdfUaConformance = conformance
+        document.settings.onConformanceWarning = tell
+        return try document.withMetadata(metadata).generatePdf()
+    }
+
+    var found: ConformanceWarning[] = []
+    let told = try wrong(.PdfUa1) { found.append($0) }
+    expect(found == [.SkippedHeadingLevel(heading: "Totals", level: 3, previous: 1), .MisplacedElement(element: "LI", parent: "Document")], "\(found)")
+    // The same file, whether anyone listens or not.
+    expect(try wrong(.PdfUa1, none) == told)
+    found = []
+    _ = try wrong(.None) { found.append($0) }
+    expect(found.isEmpty)
 }

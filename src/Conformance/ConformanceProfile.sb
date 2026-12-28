@@ -1,7 +1,7 @@
 module Pdf.Conformance
 
 import Pdf.Interactive.{ EmbeddedFile }
-import Pdf.Tagging.{ SemanticTreeNode }
+import Pdf.Tagging.{ SemanticTreeNode, StructureType }
 
 /// The standards a file claims, and what follows from them: what the writer
 /// adds, what it may not use, and what the document must have.
@@ -91,6 +91,98 @@ public struct ConformanceProfile: Sendable {
             }
 
             waiting.append(contentsOf: node.children)
+        }
+    }
+
+    /// What is likely wrong in the structure, in the order it is read: how
+    /// its elements are nested in any tagged document, and the levels of its
+    /// headings under PDF/UA.
+    ///
+    /// ```sable
+    /// import Pdf.Tagging
+    ///
+    /// let root = SemanticTreeNode(1, .Document)
+    /// root.addChild(SemanticTreeNode(2, .H1, alt: "Report"))
+    /// root.addChild(SemanticTreeNode(3, .LI))
+    /// assert(ConformanceProfile(isPdfUa: true).warnings(root) == [.MisplacedElement(element: "LI", parent: "Document")])
+    /// assert(ConformanceProfile().warnings(root).isEmpty)
+    /// ```
+    public fn warnings(_ root: SemanticTreeNode) -> ConformanceWarning[] {
+        if !isTagged {
+            return []
+        }
+
+        var found: ConformanceWarning[] = []
+        var level = 0
+        // Each with what it is in: a NonStruct is passed over, as it only
+        // sets a language.
+        var waiting: (SemanticTreeNode, StructureType)[] = [(root, .Document)]
+        while !waiting.isEmpty {
+            let (node, parent) = waiting.removeLast()
+            if node !== root && !ConformanceProfile.belongs(node.type, in: parent) {
+                found.append(.MisplacedElement(element: node.type.name, parent: parent.name))
+            }
+
+            if isPdfUa, let next = node.type.headingLevel {
+                let heading = node.alt ?? ""
+                if level == 0 && next > 1 {
+                    found.append(.FirstHeadingLevel(heading: heading, level: next))
+                } else if next > level + 1 {
+                    found.append(.SkippedHeadingLevel(heading: heading, level: next, previous: level))
+                }
+
+                level = next
+            }
+
+            let children = node.children
+            if ConformanceProfile.isCaptioned(node.type) {
+                for (index, child) in children.enumerated() {
+                    if child.type == .Caption && index > 0 && index < children.count - 1 {
+                        found.append(.CaptionInTheMiddle(parent: node.type.name))
+                    }
+                }
+            }
+
+            let holder = node.type == .NonStruct ? parent : node.type
+            for child in children.reversed() {
+                waiting.append((child, holder))
+            }
+        }
+
+        return found
+    }
+
+    static fn isCaptioned(_ type: StructureType) -> Bool {
+        return type == .Table || type == .Figure || type == .L
+    }
+
+    // Whether an element may be right within another (ISO 32000-1 14.8.4.3):
+    // the parts of lists, tables and contents only in their own, and nothing
+    // else between them.
+    static fn belongs(_ type: StructureType, in parent: StructureType) -> Bool {
+        if type == .NonStruct {
+            return true
+        }
+
+        let isAllowed = match type {
+            case .LI                    => parent == .L
+            case .LBody                 => parent == .LI
+            case .Lbl                   => parent == .LI || parent == .TOCI
+            case .TOCI                  => parent == .TOC
+            case .THead, .TBody, .TFoot => parent == .Table
+            case .TR                    => parent == .Table || parent == .THead || parent == .TBody || parent == .TFoot
+            case .TH, .TD               => parent == .TR
+            default                     => true
+        }
+
+        return isAllowed && match parent {
+            case .L                     => type == .LI || type == .L || type == .Caption
+            case .LI                    => type == .Lbl || type == .LBody
+            case .TOC                   => type == .TOCI || type == .TOC || type == .Caption
+            case .Table                 => type == .THead || type == .TBody || type == .TFoot || type == .TR || type == .Caption
+            case .THead, .TBody, .TFoot => type == .TR
+            case .TR                    => type == .TH || type == .TD
+            default                     => true
         }
     }
 

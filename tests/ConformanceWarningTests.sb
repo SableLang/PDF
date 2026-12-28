@@ -1,0 +1,14 @@
+module ConformanceWarningTests
+
+// ConformanceWarning: each says what is wrong and what is asked.
+
+import Sable.Testing
+import Pdf.Conformance
+
+@test
+fn eachSaysWhatIsAsked() {
+    expect(ConformanceWarning.FirstHeadingLevel(heading: "Totals", level: 2).description() == "The first heading, 'Totals', is an H2. PDF/UA asks for the first to be an H1.")
+    expect(ConformanceWarning.SkippedHeadingLevel(heading: "Totals", level: 4, previous: 2).description() == "The heading 'Totals' is an H4 after an H2. PDF/UA asks for no level to be left out.")
+    expect(ConformanceWarning.MisplacedElement(element: "LI", parent: "Sect").description() == "'LI' is right within 'Sect', where the PDF standard does not have it.")
+    expect(ConformanceWarning.CaptionInTheMiddle(parent: "Table").description() == "The 'Caption' of a 'Table' is neither the first nor the last of its parts.")
+}

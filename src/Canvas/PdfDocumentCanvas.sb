@@ -5,7 +5,7 @@ import Sable.IO
 import Anbu.Draw.{ ImageResolver }
 import Pdf.Cos
 import Pdf.Content.{ ContentWriter, TransparencyGroup }
-import Pdf.Conformance.{ OutputIntent }
+import Pdf.Conformance.{ ConformanceWarning, OutputIntent }
 import Pdf.Images.{ ImageEmbedOptions }
 import Pdf.Interactive.{ EmbeddedFiles, LinkAnnotation, NameTree }
 import Pdf.Metadata.{ XmpPacket }
@@ -136,12 +136,22 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
     /// begun.
     public var backEnd: PdfBackEnd<W>? => back
 
+    /// Told of what is likely wrong in the structure, before anything is
+    /// written; none by default.
+    public var onConformanceWarning: ((ConformanceWarning) -> Void)? = none
+
     /// How many pages have been written.
     public var pageCount: Int => pages.count
 
     /// The file's writer made, once: a second call does nothing.
     public fn setSemanticTree(_ root: SemanticTreeNode, isTagged: Bool) throws {
         try options.profile.check(root)
+        if let tell = onConformanceWarning {
+            for warning in options.profile.warnings(root) {
+                tell(warning)
+            }
+        }
+
         let made = ContentMarking(root, isTagged: isTagged)
         marking = made.isNeeded ? made : none
     }

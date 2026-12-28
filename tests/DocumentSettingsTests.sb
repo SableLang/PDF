@@ -35,9 +35,11 @@ fn aCopyIsIndependent() {
     settings.imageCompressionQuality = .Low
     settings.imageRasterDpi = 100
     settings.contentDirection = .RightToLeft
+    settings.onConformanceWarning = { _ in }
     let copy = settings.copy()
     expect(copy.pdfAConformance == .PdfA3U && copy.pdfUaConformance == .PdfUa1 && !copy.compressDocument)
     expect(copy.imageCompressionQuality == .Low && copy.imageRasterDpi == 100 && copy.contentDirection == .RightToLeft)
+    expect(copy.onConformanceWarning != none && DocumentSettings().onConformanceWarning == none)
     copy.imageRasterDpi = 50
     expect(settings.imageRasterDpi == 100)
 }

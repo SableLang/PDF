@@ -30,3 +30,14 @@ fn claimsBothStandards(_ name: String) throws {
     expect(packet.contains("<pdfaid:part>3<") && packet.contains("<pdfaid:conformance>A<") && packet.contains("<pdfuaid:part>1<"))
     expect(packet.contains("<fx:Version>") == (name == "invoice"))
 }
+
+@test(arguments: ConformanceCase.all.map { $0.name })
+fn hasNothingToWarnOf(_ name: String) throws {
+    let example = require(ConformanceCase.all.first { $0.name == name })
+    let settings = DocumentSettings()
+    settings.pdfUaConformance = .PdfUa1
+    var found: String[] = []
+    settings.onConformanceWarning = { warning in found.append(warning.description()) }
+    _ = try example.document(settings).generatePdf()
+    expect(found.isEmpty, "\(found)")
+}

@@ -1,0 +1,38 @@
+module Pdf.Conformance
+
+/// What is likely wrong in a tagged document's structure, though the file is
+/// written all the same: only the author knows whether it is meant (#26).
+/// QuestPDF says nothing of these. `DocumentSettings.onConformanceWarning`
+/// is told of each.
+///
+/// ```sable
+/// let warning = ConformanceWarning.SkippedHeadingLevel(heading: "Totals", level: 3, previous: 1)
+/// assert(warning.description() == "The heading 'Totals' is an H3 after an H1. PDF/UA asks for no level to be left out.")
+/// ```
+@derive(Equatable, Debug)
+public union ConformanceWarning {
+    /// The first heading is not of the first level (ISO 14289-1 7.4.2).
+    FirstHeadingLevel(heading: String, level: Int)
+
+    /// A heading is more than one level below the one before it (ISO
+    /// 14289-1 7.4.2).
+    SkippedHeadingLevel(heading: String, level: Int, previous: Int)
+
+    /// An element is where the standard does not have it: an item outside a
+    /// list, or a paragraph right in one (ISO 32000-1 14.8.4.3).
+    MisplacedElement(element: String, parent: String)
+
+    /// A caption is between the other parts of what it describes, neither
+    /// the first nor the last (ISO 32000-1 14.8.4.3).
+    CaptionInTheMiddle(parent: String)
+
+    /// What is wrong, and what is asked.
+    public fn description() -> String {
+        return match self {
+            case .FirstHeadingLevel(let heading, let level)                 => "The first heading, '\(heading)', is an H\(level). PDF/UA asks for the first to be an H1."
+            case .SkippedHeadingLevel(let heading, let level, let previous) => "The heading '\(heading)' is an H\(level) after an H\(previous). PDF/UA asks for no level to be left out."
+            case .MisplacedElement(let element, let parent)                 => "'\(element)' is right within '\(parent)', where the PDF standard does not have it."
+            case .CaptionInTheMiddle(let parent)                            => "The 'Caption' of a '\(parent)' is neither the first nor the last of its parts."
+        }
+    }
+}

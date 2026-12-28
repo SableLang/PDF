@@ -26,7 +26,8 @@ import Pdf.Canvas.{ DocumentCanvas, ImageDocumentCanvas, PdfDocumentCanvas, PdfD
 /// A document that lacks what its conformance asks — a title, a language, a
 /// text in place of a figure — is an `Initialization` or a `Drawing` error,
 /// its cause a `DocumentConformanceError`, before anything is written (#3,
-/// row 31).
+/// row 31). What only looks wrong, as a heading level left out, is written,
+/// and `DocumentSettings.onConformanceWarning` is told.
 ///
 /// The images are drawn by `ImageDocumentCanvas` (#34): `generateImages`.
 /// SVG is written by `SvgDocumentCanvas` (#35): `generateSvg`.
@@ -93,6 +94,7 @@ extension DocumentSource {
         let container = DocumentContainer()
         let options = try pdfOptions(settings)
         let canvas = PdfDocumentCanvas(sink: writer, options: options, images: container.images, fonts: container.fonts)
+        canvas.onConformanceWarning = settings.onConformanceWarning
         var failure: DocumentError? = none
         do {
             try render(to: canvas, settings: settings, container: container)

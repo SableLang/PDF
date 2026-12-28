@@ -1,6 +1,6 @@
 module Pdf
 
-import Pdf.Conformance.{ ConformanceProfile, PdfALevel }
+import Pdf.Conformance.{ ConformanceProfile, ConformanceWarning, PdfALevel }
 import Pdf.Images.{ ImageCompressionQuality }
 import Pdf.Interactive.{ EmbeddedFile }
 import Pdf.Layout.{ ContentDirection }
@@ -22,10 +22,12 @@ import Pdf.Layout.{ ContentDirection }
 /// | `imageRasterDpi` | 288, `defaultRasterDpi` × 4 |
 /// | `contentDirection` | `.LeftToRight` |
 /// | `attachments`, `xmpExtensions` | none |
+/// | `onConformanceWarning` | none |
 ///
-/// The last two are this library's own: QuestPDF attaches files and extends
+/// The last three are this library's own: QuestPDF attaches files and extends
 /// the XMP metadata only of a finished file (`DocumentOperation`), so an
-/// electronic invoice takes two steps there and one here (#3, row 51).
+/// electronic invoice takes two steps there and one here (#3, row 51); and it
+/// does not look at a document's structure (#26).
 ///
 /// QuestPDF's obsolete `PdfA` flag is not kept.
 ///
@@ -81,6 +83,27 @@ public final class DocumentSettings {
     /// standard does not know need its description (`pdfaExtension:schemas`).
     public var xmpExtensions: String[] = []
 
+    /// Told of what is likely wrong in a tagged PDF's structure — a heading
+    /// level left out, an item outside a list — each once, in the order it
+    /// is read, before anything is written. The file is written all the
+    /// same. None by default: nothing is looked for.
+    ///
+    /// ```sable
+    /// import Pdf.Text
+    ///
+    /// var messages: String[] = []
+    /// let document = Document.create { container in
+    ///     container.page { page in page.content().semanticHeading2().text("Totals") }
+    /// }
+    /// document.metadata.title = "Report"
+    /// document.metadata.language = "en-US"
+    /// document.settings.pdfUaConformance = .PdfUa1
+    /// document.settings.onConformanceWarning = { warning in messages.append(warning.description()) }
+    /// _ = try! document.generatePdf()
+    /// assert(messages == ["The first heading, 'Totals', is an H2. PDF/UA asks for the first to be an H1."])
+    /// ```
+    public var onConformanceWarning: ((ConformanceWarning) -> Void)? = none
+
     /// The settings by default: QuestPDF's `DocumentSettings.Default` (`default` is
     /// a keyword in Sable), a fresh object every time.
     public init() { }
@@ -131,6 +154,7 @@ public final class DocumentSettings {
         copy.contentDirection = contentDirection
         copy.attachments = attachments
         copy.xmpExtensions = xmpExtensions
+        copy.onConformanceWarning = onConformanceWarning
         return copy
     }
 }
