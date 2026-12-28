@@ -242,9 +242,42 @@ public final class RecordingCanvas: DrawingCanvas {
 
     public fn drawComplexBorder(inner: RoundedRect, outer: RoundedRect, paint: CanvasPaint) {
         let at = drawing()
-        var path = outer.path()
-        path.append(inner.path())
-        layers[at].recorder.fill(path, with: paint.fill, rule: .EvenOdd)
+        layers[at].recorder.fill(RecordingCanvas.border(inner: inner, outer: outer), with: paint.fill, rule: .EvenOdd)
+    }
+
+    // The area between the two. Where the corners are square and a side has
+    // no border, it is the sides that have one, each a rectangle: a ring of
+    // no width there would still be painted, a pixel wide, for a fill paints
+    // every pixel it touches (ISO 32000-1 10.6.4).
+    package static fn border(inner: RoundedRect, outer: RoundedRect) -> Path2D {
+        let from = outer.rect
+        let to = inner.rect
+        let left = to.x - from.x
+        let top = to.y - from.y
+        let right = from.x + from.width - to.x - to.width
+        let bottom = from.y + from.height - to.y - to.height
+        // A width that comes of adding and subtracting is not quite 0.
+        let least: F32 = 0.001
+        let isWhole = left > least && top > least && right > least && bottom > least
+        if isWhole || !inner.isRectangle || !outer.isRectangle || to.width <= 0 || to.height <= 0 {
+            var ring = outer.path()
+            ring.append(inner.path())
+            return ring
+        }
+
+        var sides = Path2D()
+        for (side, width) in [
+            (RectF(x: from.x, y: from.y, width: from.width, height: top), top),
+            (RectF(x: to.x + to.width, y: to.y, width: right, height: to.height), right),
+            (RectF(x: from.x, y: to.y + to.height, width: from.width, height: bottom), bottom),
+            (RectF(x: from.x, y: to.y, width: left, height: to.height), left),
+        ] {
+            if width > least {
+                sides.append(RoundedRect(side).path())
+            }
+        }
+
+        return sides
     }
 
     public fn drawShadow(_ shadow: BoxShadow) {
