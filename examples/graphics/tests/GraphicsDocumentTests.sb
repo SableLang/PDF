@@ -39,3 +39,10 @@ fn passesQpdf() throws {
     let path = try ExternalValidator.file(GraphicsDocument(code: "PDF-1").generatePdf(), named: "graphics.pdf", suite: "examples")
     try ExternalValidator.qpdf.validate(path, ["--check"]).expectPassed()
 }
+
+// Its pages as they were looked at and kept; `sable test --bless` writes them
+// again.
+@test
+fn looksAsItDid() throws {
+    try VisualTest.verifyPages(GraphicsDocument(code: "PDF-1"), named: "graphics", rasterDpi: 72)
+}

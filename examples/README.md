@@ -19,6 +19,10 @@ cd examples/invoice && sable run
 cd examples/invoice && sable test
 ```
 
+The pages of `invoice`, `report` and `graphics` are compared with the pictures
+in their `tests/golden`; `sable test --bless` writes those again, to be looked
+at before they are committed. `factur-x` has the invoice's pages.
+
 CI runs each program and its tests (`.github/workflows/ci.yml`). veraPDF and
 Mustang judge `factur-x` in `.github/workflows/conformance.yml`; without them
 those tests skip, saying so.

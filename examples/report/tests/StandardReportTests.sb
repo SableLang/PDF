@@ -72,3 +72,10 @@ fn passesQpdf() throws {
     let path = try ExternalValidator.file(StandardReport(model).generatePdf(), named: "report.pdf", suite: "examples")
     try ExternalValidator.qpdf.validate(path, ["--check"]).expectPassed()
 }
+
+// Its pages as they were looked at and kept; `sable test --bless` writes them
+// again.
+@test
+fn looksAsItDid() throws {
+    try VisualTest.verifyPages(StandardReport(model), named: "report", rasterDpi: 72)
+}
