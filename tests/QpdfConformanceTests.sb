@@ -17,6 +17,8 @@ import Sable.Drawing
 import Sable.Math.Geometry
 import Sable.IO
 import Sable.Time
+import ConformanceCase
+import Pdf
 import Pdf.Cos
 import Pdf.Content
 import Pdf.Testing
@@ -182,5 +184,16 @@ fn theDocumentIsTheSameEveryTime() throws {
     // What qpdf judged is what every run writes.
     for (name, options) in combinations() {
         expect(try document(pages: 2, options: options) == try document(pages: 2, options: options), "\(name)")
+    }
+}
+
+@test
+fn everyTaggedDocumentPassesQpdfCheck() throws {
+    try ExternalValidator.qpdf.require()
+    for example in ConformanceCase.all {
+        let settings = DocumentSettings()
+        settings.pdfAConformance = .PdfA3A
+        settings.pdfUaConformance = .PdfUa1
+        try check(example.document(settings).generatePdf(), named: "tagged-\(example.name).pdf").expectPassed()
     }
 }

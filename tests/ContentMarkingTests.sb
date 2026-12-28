@@ -7,11 +7,13 @@ module ContentMarkingTests
 import Sable.Drawing
 import Sable.Testing
 import Sable.Text
+import ConformanceDocuments
 import Pdf
 import Pdf.Canvas
 import Pdf.Content.{ ContentParser }
 import Pdf.Cos
 import Pdf.Layout
+import Pdf.Tagging
 import Pdf.Testing
 import Pdf.Text
 
@@ -161,4 +163,177 @@ fn aFooterLinksOnItsFirstPageOnly() {
     expect(read.pages.count == 3)
     expect(read.pages[0].dictionary.contains(CosName("Annots")) && !read.pages[1].dictionary.contains(CosName("Annots")))
     expect(contentOf(read.pages[1], in: read).contains("/Artifact<</Type/Pagination/Subtype/Footer>>BDC"))
+}
+
+// Every tag of the API, and what it is written as.
+fn tags() -> (String, (Container) -> Container)[] {
+    return [
+        ("Art", { $0.semanticArticle() }),
+        ("Sect", { $0.semanticSection() }),
+        ("Div", { $0.semanticDivision() }),
+        ("BlockQuote", { $0.semanticBlockQuotation() }),
+        ("Caption", { $0.semanticCaption() }),
+        ("Index", { $0.semanticIndex() }),
+        ("NonStruct", { $0.semanticLanguage("de-DE") }),
+        ("TOC", { $0.semanticTableOfContents() }),
+        ("TOCI", { $0.semanticTableOfContentsItem() }),
+        ("H1", { $0.semanticHeading1() }),
+        ("H2", { $0.semanticHeading2() }),
+        ("H3", { $0.semanticHeading3() }),
+        ("H4", { $0.semanticHeading4() }),
+        ("H5", { $0.semanticHeading5() }),
+        ("H6", { $0.semanticHeading6() }),
+        ("P", { $0.semanticParagraph() }),
+        ("L", { $0.semanticList() }),
+        ("LI", { $0.semanticListItem() }),
+        ("Lbl", { $0.semanticListLabel() }),
+        ("LBody", { $0.semanticListItemBody() }),
+        ("Table", { $0.semanticTable() }),
+        ("Span", { $0.semanticSpan("for example") }),
+        ("Quote", { $0.semanticQuote() }),
+        ("Code", { $0.semanticCode() }),
+        ("Link", { $0.semanticLink("Home") }),
+        ("Figure", { $0.semanticFigure("A chart") }),
+        ("Figure", { $0.semanticImage("A photo") }),
+        ("Formula", { $0.semanticFormula("x squared") }),
+    ]
+}
+
+fn picture(_ container: Container) {
+    container.width(10).height(10).image(gradient())
+}
+
+fn structure(_ file: CosDocument) -> CosDictionary {
+    return file.catalog!.dictionary(CosName("StructTreeRoot"), resolver: file)!
+}
+
+// The one kid of an element, or the first.
+fn kid(_ element: CosDictionary, in file: CosDocument) -> CosObject {
+    let given = element.resolved(CosName("K"), resolver: file)!
+    return given.arrayValue?[0].resolved(file) ?? given
+}
+
+@test
+fn everyTagIsWrittenByItsName() {
+    for (name, tag) in tags() {
+        let read = file { content in picture(tag(content)) }
+        let content = contentOf(read.pages[0], in: read)
+        expect(content.contains("/\(name)<</MCID 0>>BDC") && marking(content).loose == 0, "\(name): \(content)")
+        let document = kid(structure(read), in: read).dictionaryValue!
+        let element = kid(document, in: read).dictionaryValue!
+        expect(document.name(CosName("S")) == CosName("Document") && element.name(CosName("S")) == CosName(name), name)
+        expect(element.name(.Type) == CosName("StructElem") && kid(element, in: read) == .Integer(0), name)
+    }
+}
+
+// But for the outline headings make, which is there without tags too.
+@test
+fn aTagIsNothingWhereNothingIsTagged() {
+    let plain = file(isTagged: false, picture)
+    for (name, tag) in tags() {
+        let read = file(isTagged: false) { content in picture(tag(content)) }
+        expect(contentOf(read.pages[0], in: read) == contentOf(plain.pages[0], in: plain), name)
+        expect(!read.catalog!.contains(CosName("StructTreeRoot")) && !read.catalog!.contains(CosName("MarkInfo")) && !read.pages[0].dictionary.contains(CosName("StructParents")), name)
+    }
+}
+
+@test
+fn everyArtifactIsWrittenAsItsKind() {
+    let written = ["/Artifact BMC", "/Artifact<</Type/Pagination>>BDC", "/Artifact<</Type/Pagination/Subtype/Header>>BDC", "/Artifact<</Type/Pagination/Subtype/Footer>>BDC", "/Artifact<</Type/Pagination/Subtype/Watermark>>BDC", "/Artifact<</Type/Layout>>BDC", "/Artifact<</Type/Page>>BDC", "/Artifact<</Type/Background/BBox["]
+    for (index, kind) in ArtifactKind.all.enumerated() {
+        let read = file { content in
+            let tag = ArtifactTag(kind)
+            let inside = Container()
+            picture(inside)
+            tag.child = inside
+            content.element(tag)
+        }
+
+        let content = contentOf(read.pages[0], in: read)
+        expect(content.contains(written[index]) && !content.contains("MCID") && marking(content).loose == 0, "\(kind): \(content)")
+    }
+}
+
+// The boxes of the background artifacts, as the content gives them.
+fn boxes(_ content: String) -> F64[][] {
+    return content.split("/Background/BBox[").dropFirst(1).map { part in
+        part.split("]")[0].split(" ").map { try! F64.parse($0) }
+    }
+}
+
+@test
+fn aBackgroundsBoxHoldsItsDrawing() {
+    let read = file { content in
+        content.paddingLeft(20).paddingTop(10).column { column in
+            _ = column.item().width(30).height(40).background(Colors.Red.medium)
+            _ = column.item().paddingTop(10).paddingLeft(10).width(30).height(20).shadow(BoxShadowStyle(offsetX: 3, offsetY: 4)).background(Colors.white)
+        }
+    }
+
+    // The page's colour; then the red box, the shadow and the white box,
+    // which follow one another and so are one sequence.
+    let found = boxes(contentOf(read.pages[0], in: read))
+    fn holds(_ left: F64, _ bottom: F64, _ right: F64, _ top: F64) -> Bool {
+        return found.contains { $0[0] <= left && $0[1] <= bottom && $0[2] >= right && $0[3] >= top && $0[2] - $0[0] <= right - left + 2 && $0[3] - $0[1] <= top - bottom + 2 }
+    }
+
+    expect(found.count == 2 && holds(0, 0, 200, 100) && holds(20, 16, 63, 90), "\(found)")
+}
+
+@test
+fn contentOutsideEveryTagIsItsPageSets() {
+    let one = file(picture)
+    expect(contentOf(one.pages[0], in: one).contains("/Document<</MCID 0>>BDC"))
+    let document = Document.create { container in
+        for _ in 0..<2 {
+            container.page { page in
+                page.size(200, 100)
+                picture(page.content())
+            }
+        }
+    }
+
+    document.settings.compressDocument = false
+    document.settings.pdfUaConformance = .PdfUa1
+    document.metadata.title = "Test"
+    document.metadata.language = "en"
+    let two = try! CosDocument.parse(try! document.generatePdf())
+    for page in two.pages {
+        expect(contentOf(page, in: two).contains("/Part<</MCID 0>>BDC"))
+    }
+}
+
+@test
+fn whatRepeatsIsAnArtifactAfterItsFirstPage() {
+    let long = { (container: Container) in
+        container.column { column in
+            for _ in 0..<2 {
+                column.item().height(60).text("Words")
+            }
+        }
+    }
+
+    let composed: (String, (Container) -> Void)[] = [
+        ("repeat", { content in
+            content.row { row in
+                picture(row.fixedItem(20).semanticFigure("Again").`repeat`())
+                long(row.flexItem())
+            }
+        }),
+        ("layer", { content in
+            content.layers { layers in
+                picture(layers.layer().semanticFigure("Again"))
+                long(layers.primaryLayer())
+            }
+        }),
+    ]
+
+    for (name, compose) in composed {
+        let read = file(compose)
+        require(read.pages.count == 2, name)
+        let first = contentOf(read.pages[0], in: read)
+        let second = contentOf(read.pages[1], in: read)
+        expect(first.contains("/Figure<</MCID ") && !first.contains("/Pagination"), "\(name): \(first)")
+        expect(second.contains("/Artifact<</Type/Pagination>>BDC") && !second.contains("/Figure") && second.contains("/P<</MCID ") && marking(second).loose == 0, "\(name): \(second)")
+    }
 }
