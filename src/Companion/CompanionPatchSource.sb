@@ -1,0 +1,17 @@
+module Pdf.Companion
+
+/// Where a preview's program gets the patches of its code from: under
+/// `sable run --hot`, `Sable.Interop.HotReload`; in a test, a list.
+///
+/// ```sable
+/// struct Never: CompanionPatchSource {
+///     fn applyPending() throws -> Bool => false
+/// }
+/// assert(!(try! Never().applyPending()))
+/// ```
+public protocol CompanionPatchSource {
+    /// Applies the patches that are waiting: whether there were any. Throws
+    /// where one cannot be applied, as when a declaration changed: the
+    /// program is to be started again.
+    mutating fn applyPending() throws -> Bool
+}

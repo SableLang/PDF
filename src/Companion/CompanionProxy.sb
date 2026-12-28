@@ -1,0 +1,36 @@
+module Pdf.Companion
+
+import Pdf.Canvas
+import Pdf.Layout
+import Sable.Drawing.{ SizeF }
+
+// Around each element of a previewed document: draws it, and notes where on
+// the page it was drawn. Only a preview has them.
+final class CompanionProxy: ElementProxy {
+    let recorder: CompanionRecorder
+
+    // The tree's entry for the element, or none where it has none.
+    let entry: CompanionElement?
+
+    init(_ child: Element, entry: CompanionElement?, recorder: CompanionRecorder) {
+        self.recorder = recorder
+        self.entry = entry
+        super.init(child)
+    }
+
+    package override fn draw(_ available: Size) {
+        if let element = entry, recorder.pageIndex >= 0 {
+            // What fills its space is as large as that; what does not, as
+            // large as it asks to be.
+            let plan = child.measure(available)
+            let size = CompanionProxy.hasOwnSize(child) ? plan.size : available
+            element.occurrences.append(CompanionOccurrence(pageIndex: recorder.pageIndex, bounds: canvas!.matrix.transformedBounds(of: SizeF(width: size.width, height: size.height))))
+        }
+
+        child.draw(available)
+    }
+
+    static fn hasOwnSize(_ element: Element) -> Bool {
+        return ["TextBlock", "AspectRatio", "Unconstrained", "SemanticTag"].contains(element.elementName)
+    }
+}

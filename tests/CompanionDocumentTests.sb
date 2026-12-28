@@ -1,0 +1,128 @@
+module CompanionDocumentTests
+
+// CompanionDocument, and the tree, the places and the search it gives.
+
+import Pdf
+import Pdf.Companion
+import Pdf.Layout
+import Pdf.Text
+import Sable.Drawing.{ PointF, RectF }
+import Sable.Testing
+
+fn shown(_ build: @escaping (Container) -> Void) throws -> CompanionDocument {
+    return try .of(Document.create { container in
+        container.page { page in
+            page.size(200, 100)
+            page.margin(10)
+            build(page.content())
+        }
+    }, rasterDpi: 72)
+}
+
+fn named(_ name: String, in document: CompanionDocument) -> CompanionElement[] {
+    return document.root.elements(matching: name).filter { $0.name == name }
+}
+
+@test
+fn hasAPictureOfEachPage() throws {
+    let document = try shown { content in
+        content.column { column in
+            _ = column.item().height(50)
+            _ = column.item().height(50)
+        }
+    }
+
+    expect(document.images.count == 2 && document.pageSizes.count == 2)
+    expect(document.pageSizes[0].width == 200 && document.pageSizes[0].height == 100)
+    expect(document.layoutError == none)
+}
+
+@test
+fn knowsWhereAnElementIsDrawnAndMade() throws {
+    let document = try shown { $0.padding(20).text("Total") }
+    let texts = named("TextBlock", in: document)
+    require(texts.count == 1 && texts[0].occurrences.count == 1)
+    let place = texts[0].occurrences[0]
+    expect(place.pageIndex == 0 && place.bounds.x == 30 && place.bounds.y == 30, "\(place.bounds)")
+    expect(texts[0].file?.hasSuffix("CompanionDocumentTests.sb") == true && texts[0].line > 0)
+    let paddings = named("Padding", in: document)
+    expect(paddings.contains(where: { $0.occurrences.first?.bounds == RectF(x: 10, y: 10, width: 180, height: 80) }))
+}
+
+@test
+fn findsByNameAndContentInAnyCase() throws {
+    let document = try shown { content in
+        content.column { column in
+            column.item().text("Net total")
+            column.item().text("Tax")
+        }
+    }
+
+    expect(document.root.elements(matching: "TOTAL").count == 1)
+    expect(named("TextBlock", in: document).count == 2)
+    expect(document.root.elements(matching: "nowhere").isEmpty)
+}
+
+@test
+fn picksTheDeepestElementAtAPoint() throws {
+    let document = try shown { $0.padding(20).text("Total") }
+    expect(document.root.element(at: PointF(x: 32, y: 32), onPage: 0)?.name == "TextBlock")
+    expect(document.root.element(at: PointF(x: 12, y: 12), onPage: 0)?.name != "TextBlock")
+    expect(document.root.element(at: PointF(x: 32, y: 32), onPage: 1) == none)
+}
+
+@test
+fn anElementOverPagesHasAPlaceOnEach() throws {
+    let document = try shown { content in
+        content.column { column in
+            for _ in 0..<3 {
+                _ = column.item().height(50)
+            }
+        }
+    }
+
+    let columns = named("Column", in: document).filter { $0.occurrences.count == 3 }
+    require(!columns.isEmpty)
+    expect(columns[0].occurrences.map { $0.pageIndex } == [0, 1, 2])
+}
+
+@test
+fn marksWhatDoesNotFitAndGoesOn() throws {
+    let document = try shown { _ = $0.width(500).height(20) }
+    expect(document.layoutError != none && document.pageSizes.count == 1)
+    var causes: CompanionElement[] = []
+    collect(document.root, into: &causes)
+    require(!causes.isEmpty)
+    expect(causes[0].measurement != none)
+}
+
+fn collect(_ element: CompanionElement, into causes: inout CompanionElement[]) {
+    if element.isRootCause {
+        causes.append(element)
+    }
+
+    for child in element.children {
+        collect(child, into: &causes)
+    }
+}
+
+@test
+fn refusesAResolutionOfNothing() {
+    expectThrows {
+        _ = try CompanionDocument.of(Document.create { _ in }, rasterDpi: 0)
+    }
+}
+
+@test
+fn leavesTheDocumentsOwnFileAsItWas() throws {
+    let document = Document.create { container in
+        container.page { page in
+            page.size(100, 100)
+            page.content().text("Same")
+        }
+    }
+
+    let before = try document.generateImages()
+    _ = try CompanionDocument.of(document)
+    expect(try document.generateImages() == before)
+}

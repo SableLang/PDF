@@ -1,0 +1,111 @@
+module Pdf.Companion
+
+import Sable.Drawing.{ PointF }
+
+/// An element of a previewed document, as the previewer's tree shows it:
+/// what it is, where it was made in the program and where it is drawn.
+///
+/// Plain containers, and what the library adds for itself, are not in the
+/// tree: what is within them is their parent's.
+///
+/// ```sable
+/// import Pdf
+/// import Pdf.Text
+///
+/// let shown = try! CompanionDocument.of(Document.create { container in
+///     container.page { page in page.content().text("Total") }
+/// })
+/// let text = shown.root.elements(matching: "total")[0]
+/// assert(text.name == "TextBlock" && text.occurrences.count == 1)
+/// ```
+public final class CompanionElement {
+    /// The element's type: `Padding`, `TextBlock`.
+    public let name: String
+
+    /// A few words that tell it from others of its type, where there are any.
+    public let hint: String?
+
+    /// What a search looks in, beside the name and the hint.
+    public let searchableContent: String?
+
+    /// What it is set to, each a label and a value.
+    public let properties: (String, String)[]
+
+    /// The file and the line of the program that made it, where they are
+    /// known: its own, or the nearest's it is within.
+    public let file: String?
+
+    /// The line in `file`, or 0.
+    public let line: Int
+
+    /// What is within it.
+    public internal(set) var children: CompanionElement[] = []
+
+    /// Where it is drawn, in page order; nowhere where the layout failed
+    /// before it.
+    public internal(set) var occurrences: CompanionOccurrence[] = []
+
+    /// What the layout found of it when it failed: the space it was given,
+    /// what it asked for and why it did not fit.
+    public internal(set) var measurement: String? = none
+
+    /// Whether the layout failed most likely because of it.
+    public internal(set) var isRootCause = false
+
+    init(name: String, hint: String? = none, searchableContent: String? = none, properties: (String, String)[] = [], file: String? = none, line: Int = 0) {
+        self.name = name
+        self.hint = hint
+        self.searchableContent = searchableContent
+        self.properties = properties
+        self.file = file
+        self.line = line
+    }
+
+    /// The elements, itself among them, whose name, hint or content has the
+    /// text, in the document's order; the case of letters does not matter.
+    public fn elements(matching text: String) -> CompanionElement[] {
+        let wanted = text.lowercased()
+        var found: CompanionElement[] = []
+        visit { element, _ in
+            for part in [element.name, element.hint ?? "", element.searchableContent ?? ""] {
+                if part.lowercased().contains(wanted) {
+                    found.append(element)
+                    break
+                }
+            }
+        }
+
+        return found
+    }
+
+    /// The deepest element drawn over a point of a page; of several as deep,
+    /// the one drawn last, which is on top.
+    public fn element(at point: PointF, onPage pageIndex: Int) -> CompanionElement? {
+        var found: CompanionElement? = none
+        var deepest = -1
+        visit { element, depth in
+            if depth < deepest {
+                return
+            }
+
+            for place in element.occurrences {
+                if place.pageIndex == pageIndex && place.bounds.contains(point) {
+                    found = element
+                    deepest = depth
+                    break
+                }
+            }
+        }
+
+        return found
+    }
+
+    // Itself and all within it, each before its children, and how deep each
+    // is. The elements' own depth is bounded by the program's that made them.
+    fn visit(depth: Int = 0, _ body: (CompanionElement, Int) -> Void) {
+        body(self, depth)
+        for child in children {
+            child.visit(depth: depth + 1, body)
+        }
+    }
+}

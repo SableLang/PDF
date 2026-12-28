@@ -1,0 +1,145 @@
+module Pdf.Companion
+
+import Pdf.Canvas
+import Pdf.Layout
+import Sable.Drawing.{ PointF, SizeF }
+
+// The elements of a document being previewed: the proxies around them, the
+// tree a previewer shows of them, and what does not fit among them.
+final class CompanionTree {
+    // How many overflowing elements are marked before the rest is left out.
+    static let maximumMarks = 20
+
+    let parts: Element[]
+    var root: CompanionElement
+
+    // What overflows: drawn marked from the next time on.
+    var marked: Element[] = []
+
+    // Of each element that did not fit, in whole or at all, what was found.
+    var measurements: (Element, String)[] = []
+
+    init(_ parts: Element[], title: String?) {
+        self.parts = parts
+        self.root = CompanionElement(name: "Document", hint: title)
+    }
+
+    // ---- The tree -----------------------------------------------------------
+
+    // Starts a tree anew, with a proxy around each element.
+    fn wrap(recorder: CompanionRecorder) {
+        root = CompanionElement(name: root.name, hint: root.hint)
+        for part in parts {
+            part.removeProxies()
+            wrapChildren(of: part, under: root, recorder: recorder, file: none, line: 0)
+        }
+    }
+
+    fn wrapChildren(of element: Element, under parent: CompanionElement, recorder: CompanionRecorder, file: String?, line: Int) {
+        element.createProxy { child in
+            if child is Empty {
+                return child
+            }
+
+            var madeIn = file
+            var madeAt = line
+            if let pointer = child as? SourceCodePointer {
+                madeIn = pointer.filePath
+                madeAt = pointer.lineNumber
+            } else if let location = child.codeLocation {
+                madeIn = location.file
+                madeAt = location.line
+            }
+
+            var entry: CompanionElement? = none
+            if !CompanionTree.isPassedThrough(child) {
+                let made = CompanionElement(name: child.elementName, hint: child.companionHint(), searchableContent: child.companionSearchableContent(), properties: child.companionProperties(), file: madeIn, line: madeAt)
+                made.measurement = measurements.first(where: { $0.0 === child })?.1
+                made.isRootCause = marked.contains(where: { $0 === child })
+                parent.children.append(made)
+                entry = made
+            }
+
+            wrapChildren(of: child, under: entry ?? parent, recorder: recorder, file: madeIn, line: madeAt)
+            let isMarked = marked.contains(where: { $0 === child })
+            return CompanionProxy(isMarked ? LayoutOverflowVisualization(child) : child, entry: entry, recorder: recorder)
+        }
+    }
+
+    // A plain container and the library's own pointers say nothing.
+    static fn isPassedThrough(_ element: Element) -> Bool {
+        return element is SourceCodePointer || element.elementName == "Container" || (element as? DebugPointer)?.type == .ElementStructure
+    }
+
+    // ---- What does not fit ----------------------------------------------------
+
+    // Finds what makes the part fail to fit, as it is after it failed:
+    // whether there is something new to mark.
+    fn findOverflow(in part: Element) -> Bool {
+        if marked.count >= CompanionTree.maximumMarks {
+            return false
+        }
+
+        let tree = LayoutOverflowDebugger.record(part)
+        LayoutOverflowDebugger.search(tree)
+        var isNew = false
+        for node in tree.flatten() {
+            let proxy = node.value
+            let element = proxy.element
+            guard let plan = proxy.spacePlan, let space = proxy.availableSpace else {
+                continue
+            }
+
+            if plan.type == .Wrap && !measurements.contains(where: { $0.0 === element }) {
+                measurements.append((element, "Available space: \(space.description). \(plan.wrapReason ?? "It does not fit.")"))
+            }
+
+            if proxy.isRootCause && !marked.contains(where: { $0 === element }) {
+                marked.append(element)
+                isNew = true
+            }
+        }
+
+        return isNew
+    }
+
+    // ---- Drawing --------------------------------------------------------------
+
+    // Draws the parts, as DocumentGenerator does: once to know the pages,
+    // once for the recorder. Gives the error of the layout and the part that
+    // has it; any other error is thrown.
+    fn draw(to recorder: CompanionRecorder, options: GenerationOptions) throws(DocumentError) -> (Element, String)? {
+        var contexts: PageContext[] = []
+        for index in 0..<parts.count {
+            contexts.append(PageContext())
+            contexts[index].setDocumentId(index)
+            if let message = try pass(parts[index], to: DiscardDocumentCanvas(), context: contexts[index], options: options) {
+                return (parts[index], message)
+            }
+        }
+
+        recorder.beginDocument()
+        for index in 0..<parts.count {
+            contexts[index].proceedToNextRenderingPhase()
+            contexts[index].setDocumentId(index)
+            if let message = try pass(parts[index], to: recorder, context: contexts[index], options: options) {
+                return (parts[index], message)
+            }
+        }
+
+        return none
+    }
+
+    fn pass(_ part: Element, to canvas: any DocumentCanvas, context: PageContext, options: GenerationOptions) throws(DocumentError) -> String? {
+        do {
+            try DocumentGenerator.renderPass(part, to: canvas, context: context, options: options)
+            return none
+        } catch {
+            if case .Layout(let message) = error {
+                return message
+            }
+
+            throw error
+        }
+    }
+}

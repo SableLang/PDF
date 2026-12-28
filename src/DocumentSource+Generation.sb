@@ -301,14 +301,11 @@ extension DocumentSource {
         )
     }
 
-    /// Composes the document into `container` and lays it out into the
-    /// canvas: the part every way to generate shares. Output that is pixels
-    /// draws every image from its original.
-    package fn render(to canvas: any DocumentCanvas, settings: DocumentSettings, container: DocumentContainer, rasterOutput: Bool = false, isPicture: Bool = false) throws(DocumentError) {
+    // The document composed into the container, and what its elements inherit
+    // — direction, text style, image defaults — given to them.
+    package fn prepare(_ container: DocumentContainer, settings: DocumentSettings, isTagged: Bool, rasterOutput: Bool) throws(DocumentError) {
         compose(container)
         try container.composeErrors.check()
-        // Only a file has a structure.
-        let isTagged = settings.isTagged && !isPicture
         container.isTagged = isTagged
         let fonts = DocumentFonts(container.fonts)
         let images = ImageDefaults(images: container.images, rasterDpi: settings.imageRasterDpi, quality: settings.imageCompressionQuality, isRasterOutput: rasterOutput)
@@ -320,7 +317,15 @@ extension DocumentSource {
                 SemanticParagraphs.All.apply(to: page)
             }
         }
+    }
 
+    /// Composes the document into `container` and lays it out into the
+    /// canvas: the part every way to generate shares. Output that is pixels
+    /// draws every image from its original.
+    package fn render(to canvas: any DocumentCanvas, settings: DocumentSettings, container: DocumentContainer, rasterOutput: Bool = false, isPicture: Bool = false) throws(DocumentError) {
+        // Only a file has a structure.
+        let isTagged = settings.isTagged && !isPicture
+        try prepare(container, settings: settings, isTagged: isTagged, rasterOutput: rasterOutput)
         var options = Settings.generationOptions()
         options.semantics = isPicture ? .None : (isTagged ? .Everything : .Headings)
         if let merged = self as? MergedDocument {

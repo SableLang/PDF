@@ -1,0 +1,38 @@
+module Pdf.Companion
+
+import Pdf.Canvas
+import Sable.Drawing
+
+// The canvas of a preview: hands everything on, and knows which page is being
+// drawn, for the proxies, and how large each is.
+final class CompanionRecorder: DocumentCanvas {
+    let inner: any DocumentCanvas
+
+    // The page being drawn, or -1 before the document's drawing begins.
+    var pageIndex = -1
+    var pageSizes: SizeF[] = []
+
+    init(_ inner: any DocumentCanvas) {
+        self.inner = inner
+    }
+
+    package var drawingCanvas: any DrawingCanvas => inner.drawingCanvas
+
+    package fn beginDocument() {
+        inner.beginDocument()
+    }
+
+    package fn endDocument() throws {
+        try inner.endDocument()
+    }
+
+    package fn beginPage(size: SizeF) {
+        pageIndex += 1
+        pageSizes.append(size)
+        inner.beginPage(size: size)
+    }
+
+    package fn endPage() throws {
+        try inner.endPage()
+    }
+}

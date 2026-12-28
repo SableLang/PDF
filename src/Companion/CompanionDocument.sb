@@ -1,0 +1,97 @@
+module Pdf.Companion
+
+import Pdf
+import Pdf.Canvas
+import Pdf.Layout
+import Sable.Drawing.{ Png, SizeF }
+
+/// A document drawn to be looked at: its pages as pictures, the tree of what
+/// drew them, and, where its layout fails, what failed and where. After what
+/// QuestPDF's library sends its Companion.
+///
+/// A layout error does not stop it: what does not fit is drawn over its
+/// bounds and marked, as QuestPDF's Companion shows it, and the document
+/// goes on.
+///
+/// The document is drawn with its own settings (#3), without the cache, and
+/// `Settings` is left as it is.
+///
+/// ```sable
+/// import Pdf
+/// import Pdf.Layout
+///
+/// let shown = try! CompanionDocument.of(Document.create { container in
+///     container.page { page in
+///         page.size(100, 100)
+///         page.content().width(200).height(20)
+///     }
+/// }, rasterDpi: 72)
+/// assert(shown.pageSizes.count == 1 && shown.layoutError != none)
+/// ```
+public final class CompanionDocument {
+    /// The size of each page, in points.
+    public let pageSizes: SizeF[]
+
+    /// Each page as a PNG file, at the resolution asked for.
+    public let images: U8[][]
+
+    /// The document: the pages' elements are within it.
+    public let root: CompanionElement
+
+    /// The message of the layout error it has, if it has one.
+    public let layoutError: String?
+
+    init(pageSizes: SizeF[], images: U8[][], root: CompanionElement, layoutError: String?) {
+        self.pageSizes = pageSizes
+        self.images = images
+        self.root = root
+        self.layoutError = layoutError
+    }
+
+    /// The document, drawn at `rasterDpi` dots an inch. An error that is not
+    /// of the layout is thrown, as `generatePdf` would throw it.
+    public static fn of(_ document: some DocumentSource, rasterDpi: Int = 144) throws(DocumentError) -> CompanionDocument {
+        if rasterDpi <= 0 {
+            throw .Initialization(message: "The raster DPI must be greater than zero.", cause: none)
+        }
+
+        let settings = document.settings.copy()
+        settings.imageRasterDpi = rasterDpi
+        let container = DocumentContainer()
+        try document.prepare(container, settings: settings, isTagged: false, rasterOutput: true)
+        var options = Settings.generationOptions()
+        options.enableCaching = false
+        options.enableDetailedLayoutErrors = false
+
+        // Each part of a merged document counts its pages alone.
+        var parts: Element[] = []
+        for part in container.parts {
+            parts.append(DebugPointer.over(part, .DocumentStructure, "Document"))
+        }
+
+        let tree = CompanionTree(parts, title: document.metadata.title)
+        defer {
+            for part in parts {
+                part.releaseResources()
+            }
+        }
+
+        var layoutError: String? = none
+        while true {
+            let canvas = ImageDocumentCanvas(rasterDpi: F32(rasterDpi), transparentBackground: false, images: container.images, fonts: container.fonts, encode: { Png.encode($0) })
+            let recorder = CompanionRecorder(canvas)
+            tree.wrap(recorder: recorder)
+            let failure = try tree.draw(to: recorder, options: options)
+            if let (part, message) = failure {
+                // The first is the one the program would have been told.
+                layoutError = layoutError ?? message
+                if tree.findOverflow(in: part) {
+                    continue
+                }
+            }
+
+            // Drawn whole, or as far as it goes where nothing can be marked.
+            return CompanionDocument(pageSizes: recorder.pageSizes, images: canvas.images, root: tree.root, layoutError: layoutError)
+        }
+    }
+}
