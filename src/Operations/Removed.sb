@@ -1,0 +1,42 @@
+module Pdf.Operations
+
+import Pdf.Cos
+import Sable.Collections.{ Set }
+
+// What a document loses with its pages: the pages, their annotations, and
+// the keys the parent tree of its structure has for either (ISO 32000-1
+// 14.7.4.4).
+struct Removed {
+    var pages = Set<ObjectReference>()
+    var annotations = Set<ObjectReference>()
+    var keys = Set<Int>()
+
+    mutating fn add(_ annotation: CosObject, of document: CosDocument) {
+        if let reference = annotation.referenceValue {
+            annotations.insert(reference)
+        }
+
+        if let key = annotation.resolved(document).dictionaryValue?.int(CosName("StructParent"), resolver: document) {
+            keys.insert(key)
+        }
+    }
+
+    mutating fn add(page view: PageView, _ reference: ObjectReference, of document: CosDocument) {
+        pages.insert(reference)
+        if let key = view.dictionary.int(CosName("StructParents"), resolver: document) {
+            keys.insert(key)
+        }
+
+        for annotation in view.dictionary.array(CosName("Annots"), resolver: document)?.elements ?? [] {
+            add(annotation, of: document)
+        }
+    }
+
+    fn has(_ destination: CosArray?) -> Bool {
+        guard let page = Destinations.page(destination) else {
+            return false
+        }
+
+        return pages.contains(page)
+    }
+}

@@ -1,0 +1,66 @@
+module DocumentAttachmentTests
+
+// DocumentAttachment (#30): what is given is written, and what is not is
+// taken from the file.
+
+import Sable.Testing
+import Sable.IO
+import Sable.Time
+import Pdf.Cos
+import Pdf.Interactive
+import Pdf.Operations
+
+let plain = "%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[3 0 R]/Count 1>>\nendobj\n3 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]>>\nendobj\ntrailer\n<</Root 1 0 R>>\n%%EOF\n"
+
+let changed: UtcDateTime = UtcDateTime.of(year: 2025, month: 3, day: 4, hour: 5, minute: 6, second: 7)!
+
+fn attached(_ attachments: DocumentAttachment[]) throws(DocumentOperationError) -> EmbeddedFile[] {
+    let operation = DocumentOperation.load(data: plain.utf8.toArray())
+    for attachment in attachments {
+        try operation.addAttachment(attachment)
+    }
+
+    let bytes = try operation.save()
+    return try! EmbeddedFiles.read(from: try! CosDocument.parse(bytes))
+}
+
+@test
+fn aFileSaysWhatIsNotGiven() {
+    let directory = try! Temp.directory()
+    let path = directory.path.appending("Data.XML")
+    try! File.write(path, "<a/>")
+    try! File.setModified(path, changed)
+    let file = try! attached([DocumentAttachment(filePath: path.string!)])[0]
+    expect(file.key == "Data.XML" && file.fileName == "Data.XML" && file.data == "<a/>".utf8.toArray())
+    expect(file.modificationDate == changed)
+    expect(file.mimeType == MimeTypes.type(ofFile: "a.xml"))
+    expect(file.description == none && file.relationship == none)
+}
+
+@test
+fn whatIsGivenIsWritten() {
+    let given = DocumentAttachment(data: [1, 2], attachmentName: "factur-x.xml", modificationDate: changed, creationDate: .unixEpoch, key: "invoice", mimeType: "text/xml", description: "Invoice", relationship: .Source)
+    let file = try! attached([given])[0]
+    expect(file == EmbeddedFile(fileName: "factur-x.xml", data: [1, 2], modificationDate: changed, creationDate: .unixEpoch, key: "invoice", mimeType: "text/xml", description: "Invoice", relationship: .Source))
+}
+
+@test
+fn theSameKeyReplacesOrIsAnError() {
+    let first = DocumentAttachment(data: [1], attachmentName: "a.txt", modificationDate: changed)
+    var second = DocumentAttachment(data: [2], attachmentName: "a.txt", modificationDate: changed)
+    let files = try! attached([first, second])
+    expect(files.count == 1 && files[0].data == [2])
+    second.replace = false
+    do {
+        _ = try attached([first, second])
+        expect(false)
+    } catch {
+        expect(error.description().contains("already has an attachment with the key 'a.txt'"))
+    }
+}
+
+@test
+fn aFileThatIsNotThereIsAnErrorAtTheCall() {
+    let operation = DocumentOperation.load(data: [])
+    expect((try? operation.addAttachment(DocumentAttachment(filePath: "no-such-file.xml"))) == none)
+}

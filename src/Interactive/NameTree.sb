@@ -57,9 +57,31 @@ public struct NameTree: Sendable {
     public var isEmpty: Bool => names.isEmpty
 
     /// The value of a name.
-    public fn value(of name: String) -> CosObject? {
-        let (at, isKnown) = find(.text(name))
+    public fn value(of name: String) -> CosObject? => value(of: .text(name))
+
+    /// The value of a name as it is written.
+    public fn value(of name: CosString) -> CosObject? {
+        let (at, isKnown) = find(name)
         return isKnown ? values[at] : none
+    }
+
+    /// The names whose value is what is asked for, the others left out.
+    ///
+    /// ```sable
+    /// var tree = NameTree()
+    /// tree.add("a", .Integer(1))
+    /// tree.add("b", .Null)
+    /// assert(tree.filter { !$0.isNull }.names.count == 1)
+    /// ```
+    public fn filter(_ isWanted: (CosObject) -> Bool) -> NameTree {
+        var kept = NameTree()
+        for index in 0..<names.count {
+            if isWanted(values[index]) {
+                kept.insert(names[index], values[index])
+            }
+        }
+
+        return kept
     }
 
     /// Whether there is a value of the name.

@@ -1,0 +1,249 @@
+module Pdf.Cos
+
+/// The hint tables of a linearised file (ISO 32000-1 Annex F.4): where each
+/// page is and what it shares with others, so that a reader asks for the
+/// bytes of a page alone.
+///
+/// Two of the standard's rules are read as Acrobat and qpdf read them:
+/// offsets are as if the hint stream were not in the file, and a page's
+/// content stream is said to be as long as the page.
+///
+/// ```sable
+/// let page = HintTables.Page(objectCount: 2, length: 300, shared: [1])
+/// let tables = HintTables(firstPageOffset: 700, pages: [page, page], firstSharedNumber: 9, firstSharedOffset: 1300, firstPageShared: 1, sharedLengths: [40, 50])
+/// assert(HintTables.decode(tables.encoded, sharedAt: tables.pageTableLength, pageCount: 2) == tables)
+/// ```
+@derive(Equatable, Debug)
+package struct HintTables {
+    /// One page.
+    @derive(Equatable, Debug)
+    package struct Page {
+        /// How many objects are the page's own, itself among them; for the
+        /// first, every object of its section.
+        package var objectCount: Int
+
+        /// Their bytes.
+        package var length: Int
+
+        /// Which of the shared objects it needs, by their place in
+        /// `sharedLengths`; none for the first.
+        package var shared: Int[]
+
+        package init(objectCount: Int, length: Int, shared: Int[]) {
+            self.objectCount = objectCount
+            self.length = length
+            self.shared = shared
+        }
+    }
+
+    /// Where the first page's page object is.
+    package var firstPageOffset: Int
+
+    /// The pages, in order.
+    package var pages: Page[]
+
+    /// The number of the first shared object after the first page's, and
+    /// where it is; 0 with none.
+    package var firstSharedNumber: Int
+    package var firstSharedOffset: Int
+
+    /// How many of the shared objects are in the first page's section: all
+    /// that is there.
+    package var firstPageShared: Int
+
+    /// The length of each shared object, the first page's first.
+    package var sharedLengths: Int[]
+
+    package init(firstPageOffset: Int, pages: Page[], firstSharedNumber: Int, firstSharedOffset: Int, firstPageShared: Int, sharedLengths: Int[]) {
+        self.firstPageOffset = firstPageOffset
+        self.pages = pages
+        self.firstSharedNumber = firstSharedNumber
+        self.firstSharedOffset = firstSharedOffset
+        self.firstPageShared = firstPageShared
+        self.sharedLengths = sharedLengths
+    }
+
+    /// Both tables, the page offset table first (Tables F.3 and F.4), then
+    /// the shared object table (Tables F.5 and F.6).
+    package var encoded: U8[] {
+        get {
+            var bits = pageTable
+            bits.bytes.append(contentsOf: sharedTable.bytes)
+            return bits.bytes
+        }
+    }
+
+    /// How long the page offset table is: the hint stream's `/S`.
+    package var pageTableLength: Int => pageTable.bytes.count
+
+    var pageTable: HintBitWriter {
+        get {
+            let counts = pages.map { $0.objectCount }
+            let lengths = pages.map { $0.length }
+            let shares = pages.map { $0.shared.count }
+            let (fewest, countBits) = HintTables.range(counts)
+            let (shortest, lengthBits) = HintTables.range(lengths)
+            let shareBits = HintTables.width(shares.max() ?? 0)
+            let sharedBits = HintTables.width(sharedLengths.count)
+            var bits = HintBitWriter()
+            for (value, width) in [(fewest, 32), (firstPageOffset, 32), (countBits, 16), (shortest, 32), (lengthBits, 16), (0, 32), (0, 16), (shortest, 32), (lengthBits, 16), (shareBits, 16), (sharedBits, 16), (0, 16), (4, 16)] {
+                bits.write(value, width)
+            }
+
+            // Each item for every page, then the next, from a whole byte.
+            bits.write(counts.map { $0 - fewest }, countBits)
+            bits.write(lengths.map { $0 - shortest }, lengthBits)
+            bits.write(shares, shareBits)
+            var identifiers: Int[] = []
+            for page in pages {
+                identifiers.append(contentsOf: page.shared)
+            }
+
+            bits.write(identifiers, sharedBits)
+            bits.write(lengths.map { $0 - shortest }, lengthBits)
+            return bits
+        }
+    }
+
+    var sharedTable: HintBitWriter {
+        get {
+            let (shortest, lengthBits) = HintTables.range(sharedLengths)
+            var bits = HintBitWriter()
+            for (value, width) in [(firstSharedNumber, 32), (firstSharedOffset, 32), (firstPageShared, 32), (sharedLengths.count, 32), (0, 16), (shortest, 32), (lengthBits, 16)] {
+                bits.write(value, width)
+            }
+
+            bits.write(sharedLengths.map { $0 - shortest }, lengthBits)
+            // No signatures.
+            bits.write(sharedLengths.map { _ in 0 }, 1)
+            return bits
+        }
+    }
+
+    /// The tables of a hint stream's data, for a file of so many pages, the
+    /// shared object table from the byte given; none for data that ends
+    /// before they do.
+    package static fn decode(_ data: U8[], sharedAt: Int, pageCount: Int) -> HintTables? {
+        // A page takes a bit at least, or the table says nothing of it.
+        if sharedAt < 0 || sharedAt > data.count || pageCount < 1 || pageCount > data.count * 8 {
+            return none
+        }
+
+        var other = HintBitReader(data: data, at: sharedAt * 8)
+        let shared = [32, 32, 32, 32, 16, 32, 16].map { other.read($0) }
+        if shared[3] > data.count * 8 {
+            return none
+        }
+
+        let sharedLengths = other.read(count: shared[3], shared[6]).map { $0 + shared[5] }
+        var reader = HintBitReader(data: data, at: 0)
+        let header = [32, 32, 16, 32, 16, 32, 16, 32, 16, 16, 16, 16, 16].map { reader.read($0) }
+        let counts = reader.read(count: pageCount, header[2])
+        let lengths = reader.read(count: pageCount, header[4])
+        let shares = reader.read(count: pageCount, header[9])
+        var pages: Page[] = []
+        for index in 0..<pageCount {
+            if shares[index] > sharedLengths.count {
+                return none
+            }
+
+            var needed: Int[] = []
+            for _ in 0..<shares[index] {
+                needed.append(reader.read(header[10]))
+            }
+
+            pages.append(Page(objectCount: counts[index] + header[0], length: lengths[index] + header[3], shared: needed))
+        }
+
+        if reader.isPast || other.isPast {
+            return none
+        }
+
+        return HintTables(firstPageOffset: header[1], pages: pages, firstSharedNumber: shared[0], firstSharedOffset: shared[1], firstPageShared: shared[2], sharedLengths: sharedLengths)
+    }
+
+    // The least of the values, and the bits the rest are above it by.
+    static fn range(_ values: Int[]) -> (Int, Int) {
+        let least = values.min() ?? 0
+        return (least, width((values.max() ?? 0) - least))
+    }
+
+    // The bits a value takes, none for 0.
+    static fn width(_ value: Int) -> Int {
+        var bits = 0
+        var rest = value
+        while rest > 0 {
+            bits += 1
+            rest >>= 1
+        }
+
+        return bits
+    }
+}
+
+// Numbers of so many bits, the highest first, where
+// Sable.Serialize.BitPacking has the lowest.
+struct HintBitWriter {
+    var bytes: U8[] = []
+
+    // The bits of the last byte not yet written.
+    var left = 0
+
+    mutating fn write(_ value: Int, _ width: Int) {
+        var bit = width - 1
+        while bit >= 0 {
+            if left == 0 {
+                bytes.append(0)
+                left = 8
+            }
+
+            left -= 1
+            if ((value >> bit) & 1) == 1 {
+                bytes[bytes.count - 1] |= (1 as U8) << left
+            }
+
+            bit -= 1
+        }
+    }
+
+    // The values one after another, and the last byte filled.
+    mutating fn write(_ values: Int[], _ width: Int) {
+        for value in values {
+            write(value, width)
+        }
+
+        left = 0
+    }
+}
+
+struct HintBitReader {
+    let data: U8[]
+
+    // The bit read next.
+    var at: Int
+
+    // Whether more was read than there is, which reads as 0.
+    var isPast: Bool => at > data.count * 8
+
+    mutating fn read(_ width: Int) -> Int {
+        var value = 0
+        for _ in 0..<width.min(other: 32) {
+            let byte = at < data.count * 8 ? Int(data[at / 8]) : 0
+            value = (value << 1) | ((byte >> (7 - at % 8)) & 1)
+            at += 1
+        }
+
+        return value
+    }
+
+    // So many values, and to the next whole byte.
+    mutating fn read(count: Int, _ width: Int) -> Int[] {
+        var values: Int[] = []
+        for _ in 0..<count {
+            values.append(read(width))
+        }
+
+        at = (at + 7) / 8 * 8
+        return values
+    }
+}

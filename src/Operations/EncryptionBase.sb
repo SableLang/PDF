@@ -1,0 +1,23 @@
+module Pdf.Operations
+
+import Pdf.Security.{ Permissions, SecurityRevision }
+
+/// How a document is encrypted (QuestPDF `EncryptionBase`): by
+/// `Encryption40Bit`, `Encryption128Bit` or `Encryption256Bit`.
+public protocol EncryptionBase: Sendable {
+    /// What opens the document, with what is allowed; none for anyone.
+    var userPassword: String? { get }
+
+    /// What opens the document with everything allowed. One that is empty,
+    /// or the user password again, protects nothing.
+    var ownerPassword: String { get }
+
+    /// The revision of the standard security handler it is.
+    var revision: SecurityRevision { get }
+
+    /// What the document allows who opens it with the user password.
+    var permissions: Permissions { get }
+
+    /// Whether the XMP metadata is encrypted too.
+    var encryptMetadata: Bool { get }
+}

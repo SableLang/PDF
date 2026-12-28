@@ -1,0 +1,352 @@
+module Pdf.Operations
+
+import Pdf.Cos
+import Pdf.Interactive.{ NameTree }
+import Sable.Collections.{ Set }
+
+// Takes what is of removed pages out of the rest of a document: outline
+// items (whose own items move up), named destinations, the structure of
+// content that is gone, form fields, the opening action, and the page
+// labels, which would no longer match.
+final class DocumentPruner {
+    // As deep as any tree of a document is followed.
+    static let depth = 500
+
+    let removed: Removed
+    let destinations: Destinations
+
+    // The structure elements taken out, and those met.
+    var elements = Set<ObjectReference>()
+    var seen = Set<ObjectReference>()
+
+    init(removed: Removed, destinations: Destinations) {
+        self.removed = removed
+        self.destinations = destinations
+    }
+
+    fn prune(_ document: inout CosDocument) {
+        guard let root = document.trailer.get(.Root)?.referenceValue, var catalog = document.catalog else {
+            return
+        }
+
+        catalog.remove(CosName("PageLabels"))
+        catalog.remove(CosName("Threads"))
+        pruneOpening(&catalog, document)
+        pruneNames(&catalog, document)
+        pruneOutline(&catalog, &document)
+        pruneForm(&catalog, &document)
+        pruneStructure(&catalog, &document)
+        document.set(.Dictionary(catalog), at: root)
+    }
+
+    // ---- Destinations -------------------------------------------------------
+
+    fn pruneOpening(_ catalog: inout CosDictionary, _ document: CosDocument) {
+        let key = CosName("OpenAction")
+        guard let opening = catalog.resolved(key, resolver: document) else {
+            return
+        }
+
+        if removed.has(destinations.explicit(opening.arrayValue == none ? none : opening) ?? destinations.target(ofAction: opening.dictionaryValue)) {
+            catalog.remove(key)
+        }
+    }
+
+    fn pruneNames(_ catalog: inout CosDictionary, _ document: CosDocument) {
+        let key = CosName("Dests")
+        if !destinations.tree.isEmpty, var names = catalog.dictionary(CosName("Names"), resolver: document) {
+            let kept = destinations.tree.filter { !self.removed.has(self.destinations.explicit($0)) }
+            names.set(key, .Dictionary(kept.dictionary))
+            catalog.set(CosName("Names"), .Dictionary(names))
+        }
+
+        if let old = catalog.dictionary(key, resolver: document) {
+            var kept = CosDictionary()
+            for position in 0..<old.count {
+                if !removed.has(destinations.explicit(.Name(old.key(at: position)))) {
+                    kept.set(old.key(at: position), old.value(at: position))
+                }
+            }
+
+            catalog.set(key, .Dictionary(kept))
+        }
+    }
+
+    // ---- The outline (12.3.3) -----------------------------------------------
+
+    fn pruneOutline(_ catalog: inout CosDictionary, _ document: inout CosDocument) {
+        guard let reference = catalog.get(CosName("Outlines"))?.referenceValue, let outline = document.resolve(reference)?.dictionaryValue else {
+            return
+        }
+
+        let items = items(of: outline, document, depth: 0)
+        if items.isEmpty {
+            catalog.remove(CosName("Outlines"))
+            return
+        }
+
+        _ = link(items, under: reference, &document)
+    }
+
+    // The items kept of those in one, an item's own in place of one that is
+    // not.
+    fn items(of parent: CosDictionary, _ document: CosDocument, depth: Int) -> Item[] {
+        var kept: Item[] = []
+        var next = parent.get(CosName("First"))?.referenceValue
+        while depth < DocumentPruner.depth, let reference = next, seen.insert(reference), let dictionary = document.resolve(reference)?.dictionaryValue {
+            let inside = items(of: dictionary, document, depth: depth + 1)
+            if removed.has(destinations.target(of: dictionary)) {
+                kept.append(contentsOf: inside)
+            } else {
+                kept.append(Item(reference: reference, inside: inside))
+            }
+
+            next = dictionary.get(CosName("Next"))?.referenceValue
+        }
+
+        return kept
+    }
+
+    // The items given their places, and how many are shown with the parent
+    // open.
+    fn link(_ items: Item[], under parent: ObjectReference, _ document: inout CosDocument) -> Int {
+        var shown = items.count
+        for index in 0..<items.count {
+            let reference = items[index].reference
+            let isClosed = (document.resolve(reference)?.dictionaryValue?.int(.Count, resolver: document) ?? 0) < 0
+            let inside = link(items[index].inside, under: reference, &document)
+            shown += isClosed ? 0 : inside
+            var dictionary = document.resolve(reference)?.dictionaryValue ?? CosDictionary()
+            dictionary.set(.Parent, .Reference(parent))
+            for (key, at) in [(CosName.Prev, index - 1), (CosName("Next"), index + 1)] {
+                if at >= 0 && at < items.count {
+                    dictionary.set(key, .Reference(items[at].reference))
+                } else {
+                    dictionary.remove(key)
+                }
+            }
+
+            if isClosed && inside > 0 {
+                dictionary.set(.Count, .Integer(-(inside as I64)))
+            }
+
+            document.set(.Dictionary(dictionary), at: reference)
+        }
+
+        var dictionary = document.resolve(parent)?.dictionaryValue ?? CosDictionary()
+        if items.isEmpty {
+            dictionary.remove(CosName("First"))
+            dictionary.remove(CosName("Last"))
+            dictionary.remove(.Count)
+        } else {
+            dictionary.set(CosName("First"), .Reference(items[0].reference))
+            dictionary.set(CosName("Last"), .Reference(items[items.count - 1].reference))
+            dictionary.set(.Count, .Integer(shown as I64))
+        }
+
+        document.set(.Dictionary(dictionary), at: parent)
+        return shown
+    }
+
+    // ---- The form (12.7) ----------------------------------------------------
+
+    fn pruneForm(_ catalog: inout CosDictionary, _ document: inout CosDocument) {
+        guard var form = catalog.dictionary(CosName("AcroForm"), resolver: document) else {
+            return
+        }
+
+        var fields: CosObject[] = []
+        for field in form.array(CosName("Fields"), resolver: document)?.elements ?? [] {
+            if isFieldKept(field, &document, depth: 0) {
+                fields.append(field)
+            }
+        }
+
+        if fields.isEmpty {
+            catalog.remove(CosName("AcroForm"))
+            return
+        }
+
+        form.set(CosName("Fields"), .Array(CosArray(fields)))
+        if let order = form.array(CosName("CO"), resolver: document) {
+            form.set(CosName("CO"), .Array(CosArray(order.elements.filter { field in
+                field.referenceValue.map { !self.removed.annotations.contains($0) } ?? false
+            })))
+        }
+
+        catalog.set(CosName("AcroForm"), .Dictionary(form))
+    }
+
+    // Whether any of a field is on a page that is kept; what is not is taken
+    // out of it.
+    fn isFieldKept(_ field: CosObject, _ document: inout CosDocument, depth: Int) -> Bool {
+        guard let reference = field.referenceValue, depth < DocumentPruner.depth, seen.insert(reference), var dictionary = document.resolve(reference)?.dictionaryValue else {
+            return false
+        }
+
+        guard let kids = dictionary.array(.Kids, resolver: document) else {
+            return !removed.annotations.contains(reference)
+        }
+
+        var kept: CosObject[] = []
+        for kid in kids.elements {
+            if isFieldKept(kid, &document, depth: depth + 1) {
+                kept.append(kid)
+            }
+        }
+
+        dictionary.set(.Kids, .Array(CosArray(kept)))
+        document.set(.Dictionary(dictionary), at: reference)
+        return !kept.isEmpty || kids.isEmpty
+    }
+
+    // ---- The structure (14.7) -----------------------------------------------
+
+    fn pruneStructure(_ catalog: inout CosDictionary, _ document: inout CosDocument) {
+        guard let given = catalog.get(CosName("StructTreeRoot")), var root = given.resolved(document).dictionaryValue else {
+            return
+        }
+
+        root.set(CosName("K"), kept(root.get(CosName("K")), page: none, &document, depth: 0) ?? .Array(CosArray()))
+        if let parents = root.dictionary(CosName("ParentTree"), resolver: document) {
+            var numbers = CosArray()
+            for (key, value) in DocumentPruner.numbers(parents, document) {
+                if !removed.keys.contains(key) {
+                    numbers.append(.Integer(key as I64))
+                    numbers.append(value)
+                }
+            }
+
+            var tree = CosDictionary()
+            tree.set(CosName("Nums"), .Array(numbers))
+            root.set(CosName("ParentTree"), .Dictionary(tree))
+        }
+
+        if let names = root.dictionary(CosName("IDTree"), resolver: document) {
+            let kept = NameTree(names, resolver: document).filter { value in
+                value.referenceValue.map { !self.elements.contains($0) } ?? true
+            }
+
+            root.set(CosName("IDTree"), .Dictionary(kept.dictionary))
+        }
+
+        if let reference = given.referenceValue {
+            document.set(.Dictionary(root), at: reference)
+        } else {
+            catalog.set(CosName("StructTreeRoot"), .Dictionary(root))
+        }
+
+        for element in elements {
+            document.remove(element)
+        }
+    }
+
+    // What is left of an element's kids, none for nothing. `page` is the one
+    // the element's own content is on.
+    fn kept(_ given: CosObject?, page: ObjectReference?, _ document: inout CosDocument, depth: Int) -> CosObject? {
+        guard let kids = given, depth < DocumentPruner.depth else {
+            return given
+        }
+
+        let isPageRemoved = page.map { removed.pages.contains($0) } ?? false
+        match kids {
+            case .Integer(_) => return isPageRemoved ? none : kids
+            case .Array(let array) => {
+                var left: CosObject[] = []
+                for kid in array.elements {
+                    if let kept = kept(kid, page: page, &document, depth: depth + 1) {
+                        left.append(kept)
+                    }
+                }
+
+                return left.isEmpty ? none : .Array(CosArray(left))
+            }
+            case .Reference(let reference) => {
+                guard let object = document.resolve(reference) else {
+                    return none
+                }
+
+                if object.arrayValue == none && !seen.insert(reference) {
+                    return kids
+                }
+
+                guard let left = kept(object, page: page, &document, depth: depth + 1) else {
+                    elements.insert(reference)
+                    return none
+                }
+
+                document.set(left, at: reference)
+                return kids
+            }
+            case .Dictionary(let dictionary) => return keptElement(dictionary, page: page, &document, depth: depth).map { .Dictionary($0) }
+            default                          => return kids
+        }
+    }
+
+    fn keptElement(_ given: CosDictionary, page: ObjectReference?, _ document: inout CosDocument, depth: Int) -> CosDictionary? {
+        var dictionary = given
+        let own = dictionary.get(CosName("Pg"))?.referenceValue
+        let type = dictionary.name(.Type, resolver: document)
+        let isPageRemoved = (own ?? page).map { removed.pages.contains($0) } ?? false
+        if type == CosName("MCR") {
+            return isPageRemoved ? none : dictionary
+        }
+
+        if type == CosName("OBJR") {
+            let isGone = dictionary.get(CosName("Obj"))?.referenceValue.map { removed.annotations.contains($0) } ?? false
+            return isPageRemoved || isGone ? none : dictionary
+        }
+
+        if let kids = dictionary.get(CosName("K")) {
+            guard let left = kept(kids, page: own, &document, depth: depth + 1) else {
+                return none
+            }
+
+            dictionary.set(CosName("K"), left)
+        }
+
+        if isPageRemoved && own != none {
+            dictionary.remove(CosName("Pg"))
+        }
+
+        return dictionary
+    }
+
+    // The values of a number tree (7.9.7), by number.
+    static fn numbers(_ root: CosDictionary, _ document: CosDocument) -> (Int, CosObject)[] {
+        var found: (Int, CosObject)[] = []
+        var met = Set<ObjectReference>()
+        var waiting = [root]
+        while !waiting.isEmpty {
+            let node = waiting.removeLast()
+            if let pairs = node.array(CosName("Nums"), resolver: document) {
+                var index = 0
+                while index + 1 < pairs.count {
+                    if let key = pairs[index].resolved(document).intValue {
+                        found.append((key, pairs[index + 1]))
+                    }
+
+                    index += 2
+                }
+            }
+
+            for kid in node.array(.Kids, resolver: document)?.elements ?? [] {
+                if let reference = kid.referenceValue, !met.insert(reference) {
+                    continue
+                }
+
+                if let child = kid.resolved(document).dictionaryValue {
+                    waiting.append(child)
+                }
+            }
+        }
+
+        return found.sorted { $0.0 < $1.0 }
+    }
+}
+
+// An outline item that is kept, and those in it.
+struct Item {
+    let reference: ObjectReference
+    let inside: Item[]
+}

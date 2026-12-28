@@ -1,0 +1,75 @@
+module Pdf.Operations
+
+import Pdf.Metadata.{ MetadataError }
+import Pdf.Security.{ SecurityError }
+import Sable.IO
+
+/// Why an operation on a PDF file could not be done (`DocumentOperation`).
+/// Nothing is written then: a file already at the target stays as it was.
+///
+/// ```sable
+/// let error = DocumentOperationError.AttachmentExists(key: "invoice.xml")
+/// assert(error.description() == "Could not perform the document operation: the document already has an attachment with the key 'invoice.xml'.")
+/// ```
+@derive(Debug)
+public union DocumentOperationError: Error {
+    /// A file is nowhere it was looked for, which the message names.
+    FileNotFound(message: String)
+
+    /// A file is not PDF, or is damaged past repair.
+    InvalidPdf(file: String, reason: String)
+
+    /// A file is encrypted and does not open without a password.
+    PasswordRequired(file: String)
+
+    /// The password given opens nothing.
+    InvalidPassword(file: String)
+
+    /// A file is encrypted in a way this library does not read.
+    UnsupportedEncryption(file: String, reason: String)
+
+    /// A page selector is wrong, or names pages the document does not have.
+    InvalidPageSelector(option: String, selector: String, reason: PageSelectorError)
+
+    /// The document has an attachment of the key, not to be replaced.
+    AttachmentExists(key: String)
+
+    /// The document has no XMP metadata to extend.
+    NoXmpMetadata
+
+    /// The XMP metadata cannot be extended.
+    Metadata(MetadataError)
+
+    /// `encrypt` was called twice.
+    EncryptionAlreadySet
+
+    /// A password cannot be written.
+    Encryption(SecurityError)
+
+    /// The document cannot be written as PDF.
+    InvalidDocument(reason: String)
+
+    /// Reading or writing failed.
+    Io(IoError)
+
+    /// What went wrong.
+    public fn description() -> String {
+        let detail = match self {
+            case .FileNotFound(let message)                                 => message
+            case .InvalidPdf(let file, let reason)                          => "\(file) cannot be read as PDF: \(reason)."
+            case .PasswordRequired(let file)                                => "\(file) is encrypted and needs a password."
+            case .InvalidPassword(let file)                                 => "the password does not open \(file)."
+            case .UnsupportedEncryption(let file, let reason)               => "\(file) is encrypted in a way that is not supported: \(reason)."
+            case .InvalidPageSelector(let option, let selector, let reason) => "\(option) '\(selector)' is not valid: \(reason.description())."
+            case .AttachmentExists(let key)                                 => "the document already has an attachment with the key '\(key)'."
+            case .NoXmpMetadata                                             => "the document does not contain any XMP metadata, so there is nothing to extend."
+            case .Metadata(let error)                                       => error.description()
+            case .EncryptionAlreadySet                                      => return "Encryption process can be set only once"
+            case .Encryption(let error)                                     => error.description()
+            case .InvalidDocument(let reason)                               => "the document cannot be written: \(reason)."
+            case .Io(let error)                                             => error.description()
+        }
+
+        return "Could not perform the document operation: \(detail)"
+    }
+}

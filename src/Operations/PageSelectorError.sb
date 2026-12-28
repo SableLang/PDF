@@ -1,0 +1,43 @@
+module Pdf.Operations
+
+/// What is wrong with a page selector (`PageSelector`), and where: the
+/// position counts characters from 0.
+///
+/// ```sable
+/// assert(PageSelectorError.ZeroPage(position: 2).description() == "page 0 at position 2 does not exist: pages are counted from 1")
+/// ```
+@derive(Equatable, Debug)
+public union PageSelectorError: Error {
+    /// It is empty.
+    Empty
+
+    /// A character that has no place there, none for the end.
+    UnexpectedCharacter(position: Int, character: Char?)
+
+    /// `0` or `r0`.
+    ZeroPage(position: Int)
+
+    /// A page past the last one of the document.
+    PageOutOfRange(page: Int, pageCount: Int)
+
+    /// An exclusion with nothing before it to exclude from.
+    ExclusionFirst(position: Int)
+
+    /// No page is left.
+    NothingSelected
+
+    /// What is wrong.
+    public fn description() -> String {
+        return match self {
+            case .Empty => "the selector is empty"
+            case .UnexpectedCharacter(let at, let found) => match found {
+                case .Some(let character) => "unexpected '\(character)' at position \(at)"
+                case .None                => "unexpected end at position \(at)"
+            }
+            case .ZeroPage(let at)                        => "page 0 at position \(at) does not exist: pages are counted from 1"
+            case .PageOutOfRange(let page, let pageCount) => "there is no page \(page): the document has \(pageCount)"
+            case .ExclusionFirst(let at)                  => "the exclusion at position \(at) has nothing before it to exclude from"
+            case .NothingSelected                         => "no page is selected"
+        }
+    }
+}

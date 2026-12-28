@@ -1,0 +1,176 @@
+module LinearizedLayoutTests
+
+// Linearised files (#31, ISO 32000-1 Annex F): the parameters say what is
+// true of the file, the hint tables lead to each page's own objects, and the
+// document is the one that went in. qpdf checks them in CI.
+
+import Sable.Testing
+import Sable.IO
+import Sable.Text
+import Pdf.Cos
+import Pdf.Operations
+import Pdf.Security
+import Pdf.Testing
+
+fn object(_ number: Int, _ text: String) -> String => "\(number) 0 obj\n\(text)\nendobj\n"
+
+// Pages with a content stream each and a font they share, an outline, and a
+// file attached.
+fn file(_ count: Int, catalog: String = "") -> CosDocument {
+    var kids = ""
+    var pages = ""
+    for index in 0..<count {
+        kids += "\(100 + 2 * index) 0 R "
+        pages += object(100 + 2 * index, "<</Type/Page/Parent 2 0 R/MediaBox[0 0 \(100 + index) 100]/Contents \(101 + 2 * index) 0 R/Resources<</Font<</F0 3 0 R/F1 \(4 + index % 2) 0 R>>>>/Annots[<</Subtype/Link/Rect[0 0 1 1]/Dest[100 0 R/Fit]>>]>>")
+        let text = "0 0 \(index) 5 re f"
+        pages += "\(101 + 2 * index) 0 obj\n<</Length \(text.utf8.count)>>stream\n\(text)\nendstream\nendobj\n"
+    }
+
+    let all = "%PDF-1.7\n" + object(1, "<</Type/Catalog/Pages 2 0 R/Outlines 6 0 R\(catalog)>>") + object(2, "<</Type/Pages/Kids[\(kids)]/Count \(count)>>")
+        + object(3, "<</Type/Font/BaseFont/Shared/FontDescriptor 8 0 R>>") + object(4, "<</Type/Font/BaseFont/Even>>") + object(5, "<</Type/Font/BaseFont/Odd>>")
+        + object(6, "<</Type/Outlines/First 7 0 R/Last 7 0 R/Count 1>>") + object(7, "<</Title(One)/Parent 6 0 R/Dest[100 0 R/Fit]>>") + object(8, "<</Type/FontDescriptor>>") + object(9, "<</Title(Document)>>")
+        + pages + "trailer\n<</Root 1 0 R/Info 9 0 R>>\n%%EOF\n"
+    return try! .parse(all.utf8.toArray())
+}
+
+fn linearized(_ document: CosDocument, _ options: CosWriteOptions = CosWriteOptions()) -> U8[] {
+    var output = MemoryStream()
+    try! document.writeLinearized(to: &output, options: options)
+    return output.bytes
+}
+
+// The number of the object that begins at the offset, `N 0 obj`.
+fn number(at offset: Int, _ bytes: U8[]) -> Int? {
+    let text = String.fromUtf8Lossy(bytes[offset..<(offset + 20).min(other: bytes.count)])
+    guard text.contains(" 0 obj"), let digits = text.split(separator: ' ').first else {
+        return none
+    }
+
+    return try? Int.parse(String(digits))
+}
+
+// Every claim of the file checked, against the document it is.
+fn check(_ bytes: U8[], password: String = "") {
+    let read = try! CosDocument.parse(bytes, password: password)
+    expect(read.isLinearized && read.warnings.isEmpty, "\(read.warnings)")
+    let text = String.fromUtf8Lossy(bytes[0..<1024.min(other: bytes.count)])
+    let parameters = read.objects.values.compactMap { $0.dictionaryValue }.first { $0.contains(CosName("Linearized")) }!
+    expect(text.contains("/Linearized 1"))
+    expect(parameters.int(CosName("L")) == bytes.count)
+    let pages = read.pages
+    let count = parameters.int(CosName("N"))!
+    expect(count == pages.count)
+    expect(parameters.int(CosName("O")) == pages[0].reference?.number)
+    // The main table's first entry, after the end of line before it.
+    let table = parameters.int(CosName("T"))!
+    expect(String.fromUtf8Lossy(bytes[table..<table + 19]) == "\n0000000000 65535 f")
+
+    let hint = parameters.array(CosName("H"))!
+    let hintAt = hint[0].intValue!
+    let hintLength = hint[1].intValue!
+    let stream = read.resolve(ObjectReference(number: number(at: hintAt, bytes)!))!.streamValue!
+    expect(String.fromUtf8Lossy(bytes[hintAt + hintLength - 7..<hintAt + hintLength]) == "endobj\n")
+    let tables = require(HintTables.decode(try! stream.decodedData(resolver: read), sharedAt: stream.dictionary.int(CosName("S"))!, pageCount: count))
+
+    // What is after the hint stream is that much further than it says.
+    var at = tables.firstPageOffset + hintLength
+    expect(at == hintAt + hintLength || at > hintAt)
+    for index in 0..<count {
+        let page = tables.pages[index]
+        expect(number(at: at, bytes) == pages[index].reference?.number, "page \(index)")
+        let section = String.fromUtf8Lossy(bytes[at..<at + page.length])
+        expect(section.hasSuffix("endobj\n") && section.split("endobj\n").count - 1 <= page.objectCount)
+        at += page.length
+        if index == 0 {
+            expect(at == parameters.int(CosName("E")))
+        }
+    }
+
+    let others = tables.sharedLengths[tables.firstPageShared..<tables.sharedLengths.count]
+    expect(others.isEmpty == (tables.firstSharedNumber == 0))
+    if !others.isEmpty {
+        expect(at == tables.firstSharedOffset + hintLength)
+        for index in 0..<others.count {
+            expect(number(at: at, bytes) == tables.firstSharedNumber + index)
+            at += others[index]
+        }
+    }
+}
+
+@test(arguments: [1, 2, 3, 40])
+fn whatTheFileSaysOfItselfIsTrue(_ count: Int) {
+    let document = file(count)
+    let bytes = linearized(document)
+    check(bytes)
+    let read = try! CosDocument.parse(bytes)
+    expect(read.pages.map { $0.mediaBox[2].intValue ?? 0 } == (100..<100 + count).toArray())
+    expect(read.info?.string(.Title)?.textValue == "Document")
+    expect(read.catalog?.dictionary(CosName("Outlines"), resolver: read)?.dictionary(CosName("First"), resolver: read)?.string(.Title)?.textValue == "One")
+}
+
+@test
+fn whatPagesShareIsInTheTables() {
+    let bytes = linearized(file(4))
+    let read = try! CosDocument.parse(bytes)
+    let parameters = read.objects.values.compactMap { $0.dictionaryValue }.first { $0.contains(CosName("Linearized")) }!
+    let stream = read.resolve(ObjectReference(number: number(at: parameters.array(CosName("H"))![0].intValue!, bytes)!))!.streamValue!
+    let tables = HintTables.decode(try! stream.decodedData(), sharedAt: stream.dictionary.int(CosName("S"))!, pageCount: 4)!
+    // The first page, its content, two fonts and a descriptor; then the font
+    // of the second and the fourth.
+    expect(tables.firstPageShared == 5 && tables.sharedLengths.count == 6)
+    expect(tables.pages.map { $0.objectCount } == [5, 2, 2, 2])
+    expect(tables.pages.map { $0.shared.count } == [0, 3, 3, 3])
+    expect(tables.pages[1].shared.contains(5) && tables.pages[3].shared.contains(5) && !tables.pages[2].shared.contains(5))
+}
+
+// Whether the first of one text is before the first of another.
+fn isBefore(_ one: String, _ other: String, _ text: String) -> Bool => text.split(other)[0].contains(one)
+
+@test
+fn anOutlineShownAtTheStartComesFirst() {
+    let bytes = linearized(file(2, catalog: "/PageMode/UseOutlines/OpenAction 7 0 R"))
+    check(bytes)
+    let text = String.fromUtf8Lossy(bytes)
+    expect(isBefore("/Title(One)", "/MediaBox", text))
+    let other = String.fromUtf8Lossy(linearized(file(2)))
+    expect(isBefore("/MediaBox", "/Title(One)", other))
+}
+
+@test
+fn anEncryptedFileIsLinearisedToo() {
+    for revision in [SecurityRevision.R2, .R4, .R6] {
+        let security = try! StandardSecurityHandler.standard(revision: revision, userPassword: "user", ownerPassword: "owner", fileIdentifier: [1, 2, 3, 4])
+        check(linearized(file(3), CosWriteOptions(security: security)), password: "user")
+    }
+}
+
+@test
+fn theSameDocumentGivesTheSameBytes() {
+    expect(linearized(file(5)) == linearized(file(5)))
+}
+
+@test
+fn aDocumentWithoutPagesIsRefused() {
+    var output = MemoryStream()
+    expect((try? CosDocument().writeLinearized(to: &output)) == none)
+    expect((try? file(0).writeLinearized(to: &output)) == none)
+    expect(output.bytes.isEmpty)
+}
+
+@test
+fn anOperationLinearises() {
+    let bytes = try! DocumentOperation.load(data: linearized(file(3))).takePages("3,1").linearize().linearize().save()
+    check(bytes)
+    expect((try! CosDocument.parse(bytes)).pages.count == 2)
+    // Not what goes in, but what is asked for.
+    expect(!(try! CosDocument.parse(try! DocumentOperation.load(data: bytes).save())).isLinearized)
+}
+
+@test
+fn qpdfFindsNothingWrong() throws {
+    try ExternalValidator.qpdf.require()
+    for count in [1, 2, 40] {
+        let path = try ExternalValidator.file(linearized(file(count)), named: "linearized-\(count).pdf", suite: "operations")
+        try ExternalValidator.qpdf.validate(path, ["--check-linearization"]).expectPassed()
+    }
+}

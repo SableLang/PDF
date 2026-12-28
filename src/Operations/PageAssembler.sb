@@ -1,0 +1,223 @@
+module Pdf.Operations
+
+import Pdf.Cos
+import Sable.Collections.{ Set }
+
+// The pages of a document chosen anew, from its own and from others' (#27):
+// the page tree made of them, and what the document says of its pages — its
+// links, outline, destinations, structure and forms — kept to those left.
+//
+// What a merged document says of itself is not taken over, nor are the
+// fields of its forms, which belong to a form that is not there.
+struct PageAssembler {
+    // A document pages are taken from, and which pages of it, from 0, each
+    // time it is.
+    let documents: CosDocument[]
+    let chosen: (document: Int, page: Int)[]
+
+    // The first document with the chosen pages.
+    fn assembled() -> CosDocument {
+        var target = documents[0]
+        let views = documents.map { $0.pages }
+        let isSame = chosen.count == views[0].count && (0..<chosen.count).allSatisfy { chosen[$0].document == 0 && chosen[$0].page == $0 }
+        if isSame {
+            return target
+        }
+
+        // Every page has its number before any is made, since they link to
+        // one another. A page of the document keeps its own the first time.
+        var importers: ObjectImporter[] = []
+        for index in 0..<documents.count {
+            importers.append(ObjectImporter(documents[index], pages: views[index]))
+        }
+
+        var made: (reference: ObjectReference, isFirst: Bool)[] = []
+        var own = Set<ObjectReference>()
+        for choice in chosen {
+            let given = views[choice.document][choice.page].reference
+            if let reference = given, importers[choice.document].copies[reference] == none {
+                let page = choice.document == 0 ? reference : target.add(.Null)
+                importers[choice.document].copies[reference] = page
+                made.append((reference: page, isFirst: true))
+                if choice.document == 0 {
+                    own.insert(reference)
+                }
+            } else {
+                made.append((reference: target.add(.Null), isFirst: given == none))
+            }
+        }
+
+        let destinations = documents.map { Destinations($0) }
+        var removed = Removed()
+        for index in 0..<chosen.count {
+            let choice = chosen[index]
+            let view = views[choice.document][choice.page]
+            var page = PageAssembler.complete(view)
+            page.remove(.Parent)
+            page.remove(CosName("B"))
+            let annotations = view.dictionary.array(CosName("Annots"), resolver: documents[choice.document])?.elements ?? []
+            page.remove(CosName("Annots"))
+            var kept: CosObject[] = []
+            if choice.document == 0 {
+                for annotation in annotations {
+                    if leadsAway(annotation, destinations[0], importers[0]) {
+                        removed.add(annotation, of: documents[0])
+                    } else {
+                        kept.append(made[index].isFirst ? annotation : duplicate(annotation, page: made[index].reference, in: &target))
+                    }
+                }
+
+                if !made[index].isFirst {
+                    // The structure knows the first of the two.
+                    page.remove(CosName("StructParents"))
+                }
+            } else {
+                page.remove(CosName("StructParents"))
+                page = importers[choice.document].copy(.Dictionary(page), into: &target).dictionaryValue!
+                for annotation in annotations {
+                    if let copy = foreign(annotation, page: made[index].reference, destinations[choice.document], importers[choice.document], into: &target) {
+                        kept.append(copy)
+                    }
+                }
+            }
+
+            if !kept.isEmpty {
+                page.set(CosName("Annots"), .Array(CosArray(kept)))
+            }
+
+            target.set(.Dictionary(page), at: made[index].reference)
+        }
+
+        for view in views[0] {
+            if let reference = view.reference, !own.contains(reference) {
+                removed.add(page: view, reference, of: documents[0])
+            }
+        }
+
+        setPages(made.map { $0.reference }, in: &target)
+        DocumentPruner(removed: removed, destinations: destinations[0]).prune(&target)
+        for reference in removed.pages {
+            target.remove(reference)
+        }
+
+        return target
+    }
+
+    // The page with what it inherits as its own (7.7.3.4).
+    static fn complete(_ view: PageView) -> CosDictionary {
+        var page = view.dictionary
+        page.set(.Type, .Name(.Page))
+        page.set(.MediaBox, .Array(view.mediaBox))
+        if let resources = view.resources, !page.contains(.Resources) {
+            page.set(.Resources, .Dictionary(resources))
+        }
+
+        if let box = view.cropBox {
+            page.set(.CropBox, .Array(box))
+        }
+
+        if view.rotate != 0 {
+            page.set(.Rotate, .Integer(view.rotate as I64))
+        }
+
+        return page
+    }
+
+    // Whether a link of the document leads to a page of it that is not kept.
+    fn leadsAway(_ annotation: CosObject, _ destinations: Destinations, _ importer: ObjectImporter) -> Bool {
+        guard let dictionary = annotation.resolved(importer.source).dictionaryValue, dictionary.name(.Subtype, resolver: importer.source) == CosName("Link"), let page = Destinations.page(destinations.target(of: dictionary)) else {
+            return false
+        }
+
+        return importer.copies[page] == none && importer.pages.contains(page)
+    }
+
+    // An annotation of a page that is there again, on the second.
+    fn duplicate(_ annotation: CosObject, page: ObjectReference, in target: inout CosDocument) -> CosObject {
+        guard var dictionary = annotation.resolved(target).dictionaryValue else {
+            return .Null
+        }
+
+        dictionary.set(CosName("P"), .Reference(page))
+        dictionary.remove(CosName("StructParent"))
+        return .Reference(target.add(.Dictionary(dictionary)))
+    }
+
+    // An annotation of another document's page; none for a form's field, and
+    // for a link that leads nowhere here. A link by name, whose names stay
+    // behind, has its destination in full.
+    fn foreign(_ annotation: CosObject, page: ObjectReference, _ destinations: Destinations, _ importer: ObjectImporter, into target: inout CosDocument) -> CosObject? {
+        let source = importer.source
+        guard var dictionary = annotation.resolved(source).dictionaryValue, let kind = dictionary.name(.Subtype, resolver: source), kind != CosName("Widget") else {
+            return none
+        }
+
+        let action = dictionary.dictionary(CosName("A"), resolver: source)
+        let isWithin = dictionary.contains(CosName("Dest")) || action?.name(CosName("S"), resolver: source) == CosName("GoTo")
+        if kind == CosName("Link") && isWithin {
+            guard let destination = destinations.target(of: dictionary), let there = Destinations.page(destination), importer.copies[there] != none else {
+                return none
+            }
+
+            dictionary.set(CosName("Dest"), .Array(destination))
+            dictionary.remove(CosName("A"))
+        }
+
+        dictionary.remove(CosName("StructParent"))
+        dictionary.remove(CosName("P"))
+        guard var copy = importer.copy(.Dictionary(dictionary), into: &target).dictionaryValue else {
+            return none
+        }
+
+        copy.set(CosName("P"), .Reference(page))
+        // One others refer to, as a comment and its window do, stays the one.
+        // On a page taken twice it is another the second time.
+        guard let reference = annotation.referenceValue, importer.placed.insert(reference) else {
+            return .Reference(target.add(.Dictionary(copy)))
+        }
+
+        let known = importer.copies[reference] ?? target.add(.Null)
+        importer.copies[reference] = known
+        target.set(.Dictionary(copy), at: known)
+        return .Reference(known)
+    }
+
+    // The page tree, of nodes of 64 at most.
+    fn setPages(_ pages: ObjectReference[], in target: inout CosDocument) {
+        guard let root = target.trailer.get(.Root)?.referenceValue, var catalog = target.catalog else {
+            return
+        }
+
+        var level = pages.map { (reference: $0, count: 1) }
+        repeat {
+            var above: (reference: ObjectReference, count: Int)[] = []
+            var index = 0
+            while index < level.count || above.isEmpty {
+                let end = (index + 64).min(other: level.count)
+                let node = target.add(.Null)
+                var kids = CosArray()
+                var count = 0
+                for kid in level[index..<end] {
+                    var dictionary = target.objects[kid.reference]?.dictionaryValue ?? CosDictionary()
+                    dictionary.set(.Parent, .Reference(node))
+                    target.set(.Dictionary(dictionary), at: kid.reference)
+                    kids.append(.Reference(kid.reference))
+                    count += kid.count
+                }
+
+                var dictionary = CosDictionary()
+                dictionary.set(.Type, .Name(.Pages))
+                dictionary.set(.Kids, .Array(kids))
+                dictionary.set(.Count, .Integer(count as I64))
+                target.set(.Dictionary(dictionary), at: node)
+                above.append((reference: node, count: count))
+                index = end
+            }
+
+            level = above
+        } while level.count > 1
+
+        catalog.set(.Pages, .Reference(level[0].reference))
+        target.set(.Dictionary(catalog), at: root)
+    }
+}

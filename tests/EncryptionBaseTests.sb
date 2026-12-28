@@ -1,0 +1,87 @@
+module EncryptionBaseTests
+
+// Encryption40Bit, Encryption128Bit and Encryption256Bit (#29): the /P of
+// each permission, and the encryption dictionary of each class.
+
+import Sable.Testing
+import Pdf.Cos
+import Pdf.Operations
+import Pdf.Security
+
+let plain = "%PDF-1.4\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[3 0 R]/Count 1>>\nendobj\n3 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]>>\nendobj\ntrailer\n<</Root 1 0 R>>\n%%EOF\n"
+
+fn opened(_ operation: DocumentOperation, password: String) -> StandardSecurityHandler {
+    let read = try! CosDocument.parse(try! operation.save(), password: password)
+    return read.security as! StandardSecurityHandler
+}
+
+fn load() -> DocumentOperation => .load(data: plain.utf8.toArray())
+
+// The bits cleared of /P, counted from 1, of those that are not reserved.
+fn cleared(_ encryption: some EncryptionBase) -> Int[] {
+    let value = encryption.permissions.value(revision: encryption.revision)
+    return (3...12).filter { (value & ((1 as I32) << ($0 - 1))) == 0 }
+}
+
+@test
+fn everyPermissionOf40BitsHasItsBit() {
+    var encryption = Encryption40Bit(ownerPassword: "o")
+    expect(cleared(encryption) == [])
+    encryption.allowPrinting = false
+    expect(cleared(encryption) == [3])
+    encryption = Encryption40Bit(ownerPassword: "o")
+    encryption.allowModification = false
+    expect(cleared(encryption) == [4])
+    encryption = Encryption40Bit(ownerPassword: "o")
+    encryption.allowContentExtraction = false
+    expect(cleared(encryption) == [5])
+    encryption = Encryption40Bit(ownerPassword: "o")
+    encryption.allowAnnotation = false
+    expect(cleared(encryption) == [6])
+}
+
+@test
+fn everyPermissionOfTheOthersHasItsBit() {
+    var one = Encryption128Bit(ownerPassword: "o")
+    var two = Encryption256Bit(ownerPassword: "o")
+    expect(cleared(one) == [] && cleared(two) == [])
+    one.allowPrinting = false
+    two.allowPrinting = false
+    expect(cleared(one) == [3, 12] && cleared(two) == [3, 12])
+    one.allowModification = false
+    two.allowModification = false
+    expect(cleared(one) == [3, 4, 12] && cleared(two) == [3, 4, 12])
+    one.allowContentExtraction = false
+    two.allowContentExtraction = false
+    expect(cleared(one) == [3, 4, 5, 12] && cleared(two) == [3, 4, 5, 12])
+    one.allowAnnotation = false
+    two.allowAnnotation = false
+    expect(cleared(one) == [3, 4, 5, 6, 12] && cleared(two) == [3, 4, 5, 6, 12])
+    one.allowFillingForms = false
+    two.allowFillingForms = false
+    expect(cleared(one) == [3, 4, 5, 6, 9, 12] && cleared(two) == [3, 4, 5, 6, 9, 12])
+    // The tenth stays: a screen reader may always read.
+    one.allowAssembly = false
+    two.allowAssembly = false
+    expect(cleared(one) == [3, 4, 5, 6, 9, 11, 12] && cleared(two) == [3, 4, 5, 6, 9, 11, 12])
+}
+
+@test
+fn eachClassOpensWithEitherPassword() {
+    for (password, isOwner) in [("user", false), ("owner", true)] {
+        let weak = opened(try! load().encrypt(Encryption40Bit(userPassword: "user", ownerPassword: "owner")), password: password)
+        expect(weak.revision == .R2 && weak.keyLength == 5 && weak.isOwner == isOwner)
+        let middle = opened(try! load().encrypt(Encryption128Bit(userPassword: "user", ownerPassword: "owner")), password: password)
+        expect(middle.revision == .R4 && middle.keyLength == 16 && middle.isOwner == isOwner)
+        let strong = opened(try! load().encrypt(Encryption256Bit(userPassword: "user", ownerPassword: "owner")), password: password)
+        expect(strong.revision == .R6 && strong.keyLength == 32 && strong.isOwner == isOwner)
+    }
+}
+
+@test
+fn withoutAUserPasswordAnyoneOpensIt() {
+    var encryption = Encryption256Bit(ownerPassword: "owner")
+    encryption.allowPrinting = false
+    let anyone = opened(try! load().encrypt(encryption), password: "")
+    expect(!anyone.isOwner && !anyone.permissions.printing && anyone.permissions.modification)
+}

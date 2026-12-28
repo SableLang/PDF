@@ -1,0 +1,87 @@
+module Pdf.Operations
+
+/// A document drawn over or under another, and which of its pages go on
+/// which (QuestPDF `LayerConfiguration`).
+///
+/// The first target page has the first source page, the second the second,
+/// and so on; once they are used up, the pages to repeat go on in turn, and
+/// without any the rest has nothing.
+///
+/// ```sable
+/// // A cover's letterhead, then the plain one.
+/// let layer = LayerConfiguration(filePath: "letterhead.pdf", sourcePages: "1", repeatSourcePages: "2")
+/// assert(layer.targetPages == none)
+/// ```
+public struct LayerConfiguration: Sendable {
+    let source: FileSource
+
+    // Whether the path is still to be looked for.
+    let isGiven: Bool
+
+    /// Which pages of the output are drawn on, as a `PageSelector`; every
+    /// one by default.
+    public var targetPages: String?
+
+    /// The pages drawn first, in their order; every one by default.
+    public var sourcePages: String?
+
+    /// The pages drawn in turn once those are used up; none by default.
+    public var repeatSourcePages: String?
+
+    /// The pages of a file.
+    public init(filePath: String, targetPages: String? = none, sourcePages: String? = none, repeatSourcePages: String? = none) {
+        self.source = .Path(filePath)
+        self.isGiven = false
+        self.targetPages = targetPages
+        self.sourcePages = sourcePages
+        self.repeatSourcePages = repeatSourcePages
+    }
+
+    /// The pages of a document in memory (#3, row 50).
+    public init(data: U8[], targetPages: String? = none, sourcePages: String? = none, repeatSourcePages: String? = none) {
+        self.source = .Bytes(data)
+        self.isGiven = true
+        self.targetPages = targetPages
+        self.sourcePages = sourcePages
+        self.repeatSourcePages = repeatSourcePages
+    }
+
+    // With its file found.
+    fn found() throws(DocumentOperationError) -> FileSource {
+        if case .Path(let path) = source, !isGiven {
+            return try .find(path)
+        }
+
+        return source
+    }
+
+    // Which source page goes on each target page, by their indices from 0.
+    fn placement(targets targetCount: Int, sources sourceCount: Int) throws(DocumentOperationError) -> (target: Int, source: Int)[] {
+        let targets = try LayerConfiguration.pages("targetPages", targetPages, targetCount) ?? (1...targetCount).toArray()
+        let first = try LayerConfiguration.pages("sourcePages", sourcePages, sourceCount) ?? (1...sourceCount).toArray()
+        let repeated = try LayerConfiguration.pages("repeatSourcePages", repeatSourcePages, sourceCount) ?? []
+        var placed: (target: Int, source: Int)[] = []
+        for index in 0..<targets.count {
+            if index < first.count {
+                placed.append((target: targets[index] - 1, source: first[index] - 1))
+            } else if !repeated.isEmpty {
+                placed.append((target: targets[index] - 1, source: repeated[(index - first.count) % repeated.count] - 1))
+            }
+        }
+
+        return placed
+    }
+
+    // The pages a selector names, none where there is none.
+    static fn pages(_ option: String, _ selector: String?, _ count: Int) throws(DocumentOperationError) -> Int[]? {
+        guard let text = selector else {
+            return none
+        }
+
+        do {
+            return try PageSelector.parse(text).resolve(pageCount: count)
+        } catch {
+            throw .InvalidPageSelector(option: option, selector: text, reason: error)
+        }
+    }
+}

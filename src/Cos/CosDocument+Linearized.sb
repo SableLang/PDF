@@ -1,0 +1,30 @@
+module Pdf.Cos
+
+import Sable.IO
+
+extension CosDocument {
+    /// The document written whole, linearised (ISO 32000-1 Annex F): laid out
+    /// so that a reader shows the first page before the rest of the file has
+    /// come, and asks for any other by the bytes it is in. Otherwise as
+    /// `write(to:options:)`, but with cross-reference tables, and no object
+    /// streams, whatever the options say.
+    ///
+    /// It needs a page, and every page an object of its own.
+    ///
+    /// ```sable
+    /// let file = "%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[3 0 R]/Count 1>>\nendobj\n3 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]>>\nendobj\ntrailer\n<</Root 1 0 R>>\n%%EOF\n"
+    /// var output = MemoryStream()
+    /// try! CosDocument.parse(file.utf8.toArray()).writeLinearized(to: &output)
+    /// let read = try! CosDocument.parse(output.bytes)
+    /// assert(read.isLinearized && read.pages.count == 1 && read.warnings.isEmpty)
+    /// ```
+    public fn writeLinearized<W: Writer>(to sink: inout W, options: CosWriteOptions = CosWriteOptions()) throws(CosError) {
+        let bytes = try LinearizedLayout(self).written(options)
+        do {
+            try sink.write(bytes)
+            try sink.flush()
+        } catch {
+            throw .Sink(error)
+        }
+    }
+}

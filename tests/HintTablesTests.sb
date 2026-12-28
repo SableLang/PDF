@@ -1,0 +1,56 @@
+module HintTablesTests
+
+// HintTables (ISO 32000-1 Annex F.4): written bit by bit as the tables say,
+// and read back; and data that is not a table refused.
+
+import Sable.Testing
+import Pdf.Cos
+
+fn tables(_ pages: HintTables.Page[], _ shared: Int[], first: Int = 1) -> HintTables {
+    return HintTables(firstPageOffset: 0x1234, pages: pages, firstSharedNumber: 7, firstSharedOffset: 0x5678, firstPageShared: first, sharedLengths: shared)
+}
+
+@test
+fn theTablesAreAsTheStandardLaysThemOut() {
+    let written = tables([HintTables.Page(objectCount: 3, length: 100, shared: []), HintTables.Page(objectCount: 1, length: 107, shared: [0, 2])], [10, 11, 13]).encoded
+    let pageTable: U8[] = [
+        0, 0, 0, 1, 0, 0, 0x12, 0x34, 0, 2, // the fewest objects, the first page, bits for a count
+        0, 0, 0, 100, 0, 3, // the shortest page, bits for a length
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 3, // the content streams
+        0, 2, 0, 2, 0, 0, 0, 4, // bits for how many are shared and which, and for where
+        0b1000_0000, 0b0001_1100, 0b0010_0000, 0b0010_0000, 0b0001_1100,
+    ]
+    let sharedTable: U8[] = [
+        0, 0, 0, 7, 0, 0, 0x56, 0x78, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 0, 0, 10, 0, 2,
+        0b0001_1100, 0,
+    ]
+    var expected = pageTable
+    expected.append(contentsOf: sharedTable)
+    expect(written == expected)
+}
+
+@test
+fn whatIsWrittenIsRead() {
+    let page = HintTables.Page(objectCount: 1, length: 500, shared: [])
+    for given in [
+        tables([page], [500]),
+        tables([page, page, page], []),
+        tables([page, HintTables.Page(objectCount: 90, length: 70_000, shared: [0, 1]), page], [5, 900]),
+    ] {
+        expect(HintTables.decode(given.encoded, sharedAt: given.pageTableLength, pageCount: given.pages.count) == given)
+    }
+}
+
+@test
+fn whatIsNoTableIsNone() {
+    let given = tables([HintTables.Page(objectCount: 1, length: 9, shared: [0])], [9])
+    let bytes = given.encoded
+    let at = given.pageTableLength
+    expect(HintTables.decode(bytes, sharedAt: -1, pageCount: 1) == none)
+    expect(HintTables.decode(bytes, sharedAt: bytes.count + 1, pageCount: 1) == none)
+    expect(HintTables.decode(bytes, sharedAt: at, pageCount: 0) == none)
+    expect(HintTables.decode(bytes, sharedAt: at, pageCount: 1_000_000_000) == none)
+    expect(HintTables.decode(bytes[0..<bytes.count - 2].toArray(), sharedAt: at, pageCount: 1) == none)
+    let noise = U8[](repeating: 0xFF, count: 200)
+    expect(HintTables.decode(noise, sharedAt: 60, pageCount: 3) == none)
+}

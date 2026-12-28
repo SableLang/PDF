@@ -1,0 +1,103 @@
+module Pdf.Operations
+
+import Pdf.Cos
+import Sable.Collections.{ Set }
+
+// Copies objects of one document into another, each once however often it
+// is asked for: what they refer to comes with them. A page of the source is
+// never copied so — a reference to one is to the page it became, where it
+// became one, and null otherwise — and neither is its page tree, its catalog
+// or its structure.
+final class ObjectImporter {
+    let source: CosDocument
+
+    // The objects copied, and the pages that became others.
+    var copies: [ObjectReference: ObjectReference]
+
+    // The annotations that are on a page already.
+    var placed = Set<ObjectReference>()
+
+    // The pages, which are not copied.
+    var pages: Set<ObjectReference>
+
+    init(_ source: CosDocument, pages: PageView[]) {
+        self.source = source
+        self.copies = [:]
+        self.pages = Set()
+        for page in pages {
+            if let reference = page.reference {
+                self.pages.insert(reference)
+            }
+        }
+    }
+
+    // The object with every reference in it to the target's, and what they
+    // name copied there.
+    fn copy(_ object: CosObject, into target: inout CosDocument) -> CosObject {
+        var waiting: ObjectReference[] = []
+        let copied = renamed(object, depth: 0, into: &target, waiting: &waiting)
+        while !waiting.isEmpty {
+            let reference = waiting.removeLast()
+            let inner = renamed(source.objects[reference]!, depth: 0, into: &target, waiting: &waiting)
+            target.set(inner, at: copies[reference]!)
+        }
+
+        return copied
+    }
+
+    fn renamed(_ object: CosObject, depth: Int, into target: inout CosDocument, waiting: inout ObjectReference[]) -> CosObject {
+        // As deep as the parser reads by default, and more.
+        if depth > 512 {
+            return .Null
+        }
+
+        match object {
+            case .Reference(let reference) => {
+                if let known = copies[reference] {
+                    return .Reference(known)
+                }
+
+                guard let named = source.objects[reference], !pages.contains(reference) && !ObjectImporter.isOfDocument(named) else {
+                    return .Null
+                }
+
+                let copy = target.add(.Null)
+                copies[reference] = copy
+                waiting.append(reference)
+                return .Reference(copy)
+            }
+            case .Array(let array) => {
+                var elements: CosObject[] = []
+                for element in array.elements {
+                    elements.append(renamed(element, depth: depth + 1, into: &target, waiting: &waiting))
+                }
+
+                return .Array(CosArray(elements))
+            }
+            case .Dictionary(let dictionary) => return .Dictionary(renamed(dictionary, depth: depth, into: &target, waiting: &waiting))
+            case .Stream(let stream) => {
+                var copy = stream
+                copy.dictionary = renamed(stream.dictionary, depth: depth, into: &target, waiting: &waiting)
+                return .Stream(copy)
+            }
+            default => return object
+        }
+    }
+
+    fn renamed(_ dictionary: CosDictionary, depth: Int, into target: inout CosDocument, waiting: inout ObjectReference[]) -> CosDictionary {
+        var copy = CosDictionary()
+        for position in 0..<dictionary.count {
+            copy.set(dictionary.key(at: position), renamed(dictionary.value(at: position), depth: depth + 1, into: &target, waiting: &waiting))
+        }
+
+        return copy
+    }
+
+    static fn isOfDocument(_ object: CosObject) -> Bool {
+        guard let type = object.dictionaryValue?.name(.Type) else {
+            return false
+        }
+
+        return type == .Page || type == .Pages || type == .Catalog || type == CosName("StructTreeRoot") || type == CosName("StructElem")
+    }
+}

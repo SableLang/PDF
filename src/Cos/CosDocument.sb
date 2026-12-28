@@ -238,27 +238,9 @@ public struct CosDocument: CosResolver, Sendable {
             next += 1
         }
 
-        var settings = options
-        if settings.fileIdentifier == none && settings.security == none, let identifier = trailer.array(.ID, resolver: self), identifier.count == 2 {
-            settings.fileIdentifier = identifier[0].stringValue?.bytes
-        }
+        let settings = withIdentifier(options)
 
-        // An encryption that needs an Adobe extension level states it in the
-        // catalog's /Extensions (7.12) when the file is not PDF 2.0.
-        var catalogObject = objects[root]!
-        if let security = settings.security, let level = security.extensionLevel, settings.version < .V2_0, var dictionary = catalogObject.dictionaryValue {
-            var extensions = dictionary.dictionary(.Extensions, resolver: self) ?? CosDictionary()
-            let adobe = extensions.dictionary(CosName("ADBE"), resolver: self)
-            if (adobe?.int(CosName("ExtensionLevel"), resolver: self) ?? 0) < level {
-                var stated = CosDictionary()
-                stated.set(CosName("BaseVersion"), .name("1.7"))
-                stated.set(CosName("ExtensionLevel"), .Integer(level as I64))
-                extensions.set(CosName("ADBE"), .Dictionary(stated))
-                dictionary.set(.Extensions, .Dictionary(extensions))
-                catalogObject = .Dictionary(dictionary)
-            }
-        }
-
+        let catalogObject = catalogObject(root, settings)
         let writer = CosWriter(sink: sink, options: settings)
         for _ in order {
             _ = try writer.reserve()
@@ -278,6 +260,38 @@ public struct CosDocument: CosResolver, Sendable {
 
         try writer.finish(root: ObjectReference(number: numbers[root]!), info: info)
         sink = writer.sink
+    }
+
+    // The options with the document's permanent identifier, unless they give
+    // one, or a handler that has it.
+    fn withIdentifier(_ options: CosWriteOptions) -> CosWriteOptions {
+        var settings = options
+        if settings.fileIdentifier == none && settings.security == none, let identifier = trailer.array(.ID, resolver: self), identifier.count == 2 {
+            settings.fileIdentifier = identifier[0].stringValue?.bytes
+        }
+
+        return settings
+    }
+
+    // The catalog as it is written: an encryption that needs an Adobe
+    // extension level states it in /Extensions (7.12) when the file is not
+    // PDF 2.0.
+    fn catalogObject(_ root: ObjectReference, _ settings: CosWriteOptions) -> CosObject {
+        var catalogObject = objects[root]!
+        if let security = settings.security, let level = security.extensionLevel, settings.version < .V2_0, var dictionary = catalogObject.dictionaryValue {
+            var extensions = dictionary.dictionary(.Extensions, resolver: self) ?? CosDictionary()
+            let adobe = extensions.dictionary(CosName("ADBE"), resolver: self)
+            if (adobe?.int(CosName("ExtensionLevel"), resolver: self) ?? 0) < level {
+                var stated = CosDictionary()
+                stated.set(CosName("BaseVersion"), .name("1.7"))
+                stated.set(CosName("ExtensionLevel"), .Integer(level as I64))
+                extensions.set(CosName("ADBE"), .Dictionary(stated))
+                dictionary.set(.Extensions, .Dictionary(extensions))
+                catalogObject = .Dictionary(dictionary)
+            }
+        }
+
+        return catalogObject
     }
 
     // Each reference to an existing object not yet numbered is numbered,

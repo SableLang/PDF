@@ -1,0 +1,41 @@
+module Pdf.Operations
+
+import Pdf.Security.{ Permissions, SecurityRevision }
+
+/// RC4 with a key of 40 bits (QuestPDF `Encryption40Bit`), which is broken
+/// in seconds today: only for a reader that knows nothing else.
+///
+/// ```sable
+/// var encryption = Encryption40Bit(ownerPassword: "owner")
+/// encryption.allowPrinting = false
+/// assert(!encryption.permissions.printing && encryption.permissions.annotation)
+/// ```
+public struct Encryption40Bit: EncryptionBase {
+    /// What opens the document, with what is allowed; none for anyone.
+    public var userPassword: String?
+
+    /// What opens the document with everything allowed.
+    public var ownerPassword: String
+
+    /// Whether annotations may be added or changed; true by default.
+    public var allowAnnotation = true
+
+    /// Whether text and pictures may be copied; true by default.
+    public var allowContentExtraction = true
+
+    /// Whether the content may be changed; true by default.
+    public var allowModification = true
+
+    /// Whether the document may be printed; true by default.
+    public var allowPrinting = true
+
+    /// Everything allowed.
+    public init(userPassword: String? = none, ownerPassword: String) {
+        self.userPassword = userPassword
+        self.ownerPassword = ownerPassword
+    }
+
+    public var revision: SecurityRevision => .R2
+    public var encryptMetadata: Bool => true
+    public var permissions: Permissions => Permissions(printing: allowPrinting, modification: allowModification, contentExtraction: allowContentExtraction, annotation: allowAnnotation)
+}

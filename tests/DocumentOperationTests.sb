@@ -1,0 +1,417 @@
+module DocumentOperationTests
+
+// DocumentOperation (#27 to #30): pages taken and merged, with what the
+// document says of them; layers; metadata; encryption; and saving. The files
+// are written as text here, without cross-references, which the parser finds
+// again; their pages are told apart by the width of their media box.
+
+import Sable.Testing
+import Sable.IO
+import Sable.Math.Geometry
+import Sable.Text
+import Sable.Time
+import Pdf
+import Pdf.Canvas
+import Pdf.Conformance
+import Pdf.Content
+import Pdf.Cos
+import Pdf.Interactive
+import Pdf.Layout
+import Pdf.Metadata
+import Pdf.Operations
+import Pdf.Security
+import Pdf.Testing
+import Pdf.Text
+
+// ---- Files ------------------------------------------------------------------
+
+// A page tree of pages of widths from the first on, the pages objects from 10
+// on. `page` is in each page, `catalog` in the catalog.
+fn file(_ first: Int = 101, _ count: Int = 3, page: String = "", catalog: String = "", objects: String = "", node: String = "") -> U8[] {
+    var kids = ""
+    var pages = ""
+    for index in 0..<count {
+        kids += "\(index + 10) 0 R "
+        pages += "\(index + 10) 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 \(first + index) 100]\(page)>>\nendobj\n"
+    }
+
+    return "%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R\(catalog)>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[\(kids)]/Count \(count)\(node)>>\nendobj\n\(pages)\(objects)trailer\n<</Root 1 0 R>>\n%%EOF\n".utf8.toArray()
+}
+
+fn object(_ number: Int, _ text: String) -> String => "\(number) 0 obj\n\(text)\nendobj\n"
+
+fn stream(_ number: Int, _ text: String, _ entries: String = "") -> String => "\(number) 0 obj\n<</Length \(text.utf8.count)\(entries)>>stream\n\(text)\nendstream\nendobj\n"
+
+fn parsed(_ operation: DocumentOperation) -> CosDocument => try! .parse(try! operation.save())
+
+fn widths(_ document: CosDocument) -> Int[] => document.pages.map { $0.mediaBox[2].intValue ?? 0 }
+
+fn content(_ page: PageView, _ document: CosDocument) -> String {
+    return .fromUtf8Lossy(try! FormXObject.fromPage(page, in: document).content)
+}
+
+fn message(_ body: () throws(DocumentOperationError) -> Void) -> String {
+    do {
+        try body()
+        return ""
+    } catch {
+        return error.description()
+    }
+}
+
+// ---- Pages ------------------------------------------------------------------
+
+@test
+fn pagesAreTakenAndMergedInTheOrderOfTheCalls() {
+    let a = file(101, 3)
+    let b = file(201, 2)
+    expect(widths(parsed(.load(data: a))) == [101, 102, 103])
+    expect(widths(parsed(DocumentOperation.load(data: a).takePages("3,1"))) == [103, 101])
+    expect(widths(parsed(DocumentOperation.load(data: a).takePages("1").takePages("2-1"))) == [101, 102, 101])
+    expect(widths(parsed(DocumentOperation.load(data: a).merge(data: b))) == [101, 102, 103, 201, 202])
+    expect(widths(parsed(DocumentOperation.load(data: a).takePages("z").merge(data: b, pageSelector: "2").takePages("1"))) == [103, 202, 101])
+    // A part may be empty; the whole may not.
+    expect(widths(parsed(DocumentOperation.load(data: a).takePages("1,x1").merge(data: b))) == [201, 202])
+    expect(message { () throws(DocumentOperationError) in _ = try DocumentOperation.load(data: a).takePages("1,x1").save() }.contains("no page is selected"))
+}
+
+@test
+fn manyPagesMakeATreeOfNodes() {
+    let output = parsed(DocumentOperation.load(data: file(1, 200)).takePages("z-1"))
+    expect(widths(output) == (1...200).reversed().toArray())
+    let root = output.catalog!.dictionary(.Pages, resolver: output)!
+    expect(root.int(.Count) == 200 && root.array(.Kids)!.count == 4)
+}
+
+@test
+fn aPageKeepsWhatItInherited() {
+    let b = "%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 300 400]/Rotate 90/CropBox[0 0 10 10]/Resources<</Font<</F0 4 0 R>>>>>>\nendobj\n3 0 obj\n<</Type/Page/Parent 2 0 R>>\nendobj\n4 0 obj\n<</Type/Font/BaseFont/Test>>\nendobj\ntrailer\n<</Root 1 0 R>>\n"
+    let output = parsed(DocumentOperation.load(data: file()).merge(data: b.utf8.toArray()))
+    let page = output.pages[3].dictionary
+    expect(page.array(.MediaBox)?[3].intValue == 400 && page.int(.Rotate) == 90 && page.array(.CropBox)?[2].intValue == 10)
+    let font = page.dictionary(.Resources, resolver: output)?.dictionary(.Font, resolver: output)?.dictionary(CosName("F0"), resolver: output)
+    expect(font?.name(CosName("BaseFont")) == CosName("Test"))
+}
+
+@test
+fn whatPagesShareIsCopiedOnce() {
+    let b = file(201, 2, page: "/Contents 20 0 R", objects: stream(20, "0 0 5 5 re f"))
+    let output = parsed(DocumentOperation.load(data: file()).merge(data: b).merge(data: b, pageSelector: "1"))
+    let contents = output.pages.map { $0.dictionary.get(.Contents)?.referenceValue }
+    expect(contents[3] != none && contents[3] == contents[4])
+    // A page taken twice is two pages with the one content.
+    let twice = parsed(DocumentOperation.load(data: b).takePages("1,1"))
+    expect(twice.pages[0].reference != twice.pages[1].reference)
+    expect(twice.pages[0].dictionary.get(.Contents) == twice.pages[1].dictionary.get(.Contents))
+}
+
+let links = "/Annots[20 0 R 21 0 R 22 0 R]"
+let linkObjects: String = object(20, "<</Type/Annot/Subtype/Link/Rect[0 0 1 1]/Dest[11 0 R/Fit]>>") + object(21, "<</Type/Annot/Subtype/Link/Rect[0 0 2 2]/A<</S/GoTo/D(third)>>>>") + object(22, "<</Type/Annot/Subtype/Link/Rect[0 0 3 3]/A<</S/URI/URI(https://example.com)>>>>")
+let named = "/Names<</Dests<</Names[(second)[11 0 R/Fit](third)<</D[12 0 R/Fit]>>]>>>>"
+
+// The widths of the rectangles of a page's annotations.
+fn annotations(_ page: PageView, _ document: CosDocument) -> Int[] {
+    var found: Int[] = []
+    for annotation in page.dictionary.array(CosName("Annots"), resolver: document)?.elements ?? [] {
+        found.append(annotation.resolved(document).dictionaryValue?.array(CosName("Rect"))?[2].intValue ?? 0)
+    }
+
+    return found
+}
+
+@test
+fn linksToPagesLeftOutGo() {
+    let a = file(page: links, catalog: named, objects: linkObjects)
+    let output = parsed(DocumentOperation.load(data: a).takePages("1,3"))
+    expect(annotations(output.pages[0], output) == [2, 3])
+    let names = output.catalog!.dictionary(CosName("Names"), resolver: output)!.dictionary(CosName("Dests"), resolver: output)!
+    expect(NameTree(names, resolver: output).names.map { $0.textValue } == ["third"])
+}
+
+@test
+fn linksOfAMergedFileLeadToItsPagesHere() {
+    let b = file(201, 3, page: links, catalog: named, objects: linkObjects)
+    let output = parsed(DocumentOperation.load(data: file()).merge(data: b, pageSelector: "1,3"))
+    let page = output.pages[3]
+    expect(annotations(page, output) == [2, 3])
+    // By name there, in full here.
+    let link = page.dictionary.array(CosName("Annots"), resolver: output)![0].resolved(output).dictionaryValue!
+    expect(link.array(CosName("Dest"), resolver: output)?[0].referenceValue == output.pages[4].reference)
+    expect(link.get(CosName("P"))?.referenceValue == page.reference && !link.contains(CosName("A")))
+    // On a page there twice they are two.
+    let twice = parsed(DocumentOperation.load(data: file()).merge(data: b, pageSelector: "3,3"))
+    let first = twice.pages[3].dictionary.array(CosName("Annots"), resolver: twice)!
+    expect(first.count == 2 && first != twice.pages[4].dictionary.array(CosName("Annots"), resolver: twice)!)
+}
+
+@test
+fn theOutlineLosesItsItemsAndKeepsTheirs() {
+    let outline = object(30, "<</Type/Outlines/First 31 0 R/Last 33 0 R/Count 3>>")
+        + object(31, "<</Title(One)/Parent 30 0 R/Dest[10 0 R/Fit]/Next 32 0 R>>")
+        + object(32, "<</Title(Two)/Parent 30 0 R/Dest[11 0 R/Fit]/Prev 31 0 R/Next 33 0 R/First 34 0 R/Last 34 0 R/Count 1>>")
+        + object(33, "<</Title(Web)/Parent 30 0 R/A<</S/URI/URI(https://example.com)>>/Prev 32 0 R>>")
+        + object(34, "<</Title(Inside)/Parent 32 0 R/Dest[12 0 R/Fit]>>")
+    let a = file(catalog: "/Outlines 30 0 R/PageLabels<</Nums[0<</S/D>>]>>/OpenAction[11 0 R/Fit]", objects: outline)
+    let output = parsed(DocumentOperation.load(data: a).takePages("1,3"))
+    let root = output.catalog!.dictionary(CosName("Outlines"), resolver: output)!
+    var titles: String[] = []
+    var item = root.dictionary(CosName("First"), resolver: output)
+    while let current = item {
+        titles.append(current.string(.Title)?.textValue ?? "")
+        item = current.dictionary(CosName("Next"), resolver: output)
+    }
+
+    expect(titles == ["One", "Inside", "Web"] && root.int(.Count) == 3)
+    expect(!output.catalog!.contains(CosName("PageLabels")) && !output.catalog!.contains(CosName("OpenAction")))
+    // With none left there is no outline.
+    let second = file(catalog: "/Outlines 30 0 R", objects: object(30, "<</First 31 0 R/Last 31 0 R>>") + object(31, "<</Title(Two)/Dest[11 0 R/Fit]>>"))
+    expect(!parsed(DocumentOperation.load(data: second).takePages("1")).catalog!.contains(CosName("Outlines")))
+}
+
+@test
+fn theFormLosesTheFieldsOfPagesLeftOut() {
+    // The first field on every page's /Annots is a widget of its own; the
+    // second has a widget on each of two pages.
+    let a = "%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[20 0 R 21 0 R]>>>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[10 0 R 11 0 R]/Count 2>>\nendobj\n"
+        + object(10, "<</Type/Page/Parent 2 0 R/MediaBox[0 0 101 100]/Annots[22 0 R]>>")
+        + object(11, "<</Type/Page/Parent 2 0 R/MediaBox[0 0 102 100]/Annots[20 0 R 23 0 R]>>")
+        + object(20, "<</Subtype/Widget/FT/Tx/T(alone)>>")
+        + object(21, "<</FT/Tx/T(both)/Kids[22 0 R 23 0 R]>>")
+        + object(22, "<</Subtype/Widget/Parent 21 0 R>>")
+        + object(23, "<</Subtype/Widget/Parent 21 0 R>>")
+        + "trailer\n<</Root 1 0 R>>\n"
+    let output = parsed(DocumentOperation.load(data: a.utf8.toArray()).takePages("1"))
+    let fields = output.catalog!.dictionary(CosName("AcroForm"), resolver: output)!.array(CosName("Fields"), resolver: output)!
+    expect(fields.count == 1)
+    expect(fields[0].resolved(output).dictionaryValue?.array(.Kids, resolver: output)?.count == 1)
+    // A merged file's fields do not come.
+    let merged = parsed(DocumentOperation.load(data: file()).merge(data: a.utf8.toArray()))
+    expect(!merged.catalog!.contains(CosName("AcroForm")) && !merged.pages[3].dictionary.contains(CosName("Annots")))
+}
+
+@test
+fn theStructureLosesWhatIsOnPagesLeftOut() {
+    let structure = object(40, "<</Type/StructTreeRoot/K 41 0 R/ParentTree 45 0 R>>")
+        + object(41, "<</Type/StructElem/S/Document/P 40 0 R/K[42 0 R 43 0 R 44 0 R]>>")
+        + object(42, "<</Type/StructElem/S/P/P 41 0 R/Pg 10 0 R/K 0>>")
+        + object(43, "<</Type/StructElem/S/P/P 41 0 R/Pg 11 0 R/K 0>>")
+        + object(44, "<</Type/StructElem/S/P/P 41 0 R/Pg 10 0 R/K[1<</Type/MCR/Pg 11 0 R/MCID 1>>]>>")
+        + object(45, "<</Nums[0[42 0 R 44 0 R]1[43 0 R 44 0 R]]>>")
+    let a = "%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R/StructTreeRoot 40 0 R/MarkInfo<</Marked true>>>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[10 0 R 11 0 R]/Count 2>>\nendobj\n"
+        + object(10, "<</Type/Page/Parent 2 0 R/MediaBox[0 0 101 100]/StructParents 0>>")
+        + object(11, "<</Type/Page/Parent 2 0 R/MediaBox[0 0 102 100]/StructParents 1>>")
+        + structure + "trailer\n<</Root 1 0 R>>\n"
+    let output = parsed(DocumentOperation.load(data: a.utf8.toArray()).takePages("1"))
+    let root = output.catalog!.dictionary(CosName("StructTreeRoot"), resolver: output)!
+    let kids = root.dictionary(CosName("K"), resolver: output)!.array(CosName("K"), resolver: output)!
+    expect(kids.count == 2)
+    expect(kids[1].resolved(output).dictionaryValue?.array(CosName("K"), resolver: output)?.elements == [.Integer(1)])
+    let parents = root.dictionary(CosName("ParentTree"), resolver: output)!.array(CosName("Nums"), resolver: output)!
+    expect(parents.count == 2 && parents[0].intValue == 0)
+}
+
+// ---- Layers -----------------------------------------------------------------
+
+@test
+fn overlaysAreOverAndUnderlaysUnderInOrder() {
+    let layer = file(50, 1, page: "/Contents 20 0 R", objects: stream(20, "0 0 5 5 re f"))
+    let target = file(100, 1, page: "/Contents 20 0 R", objects: stream(20, "1 g"))
+    let operation = DocumentOperation.load(data: target)
+    try! operation.overlayFile(LayerConfiguration(data: layer)).underlayFile(LayerConfiguration(data: layer)).overlayFile(LayerConfiguration(data: layer)).underlayFile(LayerConfiguration(data: layer))
+    let output = parsed(operation)
+    let names = try! ContentParser.operators(content(output.pages[0], output).utf8.toArray()).filter { $0 == "Do" || $0 == "g" }
+    expect(names == ["Do", "Do", "g", "Do", "Do"])
+    let text = content(output.pages[0], output)
+    expect(text.contains("/Layer0 Do") && text.contains("/Layer3 Do"))
+    // In the middle, at its own size.
+    expect(text.contains("1 0 0 1 25 0 cm"), text)
+    expect(!text.contains("Artifact"))
+}
+
+// Where the lower left and the upper right corner of a layer 40 by 20 go on
+// a page of these boxes.
+fn corners(_ boxes: String) -> F32[] {
+    let layer = file(40, 1, page: "/CropBox[0 0 40 20]")
+    let page = "%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[3 0 R]/Count 1>>\nendobj\n3 0 obj\n<</Type/Page/Parent 2 0 R\(boxes)>>\nendobj\ntrailer\n<</Root 1 0 R>>\n"
+    let output = parsed(try! DocumentOperation.load(data: page.utf8.toArray()).overlayFile(LayerConfiguration(data: layer)))
+    var parser = ContentParser()
+    let operations = try! parser.parse(content(output.pages[0], output).utf8.toArray())
+    var matrix = Matrix3x2.identity
+    for operation in operations {
+        if operation.operatorName == "cm" {
+            let n = operation.operands.map { F32($0.numberValue ?? 0) }
+            matrix = Matrix3x2(n[0], n[1], n[2], n[3], n[4], n[5])
+        }
+    }
+
+    let low = matrix.transformPosition(Vector2(0, 0))
+    let high = matrix.transformPosition(Vector2(40, 20))
+    return [low.x, low.y, high.x, high.y].map { $0.rounded() }
+}
+
+@test
+fn aLayerFitsThePageAsItIsShown() {
+    expect(corners("/MediaBox[0 0 100 60]") == [30, 20, 70, 40])
+    // Smaller where it must be, in the middle of the box that is left.
+    expect(corners("/MediaBox[0 0 20 60]") == [0, 25, 20, 35])
+    expect(corners("/MediaBox[0 0 500 500]/CropBox[100 100 200 160]") == [130, 120, 170, 140])
+    expect(corners("/MediaBox[0 0 500 500]/CropBox[0 0 400 400]/TrimBox[100 100 200 160]") == [130, 120, 170, 140])
+    // Turned with the page: its lower left is where the reader sees it.
+    expect(corners("/MediaBox[0 0 60 100]/Rotate 90") == [40, 30, 20, 70])
+    expect(corners("/MediaBox[0 0 100 60]/Rotate 180") == [70, 40, 30, 20])
+    expect(corners("/MediaBox[0 0 60 100]/Rotate 270") == [20, 70, 40, 30])
+}
+
+@test
+fn layersOfATaggedDocumentAreArtifacts() {
+    let target = file(100, 1, catalog: "/MarkInfo<</Marked true>>")
+    let layer = file(50, 1)
+    let output = parsed(try! DocumentOperation.load(data: target).overlayFile(LayerConfiguration(data: layer)).underlayFile(LayerConfiguration(data: layer)))
+    let text = content(output.pages[0], output)
+    expect(text.contains("/Artifact<</Type/Pagination/Subtype/Watermark>>BDC"), text)
+    expect(text.contains("/Artifact<</Type/Background/BBox[0 0 100 100]>>BDC"), text)
+}
+
+// ---- Metadata and restrictions ----------------------------------------------
+
+@test
+fn metadataNeedsSome() {
+    let without = DocumentOperation.load(data: file()).extendMetadata("<a/>")
+    expect(message { () throws(DocumentOperationError) in _ = try without.save() }.contains("does not contain any XMP metadata"))
+    let broken = DocumentOperation.load(data: file(catalog: "/Metadata 20 0 R", objects: stream(20, "<a/>", "/Type/Metadata/Subtype/XML"))).extendMetadata("<a/>")
+    expect(message { () throws(DocumentOperationError) in _ = try broken.save() } != "")
+}
+
+@test
+fn restrictionsAreLifted() {
+    let signed = file(catalog: "/Perms<</DocMDP 20 0 R>>/AcroForm<</SigFlags 3/Fields[21 0 R]>>", objects: object(20, "<</Type/Sig>>") + object(21, "<</FT/Sig/T(Signature)/V 20 0 R>>"))
+    let output = parsed(DocumentOperation.load(data: signed).removeRestrictions())
+    let form = output.catalog!.dictionary(CosName("AcroForm"), resolver: output)!
+    expect(!output.catalog!.contains(CosName("Perms")) && form.int(CosName("SigFlags")) == 0)
+    expect(form.array(CosName("Fields"), resolver: output)?.count == 1)
+}
+
+// ---- Encryption -------------------------------------------------------------
+
+@test
+fn anEncryptedDocumentStaysSoUnlessDecrypted() {
+    let locked = try! DocumentOperation.load(data: file()).encrypt(Encryption128Bit(userPassword: "user", ownerPassword: "owner")).save()
+    expect(message { () throws(DocumentOperationError) in _ = try DocumentOperation.load(data: locked).save() }.contains("needs a password"))
+    expect(message { () throws(DocumentOperationError) in _ = try DocumentOperation.load(data: locked, password: "no").save() }.contains("does not open"))
+    let again = try! DocumentOperation.load(data: locked, password: "user").takePages("1").save()
+    let read = try! CosDocument.parse(again, password: "owner")
+    expect(read.isEncrypted && widths(read) == [101])
+    let plain = try! CosDocument.parse(try! DocumentOperation.load(data: locked, password: "user").decrypt().save())
+    expect(!plain.isEncrypted && widths(plain) == [101, 102, 103])
+    let changed = try! DocumentOperation.load(data: locked, password: "user").decrypt().encrypt(Encryption256Bit(ownerPassword: "new")).save()
+    expect(((try! CosDocument.parse(changed, password: "new")).security as? StandardSecurityHandler)?.revision == .R6)
+    // A merged file has no password to be given.
+    expect(message { () throws(DocumentOperationError) in _ = try DocumentOperation.load(data: file()).merge(data: locked).save() }.contains("needs a password"))
+}
+
+@test(arguments: ["r2", "r3", "r4-rc4", "r4-aes", "r5", "r6"])
+fn filesOfEveryRevisionAreDecrypted(_ name: String) {
+    let bytes = try! File.readBytes("tests/data/security/\(name).pdf")
+    let passwords = ["user", "123456"].filter { (try? CosDocument.parse(bytes, password: $0)) != none }
+    require(!passwords.isEmpty)
+    let before = try! CosDocument.parse(bytes, password: passwords[0])
+    let output = try! CosDocument.parse(try! DocumentOperation.load(data: bytes, password: passwords[0]).decrypt().save())
+    expect(!output.isEncrypted && output.pages.count == before.pages.count)
+    // And written again as it was encrypted.
+    let kept = try! DocumentOperation.load(data: bytes, password: passwords[0]).save()
+    expect((try! CosDocument.parse(kept, password: passwords[0])).pages.count == before.pages.count)
+}
+
+@test
+fn encryptionIsSetOnce() {
+    let operation = try! DocumentOperation.load(data: file()).encrypt(Encryption40Bit(ownerPassword: "a"))
+    expect(message { () throws(DocumentOperationError) in _ = try operation.encrypt(Encryption128Bit(ownerPassword: "a")) } == "Encryption process can be set only once")
+    expect(message { () throws(DocumentOperationError) in _ = try DocumentOperation.load(data: file()).encrypt(Encryption40Bit(ownerPassword: "日本")).save() } != "")
+}
+
+// ---- Saving -----------------------------------------------------------------
+
+@test
+fn aFailureLeavesTheFileThatIsThere() {
+    let directory = try! Temp.directory()
+    let path = directory.path.appending("out.pdf").string!
+    try! File.write(path, "old")
+    expect(message { () throws(DocumentOperationError) in try DocumentOperation.load(data: file()).takePages("9").save(path) }.contains("takePages '9' is not valid: there is no page 9: the document has 3"))
+    expect(try! File.read(path) == "old")
+    try! DocumentOperation.load(data: file()).save(path)
+    // The file it reads may be the one it writes.
+    try! DocumentOperation.loadFile(path).takePages("2").mergeFile(path, pageSelector: "3").save(path)
+    expect(widths(try! CosDocument.parse(try! File.readBytes(path))) == [102, 103])
+    expect(try! Directory.list(directory.path) == ["out.pdf"])
+    expect(message { () throws(DocumentOperationError) in try DocumentOperation.load(data: file()).save(directory.path.appending("none").appending("out.pdf").string!) } != "")
+}
+
+@test
+fn streamsAreReadAndWritten() {
+    var output = MemoryStream()
+    try! DocumentOperation.load(from: MemoryStream(file())).takePages("2").save(to: &output)
+    expect(widths(try! CosDocument.parse(output.bytes)) == [102])
+}
+
+@test
+fn theSameJobGivesTheSameBytes() {
+    let operation = try! DocumentOperation.load(data: file(page: links, catalog: named, objects: linkObjects)).takePages("3,1,1").merge(data: file(201, 2)).overlayFile(LayerConfiguration(data: file(50, 1), repeatSourcePages: "1")).encrypt(Encryption256Bit(ownerPassword: "owner"))
+    expect(try! operation.save() == try! operation.save())
+}
+
+@test
+fn whatIsNotPdfIsSaidToBeNone() {
+    expect(message { () throws(DocumentOperationError) in _ = try DocumentOperation.load(data: "text".utf8.toArray()).save() }.contains("the document cannot be read as PDF"))
+    expect(message { () throws(DocumentOperationError) in _ = try DocumentOperation.loadFile("no-such-file.pdf") }.contains("no-such-file.pdf"))
+    expect(message { () throws(DocumentOperationError) in _ = try DocumentOperation.load(data: file()).mergeFile("no-such-file.pdf") }.contains("no-such-file.pdf"))
+}
+
+// An invoice with its data attached, as ZUGFeRD and Factur-X have it (#57),
+// and everything else done to it at once.
+@test
+fn anInvoiceGetsItsDataAndItsMetadata() {
+    let settings = DocumentSettings()
+    settings.pdfAConformance = .PdfA3B
+    let invoice = try! Document.create { container in
+        container.page { page in
+            page.content().text("Invoice")
+        }
+    }.withMetadata(.fixed).withSettings(settings).generatePdf()
+
+    let date = UtcDateTime.of(year: 2026, month: 1, day: 1, hour: 0, minute: 0, second: 0)!
+    let operation = try! DocumentOperation.load(data: invoice)
+        .addAttachment(DocumentAttachment(data: "<invoice/>".utf8.toArray(), attachmentName: "factur-x.xml", modificationDate: date, key: "factur-zugferd", mimeType: "text/xml", description: "Factur-X Invoice", relationship: .Source))
+        .extendMetadata("<rdf:Description rdf:about='' xmlns:fx='urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#'><fx:DocumentType>INVOICE</fx:DocumentType></rdf:Description>")
+    let output = parsed(operation)
+    let packet = String.fromUtf8Lossy(XmpPacket.read(from: output)!)
+    expect(packet.contains("<fx:DocumentType>INVOICE</fx:DocumentType>") && packet.contains("pdfaid:part"))
+    expect(output.catalog!.dictionary(.Metadata, resolver: output) == none || output.catalog!.stream(.Metadata, resolver: output)!.dictionary.name(.Subtype) == CosName("XML"))
+    expect(output.catalog!.array(CosName("AF"), resolver: output)?.count == 1)
+    expect(try! EmbeddedFiles.read(from: output)[0].key == "factur-zugferd")
+
+    var encryption = Encryption256Bit(ownerPassword: "owner")
+    encryption.encryptMetadata = false
+    let all = try! operation.merge(data: file(300, 1)).overlayFile(LayerConfiguration(data: file(50, 1))).encrypt(encryption).save()
+    expect(String.fromUtf8Lossy(all).contains("<fx:DocumentType>INVOICE"))
+    let read = try! CosDocument.parse(all, password: "")
+    expect(read.pages.count == 2 && (try! EmbeddedFiles.read(from: read)).count == 1)
+}
+
+@test
+fn qpdfPassesWhatIsWritten() throws {
+    try ExternalValidator.qpdf.require()
+    let a = file(page: links, catalog: named, objects: linkObjects)
+    let jobs = [
+        ("pages", DocumentOperation.load(data: a).takePages("3,1,1")),
+        ("merged", DocumentOperation.load(data: a).merge(data: a, pageSelector: "1,3")),
+        ("layers", try DocumentOperation.load(data: a).overlayFile(LayerConfiguration(data: file(50, 1))).underlayFile(LayerConfiguration(data: file(50, 2)))),
+        ("encrypted-40", try DocumentOperation.load(data: a).encrypt(Encryption40Bit(ownerPassword: "owner"))),
+        ("encrypted-128", try DocumentOperation.load(data: a).encrypt(Encryption128Bit(ownerPassword: "owner"))),
+        ("encrypted-256", try DocumentOperation.load(data: a).encrypt(Encryption256Bit(ownerPassword: "owner"))),
+        ("linearized", DocumentOperation.load(data: a).takePages("3,1").linearize()),
+    ]
+    for (name, operation) in jobs {
+        let path = try ExternalValidator.file(try operation.save(), named: "operation-\(name).pdf", suite: "operations")
+        try ExternalValidator.qpdf.validate(path, ["--check"]).expectPassed()
+    }
+}

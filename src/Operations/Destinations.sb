@@ -1,0 +1,62 @@
+module Pdf.Operations
+
+import Pdf.Cos
+import Pdf.Interactive.{ NameTree }
+
+// Where the links of a document lead: its named destinations (ISO 32000-1
+// 12.3.2.3), in a name tree or, before PDF 1.2, in a dictionary.
+struct Destinations {
+    let document: CosDocument
+    let tree: NameTree
+    let dictionary: CosDictionary
+
+    init(_ document: CosDocument) {
+        self.document = document
+        let names = document.catalog?.dictionary(CosName("Names"), resolver: document)?.dictionary(CosName("Dests"), resolver: document)
+        self.tree = names.map { NameTree($0, resolver: document) } ?? NameTree()
+        self.dictionary = document.catalog?.dictionary(CosName("Dests"), resolver: document) ?? CosDictionary()
+    }
+
+    // The destination in full, `[page /Fit …]`, of one given so or by name.
+    fn explicit(_ destination: CosObject?) -> CosArray? {
+        guard let given = destination?.resolved(document) else {
+            return none
+        }
+
+        let named = match given {
+            case .Name(let name)     => dictionary.get(name)
+            case .String(let string) => tree.value(of: string)
+            default                  => given
+        }
+
+        let found = named?.resolved(document)
+        return found?.arrayValue ?? found?.dictionaryValue?.array(CosName("D"), resolver: document)
+    }
+
+    // What a link, an outline item or an opening action leads to within the
+    // document; none for any other.
+    fn target(of dictionary: CosDictionary) -> CosArray? {
+        if let given = dictionary.get(CosName("Dest")) {
+            return explicit(given)
+        }
+
+        return target(ofAction: dictionary.dictionary(CosName("A"), resolver: document))
+    }
+
+    fn target(ofAction action: CosDictionary?) -> CosArray? {
+        guard let goto = action, goto.name(CosName("S"), resolver: document) == CosName("GoTo") else {
+            return none
+        }
+
+        return explicit(goto.get(CosName("D")))
+    }
+
+    // The page a destination is on.
+    static fn page(_ destination: CosArray?) -> ObjectReference? {
+        guard let array = destination, !array.isEmpty else {
+            return none
+        }
+
+        return array[0].referenceValue
+    }
+}

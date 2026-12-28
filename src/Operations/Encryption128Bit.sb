@@ -1,0 +1,50 @@
+module Pdf.Operations
+
+import Pdf.Security.{ Permissions, SecurityRevision }
+
+/// AES with a key of 128 bits (QuestPDF `Encryption128Bit`).
+///
+/// ```sable
+/// var encryption = Encryption128Bit(userPassword: "user", ownerPassword: "owner")
+/// encryption.allowAssembly = false
+/// assert(!encryption.permissions.assembly && encryption.permissions.accessibility)
+/// ```
+public struct Encryption128Bit: EncryptionBase {
+    /// What opens the document, with what is allowed; none for anyone.
+    public var userPassword: String?
+
+    /// What opens the document with everything allowed.
+    public var ownerPassword: String
+
+    /// Whether annotations may be added or changed; true by default.
+    public var allowAnnotation = true
+
+    /// Whether pages may be put in, turned or taken out; true by default.
+    public var allowAssembly = true
+
+    /// Whether text and pictures may be copied; true by default. A screen
+    /// reader may read them either way.
+    public var allowContentExtraction = true
+
+    /// Whether the fields of a form may be filled in; true by default.
+    public var allowFillingForms = true
+
+    /// Whether the content may be changed otherwise; true by default.
+    public var allowModification = true
+
+    /// Whether the document may be printed; true by default.
+    public var allowPrinting = true
+
+    /// Whether the XMP metadata is encrypted too; true by default. Left
+    /// readable, a search finds the document by it.
+    public var encryptMetadata = true
+
+    /// Everything allowed.
+    public init(userPassword: String? = none, ownerPassword: String) {
+        self.userPassword = userPassword
+        self.ownerPassword = ownerPassword
+    }
+
+    public var revision: SecurityRevision => .R4
+    public var permissions: Permissions => Permissions(printing: allowPrinting, modification: allowModification, contentExtraction: allowContentExtraction, annotation: allowAnnotation, fillingForms: allowFillingForms, assembly: allowAssembly, highQualityPrinting: allowPrinting)
+}

@@ -1,0 +1,435 @@
+module Pdf.Operations
+
+import Pdf.Cos
+import Pdf.Interactive.{ EmbeddedFiles }
+import Pdf.Metadata.{ XmpPacket }
+import Pdf.Security.{ StandardSecurityHandler }
+import Sable.Crypto.{ Insecure }
+import Sable.IO
+
+/// What is done to a PDF file there already (QuestPDF `DocumentOperation`):
+/// pages chosen and files merged, other files drawn over and under it, files
+/// attached, its metadata extended, and its encryption changed.
+///
+/// Calls only record what to do. `save` reads the files and does it, in this
+/// order whatever that of the calls: pages, underlays, overlays, attachments,
+/// metadata, restrictions, encryption, layout. It may be called again, and does it
+/// all again. A path is looked for at the call, as a font's or an image's is:
+/// from the current directory, then from the application's.
+///
+/// What a document claims of itself, PDF/A or PDF/UA, is not checked again: a
+/// page merged or drawn, or encryption, can break it.
+///
+/// ```sable
+/// import Pdf.Cos
+///
+/// // A document of two pages.
+/// var pages: CosObject[] = []
+/// var document = CosDocument()
+/// for width in [100, 200] {
+///     var page = CosDictionary()
+///     page.set(CosName.Type, .name("Page"))
+///     page.set(CosName.MediaBox, .Array(CosArray.numbers([0.0, 0, F64(width), 100])))
+///     pages.append(.Reference(document.add(.Dictionary(page))))
+/// }
+///
+/// var tree = CosDictionary()
+/// tree.set(CosName.Type, .name("Pages"))
+/// tree.set(CosName.Kids, .Array(CosArray(pages)))
+/// tree.set(CosName.Count, .Integer(2))
+/// var catalog = CosDictionary()
+/// catalog.set(CosName.Type, .name("Catalog"))
+/// catalog.set(CosName.Pages, .Reference(document.add(.Dictionary(tree))))
+/// document.trailer.set(CosName.Root, .Reference(document.add(.Dictionary(catalog))))
+/// var file = MemoryStream()
+/// try! document.write(to: &file)
+///
+/// // Its last page, twice.
+/// let output = try! DocumentOperation.load(data: file.bytes).takePages("z,z").save()
+/// assert(try! CosDocument.parse(output).pages.count == 2)
+/// ```
+public final class DocumentOperation {
+    let source: FileSource
+    let password: String?
+    var groups: PageGroup[] = []
+    var underlays: (configuration: LayerConfiguration, source: FileSource, isOverlay: Bool)[] = []
+    var overlays: (configuration: LayerConfiguration, source: FileSource, isOverlay: Bool)[] = []
+    var attachments: DocumentAttachment[] = []
+    var metadata: String[] = []
+    var isDecrypted = false
+    var areRestrictionsRemoved = false
+    var encryption: (any EncryptionBase)?
+    var isLinearized = false
+
+    init(source: FileSource, password: String?) {
+        self.source = source
+        self.password = password
+        self.encryption = none
+    }
+
+    // ---- The document -------------------------------------------------------
+
+    /// The file at the path, opened with its user or its owner password where
+    /// it is encrypted.
+    ///
+    /// ```sable
+    /// assert((try? DocumentOperation.loadFile("missing.pdf")) == none)
+    /// ```
+    public static fn loadFile(_ filePath: String, password: String? = none) throws(DocumentOperationError) -> DocumentOperation {
+        return DocumentOperation(source: try FileSource.find(filePath), password: password)
+    }
+
+    /// The file in memory (#3, row 50).
+    public static fn load(data: U8[], password: String? = none) -> DocumentOperation {
+        return DocumentOperation(source: .Bytes(data), password: password)
+    }
+
+    /// The file a stream holds, from where it is to its end (#3, row 50).
+    public static fn load(from stream: some Reader, password: String? = none) throws(DocumentOperationError) -> DocumentOperation {
+        var reader = stream
+        do {
+            return DocumentOperation(source: .Bytes(try reader.readToEnd()), password: password)
+        } catch {
+            throw .Io(error)
+        }
+    }
+
+    // ---- Pages --------------------------------------------------------------
+
+    /// These pages of the document, as a `PageSelector`: after those chosen
+    /// or merged before, so that two calls give both. Links and outline items
+    /// that lead to a page left out go with it, and so do its form fields and
+    /// its structure; page labels go in any case.
+    @discardable
+    public fn takePages(_ pageSelector: String) -> DocumentOperation {
+        groups.append(PageGroup(source: none, option: "takePages", selector: pageSelector))
+        return self
+    }
+
+    /// Pages of another file after those so far, all of them by default. The
+    /// document's own come first, in full, unless `takePages` chose some.
+    ///
+    /// Only the pages come, with their links: not the file's outline, names,
+    /// attachments, structure or form. It must open without a password.
+    @discardable
+    public fn mergeFile(_ filePath: String, pageSelector: String? = none) throws(DocumentOperationError) -> DocumentOperation {
+        return merge(try FileSource.find(filePath), pageSelector)
+    }
+
+    /// Pages of a file in memory, as `mergeFile` (#3, row 50).
+    @discardable
+    public fn merge(data: U8[], pageSelector: String? = none) -> DocumentOperation {
+        return merge(.Bytes(data), pageSelector)
+    }
+
+    fn merge(_ file: FileSource, _ pageSelector: String?) -> DocumentOperation {
+        if groups.isEmpty {
+            takePages("1-z")
+        }
+
+        groups.append(PageGroup(source: file, option: "mergeFile", selector: pageSelector ?? "1-z"))
+        return self
+    }
+
+    // ---- Layers -------------------------------------------------------------
+
+    /// Pages of another file drawn under the document's: over those of the
+    /// calls before, and under the page's own content.
+    @discardable
+    public fn underlayFile(_ configuration: LayerConfiguration) throws(DocumentOperationError) -> DocumentOperation {
+        underlays.append((configuration: configuration, source: try configuration.found(), isOverlay: false))
+        return self
+    }
+
+    /// Pages of another file drawn over the document's, and over those of the
+    /// calls before.
+    ///
+    /// Each is drawn in the middle of the page, upright as it is shown, made
+    /// smaller where it is larger than the page and never larger. Its
+    /// annotations are not.
+    @discardable
+    public fn overlayFile(_ configuration: LayerConfiguration) throws(DocumentOperationError) -> DocumentOperation {
+        overlays.append((configuration: configuration, source: try configuration.found(), isOverlay: true))
+        return self
+    }
+
+    // ---- Attachments and metadata -------------------------------------------
+
+    /// A file put in the document.
+    @discardable
+    public fn addAttachment(_ attachment: DocumentAttachment) throws(DocumentOperationError) -> DocumentOperation {
+        var found = attachment
+        if case .Path(let path) = attachment.source {
+            found.source = try .find(path)
+        }
+
+        attachments.append(found)
+        return self
+    }
+
+    /// XML put in the XMP metadata of the document, which must have some:
+    /// `rdf:Description` elements, that may use the prefix `rdf` without
+    /// declaring it (`XmpPacket.extend`).
+    @discardable
+    public fn extendMetadata(_ metadata: String) -> DocumentOperation {
+        self.metadata.append(metadata)
+        return self
+    }
+
+    // ---- Encryption ---------------------------------------------------------
+
+    /// The document written without encryption. Either password is enough. An
+    /// encrypted document is otherwise written encrypted as it was.
+    @discardable
+    public fn decrypt() -> DocumentOperation {
+        isDecrypted = true
+        return self
+    }
+
+    /// The restrictions a signature put on the document lifted, and the
+    /// document written without encryption. Its signatures are no longer
+    /// valid; what they look like stays.
+    @discardable
+    public fn removeRestrictions() -> DocumentOperation {
+        areRestrictionsRemoved = true
+        return decrypt()
+    }
+
+    /// The document encrypted with a key of 40 bits, which protects nothing
+    /// today. Once only, whichever the encryption.
+    ///
+    /// ```sable
+    /// let operation = DocumentOperation.load(data: [])
+    /// try! operation.encrypt(Encryption256Bit(ownerPassword: "owner"))
+    /// assert((try? operation.encrypt(Encryption40Bit(ownerPassword: "owner"))) == none)
+    /// ```
+    @discardable
+    public fn encrypt(_ encryption: Encryption40Bit) throws(DocumentOperationError) -> DocumentOperation => try set(encryption)
+
+    /// The document encrypted with a key of 128 bits. Once only, whichever
+    /// the encryption.
+    @discardable
+    public fn encrypt(_ encryption: Encryption128Bit) throws(DocumentOperationError) -> DocumentOperation => try set(encryption)
+
+    /// The document encrypted with a key of 256 bits. Once only, whichever
+    /// the encryption.
+    @discardable
+    public fn encrypt(_ encryption: Encryption256Bit) throws(DocumentOperationError) -> DocumentOperation => try set(encryption)
+
+    fn set(_ encryption: any EncryptionBase) throws(DocumentOperationError) -> DocumentOperation {
+        if self.encryption != none {
+            throw .EncryptionAlreadySet
+        }
+
+        self.encryption = encryption
+        return self
+    }
+
+    /// The file laid out for the web: a reader shows its first page before the
+    /// rest has come, and asks for any other alone
+    /// (`CosDocument.writeLinearized`). It is a little larger.
+    @discardable
+    public fn linearize() -> DocumentOperation {
+        isLinearized = true
+        return self
+    }
+
+    // ---- The output ---------------------------------------------------------
+
+    /// Everything done, and the document written to the path, which is from
+    /// the current directory. It may be one of the files read. A file there
+    /// is replaced once the new one is whole, and stays as it is on an error,
+    /// where QuestPDF has deleted it by then (#3, row 33).
+    public fn save(_ filePath: String) throws(DocumentOperationError) {
+        let bytes = try save()
+        do {
+            try File.replaceBytes(filePath, bytes)
+        } catch {
+            throw .Io(error)
+        }
+    }
+
+    /// Everything done, and the document written to the stream (#3, row 50).
+    /// Nothing is written on an error of the document's.
+    public fn save<W: Writer>(to stream: inout W) throws(DocumentOperationError) {
+        let bytes = try save()
+        do {
+            try stream.write(bytes)
+        } catch {
+            throw .Io(error)
+        }
+    }
+
+    /// Everything done, and the document's bytes (#3, row 50).
+    public fn save() throws(DocumentOperationError) -> U8[] {
+        var document = try assembled()
+        try PageLayers(layers: underlays).draw(on: &document)
+        try PageLayers(layers: overlays).draw(on: &document)
+        for attachment in attachments {
+            let file = try attachment.file()
+            if !EmbeddedFiles.add(file, to: &document, replace: attachment.replace) {
+                throw .AttachmentExists(key: file.key)
+            }
+        }
+
+        try extendMetadata(of: &document)
+        if areRestrictionsRemoved {
+            DocumentOperation.removeRestrictions(of: &document)
+        }
+
+        return try written(document)
+    }
+
+    // The document with its pages.
+    fn assembled() throws(DocumentOperationError) -> CosDocument {
+        var documents = [try source.document(password: password)]
+        if groups.isEmpty {
+            return documents[0]
+        }
+
+        // A file merged twice is read once.
+        var paths: [String: Int] = [:]
+        var chosen: (document: Int, page: Int)[] = []
+        for group in groups {
+            var index = 0
+            if let file = group.source {
+                var known: Int? = none
+                if case .Path(let path) = file {
+                    known = paths[path]
+                    if known == none {
+                        paths[path] = documents.count
+                    }
+                }
+
+                index = known ?? documents.count
+                if known == none {
+                    documents.append(try file.document())
+                }
+            }
+
+            for page in try group.pages(of: documents[index].pages.count) {
+                chosen.append((document: index, page: page - 1))
+            }
+        }
+
+        if chosen.isEmpty {
+            throw .InvalidPageSelector(option: groups[0].option, selector: groups[0].selector, reason: .NothingSelected)
+        }
+
+        for document in documents {
+            if document.version > documents[0].version {
+                documents[0].version = document.version
+            }
+        }
+
+        return PageAssembler(documents: documents, chosen: chosen).assembled()
+    }
+
+    fn extendMetadata(of document: inout CosDocument) throws(DocumentOperationError) {
+        if metadata.isEmpty {
+            return
+        }
+
+        guard let packet = XmpPacket.read(from: document), let root = document.trailer.get(.Root)?.referenceValue, var catalog = document.catalog else {
+            throw .NoXmpMetadata
+        }
+
+        var dictionary = CosDictionary()
+        dictionary.set(.Type, .Name(.Metadata))
+        dictionary.set(.Subtype, .name("XML"))
+        do {
+            // Not compressed, so that it is found without reading PDF.
+            let stream = CosStream(dictionary: dictionary, data: try XmpPacket.extend(packet, with: metadata), compression: .Never)
+            catalog.set(.Metadata, .Reference(document.add(.Stream(stream))))
+        } catch {
+            throw .Metadata(error)
+        }
+
+        document.set(.Dictionary(catalog), at: root)
+    }
+
+    // The rights a signature gives and withholds (12.8.4), and that there are
+    // signatures (12.7.2).
+    static fn removeRestrictions(of document: inout CosDocument) {
+        guard let root = document.trailer.get(.Root)?.referenceValue, var catalog = document.catalog else {
+            return
+        }
+
+        catalog.remove(CosName("Perms"))
+        let key = CosName("AcroForm")
+        if var form = catalog.dictionary(key, resolver: document), form.contains(CosName("SigFlags")) {
+            form.set(CosName("SigFlags"), .Integer(0))
+            catalog.set(key, .Dictionary(form))
+        }
+
+        document.set(.Dictionary(catalog), at: root)
+    }
+
+    fn written(_ document: CosDocument) throws(DocumentOperationError) -> U8[] {
+        var security = isDecrypted ? none : document.security
+        if let wanted = encryption {
+            let identifier = try DocumentOperation.identifier(of: document)
+            do {
+                security = try StandardSecurityHandler.standard(
+                    revision: wanted.revision,
+                    userPassword: wanted.userPassword ?? "",
+                    ownerPassword: wanted.ownerPassword,
+                    permissions: wanted.permissions,
+                    encryptMetadata: wanted.encryptMetadata,
+                    fileIdentifier: identifier,
+                )
+            } catch {
+                throw .Encryption(error)
+            }
+        }
+
+        return try DocumentOperation.bytes(of: document, security, isLinearized: isLinearized)
+    }
+
+    // The permanent identifier, which the keys are made from: of a document
+    // that has none, what it would be written with.
+    static fn identifier(of document: CosDocument) throws(DocumentOperationError) -> U8[] {
+        if let (permanent, _) = document.fileIdentifier, !permanent.isEmpty {
+            return permanent
+        }
+
+        return Insecure.Md5.hash(try bytes(of: document, none)).bytes
+    }
+
+    static fn bytes(of document: CosDocument, _ security: (any DocumentSecurity)?, isLinearized: Bool = false) throws(DocumentOperationError) -> U8[] {
+        var output = MemoryStream()
+        do {
+            let options = CosWriteOptions(version: document.version, security: security)
+            if isLinearized {
+                try document.writeLinearized(to: &output, options: options)
+            } else {
+                try document.write(to: &output, options: options)
+            }
+        } catch {
+            throw .InvalidDocument(reason: error.description())
+        }
+
+        return output.bytes
+    }
+}
+
+// Pages of a file, or of the document itself.
+struct PageGroup: Sendable {
+    let source: FileSource?
+    let option: String
+    let selector: String
+
+    // The pages, none where the exclusions leave none: that is an error only
+    // where the whole output has none.
+    fn pages(of pageCount: Int) throws(DocumentOperationError) -> Int[] {
+        do {
+            return try PageSelector.parse(selector).resolve(pageCount: pageCount)
+        } catch {
+            if error == .NothingSelected {
+                return []
+            }
+
+            throw .InvalidPageSelector(option: option, selector: selector, reason: error)
+        }
+    }
+}

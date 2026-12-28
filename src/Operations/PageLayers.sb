@@ -1,0 +1,187 @@
+module Pdf.Operations
+
+import Pdf.Content
+import Pdf.Cos
+import Sable.Math.Geometry
+import Sable.Drawing.{ RectF }
+
+// Draws pages of other documents over and under a document's (#28): each as
+// a form (ISO 32000-1 8.10), once however many pages it is drawn on, fitted
+// in the middle of the page as it is shown — no larger than it is — and an
+// artifact in a tagged document.
+struct PageLayers {
+    let layers: (configuration: LayerConfiguration, source: FileSource, isOverlay: Bool)[]
+
+    fn draw(on document: inout CosDocument) throws(DocumentOperationError) {
+        if layers.isEmpty {
+            return
+        }
+
+        let isTagged = document.catalog?.dictionary(CosName("MarkInfo"), resolver: document)?.bool(CosName("Marked"), resolver: document) ?? false
+        let targets = document.pages
+        var placed = Placed[][](repeating: [], count: targets.count)
+        for layer in layers {
+            let source = try layer.source.document()
+            let pages = source.pages
+            let importer = ObjectImporter(source, pages: pages)
+            var forms: [Int: Form] = [:]
+            if pages.isEmpty {
+                continue
+            }
+
+            for place in try layer.configuration.placement(targets: targets.count, sources: pages.count) {
+                if forms[place.source] == none {
+                    forms[place.source] = try PageLayers.form(pages[place.source], importer, into: &document)
+                }
+
+                placed[place.target].append(Placed(form: forms[place.source]!, isOverlay: layer.isOverlay))
+            }
+        }
+
+        for index in 0..<targets.count {
+            if let reference = targets[index].reference, !placed[index].isEmpty {
+                document.set(.Dictionary(try PageLayers.drawn(targets[index], placed[index], isTagged: isTagged, in: &document)), at: reference)
+            }
+        }
+    }
+
+    // The page as a form of the document, and how large it is shown.
+    static fn form(_ page: PageView, _ importer: ObjectImporter, into document: inout CosDocument) throws(DocumentOperationError) -> Form {
+        do {
+            let whole = try FormXObject.fromPage(page, in: importer.source)
+            let box = PageLayers.box(page, in: importer.source)
+            let made = FormXObject(bounds: box, content: whole.content, resources: whole.resources, matrix: FormXObject.upright(box, rotate: page.rotate), group: whole.group)
+            return Form(reference: document.add(importer.copy(.Stream(made.stream), into: &document)), size: PageLayers.shown(box, page.rotate))
+        } catch {
+            throw .InvalidDocument(reason: "a page to draw over or under another cannot be read: \(error.description())")
+        }
+    }
+
+    // The page with what is drawn on it. Its own content is between `q` and
+    // `Q`, so that what it leaves does not reach the layers.
+    static fn drawn(_ page: PageView, _ layers: Placed[], isTagged: Bool, in document: inout CosDocument) throws(DocumentOperationError) -> CosDictionary {
+        var dictionary = page.dictionary
+        // Its own, since another page may have the same.
+        var resources = page.resources ?? CosDictionary()
+        var objects = resources.dictionary(.XObject, resolver: document) ?? CosDictionary()
+        let box = PageLayers.box(page, in: document)
+        let size = PageLayers.shown(box, page.rotate)
+        let back = FormXObject.upright(box, rotate: page.rotate).inverted() ?? Matrix3x2.identity
+        var under: U8[] = []
+        var over: U8[] = []
+        var number = 0
+        for layer in layers {
+            while objects.contains(CosName("Layer\(number)")) {
+                number += 1
+            }
+
+            let name = CosName("Layer\(number)")
+            objects.set(name, .Reference(layer.form.reference))
+            let form = layer.form.size
+            var scale: F32 = 1
+            if form.x > 0 && form.y > 0 {
+                scale = (size.x / form.x).minimum(size.y / form.y).minimum(1)
+            }
+
+            let place = Vector2((size.x - form.x * scale) / 2, (size.y - form.y * scale) / 2)
+            let matrix = Matrix3x2(scale: Vector2(scale, scale)) * Matrix3x2(translation: place) * back
+            let content = ContentWriter()
+            do {
+                if isTagged {
+                    try content.beginMarkedContent(CosName("Artifact"), properties: PageLayers.artifact(isOverlay: layer.isOverlay, box))
+                }
+
+                try content.save()
+                try content.concat(matrix)
+                try content.xobject(name)
+                try content.restore()
+                if isTagged {
+                    try content.endMarkedContent()
+                }
+
+                let bytes = try content.finish()
+                if layer.isOverlay {
+                    over.append(contentsOf: bytes)
+                } else {
+                    under.append(contentsOf: bytes)
+                }
+            } catch {
+                throw .InvalidDocument(reason: error.description())
+            }
+        }
+
+        resources.set(.XObject, .Dictionary(objects))
+        dictionary.set(.Resources, .Dictionary(resources))
+        under.append(utf8: "\nq\n")
+        var streams: CosObject[] = [.Reference(document.add(.Stream(CosStream(data: under))))]
+        if let contents = page.dictionary.get(.Contents) {
+            streams.append(contentsOf: contents.resolved(document).arrayValue?.elements ?? [contents])
+        }
+
+        var after = "\nQ\n".utf8.toArray()
+        after.append(contentsOf: over)
+        streams.append(.Reference(document.add(.Stream(CosStream(data: after)))))
+        dictionary.set(.Contents, .Array(CosArray(streams)))
+        return dictionary
+    }
+
+    // As the page back end marks a watermark and a background (#21).
+    static fn artifact(isOverlay: Bool, _ box: RectF) -> CosDictionary {
+        var properties = CosDictionary()
+        if isOverlay {
+            properties.set(.Type, .name("Pagination"))
+            properties.set(.Subtype, .name("Watermark"))
+        } else {
+            properties.set(.Type, .name("Background"))
+            properties.set(CosName("BBox"), .Array(.numbers([F64(box.minX), F64(box.minY), F64(box.maxX), F64(box.maxY)])))
+        }
+
+        return properties
+    }
+
+    // What of a page is there once it is cut (14.11.2): its trim box, else
+    // its crop box, else its media box.
+    static fn box(_ page: PageView, in document: CosDocument) -> RectF {
+        for given in [page.dictionary.array(CosName("TrimBox"), resolver: document), page.cropBox, page.mediaBox] {
+            if let box = given, let rectangle = PageLayers.rectangle(box, document) {
+                return rectangle
+            }
+        }
+
+        return RectF(x: 0, y: 0, width: 612, height: 792)
+    }
+
+    static fn rectangle(_ box: CosArray, _ document: CosDocument) -> RectF? {
+        var sides: F32[] = []
+        for side in box.elements {
+            guard let number = side.resolved(document).numberValue else {
+                return none
+            }
+
+            sides.append(F32(number))
+        }
+
+        if sides.count != 4 || sides[0] == sides[2] || sides[1] == sides[3] {
+            return none
+        }
+
+        let left = sides[0].minimum(sides[2])
+        let bottom = sides[1].minimum(sides[3])
+        return RectF(x: left, y: bottom, width: (sides[2] - sides[0]).abs(), height: (sides[3] - sides[1]).abs())
+    }
+
+    // The width and the height of a box on a page turned so.
+    static fn shown(_ box: RectF, _ rotate: Int) -> Vector2 => rotate % 180 == 0 ? Vector2(box.width, box.height) : Vector2(box.height, box.width)
+}
+
+// A page made a form of the document.
+struct Form {
+    let reference: ObjectReference
+    let size: Vector2
+}
+
+// A form on a page.
+struct Placed {
+    let form: Form
+    let isOverlay: Bool
+}

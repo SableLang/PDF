@@ -1,0 +1,388 @@
+module Pdf.Cos
+
+import Sable.Collections.{ Set }
+import Sable.IO
+
+// Where each object of a document goes in a linearised file (ISO 32000-1
+// Annex F.3), in the parts qpdf puts them in:
+//
+// - `opening` (part 4): the catalog, and what a reader needs to open the file;
+// - `first` (part 6): the first page, and everything it needs;
+// - `others` (part 7): each other page with what it alone needs;
+// - `shared` (part 8): what more than one of those needs;
+// - `rest` (part 9): the page tree, the outline, and everything else.
+//
+// The first two are written first and numbered last, so that each of the two
+// cross-reference tables is of one range.
+struct LinearizedLayout {
+    let document: CosDocument
+    let root: ObjectReference
+    var opening: ObjectReference[] = []
+    var first: ObjectReference[] = []
+    var others: ObjectReference[][] = []
+    var shared: ObjectReference[] = []
+    var rest: ObjectReference[] = []
+
+    // What each page needs, the page first.
+    var needed: ObjectReference[][] = []
+
+    init(_ document: CosDocument) throws(CosError) {
+        guard let root = document.trailer.get(.Root)?.referenceValue, let catalog = document.objects[root]?.dictionaryValue else {
+            throw .Invalid(what: "the trailer has no /Root")
+        }
+
+        self.document = document
+        self.root = root
+        var pages: ObjectReference[] = []
+        for page in document.pages {
+            guard let reference = page.reference else {
+                throw .Invalid(what: "a linearised file needs every page to be an indirect object")
+            }
+
+            pages.append(reference)
+        }
+
+        if pages.isEmpty {
+            throw .Invalid(what: "a linearised file needs a page")
+        }
+
+        // No page is reached but as itself, nor the catalog at all.
+        var stops = Set<ObjectReference>()
+        stops.insert(root)
+        for page in pages {
+            stops.insert(page)
+        }
+
+        var opened: CosObject[] = []
+        var outline: CosObject[] = []
+        var remaining = [catalog.get(.Pages) ?? .Null]
+        let isOutlineShown = catalog.name(CosName("PageMode"), resolver: document) == CosName("UseOutlines")
+        for position in 0..<catalog.count {
+            match catalog.key(at: position).text {
+                case "ViewerPreferences", "PageMode", "Threads", "OpenAction", "AcroForm" => opened.append(catalog.value(at: position))
+                case "Outlines"                                                           => outline.append(catalog.value(at: position))
+                case _                                                                    => remaining.append(catalog.value(at: position))
+            }
+        }
+
+        if let info = document.trailer.get(.Info) {
+            remaining.append(info)
+        }
+
+        // How many pages need each object.
+        var uses: [ObjectReference: Int] = [:]
+        for page in pages {
+            var dictionary = document.objects[page]!.dictionaryValue ?? CosDictionary()
+            dictionary.remove(.Parent)
+            var reached = [page]
+            reached.append(contentsOf: LinearizedLayout.reached(from: [.Dictionary(dictionary)], document, stops))
+            for reference in reached {
+                uses[reference] = (uses[reference] ?? 0) + 1
+            }
+
+            needed.append(reached)
+        }
+
+        // Each object to one part, the first here that wants it.
+        var taken = Set<ObjectReference>()
+        let outlined = LinearizedLayout.reached(from: outline, document, stops)
+        let elsewhere = LinearizedLayout.reached(from: remaining, document, stops)
+        let start = LinearizedLayout.reached(from: opened, document, stops)
+        var isElsewhere = Set<ObjectReference>()
+        for reference in elsewhere {
+            isElsewhere.insert(reference)
+        }
+
+        taken.insert(root)
+        opening.append(root)
+        if isOutlineShown {
+            LinearizedLayout.take(outlined, &taken, into: &opening)
+        } else {
+            // Theirs, whichever page needs them too.
+            LinearizedLayout.take(outlined, &taken, into: &rest)
+        }
+
+        LinearizedLayout.take(start, &taken, into: &opening)
+        LinearizedLayout.take(needed[0], &taken, into: &first)
+        for index in 1..<pages.count {
+            var own: ObjectReference[] = []
+            LinearizedLayout.take(needed[index].filter { uses[$0] == 1 && !isElsewhere.contains($0) }, &taken, into: &own)
+            others.append(own)
+        }
+
+        for index in 1..<pages.count {
+            LinearizedLayout.take(needed[index].filter { uses[$0]! > 1 }, &taken, into: &shared)
+        }
+
+        // The page tree before the outline.
+        let kept = rest
+        rest = []
+        LinearizedLayout.take(elsewhere, &taken, into: &rest)
+        rest.append(contentsOf: kept)
+    }
+
+    static fn take(_ references: ObjectReference[], _ taken: inout Set<ObjectReference>, into part: inout ObjectReference[]) {
+        for reference in references {
+            if taken.insert(reference) {
+                part.append(reference)
+            }
+        }
+    }
+
+    // What the objects refer to, and what that does, breadth first, without
+    // the objects to stop at.
+    static fn reached(from objects: CosObject[], _ document: CosDocument, _ stops: Set<ObjectReference>) -> ObjectReference[] {
+        var numbers: [ObjectReference: Int] = [:]
+        var order: ObjectReference[] = []
+        for object in objects {
+            CosDocument.reach(object, depth: 0, objects: document.objects, numbers: &numbers, order: &order)
+        }
+
+        var kept: ObjectReference[] = []
+        var next = 0
+        while next < order.count {
+            let reference = order[next]
+            if !stops.contains(reference), let object = document.objects[reference] {
+                kept.append(reference)
+                CosDocument.reach(object, depth: 0, objects: document.objects, numbers: &numbers, order: &order)
+            }
+
+            next += 1
+        }
+
+        return kept
+    }
+
+    // ---- The file -----------------------------------------------------------
+
+    // The file's bytes. The objects are written first, one after another,
+    // which gives their lengths; then what goes among them, each of a length
+    // known before what it says.
+    fn written(_ options: CosWriteOptions) throws(CosError) -> U8[] {
+        var settings = document.withIdentifier(options)
+        settings.crossReference = .Table
+        settings.objectStreams = false
+
+        // The second part of the file is numbered first.
+        var second = others.flatMap { $0 }
+        second.append(contentsOf: shared)
+        second.append(contentsOf: rest)
+        var numbers: [ObjectReference: Int] = [:]
+        for reference in second {
+            numbers[reference] = numbers.count + 1
+        }
+
+        let parameters = second.count + 1
+        var next = parameters + 1
+        for reference in opening {
+            numbers[reference] = next
+            next += 1
+        }
+
+        let encryption = settings.security == none ? none : next
+        next += encryption == none ? 0 : 1
+        let hints = next
+        next += 1
+        for reference in first {
+            numbers[reference] = next
+            next += 1
+        }
+
+        let count = next - 1
+        let writer = try LinearizedLayout.writer(count, settings)
+        for reference in opening {
+            try write(reference, numbers, settings, to: writer)
+        }
+
+        if let number = encryption, let security = settings.security {
+            try writer.write(.Dictionary(security.dictionary), as: ObjectReference(number: number), inObjectStream: false, encrypting: false)
+        }
+
+        let openingEnd = writer.bytesWritten
+        for reference in first {
+            try write(reference, numbers, settings, to: writer)
+        }
+
+        let firstEnd = writer.bytesWritten
+        for reference in second {
+            try write(reference, numbers, settings, to: writer)
+        }
+
+        let end = writer.bytesWritten
+        try writer.flush()
+        let body = writer.sink.bytes
+        let header = offset(opening[0], numbers, writer)
+
+        // The trailers, whose identifier is of the objects.
+        var trailer = CosDictionary()
+        writer.addTrailer(into: &trailer, size: count + 1, root: ObjectReference(number: numbers[root]!), info: document.trailer.get(.Info)?.referenceValue.flatMap { numbers[$0] }.map { ObjectReference(number: $0) }, encrypt: encryption.map { ObjectReference(number: $0) })
+        var last = CosDictionary()
+        last.set(.Size, .Integer(parameters as I64))
+        last.set(.ID, trailer.get(.ID)!)
+        let firstTrailer = try LinearizedLayout.text(.Dictionary(trailer), settings)
+        let lastTrailer = try LinearizedLayout.text(.Dictionary(last), settings)
+
+        // How much goes before the first object: the parameters, padded, and
+        // the first table, whose length does not depend on what it says.
+        let parametersLength = LinearizedLayout.parameters(parameters, LinearizedLayout.widest).count
+        let entriesLength = 20 * (count - parameters + 1)
+        let front = parametersLength + LinearizedLayout.firstHead(parameters, count).count + entriesLength + LinearizedLayout.firstTail(firstTrailer, previous: 0).count
+
+        // The hint stream, whose offsets are as if it were not there.
+        let tables = hintTables(numbers, writer, front, firstEnd: firstEnd)
+        var hintStream = CosStream(data: tables.encoded)
+        hintStream.dictionary.set(CosName("S"), .Integer(tables.pageTableLength as I64))
+        let hintWriter = try LinearizedLayout.writer(count, settings)
+        try hintWriter.writeStream(hintStream, as: ObjectReference(number: hints))
+        let hintAt = hintWriter.entries[hints - 1]!.fields.1
+        try hintWriter.flush()
+        let hintBytes = hintWriter.sink.bytes[hintAt..<hintWriter.sink.bytes.count].toArray()
+
+        // Where each object is.
+        let table = end + front + hintBytes.count
+        var entries = writer.entries
+        for index in 0..<count {
+            if let entry = entries[index] {
+                let at = entry.fields.1
+                entries[index] = .InUse(offset: at + front + (at >= openingEnd ? hintBytes.count : 0), generation: 0)
+            }
+        }
+
+        entries[parameters - 1] = .InUse(offset: header, generation: 0)
+        entries[hints - 1] = .InUse(offset: openingEnd + front, generation: 0)
+
+        let tableHead = "xref\n0 \(parameters)\n"
+        let values = (
+            length: table + tableHead.utf8.count + 20 * parameters + LinearizedLayout.lastTail(lastTrailer, start: header + parametersLength).count,
+            hintOffset: openingEnd + front,
+            hintLength: hintBytes.count,
+            firstPage: numbers[first[0]]!,
+            firstEnd: firstEnd + front + hintBytes.count,
+            pageCount: needed.count,
+            // The end of line before the first entry, as Acrobat has it.
+            mainTable: table + tableHead.utf8.count - 1,
+        )
+        var output = body[0..<header].toArray()
+        output.append(contentsOf: LinearizedLayout.parameters(parameters, values))
+        output.append(contentsOf: LinearizedLayout.firstHead(parameters, count))
+        for index in parameters - 1..<count {
+            output.append(utf8: entries[index]!.tableLine!)
+        }
+
+        output.append(contentsOf: LinearizedLayout.firstTail(firstTrailer, previous: table))
+        output.append(contentsOf: body[header..<openingEnd])
+        output.append(contentsOf: hintBytes)
+        output.append(contentsOf: body[openingEnd..<end])
+        output.append(utf8: tableHead)
+        output.append(utf8: CrossReferenceEntry.Free(next: 0, generation: 65535).tableLine!)
+        for index in 0..<parameters - 1 {
+            output.append(utf8: entries[index]!.tableLine!)
+        }
+
+        output.append(contentsOf: LinearizedLayout.lastTail(lastTrailer, start: header + parametersLength))
+        return output
+    }
+
+    fn write(_ reference: ObjectReference, _ numbers: [ObjectReference: Int], _ settings: CosWriteOptions, to writer: CosWriter<MemoryStream>) throws(CosError) {
+        let object = reference == root ? document.catalogObject(root, settings) : document.objects[reference]!
+        try writer.write(try CosDocument.renumbered(object, depth: 0, numbers: numbers), as: ObjectReference(number: numbers[reference]!))
+    }
+
+    fn offset(_ reference: ObjectReference, _ numbers: [ObjectReference: Int], _ writer: CosWriter<MemoryStream>) -> Int {
+        return writer.entries[numbers[reference]! - 1]!.fields.1
+    }
+
+    // `front` is how much goes before the first object.
+    fn hintTables(_ numbers: [ObjectReference: Int], _ writer: CosWriter<MemoryStream>, _ front: Int, firstEnd: Int) -> HintTables {
+        // Where each part's objects end is where the next begins.
+        var order = first
+        order.append(contentsOf: others.flatMap { $0 })
+        order.append(contentsOf: shared)
+        order.append(contentsOf: rest)
+        var lengths: [ObjectReference: Int] = [:]
+        for index in 0..<order.count {
+            let end = index + 1 < order.count ? offset(order[index + 1], numbers, writer) : writer.bytesWritten
+            lengths[order[index]] = end - offset(order[index], numbers, writer)
+        }
+
+        var groups = first
+        groups.append(contentsOf: shared)
+        var places: [ObjectReference: Int] = [:]
+        for index in 0..<groups.count {
+            places[groups[index]] = index
+        }
+
+        let start = offset(first[0], numbers, writer)
+        var pages = [HintTables.Page(objectCount: first.count, length: firstEnd - start, shared: [])]
+        for index in 0..<others.count {
+            var length = 0
+            for reference in others[index] {
+                length += lengths[reference]!
+            }
+
+            pages.append(HintTables.Page(objectCount: others[index].count, length: length, shared: needed[index + 1].compactMap { places[$0] }))
+        }
+
+        return HintTables(
+            firstPageOffset: start + front,
+            pages: pages,
+            firstSharedNumber: shared.isEmpty ? 0 : numbers[shared[0]]!,
+            firstSharedOffset: shared.isEmpty ? 0 : offset(shared[0], numbers, writer) + front,
+            firstPageShared: first.count,
+            sharedLengths: groups.map { lengths[$0]! },
+        )
+    }
+
+    // ---- What goes among the objects ----------------------------------------
+
+    // A writer that expects so many objects.
+    static fn writer(_ count: Int, _ settings: CosWriteOptions) throws(CosError) -> CosWriter<MemoryStream> {
+        let writer = CosWriter(sink: MemoryStream(), options: settings)
+        for _ in 0..<count {
+            _ = try writer.reserve()
+        }
+
+        return writer
+    }
+
+    static fn text(_ object: CosObject, _ settings: CosWriteOptions) throws(CosError) -> U8[] {
+        var encoder = CosEncoder(limits: settings.limits)
+        try encoder.object(object)
+        return encoder.bytes
+    }
+
+    static let widest: (length: Int, hintOffset: Int, hintLength: Int, firstPage: Int, firstEnd: Int, pageCount: Int, mainTable: Int) = (length: 0, hintOffset: 0, hintLength: 0, firstPage: 0, firstEnd: 0, pageCount: 0, mainTable: 0)
+
+    // The linearisation parameter dictionary (Table F.1), its numbers padded
+    // so that it is of one length whatever they are.
+    static fn parameters(_ number: Int, _ values: (length: Int, hintOffset: Int, hintLength: Int, firstPage: Int, firstEnd: Int, pageCount: Int, mainTable: Int)) -> U8[] {
+        return "\(number) 0 obj\n<</Linearized 1/L \(padded(values.length))/H[\(padded(values.hintOffset)) \(padded(values.hintLength))]/O \(padded(values.firstPage))/E \(padded(values.firstEnd))/N \(padded(values.pageCount))/T \(padded(values.mainTable))>>\nendobj\n".utf8.toArray()
+    }
+
+    static fn padded(_ value: Int) -> String {
+        var text = "\(value)"
+        while text.utf8.count < 10 {
+            text += " "
+        }
+
+        return text
+    }
+
+    static fn firstHead(_ parameters: Int, _ count: Int) -> U8[] => "xref\n\(parameters) \(count - parameters + 1)\n".utf8.toArray()
+
+    // The trailer of the first table, with where the main one is; its own
+    // `startxref` is not read.
+    static fn firstTail(_ trailer: U8[], previous: Int) -> U8[] {
+        var bytes = "trailer\n".utf8.toArray()
+        bytes.append(contentsOf: trailer[0..<trailer.count - 2])
+        bytes.append(utf8: "/Prev \(padded(previous))>>\nstartxref\n0\n%%EOF\n")
+        return bytes
+    }
+
+    static fn lastTail(_ trailer: U8[], start: Int) -> U8[] {
+        var bytes = "trailer\n".utf8.toArray()
+        bytes.append(contentsOf: trailer)
+        bytes.append(utf8: "\nstartxref\n\(start)\n%%EOF\n")
+        return bytes
+    }
+}
