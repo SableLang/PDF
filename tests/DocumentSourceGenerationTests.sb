@@ -229,9 +229,20 @@ fn aComposeErrorIsThrownBeforeAnythingIsWritten() {
 }
 
 @test
-fn aDocumentWithNoPageIsNoBytes() {
+fn aDocumentWithNoPageIsAnEmptyA4Page() throws {
     let document = Document.create { _ in }
-    expect(try! document.generatePdf().isEmpty)
+    let file = PdfInspector(bytes: try document.generatePdf())
+    require(file.pageCount == 1)
+    expect(file.page(0).width == 595 && file.page(0).height == 842 && file.page(0).text.isEmpty)
+    expect(try document.generateImages().count == 1 && document.generateSvg().count == 1)
+    // So is a part of a merged document without one.
+    let small = Document.create { container in
+        container.page { page in page.size(PageSizes.a6) }
+    }
+
+    let merged = PdfInspector(bytes: try Document.merge(small, document, small).generatePdf())
+    require(merged.pageCount == 3)
+    expect(merged.page(1).width == 595 && merged.page(2).width == merged.page(0).width && merged.page(0).width < 595)
 }
 
 // ---- The preview ----------------------------------------------------------------

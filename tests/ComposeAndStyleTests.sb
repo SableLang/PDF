@@ -117,3 +117,57 @@ fn whatRemembersAPlacePassesAllOn() {
         return element
     }
 }
+
+@test
+fn styledContentOfAMethodGoesOnOverThePages() {
+    fn long(_ container: Container) {
+        container.mock("long").continuousBlock(width: 80, height: 120)
+    }
+
+    LayoutTest.havingSpace(width: 100, height: 100)
+        .forContent { container in container.style(padded).compose(long) }
+        .expectDrawResult { document in
+            document.page { page in
+                page.requiredArea(width: 100, height: 100)
+                page.mock("long").position(x: 10, y: 10).size(width: 80, height: 80)
+            }
+
+            document.page { page in
+                page.requiredArea(width: 100, height: 60)
+                page.mock("long").position(x: 10, y: 10).size(width: 80, height: 80)
+            }
+        }
+}
+
+@test
+fn aMethodIsUsedAgainWithOtherArguments() {
+    fn row(_ name: String, _ height: F32) -> (Container) -> Void => { container in container.mock(name).solidBlock(width: 50, height: height) }
+
+    LayoutTest.havingSpace(width: 100, height: 100)
+        .forContent { container in
+            container.column { column in
+                column.item().compose(row("first", 20))
+                column.item().compose(row("second", 30))
+            }
+        }
+        .expectDrawResult { document in
+            document.page { page in
+                page.requiredArea(width: 50, height: 50)
+                page.mock("first").position(x: 0, y: 0).size(width: 100, height: 20)
+                page.mock("second").position(x: 0, y: 20).size(width: 100, height: 30)
+            }
+        }
+}
+
+@test
+fn aStyleUnderAConditionAndContentWithoutAPlaceRememberWhereTheyWereCalled() {
+    let container = Container.detached()
+    _ = container.styleIf(true, padded, named: "padded")
+    let pointer = container.child as! SourceCodePointer
+    expect(pointer.methodName == "padded" && pointer.calledFrom.contains("aStyleUnderACondition") && pointer.filePath.contains("ComposeAndStyleTests.sb"))
+
+    let content = Container()
+    require(content.codeLocation == none)
+    Container.detached().element(content)
+    expect(content.codeLocation!.file.contains("ComposeAndStyleTests.sb"))
+}

@@ -8,7 +8,8 @@ import Pdf.Layout
 /// time the document is generated; it cannot be made otherwise.
 ///
 /// Every page set added with `page(_:)` starts on a new page and has its
-/// own size, margins and slots.
+/// own size, margins and slots. A document that adds none, and such a part
+/// of a merged one, is one empty A4 page.
 ///
 /// ```sable
 /// let document = Document.create { container in
@@ -95,6 +96,12 @@ public final class DocumentContainer {
     }
 
     fn elements(_ start: Int, _ end: Int) -> Element[] {
+        if start == end {
+            let page = Page(composeErrors: composeErrors)
+            page.compose(page.body)
+            return [page]
+        }
+
         var found: Element[] = []
         for index in start..<end {
             if isTagged && end - start > 1 {

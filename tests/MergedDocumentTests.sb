@@ -6,6 +6,8 @@ module MergedDocumentTests
 
 import Sable.Testing
 import Pdf
+import Pdf.Cos
+import Pdf.Interactive
 import Pdf.Layout
 import Sable.Text
 
@@ -91,4 +93,39 @@ fn composeAddsEveryPartAsAPartOfItsOwn() {
     let container = DocumentContainer()
     merged.compose(container)
     expect(container.pages.count == 3 && container.parts.count == 2)
+}
+
+@test(arguments: [false, true])
+fn aLinkLeadsToTheSectionOfItsOwnPart(_ isContinuous: Bool) throws {
+    // Each part has a page that links to its section of the same name, on
+    // the page after it.
+    let part = Document.create { container in
+        container.page { page in
+            page.size(PageSizes.a6)
+            _ = page.content().sectionLink("totals").width(40).height(20)
+        }
+
+        container.page { page in
+            page.size(PageSizes.a6)
+            _ = page.content().section("totals").width(40).height(20)
+        }
+    }
+
+    let merged = Document.merge(part, part)
+    if isContinuous {
+        merged.useContinuousPageNumbers()
+    }
+
+    let file = try CosDocument.parse(try merged.generatePdf())
+    let pages = file.pages
+    require(pages.count == 4)
+    let names = file.catalog!.dictionary(CosName("Names"), resolver: file)!.dictionary(CosName("Dests"), resolver: file)!
+    let destinations = NameTree(names, resolver: file)
+    for (from, to) in [(0, 1), (2, 3)] {
+        let links = pages[from].dictionary.array(CosName("Annots"), resolver: file)!
+        require(links.count == 1)
+        let name = links[0].resolved(file).dictionaryValue!.string(CosName("Dest"))!.textValue
+        let goal = destinations.value(of: name)?.resolved(file).arrayValue
+        expect(goal?[0].referenceValue == pages[to].reference, "page \(from) by \(name)")
+    }
 }

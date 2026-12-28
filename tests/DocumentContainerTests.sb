@@ -29,3 +29,13 @@ fn partsSplitThePageSets() {
     let parts = container.parts
     expect(parts.count == 2 && parts[0].children().count == 2 && parts[1].children().count == 1)
 }
+
+@test
+fn aPartWithoutAPageSetIsAnEmptyPage() {
+    let container = DocumentContainer()
+    expect(container.pages.isEmpty && container.content.measure(.max) == .fullRender(width: 595, height: 842))
+    container.beginPart()
+    container.beginPart()
+    container.page { _ in }
+    expect(container.parts.map { $0.children().count } == [1, 1])
+}

@@ -1,8 +1,7 @@
 module MultiColumnTests
 
 // MultiColumn: QuestPDF.LayoutTests' MultiColumnTests (its one test, a
-// dynamic component poured into columns; the component of #51 is stood in
-// for below) and ColumnTests.ItemsFlowAcrossColumnsOfMultiColumn (in
+// dynamic component poured into columns) and ColumnTests.ItemsFlowAcrossColumnsOfMultiColumn (in
 // ColumnTests), on the layout test engine (Pdf.Testing). QuestPDF has no
 // others; added: two and three columns over pages, balancing on the last
 // page only, the spacer in every gap between used columns and none after
@@ -45,31 +44,15 @@ fn expectItems(_ page: ExpectedPageLayoutDescriptor, from first: Int, count: Int
     }
 }
 
-// What a dynamic component does (#51): one item a page, five in all, each
-// counted when drawn.
-final class Counter: Element, Stateful {
+// One item each time it is composed, five in all.
+struct Counter: StatefulDynamicComponent {
     var state = 1
 
-    override fn measure(_ available: Size) -> SpacePlan {
-        if state > 5 {
-            return .empty()
-        }
-
-        return state == 5 ? .fullRender(width: 100, height: 50) : .partialRender(width: 100, height: 50)
-    }
-
-    override fn draw(_ available: Size) {
+    mutating fn compose(_ context: DynamicContext) -> DynamicComponentComposeResult {
+        let index = state
+        let content = context.createElement { container in container.mock("item\(index)").solidBlock(width: 100, height: 50) }
         state += 1
-    }
-
-    fn resetState(hard: Bool) {
-        state = 1
-    }
-
-    fn saveState() -> any Any => state
-
-    fn restoreState(_ value: any Any) {
-        state = value as! Int
+        return DynamicComponentComposeResult(content: content, hasMoreContent: index < 5)
     }
 }
 
@@ -80,28 +63,27 @@ fn dynamicComponent() {
     let test = LayoutTest.havingSpace(width: 400, height: 200)
     test.forContent { content in
         content.shrink().multiColumn { columns in
-            _ = columns.content().mock("dynamic").attach(Counter())
+            columns.content().dynamic(Counter())
         }
     }
 
-    // The counter's state after each column it is drawn in: one item a
-    // column, two columns a page (the old per-page states were 3, 5, 6).
+    // One item a column, two columns a page.
     test.expectDrawResult { document in
         document.page { page in
             page.requiredArea(width: 400, height: 50)
-            page.mock("dynamic").position(x: 0, y: 0).size(width: 200, height: 50).state(2)
-            page.mock("dynamic").position(x: 200, y: 0).size(width: 200, height: 50).state(3)
+            page.mock("item1").position(x: 0, y: 0).size(width: 200, height: 50)
+            page.mock("item2").position(x: 200, y: 0).size(width: 200, height: 50)
         }
 
         document.page { page in
             page.requiredArea(width: 400, height: 50)
-            page.mock("dynamic").position(x: 0, y: 0).size(width: 200, height: 50).state(4)
-            page.mock("dynamic").position(x: 200, y: 0).size(width: 200, height: 50).state(5)
+            page.mock("item3").position(x: 0, y: 0).size(width: 200, height: 50)
+            page.mock("item4").position(x: 200, y: 0).size(width: 200, height: 50)
         }
 
         document.page { page in
             page.requiredArea(width: 400, height: 50)
-            page.mock("dynamic").position(x: 0, y: 0).size(width: 200, height: 50).state(6)
+            page.mock("item5").position(x: 0, y: 0).size(width: 200, height: 50)
         }
     }
 }

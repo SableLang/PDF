@@ -1,0 +1,64 @@
+module ContentPreparationTests
+
+// ContentPreparation: what a document says of all its content (its text
+// style, its direction, how its images are made) reaches what is inside a
+// text, and what a lazy or a dynamic component makes late (#43).
+
+import Sable.Drawing.{ Image as Picture, Png, Rgba8 }
+import Sable.Testing
+import Pdf
+import Pdf.Layout
+import Pdf.Testing
+import Pdf.Text
+
+let photo: U8[] = Png.encode(Picture(width: 400, height: 300) { x, y in Rgba8(r: ((x * 97 + y * 57) % 256) as U8, g: ((x * y * 31) % 256) as U8, b: ((x * 13 + y * y) % 251) as U8) })
+
+fn body(_ container: Container) {
+    container.width(160).column { column in
+        column.item().text("Late")
+        column.item().width(72).image(photo)
+    }
+}
+
+struct Late: DynamicComponent {
+    mutating fn compose(_ context: DynamicContext) -> DynamicComponentComposeResult {
+        return DynamicComponentComposeResult(content: context.createElement(body), hasMoreContent: false)
+    }
+}
+
+fn file(_ place: @escaping (Container) -> Void) throws -> PdfInspector {
+    let settings = DocumentSettings()
+    settings.imageRasterDpi = 36
+    settings.contentDirection = .RightToLeft
+    return PdfInspector(bytes: try Document.create { container in
+        container.page { page in
+            page.size(200, 300)
+            page.defaultTextStyle { $0.fontSize(30) }
+            place(page.content())
+        }
+    }.withSettings(settings).generatePdf())
+}
+
+@test
+fn whatTheDocumentSaysReachesContentMadeLate() throws {
+    let plain = try file(body)
+    let places: (String, (Container) -> Void)[] = [
+        ("plain", body),
+        ("lazy", { container in container.`lazy`(body) }),
+        ("cached", { container in container.lazyWithCache(body) }),
+        ("dynamic", { container in container.dynamic(Late()) }),
+        ("text", { container in
+            container.text { text in body(text.element()) }
+        }),
+    ]
+
+    for (name, place) in places {
+        let read = try file(place)
+        let run = read.page(0).glyphRuns[0]
+        // At the right of the page, in the page's size.
+        expect(read.page(0).text.contains("Late") && run.size == 30 && run.x > 100, "\(name): \(run)")
+        expect((run.x - plain.page(0).glyphRuns[0].x).abs() < 0.01, "\(name): \(run.x)")
+        // 72 points at 36 pixels an inch.
+        expect(read.images.map { $0.width } == [36], "\(name): \(read.images)")
+    }
+}

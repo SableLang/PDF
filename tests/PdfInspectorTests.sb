@@ -260,3 +260,24 @@ fn aFileQpdfWroteIsReadAlike() throws {
     expect(theirs.images.count == ours.images.count && theirs.outline.map { $0.1 } == ours.outline.map { $0.1 })
     expect(theirs.structureTree?.outline == ours.structureTree?.outline && theirs.xmp == ours.xmp)
 }
+
+@test
+fn readsWhereTheLinksAre() throws {
+    let file = PdfInspector(bytes: try Document.create { container in
+        container.page { page in
+            page.size(200, 100)
+            page.margin(10)
+            page.content().column { column in
+                _ = column.item().width(40).height(20).hyperlink("https://example.com").width(40).height(20)
+                _ = column.item().paddingLeft(30).width(50).height(10).sectionLink("totals").width(50).height(10)
+                _ = column.item().section("totals").height(5)
+            }
+        }
+    }.generatePdf())
+
+    let links = file.page(0).links
+    require(links.count == 2, "\(links)")
+    // From the page's lower left corner, as the file has it.
+    expect(links[0].uri == "https://example.com" && links[0].destination == none && links[0].rect == [10, 70, 50, 90], "\(links[0])")
+    expect(links[1].uri == none && links[1].destination == "totals" && links[1].rect == [40, 60, 90, 70], "\(links[1])")
+}
