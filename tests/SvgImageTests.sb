@@ -7,6 +7,7 @@ module SvgImageTests
 import Sable.Concurrency
 import Sable.IO
 import Sable.Testing
+import Sable.Text
 import Pdf.Layout
 import Pdf.Svg
 
@@ -102,4 +103,32 @@ fn nothingElseIs(_ href: String) {
 @test
 fn aFileThatIsThereIsRead() {
     expect(SvgResources.read("package.sb")!.count > 100 && SvgResources.read("no-such-file.png") == none && SvgResources.read("src") == none)
+}
+
+// ---- Any text ------------------------------------------------------------------
+
+// Whatever is read either is an image or throws; it never traps.
+fn readAny(_ svg: String) {
+    if let image = try? SvgImage.fromText(svg) {
+        _ = image.aspectRatio
+    }
+}
+
+@fuzz
+fn readAnyText(_ data: U8[:]) {
+    readAny(.fromUtf8Lossy(data))
+}
+
+// The same inside an <svg>, where the shapes, the styles and the paths are.
+@fuzz
+fn readAnyContent(_ data: U8[:]) {
+    readAny("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'>\(String.fromUtf8Lossy(data))</svg>")
+}
+
+@test
+fn randomTextNeverTraps() {
+    forAll { (data: U8[]) in
+        readAny(.fromUtf8Lossy(data))
+        readAny("<svg xmlns='http://www.w3.org/2000/svg'><path d='\(String.fromUtf8Lossy(data))'/></svg>")
+    }
 }

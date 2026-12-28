@@ -99,3 +99,30 @@ fn aCopyIsMadeOnceOnManyThreads() {
     let other = try! image.version(filling: Size(width: 30, height: 20), dpi: 72, quality: .High)
     expect(other.id != ids[0])
 }
+
+// ---- Any bytes -----------------------------------------------------------------
+
+// Whatever is read either is an image or throws; it never traps.
+@fuzz
+fn readAnyBytes(_ data: U8[]) {
+    _ = try? Image.fromBinaryData(data)
+}
+
+// The same, a PNG and a JPEG with a byte changed.
+@fuzz
+fn readDamagedImages(_ at: U16, _ byte: U8) {
+    let pixels = Drawing.Image<Rgba8>(width: 8, height: 8) { x, y in Rgba8(r: U8(x * 30), g: U8(y * 30), b: 90) }
+    for image in [Png.encode(pixels), Jpeg.encode(pixels)] {
+        var encoded = image
+        encoded[(at as Int) % encoded.count] = byte
+        _ = try? Image.fromBinaryData(encoded)
+    }
+}
+
+@test
+fn randomAndDamagedBytesNeverTrap() {
+    forAll { (data: U8[], at: U16, byte: U8) in
+        readAnyBytes(data)
+        readDamagedImages(at, byte)
+    }
+}
