@@ -1,0 +1,70 @@
+module BenchBook
+
+// What the text benchmarks (#58) set: a book of about 170 KB, the length of
+// the one QuestPDF's benchmarks set, made of placeholder words from a fixed
+// seed, so that it is the same everywhere and nothing is downloaded or kept
+// here. Chapters of paragraphs, each paragraph on lines of about 70
+// characters, as a book's text file has them.
+
+import Sable.Math
+import Pdf
+import Pdf.Layout
+import Sable.Time.{ OffsetDateTime }
+
+let bookLength = 170_000
+
+/// A book's text, whole and in lines.
+public struct Book {
+    public let text: String
+    public let lines: String[]
+
+    public init() {
+        var generator = Pcg64(seed: 1865)
+        var lines: String[] = []
+        var length = 0
+        var paragraphs = 0
+        while length < bookLength {
+            if paragraphs % 20 == 0 {
+                lines.append("CHAPTER \(paragraphs / 20 + 1). \(Placeholders.label(using: &generator))")
+                lines.append("")
+            }
+
+            var line = ""
+            for word in Placeholders.paragraph(using: &generator).split(separator: ' ') {
+                if line.utf8.count + word.utf8.count > 70 {
+                    lines.append(line)
+                    length += line.utf8.count + 1
+                    line = ""
+                }
+
+                line += (line.isEmpty ? "" : " ") + word
+            }
+
+            lines.append(line)
+            lines.append("")
+            length += line.utf8.count + 2
+            paragraphs += 1
+        }
+
+        self.lines = lines
+        self.text = lines.joined(separator: "\n")
+    }
+}
+
+/// What every benchmark of a document has set: the fonts of the library alone,
+/// and no search for what is wrong with a layout.
+public fn prepare() {
+    Settings.useSystemFonts = false
+    Settings.enableDetailedLayoutErrors = false
+    Settings.throwOnMissingTextGlyphs = false
+    Settings.enableCaching = true
+}
+
+/// The document's dates fixed, so that its bytes are.
+public fn dated(_ document: Document) -> Document {
+    let date = OffsetDateTime.of(year: 2026, month: 1, day: 1, offset: .utc)!
+    let metadata = DocumentMetadata()
+    metadata.creationDate = date
+    metadata.modifiedDate = date
+    return document.withMetadata(metadata)
+}

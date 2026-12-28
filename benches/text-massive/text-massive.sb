@@ -1,0 +1,33 @@
+module TextMassiveBench
+
+// A whole book as one text (#58, after QuestPDF's
+// TextBenchmarks.SingleTextInstanceWithMassiveContent): what one text of
+// many paragraphs costs to break into lines and to page.
+
+import Sable.Testing
+import BenchBook
+import Pdf
+import Pdf.Cos
+import Pdf.Text
+
+/// The document of one text, to its bytes.
+@bench
+fn oneText(_ b: Bencher) {
+    prepare()
+    let book = Book()
+    let document = dated(.create { container in
+        container.page { page in
+            page.size(PageSizes.a4)
+            page.margin(2.cm())
+            page.defaultTextStyle { $0.fontSize(10) }
+            page.content().text(book.text)
+        }
+    })
+
+    let bytes = try! document.generatePdf()
+    let pages = (try! CosDocument.parse(bytes)).pages.count
+    b.bytesPerIteration = bytes.count
+    b.itemsPerIteration = pages
+    let length = b.iterate { (try! document.generatePdf()).count }
+    b.check("\(pages) pages, \(length) bytes")
+}

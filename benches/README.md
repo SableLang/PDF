@@ -1,0 +1,76 @@
+# Benchmarks
+
+Each directory holds a `@bench` program; `sable bench` finds them here and
+builds them against the library.
+
+```bash
+sable bench
+```
+
+```bash
+sable bench --counters --metric processor
+```
+
+One of them, by a part of its name:
+
+```bash
+sable bench TablesBench
+```
+
+| Benchmark | What it measures |
+|---|---|
+| `canvas-record` | recording a page of 331 commands, and that it allocates nothing |
+| `text-massive` | a book of 170 KB as one text: breaking its paragraphs into lines, and paging it |
+| `text-many` | the same book with a text for each of its lines, in a column: what an element costs |
+| `images` | three photographs of 1500 × 2000 pixels at three sizes: decoding, resampling, encoding |
+| `tables` | 1,000 rows of 8 columns with a header on every page and cells over two rows; 200 rows of 50 columns |
+
+`book/` is not a benchmark but what they share: the book, the settings and
+fixed dates. Each uses the library's own fonts alone, and generates to
+memory. A benchmark's check is its page count and its length in bytes, so a
+document that differs from one iteration or process to the next fails it.
+
+The book is placeholder text from a fixed seed, and the photographs are
+made as the program starts: no file of QuestPDF's is here. Its words are few
+and repeat more than a real book's do, which favours whatever is cached by
+word. The photographs are baseline JPEGs, so progressive decoding is not
+measured (#8).
+
+## First measurements
+
+2026-12-28, Apple M1 Max, Sable 0.28.0, processor time (median):
+
+| Benchmark | Time | Pages |
+|---|---|---|
+| `TextMassiveBench.oneText` | 251 ms | 58 |
+| `TextManyBench.aTextALine` | 278 ms | 81 |
+| `ImagesBench.threePhotographs` | 163 ms | 3 |
+| `TablesBench.aThousandRows` | 592 ms | 34 |
+| `TablesBench.fiftyColumns` | 323 ms | 4 |
+
+QuestPDF's own numbers have not been taken: that needs .NET and its package,
+which this repository does not use.
+
+## Comparing
+
+A change against another commit, with the significance of each difference:
+
+```bash
+sable bench --compare origin/master
+```
+
+## In CI, and the targets
+
+`.github/workflows/benchmarks.yml` runs them nightly at 04:00 UTC on master,
+on a pull request that changes the workflow, its script or the targets, and
+on a branch when asked:
+
+```bash
+gh workflow run benchmarks.yml --ref <branch>
+```
+
+Its summary compares each count with the last successful master run's. What
+fails it is a missed target, or a benchmark that fails its check. To add a
+target, give [targets.toml](targets.toml) a `[[target]]` with the
+benchmark's name and what it may use at most; that file says how the present
+ones were come to.

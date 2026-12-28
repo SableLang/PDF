@@ -1,0 +1,72 @@
+# The targets the benchmarks workflow (.github/workflows/benchmarks.yml)
+# holds benchmarks to: one [[target]] each, by the name 'sable bench' gives
+# (Module.function). A run fails when a benchmark misses one. Read by
+# tools/bench/report.py.
+#
+# What a target may limit, each at most, of one operation:
+#   instructions, allocations, bytes, retains — counts, and checked;
+#   ms — a time, shown beside the measured one and checked only where
+#     'check_time = true': GitHub's runners are not one machine.
+#
+# How these were come to: measured on 2026-12-28 on an Apple M1 Max with
+# Sable 0.28.0. Allocations, bytes and retains are what was measured and a
+# tenth more. Instructions are what was measured and half more, since the
+# runner is x86-64, whose count of the same work is another: tighten them
+# from the first nightly run's numbers. Lower a target when the library
+# gets better; raising one says why in its commit.
+#
+# A [[known-failure]] is a benchmark that fails its own check, reported
+# without failing the run:
+#
+#   [[known-failure]]
+#   bench = "Module.function"
+#   reason = "what varies from one launch to another"
+#   issue = "#N"
+
+[[target]]
+bench = "CanvasRecordBench.recordingAPage"
+source = "recording a page allocates nothing (#32)"
+instructions = 287_000
+allocations = 0
+bytes = 0
+retains = 32
+
+[[target]]
+bench = "ImagesBench.threePhotographs"
+source = "#58: the first measurement"
+instructions = 3_860_000_000
+allocations = 7_510
+bytes = 234_000_000
+retains = 79_200
+
+[[target]]
+bench = "TablesBench.aThousandRows"
+source = "#58: the first measurement"
+instructions = 9_740_000_000
+allocations = 8_180_000
+bytes = 1_590_000_000
+retains = 19_800_000
+
+[[target]]
+bench = "TablesBench.fiftyColumns"
+source = "#58: the first measurement"
+instructions = 5_870_000_000
+allocations = 3_410_000
+bytes = 1_450_000_000
+retains = 8_860_000
+
+[[target]]
+bench = "TextManyBench.aTextALine"
+source = "#58: the first measurement"
+instructions = 5_550_000_000
+allocations = 3_550_000
+bytes = 723_000_000
+retains = 10_600_000
+
+[[target]]
+bench = "TextMassiveBench.oneText"
+source = "#58: the first measurement"
+instructions = 4_090_000_000
+allocations = 897_000
+bytes = 1_500_000_000
+retains = 5_910_000

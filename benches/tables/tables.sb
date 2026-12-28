@@ -1,0 +1,89 @@
+module TablesBench
+
+// Tables (#58), which QuestPDF has no benchmark of: where a report's time
+// goes. One long, its header on each page and a cell in ten over two rows;
+// one of 50 columns.
+
+import Sable.Testing
+import BenchBook
+import Pdf
+import Pdf.Cos
+import Pdf.Layout
+import Pdf.Text
+
+fn measure(_ b: Bencher, _ document: Document) {
+    let bytes = try! document.generatePdf()
+    let pages = (try! CosDocument.parse(bytes)).pages.count
+    b.bytesPerIteration = bytes.count
+    b.itemsPerIteration = pages
+    let length = b.iterate { (try! document.generatePdf()).count }
+    b.check("\(pages) pages, \(length) bytes")
+}
+
+/// 1,000 rows of 8 columns, on A4 on its side.
+@bench
+fn aThousandRows(_ b: Bencher) {
+    prepare()
+    measure(b, dated(.create { container in
+        container.page { page in
+            page.size(PageSizes.a4.landscape())
+            page.margin(1.cm())
+            page.defaultTextStyle { $0.fontSize(9) }
+            page.content().table { table in
+                table.columns { columns in
+                    columns.fixed(40)
+                    for _ in 1..<8 {
+                        columns.flex()
+                    }
+                }
+
+                table.header { header in
+                    for column in 0..<8 {
+                        header.cell().borderBottom(1).padding(3).text("Column \(column + 1)")
+                    }
+                }
+
+                for row in 0..<1000 {
+                    // The first cell of every tenth row is the next one's too.
+                    if row % 10 != 1 {
+                        table.cell().rowSpan(row % 10 == 0 ? 2 : 1).border(0.5).padding(3).text("\(row + 1)")
+                    }
+
+                    for column in 1..<8 {
+                        table.cell().row(U32(row + 1)).column(U32(column + 1)).border(0.5).padding(3).text("Cell \(row + 1).\(column + 1)")
+                    }
+                }
+            }
+        }
+    }))
+}
+
+/// 200 rows of 50 columns, some of a width and some of a share.
+@bench
+fn fiftyColumns(_ b: Bencher) {
+    prepare()
+    measure(b, dated(.create { container in
+        container.page { page in
+            page.size(PageSizes.a2.landscape())
+            page.margin(1.cm())
+            page.defaultTextStyle { $0.fontSize(7) }
+            page.content().table { table in
+                table.columns { columns in
+                    for column in 0..<50 {
+                        if column % 5 == 0 {
+                            columns.fixed(40)
+                        } else {
+                            columns.flex(F32(column % 3 + 1))
+                        }
+                    }
+                }
+
+                for row in 0..<200 {
+                    for column in 0..<50 {
+                        table.cell().border(0.25).padding(2).text("\(row * column)")
+                    }
+                }
+            }
+        }
+    }))
+}

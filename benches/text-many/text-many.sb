@@ -1,0 +1,38 @@
+module TextManyBench
+
+// A book with a text for each of its lines (#58, after QuestPDF's
+// TextBenchmarks.ManyShortTextInstances): what an element of text costs, and
+// a column of 3,000 of them.
+
+import Sable.Testing
+import BenchBook
+import Pdf
+import Pdf.Cos
+import Pdf.Text
+
+/// The document of a text a line, to its bytes.
+@bench
+fn aTextALine(_ b: Bencher) {
+    prepare()
+    let book = Book()
+    let document = dated(.create { container in
+        container.page { page in
+            page.size(PageSizes.a4)
+            page.margin(2.cm())
+            page.defaultTextStyle { $0.fontSize(10) }
+            page.content().column { column in
+                column.spacing(5)
+                for line in book.lines {
+                    column.item().text(line)
+                }
+            }
+        }
+    })
+
+    let bytes = try! document.generatePdf()
+    let pages = (try! CosDocument.parse(bytes)).pages.count
+    b.bytesPerIteration = bytes.count
+    b.itemsPerIteration = pages
+    let length = b.iterate { (try! document.generatePdf()).count }
+    b.check("\(pages) pages, \(length) bytes")
+}

@@ -1,0 +1,67 @@
+module ImagesBench
+
+// Three photographs, each on a page (#58, after QuestPDF's
+// ImageBenchmarks.GeneratePdf): what decoding, resampling and encoding cost.
+// At 72 dots an inch the first is used as it is, and the others are made
+// smaller.
+//
+// QuestPDF's photographs are not here: these are made as the program starts,
+// waves of color with edges and noise in them, so that they compress as a
+// photograph does. They are baseline JPEGs, where QuestPDF's are progressive.
+
+import Sable.Drawing.{ Jpeg, Rgba8 }
+import Sable.Drawing.{ Image as Picture }
+import Sable.Math
+import Sable.Testing
+import BenchBook
+import Pdf
+import Pdf.Cos
+
+fn photograph(seed: U64) -> U8[] {
+    var generator = Pcg64(seed: seed)
+    let phase = F32(seed)
+    var picture = Picture(width: 1500, height: 2000, fill: Rgba8(r: 0, g: 0, b: 0))
+    for y in 0..<2000 {
+        for x in 0..<1500 {
+            let u = F32(x) / 1500
+            let v = F32(y) / 2000
+            // A dark shape before a bright ground.
+            let isShape = (u - 0.5) * (u - 0.5) + (v - 0.6) * (v - 0.6) < 0.06
+            let light: F32 = isShape ? 0.35 : 0.8
+            let noise = F32(generator.next() & 15) - 8
+            let red = (0.5 + 0.5 * F32.sin(6 * u + phase)) * light * 255 + noise
+            let green = (0.5 + 0.5 * F32.sin(5 * v + 2 * phase)) * light * 255 + noise
+            let blue = (0.5 + 0.5 * F32.sin(4 * (u + v) + 3 * phase)) * light * 255 + noise
+            picture[x, y] = Rgba8(r: level(red), g: level(green), b: level(blue))
+        }
+    }
+
+    return Jpeg.encode(picture, quality: 75)
+}
+
+fn level(_ value: F32) -> U8 => U8(value.maximum(0).minimum(255))
+
+/// The document of three photographs, to its bytes.
+@bench
+fn threePhotographs(_ b: Bencher) {
+    prepare()
+    let photographs = [photograph(seed: 1), photograph(seed: 2), photograph(seed: 3)]
+    let sizes = [PageSize(1500, 2000), PageSize(750, 1000), PageSize(300, 400)]
+    let settings = DocumentSettings()
+    settings.imageRasterDpi = 72
+    let document = dated(.create { container in
+        for index in 0..<3 {
+            container.page { page in
+                page.size(sizes[index])
+                page.content().image(photographs[index])
+            }
+        }
+    }).withSettings(settings)
+
+    let bytes = try! document.generatePdf()
+    let pages = (try! CosDocument.parse(bytes)).pages.count
+    b.bytesPerIteration = bytes.count
+    b.itemsPerIteration = pages
+    let length = b.iterate { (try! document.generatePdf()).count }
+    b.check("\(pages) pages, \(length) bytes")
+}
