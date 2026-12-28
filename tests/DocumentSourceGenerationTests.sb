@@ -237,10 +237,6 @@ fn aDocumentWithNoPageIsNoBytes() {
 
 // ---- The preview ----------------------------------------------------------------
 
-final class Opened {
-    var paths: String[] = []
-}
-
 @test(collection: "settings")
 fn thePreviewIsWrittenAndOpenedAndOldOnesAreTakenAway() {
     let directory = try! Temp.directory()
@@ -254,9 +250,12 @@ fn thePreviewIsWrittenAndOpenedAndOldOnesAreTakenAway() {
 
     let setting = Settings.temporaryStoragePath
     let opener = DefaultProgram.opener
-    let opened = Opened()
+    let opened: Mutex<String[]> = Mutex([])
     Settings.temporaryStoragePath = place
-    DefaultProgram.opener = { path in opened.paths.append(path) }
+    DefaultProgram.opener = FileOpener({ path in
+        opened.withLock { $0.append(path) }
+    })
+
     TemporaryStorage.cleaned = false
     let document = Document.create { container in
         container.page { page in page.size(PageSizes.a6) }
@@ -266,8 +265,9 @@ fn thePreviewIsWrittenAndOpenedAndOldOnesAreTakenAway() {
     DefaultProgram.opener = opener
     Settings.temporaryStoragePath = setting
 
-    require(opened.paths.count == 1)
-    let path = opened.paths[0]
+    let paths = opened.withLock { $0 }
+    require(paths.count == 1)
+    let path = paths[0]
     expect(path.hasPrefix(place) && path.contains(TemporaryStorage.previewPrefix) && path.hasSuffix(".pdf"))
     expect(try! File.readBytes(path) == try! document.generatePdf())
     expect(!File.exists(old) && File.exists(kept))
@@ -280,9 +280,9 @@ fn anOpenerThatFailsIsAnIoError() {
     let setting = Settings.temporaryStoragePath
     let opener = DefaultProgram.opener
     Settings.temporaryStoragePath = directory.path.string!
-    DefaultProgram.opener = { path in
+    DefaultProgram.opener = FileOpener({ path in
         throw .Failed(path: path)
-    }
+    })
 
     let document = Document.create { container in
         container.page { page in page.size(PageSizes.a6) }

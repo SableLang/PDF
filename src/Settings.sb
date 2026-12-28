@@ -1,10 +1,12 @@
 module Pdf
 
 import Pdf.Layout.{ GenerationOptions }
+import Sable.Concurrency.{ Mutex }
 
 /// The library's global settings (QuestPDF `Settings`): read when a
 /// generation starts, never by the modules below `Pdf`. They are global
-/// and mutable; set them once, before generating, as a program starts.
+/// and mutable, each read and set under one lock; set them once, before
+/// generating, as a program starts.
 ///
 /// | Setting | Default | What it does |
 /// |---|---|---|
@@ -25,32 +27,75 @@ import Pdf.Layout.{ GenerationOptions }
 /// assert(Settings.pageLimit == 100_000 && Settings.temporaryStoragePath == none)
 /// ```
 public struct Settings {
+    // The settings, reached by one task at a time.
+    static let values: Mutex<SettingsValues> = Mutex(SettingsValues())
+
     /// Whether the layout cache is used; true by default.
-    public static var enableCaching: Bool = true
+    public static var enableCaching: Bool {
+        get => values.withLock { $0.enableCaching }
+        set {
+            values.withLock { $0.enableCaching = newValue }
+        }
+    }
 
     /// Whether a layout error describes where the content does not fit;
     /// false by default.
-    public static var enableDetailedLayoutErrors: Bool = false
+    public static var enableDetailedLayoutErrors: Bool {
+        get => values.withLock { $0.enableDetailedLayoutErrors }
+        set {
+            values.withLock { $0.enableDetailedLayoutErrors = newValue }
+        }
+    }
 
     /// The most pages a document may have; 100 000 by default.
-    public static var pageLimit: Int = GenerationOptions.defaultPageLimit
+    public static var pageLimit: Int {
+        get => values.withLock { $0.pageLimit }
+        set {
+            values.withLock { $0.pageLimit = newValue }
+        }
+    }
 
     /// Whether text with a glyph no font has fails; true by default.
-    public static var throwOnMissingTextGlyphs: Bool = true
+    public static var throwOnMissingTextGlyphs: Bool {
+        get => values.withLock { $0.throwOnMissingTextGlyphs }
+        set {
+            values.withLock { $0.throwOnMissingTextGlyphs = newValue }
+        }
+    }
 
     /// Whether a font family that is not registered fails; true by default.
-    public static var throwOnMissingFontFamilies: Bool = true
+    public static var throwOnMissingFontFamilies: Bool {
+        get => values.withLock { $0.throwOnMissingFontFamilies }
+        set {
+            values.withLock { $0.throwOnMissingFontFamilies = newValue }
+        }
+    }
 
     /// Whether the system's fonts are looked through; false by default.
-    public static var useSystemFonts: Bool = false
+    public static var useSystemFonts: Bool {
+        get => values.withLock { $0.useSystemFonts }
+        set {
+            values.withLock { $0.useSystemFonts = newValue }
+        }
+    }
 
     /// Where fonts are looked for; none for the application's own
     /// directory.
-    public static var fontDiscoveryPath: String? = none
+    public static var fontDiscoveryPath: String? {
+        get => values.withLock { $0.fontDiscoveryPath }
+        set {
+            values.withLock { $0.fontDiscoveryPath = newValue }
+        }
+    }
 
     /// The directory `generatePdfAndShow` writes its preview to, if it can;
     /// none for the system's temporary directory.
-    public static var temporaryStoragePath: String? = none
+    public static var temporaryStoragePath: String? {
+        get => values.withLock { $0.temporaryStoragePath }
+        set {
+            values.withLock { $0.temporaryStoragePath = newValue }
+        }
+    }
 
     /// What the generator is told, from these settings and the document's:
     /// the cache, detailed errors and the page limit from here; the content
@@ -62,10 +107,25 @@ public struct Settings {
     /// ```
     package static fn generationOptions() -> GenerationOptions {
         var options = GenerationOptions()
-        options.enableCaching = Settings.enableCaching
-        options.enableDetailedLayoutErrors = Settings.enableDetailedLayoutErrors
-        options.pageLimit = Settings.pageLimit
+        let now = values.withLock { $0 }
+        options.enableCaching = now.enableCaching
+        options.enableDetailedLayoutErrors = now.enableDetailedLayoutErrors
+        options.pageLimit = now.pageLimit
         options.contentDirection = none
         return options
     }
+}
+
+// What `Settings` keeps, at its defaults.
+struct SettingsValues: Sendable {
+    var enableCaching: Bool = true
+    var enableDetailedLayoutErrors: Bool = false
+    var pageLimit: Int = GenerationOptions.defaultPageLimit
+    var throwOnMissingTextGlyphs: Bool = true
+    var throwOnMissingFontFamilies: Bool = true
+    var useSystemFonts: Bool = false
+    var fontDiscoveryPath: String? = none
+    var temporaryStoragePath: String? = none
+
+    init() { }
 }

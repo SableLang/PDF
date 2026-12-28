@@ -1,5 +1,6 @@
 module Pdf
 
+import Sable.Concurrency.{ Mutex }
 import Sable.IO
 import Sable.Time.{ UtcDateTime }
 
@@ -24,10 +25,17 @@ package struct TemporaryStorage {
     package static let previewPrefix = "Sable PDF Preview "
 
     // The setting the directory was found for, and the directory.
-    static var found: (setting: String?, directory: String)? = none
+    static let found: Mutex<(setting: String?, directory: String)?> = Mutex(none)
+
+    static let cleanedOnce: Mutex<Bool> = Mutex(false)
 
     /// Whether old previews were taken away in this run of the program.
-    package static var cleaned = false
+    package static var cleaned: Bool {
+        get => cleanedOnce.withLock { $0 }
+        set {
+            cleanedOnce.withLock { $0 = newValue }
+        }
+    }
 
     /// The places tried, in order.
     package static fn candidates() -> String[] {
@@ -49,15 +57,16 @@ package struct TemporaryStorage {
 
     /// The first place that can be written to; an error if none can.
     package static fn directory() throws(IoError) -> String {
-        if let known = found {
-            if known.setting == Settings.temporaryStoragePath {
+        let setting = Settings.temporaryStoragePath
+        if let known = found.withLock({ $0 }) {
+            if known.setting == setting {
                 return known.directory
             }
         }
 
         for place in candidates() {
             if isWritable(place) {
-                found = (setting: Settings.temporaryStoragePath, directory: place)
+                found.withLock { $0 = (setting: setting, directory: place) }
                 return place
             }
         }
@@ -107,11 +116,16 @@ package struct TemporaryStorage {
     /// The old previews taken away, the first time it is asked in a run of
     /// the program.
     package static fn removeOldPreviewsOnce(in directory: String) {
-        if cleaned {
+        let isFirst = cleanedOnce.withLock { (done: inout Bool) in
+            let first = !done
+            done = true
+            return first
+        }
+
+        if !isFirst {
             return
         }
 
-        cleaned = true
         removeOldPreviews(in: directory, now: UtcDateTime.now().secondsSinceEpoch)
     }
 }

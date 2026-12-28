@@ -1,5 +1,6 @@
 module Pdf
 
+import Sable.Concurrency.{ Mutex }
 import Sable.IO.{ IoError }
 import Sable.Process.{ Command }
 
@@ -19,7 +20,14 @@ import Sable.Process.{ Command }
 package struct DefaultProgram {
     /// What opens a file: the system's default program, unless a test has
     /// put something else here.
-    package static var opener: (String) throws(IoError) -> Void = DefaultProgram.open
+    package static var opener: FileOpener {
+        get => current.withLock { $0 }
+        set {
+            current.withLock { $0 = newValue }
+        }
+    }
+
+    static let current: Mutex<FileOpener> = Mutex(FileOpener({ path in try DefaultProgram.open(path) }))
 
     /// The command that opens the file on the system named as
     /// `Platform.os` names it.
@@ -55,5 +63,16 @@ package struct DefaultProgram {
         } catch {
             throw .Failed(path: path)
         }
+    }
+}
+
+/// What `DefaultProgram.opener` holds: a closure any task may call.
+package struct FileOpener: Sendable {
+    /// Opens the file at the path.
+    package let open: @Sendable (String) throws(IoError) -> Void
+
+    /// An opener that does what the closure does.
+    package init(_ open: @escaping @Sendable (String) throws(IoError) -> Void) {
+        self.open = open
     }
 }
