@@ -1,0 +1,23 @@
+module Pdf.Text
+
+/// An element that needs the text style in effect where it is: text, which
+/// resolves its spans' styles in it (#41), and content composed later, which
+/// is given it (#51). `DefaultTextStyle.apply(to:inherited:)` gives it.
+///
+/// ```sable
+/// final class Kept: TextStyleAware {
+///     var style: TextStyle = .default
+///
+///     fn applyTextStyle(_ inherited: TextStyle) {
+///         style = inherited
+///     }
+/// }
+/// let kept = Kept()
+/// kept.applyTextStyle(TextStyle.default.bold())
+/// assert(kept.style == TextStyle.default.bold())
+/// ```
+package protocol TextStyleAware {
+    /// Takes the style in effect: what the `defaultTextStyle(_:)`s above set,
+    /// not yet the library's default.
+    fn applyTextStyle(_ inherited: TextStyle)
+}

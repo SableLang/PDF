@@ -1,0 +1,46 @@
+module Pdf.Text
+
+import Pdf.Layout
+
+/// Sets the style text below it inherits (QuestPDF's `DefaultTextStyle`),
+/// made by `defaultTextStyle(_:)`. It measures and draws as its child does.
+///
+/// ```sable
+/// let element = Container.detached().defaultTextStyle(TextStyle.default.bold()) as! DefaultTextStyle
+/// assert(element.textStyle == TextStyle.default.bold())
+/// ```
+package final class DefaultTextStyle: Container {
+    /// The style, over the one from above.
+    package let textStyle: TextStyle
+
+    /// An element setting the style.
+    package init(_ style: TextStyle) {
+        textStyle = style
+        super.init()
+    }
+
+    /// Gives every `TextStyleAware` element of the tree the style in effect
+    /// where it is (QuestPDF `ApplyInheritedAndGlobalTexStyle`): the nearest
+    /// `DefaultTextStyle`'s over the next one's, over `inherited`. It is done
+    /// once, before layout.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// _ = root.defaultTextStyle(TextStyle.default.bold())
+    /// DefaultTextStyle.apply(to: root, inherited: TextStyle.default)
+    /// ```
+    package static fn apply(to element: Element, inherited: TextStyle) {
+        var style = inherited
+        if let setter = element as? DefaultTextStyle {
+            style = setter.textStyle.inheriting(from: inherited)
+        }
+
+        if let aware = element as? any TextStyleAware {
+            aware.applyTextStyle(style)
+        }
+
+        for child in element.children() {
+            apply(to: child, inherited: style)
+        }
+    }
+}

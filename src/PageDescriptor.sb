@@ -1,5 +1,6 @@
 module Pdf
 
+import Pdf.Text.{ TextStyle }
 import Pdf.Layout
 import Sable.Drawing.{ Color }
 
@@ -24,8 +25,7 @@ import Sable.Drawing.{ Color }
 ///
 /// A page with neither bound set is A4. See `Page` for how a page is laid
 /// out. QuestPDF's overloads taking a `Unit` are not kept (`Length` and
-/// `mm()` convert instead), nor its obsolete `Background(Color)`. The
-/// default text style waits for `TextStyle` (#38).
+/// `mm()` convert instead), nor its obsolete `Background(Color)`.
 ///
 /// ```sable
 /// import Pdf
@@ -184,6 +184,36 @@ public final class PageDescriptor {
     /// The colour under everything on the page.
     public fn pageColor(_ color: Color) {
         page.pageColor = color
+    }
+
+    /// The style the page's text inherits: what no style nearer to it sets.
+    ///
+    /// ```sable
+    /// import Pdf.Text
+    ///
+    /// let document = Document.create { container in
+    ///     container.page { page in
+    ///         page.defaultTextStyle(TextStyle.default.fontSize(10))
+    ///     }
+    /// }
+    /// assert(try! document.generatePdf().count > 0)
+    /// ```
+    public fn defaultTextStyle(_ style: TextStyle) {
+        page.defaultTextStyle = style
+    }
+
+    /// The same, with the style made from an empty one.
+    ///
+    /// ```sable
+    /// let document = Document.create { container in
+    ///     container.page { page in
+    ///         page.defaultTextStyle { style in style.fontSize(10).light() }
+    ///     }
+    /// }
+    /// assert(try! document.generatePdf().count > 0)
+    /// ```
+    public fn defaultTextStyle(_ build: (TextStyle) -> TextStyle) {
+        page.defaultTextStyle = build(.default)
     }
 
     // ---- Slots ------------------------------------------------------------

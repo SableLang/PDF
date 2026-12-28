@@ -1,0 +1,65 @@
+module DefaultTextStyleTests
+
+// DefaultTextStyle and its pass: nested styles, siblings, a page's, and what
+// each TextStyleAware element is given (#38).
+
+import Sable.Testing
+import Pdf
+import Pdf.Layout
+import Pdf.Text
+
+// Keeps the style it is given.
+final class Kept: Element, TextStyleAware {
+    var style: TextStyle? = none
+
+    init() {
+        super.init()
+    }
+
+    fn applyTextStyle(_ inherited: TextStyle) {
+        style = inherited
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan => .empty()
+    override fn draw(_ available: Size) { }
+}
+
+@test
+fn theNearestStyleWins() {
+    let root = Container.detached()
+    let outside = Kept()
+    let inside = Kept()
+    root.column { column in
+        _ = column.item().attach(outside)
+        _ = column.item().defaultTextStyle(TextStyle.default.fontSize(20)).padding(3).defaultTextStyle { $0.bold() }.attach(inside)
+    }
+
+    DefaultTextStyle.apply(to: root, inherited: TextStyle.default.fontSize(8).italic())
+    expect(outside.style == TextStyle.default.fontSize(8).italic())
+    expect(inside.style == TextStyle.default.fontSize(20).italic().bold())
+}
+
+@test
+fn aPagesStyleIsItsSlots() {
+    let header = Kept()
+    let content = Kept()
+    let document = Document.create { container in
+        container.page { page in
+            page.defaultTextStyle { $0.fontSize(9) }
+            _ = page.header().attach(header)
+            _ = page.content().defaultTextStyle(TextStyle.default.light()).attach(content)
+        }
+    }
+
+    _ = try! document.generatePdf()
+    expect(header.style == TextStyle.default.fontSize(9))
+    expect(content.style == TextStyle.default.fontSize(9).light())
+}
+
+@test
+fn itMeasuresAsItsChild() {
+    let root = Container.detached()
+    let styled = root.defaultTextStyle(.default)
+    _ = styled.minWidth(30).minHeight(20)
+    expect(root.measure(Size(width: 100, height: 100)) == styled.child.measure(Size(width: 100, height: 100)))
+}

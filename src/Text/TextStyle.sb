@@ -1,0 +1,524 @@
+module Pdf.Text
+
+import Sable.Drawing.{ Color }
+import Sable.Text
+
+/// How a run of text looks (QuestPDF `TextStyle`): its fonts, size, weight,
+/// colours, line height, spacing, position, decorations, direction and
+/// OpenType features.
+///
+/// It is a value: each method answers a new style with one thing set, and
+/// leaves this one as it was. What is not set is inherited from the nearest
+/// `defaultTextStyle(_:)` above the text, the next one above it, and at the
+/// end the library's own default: Lato at 12 points, black, of normal
+/// weight, on lines as high as the font has them.
+///
+/// Families are a list, tried in order for each character
+/// (`fontFamily(_:)`). Inherited ones come after a style's own, so that Lato
+/// is always the last resort.
+///
+/// A value no text can have (a size of 0) ends the program: a style is made
+/// outside any document. On a span of a document it is a compose error,
+/// which generation throws.
+///
+/// ```sable
+/// let heading = TextStyle.default.fontSize(20).bold()
+/// let quiet = heading.fontColor(Color.gray).normalWeight()
+/// assert(heading != quiet && heading == TextStyle.default.bold().fontSize(20))
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct TextStyle: Sendable {
+    /// The colour of the glyphs.
+    package private(set) var color: Color?
+
+    /// The colour behind them.
+    package private(set) var backgroundColor: Color?
+
+    /// The colour of the decorations.
+    package private(set) var decorationColor: Color?
+
+    /// The families, the first tried first.
+    package private(set) var fontFamilies: String[]?
+
+    /// The features set, the latest first.
+    package private(set) var fontFeatures: FontFeatureSetting[]?
+
+    /// The size in points.
+    package private(set) var size: F32?
+
+    /// The line height as a multiple of the size; 0 for the font's own.
+    package private(set) var lineHeight: F32?
+
+    /// The room after each letter, as a multiple of the size.
+    package private(set) var letterSpacing: F32?
+
+    /// The room added to each space, as a multiple of the size.
+    package private(set) var wordSpacing: F32?
+
+    /// The weight.
+    package private(set) var fontWeight: FontWeight?
+
+    /// On the baseline, or as sub- or superscript.
+    package private(set) var fontPosition: FontPosition?
+
+    /// Whether an italic face is asked for.
+    package private(set) var isItalic: Bool?
+
+    /// Whether a line may break between any two letters.
+    package private(set) var breaksAnywhere: Bool?
+
+    /// Whether a line is drawn through the text.
+    package private(set) var hasStrikethrough: Bool?
+
+    /// Whether a line is drawn under the text.
+    package private(set) var hasUnderline: Bool?
+
+    /// Whether a line is drawn over the text.
+    package private(set) var hasOverline: Bool?
+
+    /// How those lines are drawn.
+    package private(set) var decorationStyle: TextDecorationStyle?
+
+    /// How thick they are, as a multiple of the font's own.
+    package private(set) var decorationThickness: F32?
+
+    /// The direction of the text.
+    package private(set) var direction: SpanDirection?
+
+    /// A style with nothing set: where every other starts.
+    public static let `default` = TextStyle()
+
+    /// The style with everything set that ends every inheritance.
+    package static let libraryDefault: TextStyle = .makeLibraryDefault()
+
+    /// The style of the text that makes room between paragraphs and before
+    /// their first lines (#41): of no size, so that it takes no room itself.
+    package static let paragraphMarker: TextStyle = .makeParagraphMarker()
+
+    init() {
+        self.color = none
+        self.backgroundColor = none
+        self.decorationColor = none
+        self.fontFamilies = none
+        self.fontFeatures = none
+        self.size = none
+        self.lineHeight = none
+        self.letterSpacing = none
+        self.wordSpacing = none
+        self.fontWeight = none
+        self.fontPosition = none
+        self.isItalic = none
+        self.breaksAnywhere = none
+        self.hasStrikethrough = none
+        self.hasUnderline = none
+        self.hasOverline = none
+        self.decorationStyle = none
+        self.decorationThickness = none
+        self.direction = none
+    }
+
+    static fn makeLibraryDefault() -> TextStyle {
+        var style = TextStyle()
+        style.color = .black
+        style.backgroundColor = .transparent
+        style.decorationColor = .black
+        style.fontFamilies = ["Lato"]
+        style.fontFeatures = []
+        style.size = 12
+        style.lineHeight = 0
+        style.letterSpacing = 0
+        style.wordSpacing = 0
+        style.fontWeight = .Normal
+        style.fontPosition = .Normal
+        style.isItalic = false
+        style.breaksAnywhere = false
+        style.hasStrikethrough = false
+        style.hasUnderline = false
+        style.hasOverline = false
+        style.decorationStyle = .Solid
+        style.decorationThickness = 1
+        style.direction = .Auto
+        return style
+    }
+
+    static fn makeParagraphMarker() -> TextStyle {
+        var style = TextStyle.makeLibraryDefault()
+        style.size = 0
+        style.lineHeight = 1
+        return style
+    }
+
+    // ---- Fonts ---------------------------------------------------------------
+
+    /// The families, the first tried first for each character; with none
+    /// given, the style as it is. A family is matched ignoring case.
+    ///
+    /// ```sable
+    /// let style = TextStyle.default.fontFamily("Noto Sans", "Noto Sans Arabic")
+    /// assert(style.fontFamily() == style)
+    /// ```
+    public fn fontFamily(_ families: String...) -> TextStyle => fontFamily(of: families.toArray())
+
+    package fn fontFamily(of families: String[]) -> TextStyle {
+        if families.isEmpty {
+            return self
+        }
+
+        var style = self
+        style.fontFamilies = families
+        return style
+    }
+
+    /// The size, in points; it must be above 0.
+    public fn fontSize(_ value: F32) -> TextStyle {
+        TextStyle.check(TextStyle.problem(size: value))
+        var style = self
+        style.size = value
+        return style
+    }
+
+    /// The colour of the text, and of its decorations until
+    /// `decorationColor(_:)` says otherwise.
+    ///
+    /// ```sable
+    /// let red = TextStyle.default.fontColor(Color.red)
+    /// assert(red == red.decorationColor(Color.red))
+    /// ```
+    public fn fontColor(_ color: Color) -> TextStyle {
+        var style = self
+        style.color = color
+        style.decorationColor = color
+        return style
+    }
+
+    /// The colour behind the text, as high as its line.
+    public fn backgroundColor(_ color: Color) -> TextStyle {
+        var style = self
+        style.backgroundColor = color
+        return style
+    }
+
+    /// Italic, or upright again. A family without an italic face is drawn
+    /// upright: none is slanted that is not (#3, row 23).
+    public fn italic(_ value: Bool = true) -> TextStyle {
+        var style = self
+        style.isItalic = value
+        return style
+    }
+
+    /// The weight; where the family has no face of it, the nearest is used.
+    ///
+    /// ```sable
+    /// assert(TextStyle.default.weight(.Bold) == TextStyle.default.bold())
+    /// ```
+    public fn weight(_ weight: FontWeight) -> TextStyle {
+        var style = self
+        style.fontWeight = weight
+        return style
+    }
+
+    /// The weight 100.
+    public fn thin() -> TextStyle => weight(.Thin)
+
+    /// The weight 200.
+    public fn extraLight() -> TextStyle => weight(.ExtraLight)
+
+    /// The weight 300.
+    public fn light() -> TextStyle => weight(.Light)
+
+    /// The weight 400.
+    public fn normalWeight() -> TextStyle => weight(.Normal)
+
+    /// The weight 500.
+    public fn medium() -> TextStyle => weight(.Medium)
+
+    /// The weight 600.
+    public fn semiBold() -> TextStyle => weight(.SemiBold)
+
+    /// The weight 700.
+    public fn bold() -> TextStyle => weight(.Bold)
+
+    /// The weight 800.
+    public fn extraBold() -> TextStyle => weight(.ExtraBold)
+
+    /// The weight 900.
+    public fn black() -> TextStyle => weight(.Black)
+
+    /// The weight 1000.
+    public fn extraBlack() -> TextStyle => weight(.ExtraBlack)
+
+    /// Turns an OpenType feature on, by its tag of four letters
+    /// (`FontFeatures`). Standard ligatures (`liga`) are off until turned
+    /// on. The latest call for a feature wins.
+    ///
+    /// ```sable
+    /// let style = TextStyle.default.enableFontFeature(FontFeatures.standardLigatures)
+    /// assert(style.disableFontFeature("liga") == TextStyle.default.disableFontFeature("liga"))
+    /// ```
+    public fn enableFontFeature(_ name: String) -> TextStyle => fontFeature(name, enabled: true)
+
+    /// Turns an OpenType feature off, by its tag of four letters
+    /// (`FontFeatures`).
+    public fn disableFontFeature(_ name: String) -> TextStyle => fontFeature(name, enabled: false)
+
+    fn fontFeature(_ name: String, enabled: Bool) -> TextStyle {
+        TextStyle.check(TextStyle.problem(feature: name))
+        var style = self
+        style.fontFeatures = TextStyle.features([FontFeatureSetting(name, enabled: enabled)], over: fontFeatures ?? [])
+        return style
+    }
+
+    // ---- Spacing -------------------------------------------------------------
+
+    /// How high a line is, as a multiple of the size. 0, the default, and
+    /// `none` are the font's own line height; it may not be negative. At 1 a
+    /// line is as high as the size, and letters may touch the next line's.
+    ///
+    /// ```sable
+    /// assert(TextStyle.default.lineHeight(none) == TextStyle.default.lineHeight(0))
+    /// ```
+    public fn lineHeight(_ factor: F32?) -> TextStyle {
+        let value = factor ?? 0
+        TextStyle.check(TextStyle.problem(lineHeight: value))
+        var style = self
+        style.lineHeight = value
+        return style
+    }
+
+    /// Room added after each letter, as a multiple of the size; negative
+    /// draws them closer.
+    public fn letterSpacing(_ factor: F32 = 0) -> TextStyle {
+        var style = self
+        style.letterSpacing = factor
+        return style
+    }
+
+    /// Room added to each space, as a multiple of the size; negative makes
+    /// them narrower.
+    public fn wordSpacing(_ factor: F32 = 0) -> TextStyle {
+        var style = self
+        style.wordSpacing = factor
+        return style
+    }
+
+    /// Lets a line break between any two letters, not only between words.
+    public fn breakAnywhere(_ value: Bool = true) -> TextStyle {
+        var style = self
+        style.breaksAnywhere = value
+        return style
+    }
+
+    // ---- Position ------------------------------------------------------------
+
+    /// On the baseline, at the style's size.
+    public fn normalPosition() -> TextStyle => position(.Normal)
+
+    /// Smaller, and below the baseline.
+    public fn `subscript`() -> TextStyle => position(.Subscript)
+
+    /// Smaller, and above the baseline.
+    public fn superscript() -> TextStyle => position(.Superscript)
+
+    fn position(_ position: FontPosition) -> TextStyle {
+        var style = self
+        style.fontPosition = position
+        return style
+    }
+
+    // ---- Decorations ---------------------------------------------------------
+
+    /// A line through the text, or none.
+    public fn strikethrough(_ value: Bool = true) -> TextStyle {
+        var style = self
+        style.hasStrikethrough = value
+        return style
+    }
+
+    /// A line under the text, or none.
+    public fn underline(_ value: Bool = true) -> TextStyle {
+        var style = self
+        style.hasUnderline = value
+        return style
+    }
+
+    /// A line over the text, or none.
+    public fn overline(_ value: Bool = true) -> TextStyle {
+        var style = self
+        style.hasOverline = value
+        return style
+    }
+
+    /// The colour of the lines; a later `fontColor(_:)` sets it too.
+    public fn decorationColor(_ color: Color) -> TextStyle {
+        var style = self
+        style.decorationColor = color
+        return style
+    }
+
+    /// How thick the lines are, as a multiple of what the font asks for; it
+    /// must be above 0.
+    public fn decorationThickness(_ factor: F32) -> TextStyle {
+        TextStyle.check(TextStyle.problem(decorationThickness: factor))
+        var style = self
+        style.decorationThickness = factor
+        return style
+    }
+
+    /// Each line one line.
+    public fn decorationSolid() -> TextStyle => decoration(.Solid)
+
+    /// Each line two lines.
+    public fn decorationDouble() -> TextStyle => decoration(.Double)
+
+    /// Each line a wave.
+    public fn decorationWavy() -> TextStyle => decoration(.Wavy)
+
+    /// Each line of dots.
+    public fn decorationDotted() -> TextStyle => decoration(.Dotted)
+
+    /// Each line of dashes.
+    public fn decorationDashed() -> TextStyle => decoration(.Dashed)
+
+    fn decoration(_ decoration: TextDecorationStyle) -> TextStyle {
+        var style = self
+        style.decorationStyle = decoration
+        return style
+    }
+
+    // ---- Direction -----------------------------------------------------------
+
+    /// The text ordered as its characters are.
+    public fn directionAuto() -> TextStyle => direction(.Auto)
+
+    /// The text ordered from left to right inside its paragraph, whatever
+    /// the paragraph's direction (a UAX #9 isolate).
+    public fn directionFromLeftToRight() -> TextStyle => direction(.LeftToRight)
+
+    /// The text ordered from right to left inside its paragraph, whatever
+    /// the paragraph's direction (a UAX #9 isolate).
+    public fn directionFromRightToLeft() -> TextStyle => direction(.RightToLeft)
+
+    fn direction(_ direction: SpanDirection) -> TextStyle {
+        var style = self
+        style.direction = direction
+        return style
+    }
+
+    // ---- What is refused -----------------------------------------------------
+
+    /// What is wrong with a size, or none.
+    package static fn problem(size: F32) -> String? => size > 0 && size.isFinite ? none : "Font size must be greater than 0."
+
+    /// What is wrong with a line height, or none (#3, row 18).
+    package static fn problem(lineHeight: F32) -> String? => lineHeight >= 0 && lineHeight.isFinite ? none : "Line height must be 0, for the font's own, or greater."
+
+    /// What is wrong with a decoration's thickness, or none (#3, row 20).
+    package static fn problem(decorationThickness: F32) -> String? => decorationThickness > 0 && decorationThickness.isFinite ? none : "Decoration thickness must be greater than 0."
+
+    /// What is wrong with a feature's name, or none (#3, row 20): a tag is
+    /// four printable ASCII characters.
+    package static fn problem(feature: String) -> String? {
+        let bytes = feature.utf8.toArray()
+        var printable = bytes.count == 4
+        for byte in bytes {
+            if byte < 0x20 || byte > 0x7E {
+                printable = false
+            }
+        }
+
+        return printable ? none : "Font feature '\(feature)' must be a tag of four letters or digits, such as 'liga'."
+    }
+
+    static fn check(_ problem: String?) {
+        precondition(problem == none, problem ?? "")
+    }
+
+    // ---- Merging -------------------------------------------------------------
+
+    /// This style with everything the given one sets set as it does: what
+    /// `style(_:)` does to a span.
+    package fn overridden(by style: TextStyle) -> TextStyle {
+        var result = self
+        result.color = style.color ?? color
+        result.backgroundColor = style.backgroundColor ?? backgroundColor
+        result.decorationColor = style.decorationColor ?? decorationColor
+        result.fontFamilies = style.fontFamilies ?? fontFamilies
+        result.size = style.size ?? size
+        result.lineHeight = style.lineHeight ?? lineHeight
+        result.letterSpacing = style.letterSpacing ?? letterSpacing
+        result.wordSpacing = style.wordSpacing ?? wordSpacing
+        result.fontWeight = style.fontWeight ?? fontWeight
+        result.fontPosition = style.fontPosition ?? fontPosition
+        result.isItalic = style.isItalic ?? isItalic
+        result.breaksAnywhere = style.breaksAnywhere ?? breaksAnywhere
+        result.hasStrikethrough = style.hasStrikethrough ?? hasStrikethrough
+        result.hasUnderline = style.hasUnderline ?? hasUnderline
+        result.hasOverline = style.hasOverline ?? hasOverline
+        result.decorationStyle = style.decorationStyle ?? decorationStyle
+        result.decorationThickness = style.decorationThickness ?? decorationThickness
+        result.direction = style.direction ?? direction
+        if let set = style.fontFeatures {
+            result.fontFeatures = TextStyle.features(set, over: fontFeatures ?? [])
+        }
+
+        return result
+    }
+
+    /// This style with what it does not set taken from `parent`. Families
+    /// and features are joined: this style's own first, then those of the
+    /// parent it has not.
+    package fn inheriting(from parent: TextStyle) -> TextStyle {
+        var result = self
+        result.color = color ?? parent.color
+        result.backgroundColor = backgroundColor ?? parent.backgroundColor
+        result.decorationColor = decorationColor ?? parent.decorationColor
+        result.size = size ?? parent.size
+        result.lineHeight = lineHeight ?? parent.lineHeight
+        result.letterSpacing = letterSpacing ?? parent.letterSpacing
+        result.wordSpacing = wordSpacing ?? parent.wordSpacing
+        result.fontWeight = fontWeight ?? parent.fontWeight
+        result.fontPosition = fontPosition ?? parent.fontPosition
+        result.isItalic = isItalic ?? parent.isItalic
+        result.breaksAnywhere = breaksAnywhere ?? parent.breaksAnywhere
+        result.hasStrikethrough = hasStrikethrough ?? parent.hasStrikethrough
+        result.hasUnderline = hasUnderline ?? parent.hasUnderline
+        result.hasOverline = hasOverline ?? parent.hasOverline
+        result.decorationStyle = decorationStyle ?? parent.decorationStyle
+        result.decorationThickness = decorationThickness ?? parent.decorationThickness
+        result.direction = direction ?? parent.direction
+        if let inherited = parent.fontFamilies {
+            var families: String[] = []
+            for list in [fontFamilies ?? [], inherited] {
+                for family in list {
+                    if !family.isEmpty && !families.contains(family) {
+                        families.append(family)
+                    }
+                }
+            }
+
+            result.fontFamilies = families
+        }
+
+        if let inherited = parent.fontFeatures {
+            result.fontFeatures = TextStyle.features(fontFeatures ?? [], over: inherited)
+        }
+
+        return result
+    }
+
+    /// The style as text is drawn in it: with everything set, from `parent`
+    /// and then the library's default.
+    package fn resolved(in parent: TextStyle) -> TextStyle => inheriting(from: parent).inheriting(from: .libraryDefault)
+
+    // The first list, then what the second has of other features.
+    static fn features(_ first: FontFeatureSetting[], over second: FontFeatureSetting[]) -> FontFeatureSetting[] {
+        var result = first
+        for setting in second {
+            if !result.contains(where: { $0.name == setting.name }) {
+                result.append(setting)
+            }
+        }
+
+        return result
+    }
+}

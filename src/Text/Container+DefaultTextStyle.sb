@@ -1,0 +1,32 @@
+module Pdf.Text
+
+import Pdf.Layout
+
+// The default text style of a container (QuestPDF
+// `ElementExtensions.DefaultTextStyle`).
+
+extension Container {
+    /// Sets the style text below inherits: what a span's own style does not
+    /// set. A `defaultTextStyle` below another adds to it, and wins where
+    /// both set the same thing.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// let inner = root.defaultTextStyle(TextStyle.default.fontSize(20)).padding(5)
+    /// assert(inner.companionHint() != none)
+    /// ```
+    public fn defaultTextStyle(_ style: TextStyle, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return attach(DefaultTextStyle(style), file: file, line: line, function: function)
+    }
+
+    /// The same, with the style made from an empty one.
+    ///
+    /// ```sable
+    /// let root = Container.detached()
+    /// let element = root.defaultTextStyle { style in style.fontSize(20).bold() } as! DefaultTextStyle
+    /// assert(element.textStyle == TextStyle.default.bold().fontSize(20))
+    /// ```
+    public fn defaultTextStyle(file: String = #file, line: Int = #line, function: String = #function, _ build: (TextStyle) -> TextStyle) -> Container {
+        return attach(DefaultTextStyle(build(.default)), file: file, line: line, function: function)
+    }
+}

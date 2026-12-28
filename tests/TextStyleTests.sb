@@ -1,0 +1,129 @@
+module TextStyleTests
+
+// TextStyle: each setter over the library's default, the messages of what is
+// refused, and the three merges (#38).
+
+import Sable.Testing
+import Sable.Drawing.{ Color }
+import Pdf.Text
+
+let empty: TextStyle = .default
+
+fn resolved(_ style: TextStyle) -> TextStyle => style.resolved(in: .default)
+
+@test
+fn nothingSetIsTheLibrarysDefault() {
+    let style = resolved(empty)
+    expect(style == TextStyle.libraryDefault)
+    expect(style.color == Color.black && style.backgroundColor == Color.transparent && style.decorationColor == Color.black)
+    expect(style.fontFamilies == ["Lato"] && style.fontFeatures == [] && style.size == 12 && style.lineHeight == 0)
+    expect(style.letterSpacing == 0 && style.wordSpacing == 0 && style.fontWeight == .Normal && style.fontPosition == .Normal)
+    expect(style.isItalic == false && style.breaksAnywhere == false && style.hasStrikethrough == false)
+    expect(style.hasUnderline == false && style.hasOverline == false && style.decorationStyle == .Solid)
+    expect(style.decorationThickness == 1 && style.direction == .Auto)
+    expect(TextStyle.paragraphMarker.size == 0 && TextStyle.paragraphMarker.lineHeight == 1 && TextStyle.paragraphMarker.color == Color.black)
+}
+
+@test
+fn eachSetterSetsItsOwn() {
+    expect(empty.fontSize(20).size == 20 && empty.backgroundColor(Color.red).backgroundColor == Color.red)
+    expect(empty.fontFamily("A", "B").fontFamilies == ["A", "B"] && empty.fontFamily() == empty)
+    expect(empty.fontFamily("A").fontFamily("B").fontFamilies == ["B"])
+    expect(empty.lineHeight(1.5).lineHeight == 1.5 && empty.lineHeight(none).lineHeight == 0)
+    expect(empty.letterSpacing(-0.1).letterSpacing == -0.1 && empty.letterSpacing().letterSpacing == 0)
+    expect(empty.wordSpacing(0.5).wordSpacing == 0.5 && empty.wordSpacing().wordSpacing == 0)
+    expect(empty.italic().isItalic == true && empty.italic(false).isItalic == false)
+    expect(empty.breakAnywhere().breaksAnywhere == true && empty.breakAnywhere(false).breaksAnywhere == false)
+    expect(empty.strikethrough().hasStrikethrough == true && empty.strikethrough(false).hasStrikethrough == false)
+    expect(empty.underline().hasUnderline == true && empty.underline(false).hasUnderline == false)
+    expect(empty.overline().hasOverline == true && empty.overline(false).hasOverline == false)
+    expect(empty.decorationThickness(2).decorationThickness == 2)
+    expect(empty.subscript().fontPosition == .Subscript && empty.superscript().fontPosition == .Superscript)
+    expect(empty.subscript().normalPosition().fontPosition == .Normal)
+    expect(empty.decorationSolid().decorationStyle == .Solid && empty.decorationDouble().decorationStyle == .Double)
+    expect(empty.decorationWavy().decorationStyle == .Wavy && empty.decorationDotted().decorationStyle == .Dotted)
+    expect(empty.decorationDashed().decorationStyle == .Dashed && empty.directionAuto().direction == .Auto)
+    expect(empty.directionFromLeftToRight().direction == .LeftToRight && empty.directionFromRightToLeft().direction == .RightToLeft)
+}
+
+@test
+fn theNamedWeightsAreTheirNumbers() {
+    let styles = [empty.thin(), empty.extraLight(), empty.light(), empty.normalWeight(), empty.medium(), empty.semiBold(), empty.bold(), empty.extraBold(), empty.black(), empty.extraBlack()]
+    for index in 0..<styles.count {
+        expect(styles[index].fontWeight!.value == (index + 1) * 100)
+        expect(styles[index] == empty.weight(styles[index].fontWeight!))
+    }
+}
+
+@test
+fn theFontColourIsTheDecorationsUntilTheyHaveTheirOwn() {
+    let red = empty.fontColor(.red)
+    expect(red.color == Color.red && red.decorationColor == Color.red)
+    expect(red.decorationColor(Color.blue).decorationColor == Color.blue && red.decorationColor(Color.blue).color == Color.red)
+    expect(empty.decorationColor(Color.blue).fontColor(Color.red).decorationColor == Color.red)
+}
+
+@test
+fn whatNoTextCanHaveIsRefused() {
+    for size in [F32(0), -1, F32.nan, F32.infinity] {
+        expect(TextStyle.problem(size: size) == "Font size must be greater than 0.")
+        expect(TextStyle.problem(decorationThickness: size) == "Decoration thickness must be greater than 0.")
+    }
+
+    expect(TextStyle.problem(size: 0.1) == none && TextStyle.problem(decorationThickness: 0.1) == none)
+    expect(TextStyle.problem(lineHeight: 0) == none && TextStyle.problem(lineHeight: 1) == none)
+    expect(TextStyle.problem(lineHeight: -0.1) == "Line height must be 0, for the font's own, or greater.")
+    expect(TextStyle.problem(feature: "ss01") == none && TextStyle.problem(feature: "ab c") == none)
+    for name in ["", "lig", "ligature", "ligé", "li\ng"] {
+        expect(TextStyle.problem(feature: name) != none, name)
+    }
+}
+
+fn list(_ style: TextStyle) -> String {
+    return (style.fontFeatures ?? []).map { "\($0.name)\($0.enabled ? "+" : "-")" }.joined(separator: " ")
+}
+
+@test
+fn theLatestCallForAFeatureWinsAndComesFirst() {
+    expect(list(empty.enableFontFeature("liga").disableFontFeature("kern").enableFontFeature("dlig")) == "dlig+ kern- liga+")
+    expect(list(empty.enableFontFeature("liga").disableFontFeature("kern").disableFontFeature("dlig").enableFontFeature("kern")) == "kern+ dlig- liga+")
+    expect(list(empty.enableFontFeature("liga").disableFontFeature("liga")) == "liga-")
+    let outer = empty.enableFontFeature("liga").disableFontFeature("kern")
+    let inner = empty.disableFontFeature("liga").enableFontFeature("dlig")
+    expect(list(inner.inheriting(from: outer)) == "dlig+ liga- kern-")
+    expect(list(outer.overridden(by: inner)) == "dlig+ liga- kern-")
+    expect(list(outer.overridden(by: empty)) == "kern- liga+" && list(empty.inheriting(from: outer)) == "kern- liga+")
+}
+
+// A style with everything set, nothing as the library has it.
+let full: TextStyle = empty.fontFamily("X").fontSize(7).fontColor(.red).decorationColor(.blue).backgroundColor(.green)
+    .lineHeight(2).letterSpacing(1).wordSpacing(3).bold().subscript().italic().breakAnywhere().strikethrough().underline().overline()
+    .decorationWavy().decorationThickness(4).directionFromRightToLeft().enableFontFeature("smcp")
+
+@test
+fn everyFieldIsInheritedAndOverridden() {
+    expect(empty.inheriting(from: full) == full && empty.overridden(by: full) == full && full.overridden(by: empty) == full)
+    let other = resolved(empty)
+    // What a style sets wins over what it inherits; families are joined.
+    let kept = full.inheriting(from: other)
+    expect(kept.fontFamilies == ["X", "Lato"] && kept.overridden(by: empty.fontFamily("X")) == full)
+    expect(other.overridden(by: full) == full)
+}
+
+@test
+fn familiesAreJoinedWithoutRepeats() {
+    let parent = empty.fontFamily("Arial", "Microsoft YaHei")
+    let style = empty.fontFamily("Times New Roman", "Arial", "", "Calibri").fontSize(20)
+    let merged = style.resolved(in: parent)
+    expect(merged.fontFamilies == ["Times New Roman", "Arial", "Calibri", "Microsoft YaHei", "Lato"])
+    expect(merged.size == 20 && merged.fontWeight == .Normal)
+}
+
+@test
+fn equalStylesHashEqually() {
+    let a = empty.bold().fontSize(20)
+    let b = empty.fontSize(20).bold()
+    var seen: [TextStyle: Int] = [:]
+    seen[a] = 1
+    expect(a == b && seen[b] == 1 && seen[empty] == none)
+}

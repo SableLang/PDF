@@ -1,0 +1,18 @@
+module FontFeaturesTests
+
+// FontFeatures: a tag for each name, as OpenType spells it.
+
+import Sable.Testing
+import Pdf.Text
+
+@test
+fn theNamesAreTheirTags() {
+    let pairs = [
+        (FontFeatures.accessAllAlternates, "aalt"), (FontFeatures.kerning, "kern"), (FontFeatures.standardLigatures, "liga"),
+        (FontFeatures.jis2004Forms, "jp04"), (FontFeatures.subscript, "subs"), (FontFeatures.superscript, "sups"),
+        (FontFeatures.tabularFigures, "tnum"), (FontFeatures.slashedZero, "zero"), (FontFeatures.hojoKanjiForms, "hojo"),
+    ]
+    for (name, tag) in pairs {
+        expect(name == tag && TextStyle.problem(feature: name) == none)
+    }
+}

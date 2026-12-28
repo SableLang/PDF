@@ -1,0 +1,34 @@
+module Pdf.Text
+
+/// Where a span sits on its line (QuestPDF `FontPosition`): on the
+/// baseline, or as sub- or superscript, made smaller and moved.
+///
+/// ```sable
+/// assert(FontPosition.Subscript.scale == 0.6 && FontPosition.Subscript.shift == 0.25)
+/// ```
+@derive(Equatable, Hashable, Debug)
+package enum FontPosition: Sendable {
+    /// On the baseline, at the style's size.
+    Normal
+
+    /// Below the baseline.
+    Subscript
+
+    /// Above the baseline.
+    Superscript
+
+    /// What the style's size is multiplied by.
+    package var scale: F32 => self == .Normal ? 1 : 0.6
+
+    /// How far the baseline is moved down, as a multiple of the style's
+    /// size before it is scaled.
+    package var shift: F32 {
+        get {
+            return match self {
+                case .Normal      => 0
+                case .Subscript   => 0.25
+                case .Superscript => -0.35
+            }
+        }
+    }
+}

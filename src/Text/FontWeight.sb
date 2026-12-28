@@ -1,0 +1,59 @@
+module Pdf.Text
+
+/// How heavy a face is (QuestPDF `FontWeight`), by CSS's names and numbers.
+/// A family without a face of the weight is drawn in its nearest one
+/// (CSS Fonts 4 § 5.2); none is made bolder than it is (#3, row 23).
+///
+/// ```sable
+/// assert(FontWeight.Normal.value == 400 && FontWeight.Bold.value == 700)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public enum FontWeight: Sendable {
+    /// 100.
+    Thin
+
+    /// 200.
+    ExtraLight
+
+    /// 300.
+    Light
+
+    /// 400.
+    Normal
+
+    /// 500.
+    Medium
+
+    /// 600.
+    SemiBold
+
+    /// 700.
+    Bold
+
+    /// 800.
+    ExtraBold
+
+    /// 900.
+    Black
+
+    /// 1000.
+    ExtraBlack
+
+    /// The weight's number, from 100 to 1000.
+    public var value: Int {
+        get {
+            return match self {
+                case .Thin       => 100
+                case .ExtraLight => 200
+                case .Light      => 300
+                case .Normal     => 400
+                case .Medium     => 500
+                case .SemiBold   => 600
+                case .Bold       => 700
+                case .ExtraBold  => 800
+                case .Black      => 900
+                case .ExtraBlack => 1000
+            }
+        }
+    }
+}

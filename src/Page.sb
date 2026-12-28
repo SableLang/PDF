@@ -2,6 +2,7 @@ module Pdf
 
 import Sable.Drawing.{ Color, PointF, SizeF }
 import Pdf.Layout
+import Pdf.Text
 import Pdf.Canvas.{ CanvasPaint, Colors }
 
 /// One page set of a document: what `PageDescriptor` configures and
@@ -15,7 +16,8 @@ import Pdf.Canvas.{ CanvasPaint, Colors }
 ///
 /// **Composition** (`compose(_:)`, run into `body` by
 /// `DocumentContainer.page(_:)` once the descriptor is done; the page
-/// measures and draws what it composed), outermost first — layers (`layers(_:)`),
+/// measures and draws what it composed), outermost first — the page's
+/// default text style, then layers (`layers(_:)`),
 /// drawn in this order:
 ///
 /// 1. the page colour, filling the page, on the lowest Z index
@@ -50,8 +52,8 @@ import Pdf.Canvas.{ CanvasPaint, Colors }
 ///
 /// Waiting: the page colour is filled by a small element of this file
 /// until StyledBox's `background(_:)` lands (#48); the debug pointers
-/// (#53), the artifacts of the background and foreground (#52) and the
-/// default text style (#38) join the composition with them.
+/// (#53) and the artifacts of the background and foreground (#52) join the
+/// composition with them.
 ///
 /// ```sable
 /// let page = Page(composeErrors: ComposeErrors())
@@ -89,6 +91,9 @@ package final class Page: Element, Component {
 
     /// The page's own content direction, or none for the document's.
     package var contentDirection: ContentDirection? = none
+
+    /// The style the page's text inherits, over the document's.
+    package var defaultTextStyle: TextStyle = .default
 
     /// The slot drawn under everything else, the size of the page.
     package let background: Container
@@ -178,12 +183,12 @@ package final class Page: Element, Component {
     /// ```sable
     /// let page = Page(composeErrors: ComposeErrors())
     /// page.compose(page.body)
-    /// let layers = page.body.child as! Layers
+    /// let layers = page.body.child.children()[0] as! Layers
     /// assert(layers.layers.count == 4 && layers.primary === layers.layers[2])
     /// ```
     package fn compose(_ container: Container) {
         let limits = bounds
-        container.layers { layers in
+        container.defaultTextStyle(defaultTextStyle).layers { layers in
             _ = layers.layer().zIndex(.min).attach(PageColorFill(pageColor))
             _ = layers.layer().attach(background)
             let margins = layers.primaryLayer()

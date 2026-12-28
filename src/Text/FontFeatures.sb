@@ -1,0 +1,384 @@
+module Pdf.Text
+
+/// The tags of the OpenType features a style may turn on and off, by name
+/// (QuestPDF `FontFeatures`): what `TextStyle.enableFontFeature(_:)` and
+/// `disableFontFeature(_:)` take. A feature a font has not does nothing.
+///
+/// ```sable
+/// assert(FontFeatures.standardLigatures == "liga" && FontFeatures.slashedZero == "zero")
+/// let style = TextStyle.default.enableFontFeature(FontFeatures.tabularFigures)
+/// assert(style != TextStyle.default)
+/// ```
+public enum FontFeatures {
+    /// Access All Alternates: `aalt`.
+    public static let accessAllAlternates = "aalt"
+
+    /// Above Base Forms: `abvf`.
+    public static let aboveBaseForms = "abvf"
+
+    /// Above Base Mark Positioning: `abvm`.
+    public static let aboveBaseMarkPositioning = "abvm"
+
+    /// Above Base Substitutions: `abvs`.
+    public static let aboveBaseSubstitutions = "abvs"
+
+    /// Alternative Fractions: `afrc`.
+    public static let alternativeFractions = "afrc"
+
+    /// Akhand: `akhn`.
+    public static let akhand = "akhn"
+
+    /// Kerning For Alternate Proportional Widths: `apkn`.
+    public static let kerningForAlternateProportionalWidths = "apkn"
+
+    /// Below Base Forms: `blwf`.
+    public static let belowBaseForms = "blwf"
+
+    /// Below Base Mark Positioning: `blwm`.
+    public static let belowBaseMarkPositioning = "blwm"
+
+    /// Below Base Substitutions: `blws`.
+    public static let belowBaseSubstitutions = "blws"
+
+    /// Contextual Alternates: `calt`.
+    public static let contextualAlternates = "calt"
+
+    /// Case Sensitive Forms: `case`.
+    public static let caseSensitiveForms = "case"
+
+    /// Glyph Composition Decomposition: `ccmp`.
+    public static let glyphCompositionDecomposition = "ccmp"
+
+    /// Conjunct Form After Ro: `cfar`.
+    public static let conjunctFormAfterRo = "cfar"
+
+    /// Contextual Half Width Spacing: `chws`.
+    public static let contextualHalfWidthSpacing = "chws"
+
+    /// Conjunct Forms: `cjct`.
+    public static let conjunctForms = "cjct"
+
+    /// Contextual Ligatures: `clig`.
+    public static let contextualLigatures = "clig"
+
+    /// Centered Cjk Punctuation: `cpct`.
+    public static let centeredCjkPunctuation = "cpct"
+
+    /// Capital Spacing: `cpsp`.
+    public static let capitalSpacing = "cpsp"
+
+    /// Contextual Swash: `cswh`.
+    public static let contextualSwash = "cswh"
+
+    /// Cursive Positioning: `curs`.
+    public static let cursivePositioning = "curs"
+
+    /// Petite Capitals From Capitals: `c2pc`.
+    public static let petiteCapitalsFromCapitals = "c2pc"
+
+    /// Small Capitals From Capitals: `c2sc`.
+    public static let smallCapitalsFromCapitals = "c2sc"
+
+    /// Distances: `dist`.
+    public static let distances = "dist"
+
+    /// Discretionary Ligatures: `dlig`.
+    public static let discretionaryLigatures = "dlig"
+
+    /// Denominators: `dnom`.
+    public static let denominators = "dnom"
+
+    /// Dotless Forms: `dtls`.
+    public static let dotlessForms = "dtls"
+
+    /// Expert Forms: `expt`.
+    public static let expertForms = "expt"
+
+    /// Final Glyph On Line Alternates: `falt`.
+    public static let finalGlyphOnLineAlternates = "falt"
+
+    /// Terminal Forms2: `fin2`.
+    public static let terminalForms2 = "fin2"
+
+    /// Terminal Forms3: `fin3`.
+    public static let terminalForms3 = "fin3"
+
+    /// Terminal Forms: `fina`.
+    public static let terminalForms = "fina"
+
+    /// Flattened Accent Forms: `flac`.
+    public static let flattenedAccentForms = "flac"
+
+    /// Fractions: `frac`.
+    public static let fractions = "frac"
+
+    /// Full Widths: `fwid`.
+    public static let fullWidths = "fwid"
+
+    /// Half Forms: `half`.
+    public static let halfForms = "half"
+
+    /// Halant Forms: `haln`.
+    public static let halantForms = "haln"
+
+    /// Alternate Half Widths: `halt`.
+    public static let alternateHalfWidths = "halt"
+
+    /// Historical Forms: `hist`.
+    public static let historicalForms = "hist"
+
+    /// Horizontal Kana Alternates: `hkna`.
+    public static let horizontalKanaAlternates = "hkna"
+
+    /// Historical Ligatures: `hlig`.
+    public static let historicalLigatures = "hlig"
+
+    /// Hangul: `hngl`.
+    public static let hangul = "hngl"
+
+    /// Half Widths: `hwid`.
+    public static let halfWidths = "hwid"
+
+    /// Initial Forms: `init`.
+    public static let initialForms = "init"
+
+    /// Isolated Forms: `isol`.
+    public static let isolatedForms = "isol"
+
+    /// Italics: `ital`.
+    public static let italics = "ital"
+
+    /// Justification Alternates: `jalt`.
+    public static let justificationAlternates = "jalt"
+
+    /// JIS78 Forms: `jp78`.
+    public static let jis78Forms = "jp78"
+
+    /// JIS83 Forms: `jp83`.
+    public static let jis83Forms = "jp83"
+
+    /// JIS90 Forms: `jp90`.
+    public static let jis90Forms = "jp90"
+
+    /// JIS2004 Forms: `jp04`.
+    public static let jis2004Forms = "jp04"
+
+    /// Kerning: `kern`.
+    public static let kerning = "kern"
+
+    /// Left Bounds: `lfbd`.
+    public static let leftBounds = "lfbd"
+
+    /// Standard Ligatures: `liga`.
+    public static let standardLigatures = "liga"
+
+    /// Leading Jamo Forms: `ljmo`.
+    public static let leadingJamoForms = "ljmo"
+
+    /// Lining Figures: `lnum`.
+    public static let liningFigures = "lnum"
+
+    /// Localized Forms: `locl`.
+    public static let localizedForms = "locl"
+
+    /// Left To Right Alternates: `ltra`.
+    public static let leftToRightAlternates = "ltra"
+
+    /// Left To Right Mirrored Forms: `ltrm`.
+    public static let leftToRightMirroredForms = "ltrm"
+
+    /// Mark Positioning: `mark`.
+    public static let markPositioning = "mark"
+
+    /// Medial Forms2: `med2`.
+    public static let medialForms2 = "med2"
+
+    /// Medial Forms: `medi`.
+    public static let medialForms = "medi"
+
+    /// Mathematical Greek: `mgrk`.
+    public static let mathematicalGreek = "mgrk"
+
+    /// Mark To Mark Positioning: `mkmk`.
+    public static let markToMarkPositioning = "mkmk"
+
+    /// Mark Positioning Via Substitution: `mset`.
+    public static let markPositioningViaSubstitution = "mset"
+
+    /// Alternate Annotation Forms: `nalt`.
+    public static let alternateAnnotationForms = "nalt"
+
+    /// Nlc Kanji Forms: `nlck`.
+    public static let nlcKanjiForms = "nlck"
+
+    /// Nukta Forms: `nukt`.
+    public static let nuktaForms = "nukt"
+
+    /// Numerators: `numr`.
+    public static let numerators = "numr"
+
+    /// Oldstyle Figures: `onum`.
+    public static let oldstyleFigures = "onum"
+
+    /// Optical Bounds: `opbd`.
+    public static let opticalBounds = "opbd"
+
+    /// Ordinals: `ordn`.
+    public static let ordinals = "ordn"
+
+    /// Ornaments: `ornm`.
+    public static let ornaments = "ornm"
+
+    /// Proportional Alternate Widths: `palt`.
+    public static let proportionalAlternateWidths = "palt"
+
+    /// Petite Capitals: `pcap`.
+    public static let petiteCapitals = "pcap"
+
+    /// Proportional Kana: `pkna`.
+    public static let proportionalKana = "pkna"
+
+    /// Proportional Figures: `pnum`.
+    public static let proportionalFigures = "pnum"
+
+    /// Pre Base Forms: `pref`.
+    public static let preBaseForms = "pref"
+
+    /// Pre Base Substitutions: `pres`.
+    public static let preBaseSubstitutions = "pres"
+
+    /// Post Base Forms: `pstf`.
+    public static let postBaseForms = "pstf"
+
+    /// Post Base Substitutions: `psts`.
+    public static let postBaseSubstitutions = "psts"
+
+    /// Proportional Widths: `pwid`.
+    public static let proportionalWidths = "pwid"
+
+    /// Quarter Widths: `qwid`.
+    public static let quarterWidths = "qwid"
+
+    /// Randomize: `rand`.
+    public static let randomize = "rand"
+
+    /// Required Contextual Alternates: `rclt`.
+    public static let requiredContextualAlternates = "rclt"
+
+    /// Rakar Forms: `rkrf`.
+    public static let rakarForms = "rkrf"
+
+    /// Required Ligatures: `rlig`.
+    public static let requiredLigatures = "rlig"
+
+    /// Reph Form: `rphf`.
+    public static let rephForm = "rphf"
+
+    /// Right Bounds: `rtbd`.
+    public static let rightBounds = "rtbd"
+
+    /// Right To Left Alternates: `rtla`.
+    public static let rightToLeftAlternates = "rtla"
+
+    /// Right To Left Mirrored Forms: `rtlm`.
+    public static let rightToLeftMirroredForms = "rtlm"
+
+    /// Ruby Notation Forms: `ruby`.
+    public static let rubyNotationForms = "ruby"
+
+    /// Required Variation Alternates: `rvrn`.
+    public static let requiredVariationAlternates = "rvrn"
+
+    /// Stylistic Alternates: `salt`.
+    public static let stylisticAlternates = "salt"
+
+    /// Scientific Inferiors: `sinf`.
+    public static let scientificInferiors = "sinf"
+
+    /// Optical Size: `size`.
+    public static let opticalSize = "size"
+
+    /// Small Capitals: `smcp`.
+    public static let smallCapitals = "smcp"
+
+    /// Simplified Forms: `smpl`.
+    public static let simplifiedForms = "smpl"
+
+    /// Math Script Style Alternates: `ssty`.
+    public static let mathScriptStyleAlternates = "ssty"
+
+    /// Stretching Glyph Decomposition: `stch`.
+    public static let stretchingGlyphDecomposition = "stch"
+
+    /// Subscript: `subs`.
+    public static let `subscript` = "subs"
+
+    /// Superscript: `sups`.
+    public static let superscript = "sups"
+
+    /// Swash: `swsh`.
+    public static let swash = "swsh"
+
+    /// Titling: `titl`.
+    public static let titling = "titl"
+
+    /// Trailing Jamo Forms: `tjmo`.
+    public static let trailingJamoForms = "tjmo"
+
+    /// Traditional Name Forms: `tnam`.
+    public static let traditionalNameForms = "tnam"
+
+    /// Tabular Figures: `tnum`.
+    public static let tabularFigures = "tnum"
+
+    /// Traditional Forms: `trad`.
+    public static let traditionalForms = "trad"
+
+    /// Third Widths: `twid`.
+    public static let thirdWidths = "twid"
+
+    /// Unicase: `unic`.
+    public static let unicase = "unic"
+
+    /// Alternate Vertical Metrics: `valt`.
+    public static let alternateVerticalMetrics = "valt"
+
+    /// Kerning For Alternate Proportional Vertical Metrics: `vapk`.
+    public static let kerningForAlternateProportionalVerticalMetrics = "vapk"
+
+    /// Vattu Variants: `vatu`.
+    public static let vattuVariants = "vatu"
+
+    /// Vertical Contextual Half Width Spacing: `vchw`.
+    public static let verticalContextualHalfWidthSpacing = "vchw"
+
+    /// Vertical Alternates: `vert`.
+    public static let verticalAlternates = "vert"
+
+    /// Alternate Vertical Half Metrics: `vhal`.
+    public static let alternateVerticalHalfMetrics = "vhal"
+
+    /// Vowel Jamo Forms: `vjmo`.
+    public static let vowelJamoForms = "vjmo"
+
+    /// Vertical Kana Alternates: `vkna`.
+    public static let verticalKanaAlternates = "vkna"
+
+    /// Vertical Kerning: `vkrn`.
+    public static let verticalKerning = "vkrn"
+
+    /// Proportional Alternate Vertical Metrics: `vpal`.
+    public static let proportionalAlternateVerticalMetrics = "vpal"
+
+    /// Vertical Alternates And Rotation: `vrt2`.
+    public static let verticalAlternatesAndRotation = "vrt2"
+
+    /// Vertical Alternates For Rotation: `vrtr`.
+    public static let verticalAlternatesForRotation = "vrtr"
+
+    /// Slashed Zero: `zero`.
+    public static let slashedZero = "zero"
+
+    /// Hojo Kanji Forms: `hojo`.
+    public static let hojoKanjiForms = "hojo"
+}
