@@ -1,0 +1,51 @@
+module SecondRendererTests
+
+// What a page looks like, by a renderer that is not ours (#4): MuPDF draws
+// the PDF, our raster back end draws the same document (#34), and the two
+// pictures are to be the same but for the edges of shapes and glyphs, which
+// each smooths in its own way.
+
+import ConformanceDocuments
+import Pdf
+import Pdf.Testing
+import Sable.Drawing
+import Sable.IO
+import Sable.Testing
+
+// The mean difference of a channel, of 255. A page of these is mostly
+// white, so text a point out of place is well over it.
+let tolerance: F64 = 2
+
+fn difference(_ one: Image<Rgba8>, _ other: Image<Rgba8>) -> F64 {
+    var sum = 0
+    for y in 0..<one.height {
+        for x in 0..<one.width {
+            let a = one[x, y]
+            let b = other[x, y]
+            sum += (Int(a.r) - Int(b.r)).abs() + (Int(a.g) - Int(b.g)).abs() + (Int(a.b) - Int(b.b)).abs()
+        }
+    }
+
+    return F64(sum) / F64(one.width * one.height * 3)
+}
+
+@test
+fn muPdfDrawsWhatWeDo() throws {
+    try ExternalValidator.mutool.require()
+    let document = everyElement()
+    let path = try ExternalValidator.file(document.generatePdf(), named: "everything.pdf", suite: "mutool")
+    let settings = ImageGenerationSettings()
+    settings.rasterDpi = 144
+    let ours = try document.generateImages(settings: settings)
+    for (index, page) in ours.enumerated() {
+        let drawn = "\(path)-\(index + 1).png"
+        let completed = try ExternalValidator.mutool.run(["draw", "-q", "-r", "144", "-o", drawn, path, "\(index + 1)"])
+        require(completed.succeeded, "mutool: \(completed.errors)")
+        try File.writeBytes("\(path)-\(index + 1)-ours.png", page)
+        let theirs: Image<Rgba8> = try Png.decode(File.readBytes(drawn))
+        let own: Image<Rgba8> = try Png.decode(page)
+        require(theirs.width == own.width && theirs.height == own.height, "\(theirs.width) × \(theirs.height), not \(own.width) × \(own.height)")
+        let mean = difference(own, theirs)
+        expect(mean < tolerance, "page \(index + 1) differs by \(mean) of 255")
+    }
+}

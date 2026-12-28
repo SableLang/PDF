@@ -21,9 +21,9 @@ executed, and never committed.
 | Script | Installs | Version | Why |
 |---|---|---|---|
 | `validators/qpdf.sh` | qpdf, the release's own build for Linux or macOS (x86-64 or ARM) | 12.4.2 (each archive by the SHA-256 the release's signed `qpdf-12.4.2.sha256` lists) | `qpdf --check` reads the cross-reference sections, every object and every stream (ISO 32000-2 7.5), and says what is wrong: the judge of the structure of every file Pdf.Cos writes, and of what an operation (#27–#31) writes; `--check-linearization` for linearised files (#31) |
-| `validators/verapdf.sh` | veraPDF, the greenfield build, its command line (the installer's two packs, run unattended) | 1.30.4 (`verapdf-greenfield-1.30.4-installer.zip`, SHA-256 `04415ef3…dcc23`) | The PDF Association's reference validator: PDF/A-2a, 2b, 2u, 3a, 3b, 3u (ISO 19005-2, -3) and PDF/UA-1 (ISO 14289-1), `--flavour 2a` ... `--flavour ua1`, `--format json`. Its subjects are #25 and #26. Java 11 or later |
+| `validators/verapdf.sh` | veraPDF, the greenfield build, its command line (the installer's two packs, run unattended) | 1.30.4 (`verapdf-greenfield-1.30.4-installer.zip`, SHA-256 `04415ef3…dcc23`) | The PDF Association's reference validator: PDF/A-2a, 2b, 2u, 3a, 3b, 3u (ISO 19005-2, -3) and PDF/UA-1 (ISO 14289-1), `--flavour 2a` ... `--flavour ua1`, `--format json`. Its subjects are #25 and #26, and the Factur-X example (#57). Java 11 or later |
 | `validators/mustang.sh` | Mustang's command line, `Mustang-CLI-2.26.0.jar` | 2.26.0 (SHA-256 `42d7868c…d9736`) | The ZUGFeRD / Factur-X validator: the PDF/A-3 file and the XML invoice inside it, `--action validate --source <file>`. Its subject is the invoice example (#57). Java 17 or later |
-| `validators/mutool.sh` | MuPDF's `mutool`, built from the release's source without X11, OpenGL or a viewer | 1.28.7 (`mupdf-1.28.7-source.tar.gz`, SHA-256 `4052527c…d9ea`) | The second renderer: `mutool draw` renders a golden document's PDF, to be compared with what our own raster back end drew within a tolerance (#34). MuPDF rather than Poppler's `pdftoppm` because its source carries every library it needs, so one pinned release builds the same on Linux and macOS with only a C compiler and make; Poppler takes its libraries from the system, at whatever versions the system has. The build takes a few minutes, and CI caches it |
+| `validators/mutool.sh` | MuPDF's `mutool`, built from the release's source without X11, OpenGL or a viewer | 1.28.7 (`mupdf-1.28.7-source.tar.gz`, SHA-256 `4052527c…d9ea`) | The second renderer: `mutool draw` renders a golden document's PDF, compared with what our own raster back end draws, within a tolerance (#34). MuPDF rather than Poppler's `pdftoppm` because its source carries every library it needs, so one pinned release builds the same on Linux and macOS with only a C compiler and make; Poppler takes its libraries from the system, at whatever versions the system has. The build takes a few minutes, and CI caches it |
 | `validators/all.sh` | all four | as above | what the conformance workflow runs |
 
 The full SHA-256 of each download is in its script, and the script is the
@@ -87,9 +87,10 @@ What each validator judges today:
 | qpdf | every file Pdf.Cos writes, in every combination of `CosWriteOptions` (table or stream, object streams or not, compressed or not, PDF 1.4 and 2.0), and each again after Pdf.Cos parses it and writes it back | `QpdfConformanceTests`, `CosWriterTests` |
 | qpdf | the parser's hand-made fixtures, qpdf's verdict compared with the parser's warnings: a clean file for qpdf is one the parser reads without a warning, and the other way round | `CosParserTests.qpdfAgreesWithTheWarnings` |
 | qpdf | pages whose content streams Pdf.Content's `ContentWriter` wrote | `QpdfConformanceTests`, `ContentWriterTests` |
-| veraPDF | none yet: PDF/A (#25) and PDF/UA (#26) | — |
-| Mustang | none yet: the invoice example (#57) | — |
-| mutool | none yet: the raster back end (#34) | — |
+| qpdf | what the operations write, linearised files included (`--check-linearization`), and the examples' files | `DocumentOperationTests`, `LinearizedLayoutTests`, the examples' tests |
+| veraPDF | a document of one of everything (`tests/ConformanceDocuments.sb`) at PDF/A-2a, 2b, 2u, 3a, 3b, 3u and PDF/UA-1, and the Factur-X example | `VeraPdfConformanceTests`, `examples/factur-x` |
+| Mustang | the Factur-X example, made in one pass and in steps | `examples/factur-x` |
+| mutool | the same document of everything, each page's picture within a mean of 2 of 255 of our raster back end's | `SecondRendererTests` |
 
 ## The workflows
 

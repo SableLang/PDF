@@ -1,0 +1,91 @@
+module ConformanceDocuments
+
+// The document the validators that are not this library judge (#4): one of
+// everything a report has, so that a rule broken by any of it is seen.
+
+import Pdf
+import Pdf.Canvas
+import Pdf.Svg
+import Pdf.Testing
+import Pdf.Text
+import Sable.Drawing.{ Png, Rgba8 }
+import Sable.Drawing.{ Image as Picture }
+
+// A picture that fades out: a PNG with transparency.
+fn gradient() -> U8[] {
+    var picture = Picture(width: 64, height: 32, fill: Rgba8(r: 0, g: 0, b: 0))
+    for y in 0..<32 {
+        for x in 0..<64 {
+            picture[x, y] = Rgba8(r: U8(x * 4), g: 120, b: U8(y * 8), a: U8(255 - x * 2))
+        }
+    }
+
+    return Png.encode(picture)
+}
+
+/// A document of two pages: headings, a paragraph in several styles, a list,
+/// a table with a header, a picture, a drawing, links and page numbers.
+public fn everyElement(_ settings: DocumentSettings = DocumentSettings()) -> Document {
+    let metadata = DocumentMetadata.fixed
+    metadata.title = "One of everything"
+    metadata.author = "Pdf's tests"
+    metadata.language = "en-US"
+    return Document.create { container in
+        container.page { page in
+            page.size(300, 400)
+            page.margin(20)
+            page.defaultTextStyle { $0.fontSize(10) }
+            page.header().text("One of everything")
+            page.content().column { column in
+                column.spacing(8)
+                column.item().section("first").semanticHeading1().text("Styles").fontSize(16)
+                column.item().text { text in
+                    text.span("Plain, ")
+                    text.span("bold, ").bold()
+                    text.span("underlined, ").underline()
+                    text.span("office and Ωμέγα; ")
+                    text.hyperlink("a link", url: "https://example.com")
+                }
+
+                column.item().semanticList().column { list in
+                    for index in 1...2 {
+                        list.item().semanticListItem().row { row in
+                            row.fixedItem(15).semanticListLabel().text("\(index).")
+                            row.flexItem().semanticListItemBody().text("Item \(index)")
+                        }
+                    }
+                }
+
+                column.item().semanticTable().table { table in
+                    table.columns { columns in
+                        columns.flex()
+                        columns.flex()
+                    }
+
+                    table.header { header in
+                        header.cell().borderBottom(1).padding(3).text("Name")
+                        header.cell().borderBottom(1).padding(3).text("Count")
+                    }
+
+                    for index in 1...3 {
+                        table.cell().padding(3).text("Row \(index)")
+                        table.cell().padding(3).text("\(index * 7)")
+                    }
+                }
+
+                column.item().pageBreak()
+                column.item().semanticHeading1().text("Pictures").fontSize(16)
+                column.item().semanticImage("A gradient").width(100).image(gradient())
+                column.item().semanticFigure("A blue circle").width(60).height(60).svg("<svg xmlns='http://www.w3.org/2000/svg' width='60' height='60'><circle cx='30' cy='30' r='28' fill='#1565C0' fill-opacity='0.7'/></svg>")
+                column.item().semanticFigure("A box with a shadow").width(80).height(30).cornerRadius(6).border(1).background(Colors.Orange.lighten3).text("")
+                column.item().sectionLink("first").text("Back to the styles")
+            }
+
+            page.footer().alignCenter().text { text in
+                text.currentPageNumber()
+                text.span(" / ")
+                text.totalPages()
+            }
+        }
+    }.withSettings(settings).withMetadata(metadata)
+}

@@ -21,11 +21,13 @@
 #                  hand-made fixtures, where qpdf's verdict is compared with
 #                  the parser's warnings (CosParserTests); a page of every
 #                  operator Pdf.Content writes (ContentWriterTests).
-#   veraPDF        nothing yet: its subjects are PDF/A (#25) and PDF/UA (#26).
-#   Mustang        nothing yet: its subject is the invoice example (#57).
-#   mutool draw    nothing yet: its subject is the raster back end (#34).
-# The three are installed and their versions printed, so that the job that
-# gives them a subject only adds its tests.
+#   veraPDF        a document of one of everything at each level of PDF/A and
+#                  at PDF/UA-1 (VeraPdfConformanceTests), and the Factur-X
+#                  example.
+#   Mustang        the Factur-X example (examples/factur-x), the PDF and the
+#                  invoice within it.
+#   mutool draw    the same document of everything, beside what our own raster
+#                  back end draws of it (SecondRendererTests).
 name: conformance
 
 on:
@@ -39,7 +41,13 @@ on:
       - "src/Metadata/**"
       - "src/Cos/**"
       - "src/Content/**"
+      - "src/Operations/**"
       - "src/Testing/**"
+      - "examples/factur-x/**"
+      - "examples/invoice/**"
+      - "tests/ConformanceDocuments.sb"
+      - "tests/VeraPdfConformanceTests.sb"
+      - "tests/SecondRendererTests.sb"
       - "tests/QpdfConformanceTests.sb"
       - "tests/CosWriterTests.sb"
       - "tests/CosParserTests.sb"
@@ -108,9 +116,22 @@ jobs:
         env:
           PDF_REQUIRE_VALIDATORS: "1"
 
+      # A package of its own, whose files are under its own target/.
+      - name: test the Factur-X example
+        if: ${{ !cancelled() }}
+        working-directory: examples/factur-x
+        run: sable test
+        env:
+          PDF_REQUIRE_VALIDATORS: "1"
+
       - name: every rule that failed
         if: always()
-        run: python3 -I tools/conformance/validators/summary.py target/conformance >>"$GITHUB_STEP_SUMMARY"
+        run: |
+          for directory in target/conformance examples/factur-x/target/conformance; do
+            if [ -d "$directory" ]; then
+              python3 -I tools/conformance/validators/summary.py "$directory" >>"$GITHUB_STEP_SUMMARY"
+            fi
+          done
 
       # The files themselves, and the reports beside the ones refused, to be
       # opened with the validator on another machine.
@@ -119,5 +140,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: conformance-files
-          path: target/conformance
+          path: |
+            target/conformance
+            examples/factur-x/target/conformance
           if-no-files-found: ignore
