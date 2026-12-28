@@ -8,6 +8,7 @@ import Sable.Testing
 import Sable.Math.Geometry
 import Pdf.Canvas
 import Pdf.Layout
+import Pdf.Testing
 
 // A child with a fixed plan that records the spaces it is measured in, and
 // the space and the canvas matrix it is drawn with.
@@ -97,4 +98,13 @@ fn measureAndDrawPassThrough() {
 fn companionHint() {
     expect((Container.detached().contentFromRightToLeft() as! ContentDirectionSetter).companionHint() == "RightToLeft")
     expect((Container.detached().contentFromLeftToRight() as! ContentDirectionSetter).companionHint() == "LeftToRight")
+}
+
+@test
+fn itPassesAllOn() {
+    SimpleContainerTests.check { child in
+        let element = ContentDirectionSetter(.RightToLeft)
+        element.child = child
+        return element
+    }
 }

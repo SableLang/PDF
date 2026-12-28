@@ -4,6 +4,7 @@ module LayerTests
 
 import Sable.Testing
 import Pdf.Layout
+import Pdf.Testing
 
 @test
 fn primaryOrNot() {
@@ -12,4 +13,13 @@ fn primaryOrNot() {
     expect(primary.isPrimary && !other.isPrimary)
     let inner = other.container()
     expect(other.child === inner && other.measure(Size(width: 5, height: 5)) == SpacePlan.fullRender(width: 0, height: 0))
+}
+
+@test
+fn itPassesAllOn() {
+    SimpleContainerTests.check { child in
+        let element = Layer(isPrimary: true)
+        element.child = child
+        return element
+    }
 }

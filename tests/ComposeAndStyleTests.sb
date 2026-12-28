@@ -102,3 +102,18 @@ fn anErrorMadeInAdvanceIsTheDocuments() {
     container.element(content)
     expect(container.composeErrors.messages == ["The URL cannot be null or whitespace."])
 }
+
+@test
+fn whatRemembersAPlacePassesAllOn() {
+    SimpleContainerTests.check { child in
+        let element = DebugPointer(.ElementStructure, "label")
+        element.child = child
+        return element
+    }
+
+    SimpleContainerTests.check { child in
+        let element = SourceCodePointer(calledFrom: "compose", file: "a.sb", line: 1)
+        element.child = child
+        return element
+    }
+}

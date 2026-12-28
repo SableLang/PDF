@@ -5,6 +5,7 @@ module ElementProxyTests
 
 import Sable.Testing
 import Pdf.Layout
+import Pdf.Testing
 
 final class Leaf: Element {
     var plan: SpacePlan
@@ -54,4 +55,9 @@ fn removingProxiesPutsTheChildrenBack() {
     inner.createProxy { child in SnapshotCacheRecorderProxy(ElementProxy(child)) }
     root.removeProxies()
     expect(root.child === inner && inner.child === leaf)
+}
+
+@test
+fn itPassesAllOn() {
+    SimpleContainerTests.check { ElementProxy($0) }
 }

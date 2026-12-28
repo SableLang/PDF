@@ -8,6 +8,7 @@ import Sable.Testing
 import Sable.Math.Geometry
 import Pdf.Canvas
 import Pdf.Layout
+import Pdf.Testing
 
 // A child with a fixed plan that records the spaces it is measured in, and
 // the space and the canvas matrix it is drawn with.
@@ -95,4 +96,31 @@ fn companionHint() {
     expect(Rotate().companionHint() == "No rotation")
     expect((Container.detached().rotate(12.5) as! Rotate).companionHint() == "12.5 deg clockwise")
     expect((Container.detached().rotate(-90) as! Rotate).companionHint() == "90 deg counter-clockwise")
+}
+
+@test
+fn itPassesMeasuringOnAndTurnsTheCanvas() {
+    SimpleContainerTests.checkMeasure { child in
+        let element = Rotate()
+        element.angle = 45
+        element.child = child
+        return element
+    }
+
+    let plan = TestPlan.of { plan in
+        let element = Rotate()
+        element.angle = 45
+        element.child = plan.child()
+        return element
+    }
+
+    plan.drawElement(SimpleContainerTests.space)
+        .expectChildMeasure(expectedInput: SimpleContainerTests.space, returns: .fullRender(width: 100, height: 50))
+        .expectCanvasSave()
+        .expectCanvasTranslate(x: 50, y: 25)
+        .expectCanvasRotate(45)
+        .expectCanvasTranslate(x: -50, y: -25)
+        .expectChildDraw(expectedInput: SimpleContainerTests.space)
+        .expectCanvasRestore()
+        .checkDrawResult()
 }

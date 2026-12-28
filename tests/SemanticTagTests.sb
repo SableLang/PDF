@@ -255,3 +255,18 @@ fn aTagTellsWhatItIs() {
     expect(SemanticTag(.Figure, alternativeText: "A chart").companionHint() == "Figure (A chart)" && SemanticTag(.P, alternativeText: " ").companionHint() == "P")
     expect(SemanticTag(.P).companionSearchableContent() == "P" && ArtifactTag(.Layout).companionHint() == "Layout")
 }
+
+@test
+fn withoutTaggingItPassesAllOn() {
+    SimpleContainerTests.check { child in
+        let element = SemanticTag(.P)
+        element.child = child
+        return element
+    }
+
+    SimpleContainerTests.check { child in
+        let element = ArtifactTag(.Layout)
+        element.child = child
+        return element
+    }
+}

@@ -7,6 +7,7 @@ import Sable.Testing
 import Pdf
 import Pdf.Layout
 import Pdf.Text
+import Pdf.Testing
 
 // Keeps the style it is given.
 final class Kept: Element, TextStyleAware {
@@ -118,4 +119,13 @@ fn itReachesContentComposedLateAndWithinText() {
     // A text's own default is its spans', and what is put in it takes the
     // style from around the text.
     expect(within.all.allSatisfy { $0.style != none && $0.style!.fontWeight == outside.fontWeight })
+}
+
+@test
+fn itPassesAllOn() {
+    SimpleContainerTests.check { child in
+        let element = DefaultTextStyle(TextStyle.default.bold())
+        element.child = child
+        return element
+    }
 }

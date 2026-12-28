@@ -47,10 +47,10 @@ extension PdfInspector {
     static fn font(_ font: CosDictionary, _ kind: String, _ read: CosDocument) -> InspectedFont {
         let base = font.name(CosName("BaseFont"), resolver: read)?.text ?? ""
         guard let within = font.array(CosName("DescendantFonts"), resolver: read)?.elements.first?.resolved(read).dictionaryValue else {
-            return InspectedFont(baseFont: base, subtype: kind, isEmbedded: kind == "Type3" || hasProgram(font, read))
+            return InspectedFont(baseFont: base, subtype: kind, isEmbedded: kind == "Type3" || hasProgram(font, read), glyphCount: glyphCount(font, read))
         }
 
-        return InspectedFont(baseFont: base, subtype: within.name(.Subtype, resolver: read)?.text ?? "", isEmbedded: hasProgram(within, read), widths: widths(within, read))
+        return InspectedFont(baseFont: base, subtype: within.name(.Subtype, resolver: read)?.text ?? "", isEmbedded: hasProgram(within, read), widths: widths(within, read), glyphCount: glyphCount(within, read))
     }
 
     static fn hasProgram(_ font: CosDictionary, _ read: CosDocument) -> Bool {
@@ -59,6 +59,50 @@ extension PdfInspector {
         }
 
         return ["FontFile", "FontFile2", "FontFile3"].contains(where: { descriptor.contains(CosName($0)) })
+    }
+
+    // The glyphs of the font's program: `numGlyphs` of the `maxp` table of a
+    // TrueType or OpenType one (ISO/IEC 14496-22 5.2.6), or a Type 3 font's
+    // procedures (9.6.4).
+    static fn glyphCount(_ font: CosDictionary, _ read: CosDocument) -> Int? {
+        if let procedures = font.dictionary(CosName("CharProcs"), resolver: read) {
+            return procedures.count
+        }
+
+        guard let descriptor = font.dictionary(CosName("FontDescriptor"), resolver: read) else {
+            return none
+        }
+
+        guard let program = descriptor.stream(CosName("FontFile2"), resolver: read) ?? descriptor.stream(CosName("FontFile3"), resolver: read), let bytes = try? program.decodedData(resolver: read) else {
+            return none
+        }
+
+        return glyphCount(ofProgram: bytes)
+    }
+
+    package static fn glyphCount(ofProgram bytes: U8[]) -> Int? {
+        if bytes.count < 12 {
+            return none
+        }
+
+        // The table directory: a tag, a checksum, an offset and a length each.
+        for index in 0..<(Int(bytes[4]) << 8 | Int(bytes[5])) {
+            let entry = 12 + 16 * index
+            if entry + 16 > bytes.count {
+                return none
+            }
+
+            if .fromUtf8Lossy(bytes[entry..<entry + 4]) == "maxp" {
+                var at = 0
+                for byte in bytes[entry + 8..<entry + 12] {
+                    at = at << 8 | Int(byte)
+                }
+
+                return at + 6 <= bytes.count ? Int(bytes[at + 4]) << 8 | Int(bytes[at + 5]) : none
+            }
+        }
+
+        return none
     }
 
     // `/W`: `c [w w …]`, or `first last w` (9.7.4.3).

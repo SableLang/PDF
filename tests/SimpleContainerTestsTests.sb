@@ -1,0 +1,43 @@
+module SimpleContainerTestsTests
+
+// SimpleContainerTests: a plain container holds to all four cases; what one
+// that does not is told.
+
+import Sable.Testing
+import Pdf.Layout
+import Pdf.Testing
+
+fn over(_ container: Container, _ child: Element) -> Element {
+    container.child = child
+    return container
+}
+
+@test
+fn aPlainContainerHoldsToAll() {
+    expect(SimpleContainerTests.measureFailures { over(Container.detached(), $0) }.isEmpty)
+    expect(SimpleContainerTests.drawFailures { over(Container.detached(), $0) }.isEmpty)
+    SimpleContainerTests.check { over(.detached(), $0) }
+}
+
+@test
+fn anAnswerThatIsChangedIsTold() {
+    let failures = SimpleContainerTests.measureFailures { over(ShowEntire(), $0) }
+    expect(failures.count == 2 && failures[0].hasPrefix("Expected: Wrap \"Forwarded from child\", got Wrap \"Child element does not fit"), "\(failures)")
+}
+
+@test
+fn aChildInAnotherSpaceIsTold() {
+    let failures = SimpleContainerTests.measureFailures { child in
+        let padding = Padding()
+        padding.left = 10
+        return over(padding, child)
+    }
+
+    expect(!failures.isEmpty && failures[0].contains("(Width: 390.000, Height: 300.000)"), "\(failures)")
+}
+
+@test
+fn aChildLeftOutIsTold() {
+    expect(SimpleContainerTests.measureFailures { _ in ElementMock(plan: .fullRender(width: 250, height: 150)) }.contains("Expected: the child measured, got nothing"))
+    expect(SimpleContainerTests.drawFailures { _ in Container.detached() } == ["Expected: ChildDraw child (Width: 400.000, Height: 300.000), got nothing"])
+}

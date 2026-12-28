@@ -1,0 +1,81 @@
+module Pdf.Testing
+
+import Sable.Testing
+import Pdf.Layout
+
+/// The four cases a container that only passes things on is to hold to
+/// (QuestPDF's `SimpleContainerTests`): measured in some space, it measures
+/// its child in the same and answers the child's wrap, partial render or full
+/// render; drawn, it draws its child in the same space and asks nothing of
+/// the canvas. Each case is a `TestPlan` with an element of its own.
+///
+/// A container that changes only how it is drawn holds to the measuring
+/// cases, and the other way round.
+///
+/// ```sable
+/// SimpleContainerTests.check { child in
+///     let container = Container.detached()
+///     _ = container.attach(child)
+///     return container
+/// }
+///
+/// let failures = SimpleContainerTests.drawFailures { child in
+///     let moved = Offset()
+///     moved.x = 5
+///     _ = moved.attach(child)
+///     return moved
+/// }
+/// assert(failures[0] == "Expected: ChildDraw child (Width: 400.000, Height: 300.000), got Canvas Translate (5.000, 0.000)")
+/// ```
+package enum SimpleContainerTests {
+    /// The space the container is measured and drawn in.
+    package static let space = Size(width: 400, height: 300)
+
+    /// What the child answers, one case each.
+    package static let answers: SpacePlan[] = [.wrap("Forwarded from child"), .partialRender(width: 200, height: 100), .fullRender(width: 250, height: 150)]
+
+    /// Fails the test with each case the container `create` makes over a
+    /// child does not hold to.
+    package static fn check(file: String = #file, line: Int = #line, _ create: @escaping (Element) -> Element) {
+        checkMeasure(file: file, line: line, create)
+        checkDraw(file: file, line: line, create)
+    }
+
+    /// The three measuring cases alone.
+    package static fn checkMeasure(file: String = #file, line: Int = #line, _ create: @escaping (Element) -> Element) {
+        for failure in measureFailures(create) {
+            expect(false, failure, file: file, line: line)
+        }
+    }
+
+    /// The drawing case alone.
+    package static fn checkDraw(file: String = #file, line: Int = #line, _ create: @escaping (Element) -> Element) {
+        for failure in drawFailures(create) {
+            expect(false, failure, file: file, line: line)
+        }
+    }
+
+    /// What went against the measuring cases, without failing the test.
+    package static fn measureFailures(_ create: @escaping (Element) -> Element) -> String[] {
+        var failures: String[] = []
+        for answer in answers {
+            let plan = TestPlan.of { plan in create(plan.child()) }
+            plan.measureElement(space).expectChildMeasure(expectedInput: space, returns: answer)
+            plan.measureAndCompare(answer)
+            failures.append(contentsOf: plan.failures)
+            if plan.failures.isEmpty && !plan.isComplete {
+                failures.append("Expected: the child measured, got nothing")
+            }
+        }
+
+        return failures
+    }
+
+    /// What went against the drawing case, without failing the test.
+    package static fn drawFailures(_ create: @escaping (Element) -> Element) -> String[] {
+        let plan = TestPlan.of { plan in create(plan.child()) }
+        plan.drawElement(space).expectChildDraw(expectedInput: space)
+        plan.drawAndCompare()
+        return plan.failures
+    }
+}

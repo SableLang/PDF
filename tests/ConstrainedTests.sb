@@ -10,6 +10,7 @@ import Sable.Testing
 import Sable.Math.Geometry
 import Pdf.Canvas
 import Pdf.Layout
+import Pdf.Testing
 
 // A child with a fixed plan that records the spaces it is measured in, and
 // the space and the canvas matrix it is drawn with.
@@ -234,4 +235,28 @@ fn companionHint() {
     expect((Container.detached().minWidth(10).maxWidth(20.5) as! Constrained).companionHint() == "W≥10   W≤20.5")
     expect((Container.detached().maxWidth(30).height(40) as! Constrained).companionHint() == "W≤30   H=40")
     expect((Container.detached().minHeight(5) as! Constrained).companionHint() == "H≥5")
+}
+
+@test
+fn itAsksForNoMoreThanItsMost() {
+    let plan = TestPlan.of { plan in
+        let element = Constrained()
+        element.maxWidth = 100
+        element.maxHeight = 50
+        element.minHeight = 45
+        element.contentDirection = .RightToLeft
+        element.child = plan.child()
+        return element
+    }
+
+    plan.measureElement(SimpleContainerTests.space)
+        .expectChildMeasure(expectedInput: .zero, returns: .fullRender(width: 0, height: 0))
+        .expectChildMeasure(expectedInput: Size(width: 100, height: 50), returns: .fullRender(width: 80, height: 40))
+        .checkMeasureResult(.fullRender(width: 80, height: 45))
+
+    plan.drawElement(SimpleContainerTests.space)
+        .expectCanvasTranslate(x: 300, y: 0)
+        .expectChildDraw(expectedInput: Size(width: 100, height: 50))
+        .expectCanvasTranslate(x: -300, y: 0)
+        .checkDrawResult()
 }

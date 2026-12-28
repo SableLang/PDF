@@ -8,6 +8,7 @@ import Sable.Testing
 import Sable.Math.Geometry
 import Pdf.Canvas
 import Pdf.Layout
+import Pdf.Testing
 
 // A child with a fixed plan that records the spaces it is measured in, and
 // the space and the canvas matrix it is drawn with.
@@ -108,4 +109,28 @@ fn horizontalOffsetIsCumulative() {
 fn verticalOffsetIsCumulative() {
     let element = Container.detached().offsetY(5).offsetY(-10) as! Offset
     expect(element.y == -5 && element.x == 0)
+}
+
+@test
+fn itPassesMeasuringOnAndMovesThere() {
+    SimpleContainerTests.checkMeasure { child in
+        let element = Offset()
+        element.x = 5
+        element.child = child
+        return element
+    }
+
+    let plan = TestPlan.of { plan in
+        let element = Offset()
+        element.x = 5
+        element.y = -7
+        element.child = plan.child()
+        return element
+    }
+
+    plan.drawElement(SimpleContainerTests.space)
+        .expectCanvasTranslate(x: 5, y: -7)
+        .expectChildDraw(expectedInput: SimpleContainerTests.space)
+        .expectCanvasTranslate(x: -5, y: 7)
+        .checkDrawResult()
 }

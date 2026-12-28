@@ -81,3 +81,25 @@ fn insideARepeatingHeaderItShowsFromTheSecondPageOn() {
         }
     }
 }
+
+@test
+fn itPassesAllOnAfterTheFirstTime() {
+    SimpleContainerTests.check { child in
+        let element = SkipFirstOccurrence()
+        element.firstPageWasSkipped = true
+        element.child = child
+        return element
+    }
+
+    let plan = TestPlan.of { plan in
+        let element = SkipFirstOccurrence()
+        element.child = plan.child()
+        return element
+    }
+
+    plan.measureElement(SimpleContainerTests.space)
+        .checkMeasureResult(.empty())
+
+    plan.drawElement(SimpleContainerTests.space)
+        .checkDrawResult()
+}

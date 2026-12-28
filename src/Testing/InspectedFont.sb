@@ -22,12 +22,17 @@ public struct InspectedFont: Sendable {
     /// The width `/W` gives each CID (9.7.4.3), in thousandths of an em.
     public let widths: [Int: F64]
 
+    /// How many glyphs the font's program has: those its `maxp` table counts,
+    /// or a Type 3 font's procedures; none where neither says.
+    public let glyphCount: Int?
+
     /// A font of these parts.
-    public init(baseFont: String, subtype: String, isEmbedded: Bool, widths: [Int: F64] = [:]) {
+    public init(baseFont: String, subtype: String, isEmbedded: Bool, widths: [Int: F64] = [:], glyphCount: Int? = none) {
         self.baseFont = baseFont
         self.subtype = subtype
         self.isEmbedded = isEmbedded
         self.widths = widths
+        self.glyphCount = glyphCount
     }
 
     /// The six capitals before the `+` of a subset's name (9.9.2), if it has

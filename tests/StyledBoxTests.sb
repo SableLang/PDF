@@ -621,3 +621,24 @@ fn theCardPassesQpdfCheck() throws {
     let path = try ExternalValidator.file(card(), named: "styled-box-card.pdf", suite: "styled-box")
     try ExternalValidator.qpdf.validate(path, ["--check"]).expectPassed()
 }
+
+@test
+fn aBackgroundIsDrawnUnderTheChild() {
+    SimpleContainerTests.check { child in
+        let element = StyledBox()
+        element.child = child
+        return element
+    }
+
+    let plan = TestPlan.of { plan in
+        let element = StyledBox()
+        element.backgroundColor = .red
+        element.child = plan.child()
+        return element
+    }
+
+    plan.drawElement(SimpleContainerTests.space)
+        .expectCanvasDrawRectangle(position: .zero, size: SizeF(width: 400, height: 300), color: .red)
+        .expectChildDraw(expectedInput: SimpleContainerTests.space)
+        .checkDrawResult()
+}

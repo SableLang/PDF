@@ -196,3 +196,29 @@ fn theFirstPageIsKeptInsideARepeatingHeader() {
 
     expect(readings.log == ["false", "true", "true"])
 }
+
+@test
+fn afterItsFirstPageItPassesAllOn() {
+    SimpleContainerTests.check { child in
+        let element = KeepTogether()
+        element.isFirstPageRendered = true
+        element.child = child
+        return element
+    }
+
+    // Before it, what does not fit waits for the next page.
+    let plan = TestPlan.of { plan in
+        let element = KeepTogether()
+        element.child = plan.child()
+        return element
+    }
+
+    plan.measureElement(SimpleContainerTests.space)
+        .expectChildMeasure(expectedInput: SimpleContainerTests.space, returns: .wrap("Mock"))
+        .checkMeasureResult(.partialRender(width: 0, height: 0))
+
+    plan.drawElement(SimpleContainerTests.space)
+        .expectChildMeasure(expectedInput: SimpleContainerTests.space, returns: .fullRender(width: 100, height: 50))
+        .expectChildDraw(expectedInput: SimpleContainerTests.space)
+        .checkDrawResult()
+}

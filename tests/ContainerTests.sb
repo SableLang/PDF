@@ -9,6 +9,7 @@ module ContainerTests
 
 import Sable.Testing
 import Pdf.Layout
+import Pdf.Testing
 
 final class Leaf: Element {
     var plan: SpacePlan
@@ -152,4 +153,13 @@ fn createProxyWrapsTheChild() {
 
     expect(container.child === proxy && proxy.child === leaf)
     expect(container.measure(Size(width: 10, height: 10)) == SpacePlan.fullRender(width: 5, height: 5))
+}
+
+@test
+fn itHoldsToASimpleContainersCases() {
+    SimpleContainerTests.check { child in
+        let element = Container.detached()
+        element.child = child
+        return element
+    }
 }

@@ -8,6 +8,7 @@ import Sable.Testing
 import Sable.Drawing.{ Color, PointF, SizeF }
 import Pdf.Canvas
 import Pdf.Layout
+import Pdf.Testing
 
 // Draws a square and records the layer it was drawn on.
 final class Square: Element {
@@ -94,4 +95,13 @@ fn measureIsTheChilds() {
 fn companionHint() {
     expect(ZIndex(depth: 4).companionHint() == "4 layer")
     expect((Container.detached().zIndex(-2) as! ZIndex).companionHint() == "-2 layer")
+}
+
+@test
+fn itPassesAllOn() {
+    SimpleContainerTests.check { child in
+        let element = ZIndex(depth: 2)
+        element.child = child
+        return element
+    }
 }

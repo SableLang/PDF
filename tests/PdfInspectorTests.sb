@@ -169,6 +169,27 @@ fn fontsAreReadAsTheyAreWritten() {
 }
 
 @test
+fn aFontsGlyphsAreCounted() throws {
+    // Each of the report's subsets: a glyph for each character used and the
+    // one for what is missing, at the least.
+    for font in try everything().fonts {
+        expect(font.glyphCount != none && font.glyphCount! > font.widths.count / 2, "\(font.name): \(font.glyphCount:?)")
+    }
+
+    let drawn = written("", [(10, "<</Type/Font/Subtype/Type3/CharProcs<</a 11 0 R/b 11 0 R>>>>"), (11, "<</Length 0>>stream\n\nendstream")])
+    expect(drawn.fonts.map { $0.glyphCount } == [2])
+    // A directory of one table, whose count is 0x0102; then what is no font.
+    var program: U8[] = [0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0x6D, 0x61, 0x78, 0x70, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 6, 0, 1, 0, 0, 1, 2]
+    expect(PdfInspector.glyphCount(ofProgram: program) == 0x0102)
+    program[23] = 200
+    expect(PdfInspector.glyphCount(ofProgram: program) == none)
+    program[12] = 0
+    expect(PdfInspector.glyphCount(ofProgram: program) == none)
+    program[5] = 9
+    expect(PdfInspector.glyphCount(ofProgram: program) == none && PdfInspector.glyphCount(ofProgram: []) == none)
+}
+
+@test
 fn imagesAreReadAsTheyAreWritten() {
     let file = written("", [
         (10, "<</Type/XObject/Subtype/Image/Width 4/Height 2/ColorSpace[/ICCBased 12 0 R]/Filter[/FlateDecode/DCTDecode]/SMask 11 0 R/Length 0>>stream\n\nendstream"),

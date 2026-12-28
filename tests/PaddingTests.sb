@@ -10,6 +10,7 @@ import Sable.Math.Geometry
 import Sable.Drawing.{ PointF }
 import Pdf.Canvas
 import Pdf.Layout
+import Pdf.Testing
 
 // A child with a fixed plan that records the spaces it is measured in, and
 // the space and the canvas matrix it is drawn with.
@@ -264,4 +265,27 @@ fn paddingAppliesCorrectValues() {
     let element = root.paddingTop(1).paddingRight(2).paddingBottom(3).paddingLeft(4) as! Padding
     expect(root.child === element && root.composeErrors.messages.isEmpty)
     expect(element.top == 1 && element.right == 2 && element.bottom == 3 && element.left == 4)
+}
+
+@test
+fn itAsksForTheSpaceLessThePadding() {
+    let plan = TestPlan.of { plan in
+        let element = Padding()
+        element.top = 10
+        element.right = 20
+        element.bottom = 30
+        element.left = 40
+        element.child = plan.child()
+        return element
+    }
+
+    plan.measureElement(SimpleContainerTests.space)
+        .expectChildMeasure(expectedInput: Size(width: 340, height: 260), returns: .fullRender(width: 100, height: 50))
+        .checkMeasureResult(.fullRender(width: 160, height: 90))
+
+    plan.drawElement(SimpleContainerTests.space)
+        .expectCanvasTranslate(x: 40, y: 10)
+        .expectChildDraw(expectedInput: Size(width: 340, height: 260))
+        .expectCanvasTranslate(x: -40, y: -10)
+        .checkDrawResult()
 }

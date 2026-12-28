@@ -83,3 +83,22 @@ fn contentTallerThanAPageIsALayoutError() {
 
     test.expectLayoutError(containing: DocumentGenerator.layoutErrorIntroduction)
 }
+
+@test
+fn itPassesDrawingOn() {
+    SimpleContainerTests.checkDraw { child in
+        let element = ShowEntire()
+        element.child = child
+        return element
+    }
+
+    let plan = TestPlan.of { plan in
+        let element = ShowEntire()
+        element.child = plan.child()
+        return element
+    }
+
+    plan.measureElement(SimpleContainerTests.space)
+        .expectChildMeasure(expectedInput: SimpleContainerTests.space, returns: .fullRender(width: 100, height: 50))
+        .checkMeasureResult(.fullRender(width: 100, height: 50))
+}

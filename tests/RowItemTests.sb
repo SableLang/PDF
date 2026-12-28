@@ -6,6 +6,7 @@ module RowItemTests
 
 import Sable.Testing
 import Pdf.Layout
+import Pdf.Testing
 
 @test(arguments: [(RowItemType.Flex, F32(3), "Flex 3"), (.Fixed, 144, "Fixed 144"), (.Flex, 2.5, "Flex 2.5"), (.Fixed, 10.04, "Fixed 10"), (.Fixed, 10.06, "Fixed 10.1"), (.Auto, 25, "Auto")])
 fn hint(_ type: RowItemType, _ size: F32, _ expected: String) {
@@ -17,4 +18,13 @@ fn aNewItem() {
     let item = RowItem(type: .Fixed, size: 20)
     expect(item.width == 0 && !item.isRendered && item.child is Empty)
     expect(item.measure(Size(width: 20, height: 10)) == SpacePlan.fullRender(width: 0, height: 0))
+}
+
+@test
+fn itPassesAllOn() {
+    SimpleContainerTests.check { child in
+        let element = RowItem(type: .Flex, size: 1)
+        element.child = child
+        return element
+    }
 }

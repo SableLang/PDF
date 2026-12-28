@@ -9,6 +9,7 @@ import Sable.Testing
 import Sable.Math.Geometry
 import Pdf.Canvas
 import Pdf.Layout
+import Pdf.Testing
 
 // A child with a fixed plan that records the spaces it is measured in, and
 // the space and the canvas matrix it is drawn with.
@@ -132,4 +133,29 @@ fn companionHint() {
     expect((Container.detached().shrinkVertical() as! Shrink).companionHint() == "Vertical axis")
     expect((Container.detached().shrinkHorizontal() as! Shrink).companionHint() == "Horizontal axis")
     expect(Shrink().companionHint() == none)
+}
+
+@test
+fn itPassesMeasuringOnAndDrawsAsLargeAsTheChild() {
+    SimpleContainerTests.checkMeasure { child in
+        let element = Shrink()
+        element.horizontal = true
+        element.child = child
+        return element
+    }
+
+    let plan = TestPlan.of { plan in
+        let element = Shrink()
+        element.horizontal = true
+        element.contentDirection = .RightToLeft
+        element.child = plan.child()
+        return element
+    }
+
+    plan.drawElement(SimpleContainerTests.space)
+        .expectChildMeasure(expectedInput: SimpleContainerTests.space, returns: .fullRender(width: 100, height: 50))
+        .expectCanvasTranslate(x: 300, y: 0)
+        .expectChildDraw(expectedInput: Size(width: 100, height: 300))
+        .expectCanvasTranslate(x: -300, y: 0)
+        .checkDrawResult()
 }
