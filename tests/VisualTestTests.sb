@@ -1,0 +1,153 @@
+module VisualTestTests
+
+// VisualTest: QuestPDF's five cases of its comparer, and pages compared with
+// the goldens in tests/golden. Those are ours, drawn by our raster back end
+// and looked at before they were kept; another platform may round a channel
+// otherwise, so they are compared as Anbu's are, to within 3.
+
+import Anbu.Testing.{ ImageTolerance }
+import Pdf
+import Pdf.Canvas
+import Pdf.Layout
+import Pdf.Svg
+import Pdf.Testing
+import Pdf.Text
+import Sable.Drawing.{ Rgba8 }
+import Sable.Drawing.{ Image as Picture }
+import Sable.Testing
+
+fn grey(_ width: Int = 100, off count: Int = 0, by amount: Int = 0) -> Picture<Rgba8> {
+    var picture = Picture(width: width, height: 100, fill: Rgba8(r: 100, g: 100, b: 100))
+    for x in 0..<count {
+        picture[x, 0] = Rgba8(r: U8(100 + amount), g: 100, b: 100)
+    }
+
+    return picture
+}
+
+@test
+fn comparesAsQuestPdfDoes() {
+    expect(VisualTest.matches(grey(), grey()))
+    expect(VisualTest.matches(grey(off: 5, by: 8), grey()))
+    expect(!VisualTest.matches(grey(off: 1, by: 9), grey()))
+    expect(!VisualTest.matches(grey(off: 6, by: 1), grey()))
+    expect(!VisualTest.matches(grey(101), grey()))
+}
+
+fn golden(_ name: String, line: Int = #line, _ build: @escaping (Container) -> Void) throws {
+    try VisualTest.perform(named: name, rasterDpi: 72, tolerances: [.rounding], line: line, build)
+}
+
+@test
+fn borders() throws {
+    try golden("borders") { container in
+        container.row { row in
+            row.spacing(15)
+            for alignment in 0..<3 {
+                let box = row.fixedItem(60).height(60).border(8).borderColor(Colors.Blue.medium).cornerRadius(15).background(Colors.Blue.lighten4)
+                let aligned = alignment == 0 ? box.borderAlignmentInside() : alignment == 1 ? box.borderAlignmentMiddle() : box.borderAlignmentOutside()
+                aligned.text("")
+            }
+
+            row.fixedItem(60).height(60).borderLeft(2).borderTop(6).borderRight(10).borderBottom(14).text("")
+            row.fixedItem(60).height(60).borderBottom(4).borderColor(Colors.Red.medium).text("")
+        }
+    }
+}
+
+@test
+fn gradientsAndShadows() throws {
+    try golden("gradients-and-shadows") { container in
+        container.row { row in
+            row.spacing(20)
+            row.fixedItem(80).height(60).backgroundLinearGradient(45, [Colors.Red.medium, Colors.Yellow.medium, Colors.Green.medium]).text("")
+            row.fixedItem(80).height(60).border(6).borderLinearGradient(0, [Colors.Blue.medium, Colors.Pink.medium]).cornerRadius(12).text("")
+            row.fixedItem(80).height(60).background(Colors.white).cornerRadius(10).shadow(BoxShadowStyle(offsetX: 3, offsetY: 3, blur: 8, color: Colors.Grey.darken1)).text("")
+        }
+    }
+}
+
+@test
+fn lines() throws {
+    try golden("lines") { container in
+        container.width(200).column { column in
+            column.spacing(10)
+            _ = column.item().lineHorizontal(1)
+            _ = column.item().lineHorizontal(4).lineColor(Colors.Red.medium)
+            _ = column.item().lineHorizontal(4).lineDashPattern([8, 4, 2, 4])
+            _ = column.item().lineHorizontal(6).lineGradient([Colors.Blue.medium, Colors.Green.medium])
+            _ = column.item().height(30).lineVertical(3)
+        }
+    }
+}
+
+@test
+fn turnedAndScaled() throws {
+    try golden("turned-and-scaled") { container in
+        container.row { row in
+            row.spacing(20)
+            row.autoItem().rotateLayoutCounterclockwise().background(Colors.Grey.lighten2).padding(5).text("Left")
+            row.autoItem().scale(1.5).background(Colors.Orange.lighten3).padding(5).text("Large")
+            row.autoItem().flipHorizontal().background(Colors.Green.lighten3).padding(5).text("Mirror")
+        }
+    }
+}
+
+@test
+fn textStyles() throws {
+    try golden("text-styles") { container in
+        container.width(300).text { text in
+            text.span("Plain, ")
+            text.span("bold").bold()
+            text.span(", ")
+            text.span("italic").italic()
+            text.span(", ")
+            text.span("wavy").underline().decorationWavy().decorationColor(Colors.Red.medium)
+            text.span(", ")
+            text.span("struck").strikethrough()
+            text.span(", x")
+            text.span("2").superscript()
+            text.span(", ")
+            text.span("on yellow").backgroundColor(Colors.Yellow.lighten2)
+            text.span(", fly, ")
+            text.span("spaced").letterSpacing(0.2)
+            text.span(", Ωμέγα, Дом.")
+        }
+    }
+}
+
+@test
+fn aTableAndADrawing() throws {
+    try golden("table-and-drawing") { container in
+        container.width(300).column { column in
+            column.spacing(10)
+            column.item().table { table in
+                table.columns { columns in
+                    columns.fixed(60)
+                    columns.flex()
+                    columns.flex(2)
+                }
+
+                table.cell().rowSpan(2).border(1).padding(4).text("A")
+                table.cell().columnSpan(2).border(1).padding(4).alignCenter().text("B")
+                table.cell().border(1).padding(4).text("C")
+                table.cell().border(1).background(Colors.Grey.lighten3).padding(4).alignRight().text("D")
+            }
+
+            column.item().height(60).svg("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 60'><path d='M5 55 C 20 0, 60 0, 95 55 Z' fill='#81C784' stroke='#1B5E20' stroke-width='3'/><circle cx='50' cy='38' r='10' fill='#FFF176'/></svg>").fitArea()
+        }
+    }
+}
+
+@test
+fn aPageForEachImage() throws {
+    // Of two pages, each its own golden.
+    try VisualTest.verifyPages(Document.create { container in
+        for color in [Colors.Red.lighten3, Colors.Blue.lighten3] {
+            container.page { page in
+                page.size(40, 20)
+                page.pageColor(color)
+            }
+        }
+    }, named: "two-pages", rasterDpi: 72, tolerances: [.rounding])
+}
