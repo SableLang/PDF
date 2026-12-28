@@ -11,7 +11,8 @@
 # `qpdf --check` on what Pdf.Cos and Pdf.Content write; the rest, and the
 # job that fails when one is missing, are conformance.yml's. The coverage
 # job reports `sable test --coverage` against the 85% of lines and 70% of
-# branches each type is held to.
+# branches each type is held to. The examples job runs the programs under
+# examples/ and their tests.
 name: CI
 
 on:
@@ -88,6 +89,41 @@ jobs:
           name: test-attachments-${{ matrix.os }}
           path: target/test-attachments
           if-no-files-found: ignore
+
+  # Each a package of its own (#57): its program is run, and its tests, which
+  # check the file it writes. qpdf judges them here; veraPDF and Mustang
+  # judge the Factur-X one in conformance.yml.
+  examples:
+    name: example (${{ matrix.example }})
+    strategy:
+      fail-fast: false
+      matrix:
+        example: [invoice, report, factur-x, graphics]
+    runs-on: ubuntu-latest
+    env:
+      PDF_VALIDATORS: ${{ github.workspace }}/target/validators
+    steps:
+      - uses: actions/checkout@v4
+
+      # The version comes from the sable-toolchain pin at the root.
+      - uses: Rikarin/Sable@v0.28.0
+
+      - name: install qpdf
+        run: tools/conformance/validators/qpdf.sh
+
+      - name: format
+        working-directory: examples/${{ matrix.example }}
+        run: sable fmt --check
+
+      - name: run
+        working-directory: examples/${{ matrix.example }}
+        run: |
+          sable run -- "$RUNNER_TEMP/example.pdf"
+          "$PDF_VALIDATORS/bin/qpdf" --check "$RUNNER_TEMP/example.pdf"
+
+      - name: test
+        working-directory: examples/${{ matrix.example }}
+        run: sable test
 
   coverage:
     name: coverage

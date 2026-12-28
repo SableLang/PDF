@@ -1,0 +1,27 @@
+module TextMapTests
+
+// TextMap: what ToUnicodeCMap writes read back, codes of one byte and of
+// two, ranges, and lines that are not understood.
+
+import Sable.Testing
+import Pdf.Testing
+
+@test
+fn readsCharactersAndRanges() {
+    let map = TextMap("1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n2 beginbfchar\n<0100> <00660069>\n<0101> <D83DDE00>\nendbfchar\n1 beginbfrange\n<0013> <0015> <0030>\nendbfrange\n")
+    expect(map.text(of: [1, 0, 0, 0x13, 0, 0x15]) == "fi02")
+    expect(map.text(of: [1, 1]) == "😀")
+    expect(map.text(of: [0, 0x16, 0]) == "", "a code of no text, and half a code")
+}
+
+@test
+fn readsCodesOfOneByte() {
+    let map = TextMap("1 begincodespacerange\n<00> <FF>\nendcodespacerange\n1 beginbfrange\n<41> <42> <0061>\nendbfrange\n")
+    expect(map.text(of: [0x41, 0x42, 0x43]) == "ab")
+}
+
+@test
+fn leavesOutWhatIsNoMapping() {
+    let map = TextMap("<41> <0061>\n1 beginbfchar\n<41>\nnonsense\n<> <0061>\n<010203> <0061>\nendbfchar\n1 beginbfrange\n<41> <42> <>\n<43> <42> <0061>\nendbfrange\n")
+    expect(map.text(of: [0x41, 0x42, 0x43]) == "")
+}

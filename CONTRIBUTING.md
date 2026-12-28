@@ -55,6 +55,19 @@ so ([tools/conformance/README.md](tools/conformance/README.md)):
 tools/conformance/validators/all.sh
 ```
 
+An example, each a package of its own that `--affected` does not reach
+([examples/README.md](examples/README.md)):
+
+```bash
+cd examples/invoice && sable test
+```
+
+The benchmarks ([benches/README.md](benches/README.md)):
+
+```bash
+sable bench
+```
+
 A fuzz target for a bounded time, as the nightly job runs it:
 
 ```bash

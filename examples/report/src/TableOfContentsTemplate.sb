@@ -1,0 +1,32 @@
+module ReportExample
+
+import Pdf.Layout
+import Pdf.Text
+
+/// The sections with the pages they are on, each a link to its own.
+public struct TableOfContentsTemplate: Component {
+    let titles: String[]
+
+    public init(titles: String[]) {
+        self.titles = titles
+    }
+
+    public fn compose(_ container: Container) {
+        container.column { column in
+            column.spacing(5)
+            column.item().paddingBottom(5).text("Table of contents").style(Typography.headline)
+            for (index, title) in titles.enumerated() {
+                column.item().sectionLink(title).row { row in
+                    row.fixedItem(25).text("\(index + 1).")
+                    row.flexItem().text(title)
+                    row.fixedItem(80).alignRight().text { text in
+                        text.span("Pages ")
+                        text.beginPageNumberOfSection(title).format { $0.map { RomanNumeral.text($0) } }
+                        text.span(" – ")
+                        text.endPageNumberOfSection(title).format { $0.map { RomanNumeral.text($0) } }
+                    }
+                }
+            }
+        }
+    }
+}

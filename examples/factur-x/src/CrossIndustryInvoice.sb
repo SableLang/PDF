@@ -1,0 +1,160 @@
+module FacturXExample
+
+import InvoiceExample
+import Sable.Math
+import Sable.Serialize.Xml
+import Sable.Time.{ Date }
+
+/// The invoice as a UN/CEFACT Cross Industry Invoice (D16B), in the EN 16931
+/// profile of Factur-X 1.0 and ZUGFeRD 2. The standard fixes the elements'
+/// order.
+public enum CrossIndustryInvoice {
+    static let ram = "urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100"
+    static let rsm = "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100"
+    static let udt = "urn:un:unece:uncefact:data:standard:UnqualifiedDataType:100"
+
+    /// The seller's tax number, made up as the rest is.
+    static let taxNumber = "12/345/67890"
+
+    /// The invoice as an XML file's bytes.
+    public static fn write(_ invoice: InvoiceModel) throws(XmlError) -> U8[] {
+        let xml = XmlWriter()
+        try xml.declaration()
+        try xml.startElement("rsm:CrossIndustryInvoice")
+        try xml.declareNamespace("rsm", rsm)
+        try xml.declareNamespace("ram", ram)
+        try xml.declareNamespace("udt", udt)
+
+        try xml.startElement("rsm:ExchangedDocumentContext")
+        try xml.startElement("ram:GuidelineSpecifiedDocumentContextParameter")
+        try element(xml, "ram:ID", "urn:cen.eu:en16931:2017")
+        try xml.endElement()
+        try xml.endElement()
+
+        // 380: a commercial invoice (UNTDID 1001).
+        try xml.startElement("rsm:ExchangedDocument")
+        try element(xml, "ram:ID", "\(invoice.invoiceNumber)")
+        try element(xml, "ram:TypeCode", "380")
+        try date(xml, "ram:IssueDateTime", invoice.issueDate)
+        if !invoice.comments.isEmpty {
+            try xml.startElement("ram:IncludedNote")
+            try element(xml, "ram:Content", invoice.comments)
+            try xml.endElement()
+        }
+
+        try xml.endElement()
+
+        try xml.startElement("rsm:SupplyChainTradeTransaction")
+        for (index, item) in invoice.items.enumerated() {
+            try line(xml, item, number: index + 1)
+        }
+
+        try xml.startElement("ram:ApplicableHeaderTradeAgreement")
+        try party(xml, "ram:SellerTradeParty", invoice.sellerAddress, taxNumber: taxNumber)
+        try party(xml, "ram:BuyerTradeParty", invoice.customerAddress, taxNumber: none)
+        try xml.endElement()
+
+        try xml.startElement("ram:ApplicableHeaderTradeDelivery")
+        try xml.startElement("ram:ActualDeliverySupplyChainEvent")
+        try date(xml, "ram:OccurrenceDateTime", invoice.issueDate)
+        try xml.endElement()
+        try xml.endElement()
+
+        try settlement(xml, invoice)
+        try xml.endElement()
+        try xml.endElement()
+        return (try xml.finish()).utf8.toArray()
+    }
+
+    static fn element(_ xml: XmlWriter, _ name: String, _ text: String, _ attribute: (String, String)? = none) throws(XmlError) {
+        try xml.startElement(name)
+        if let (key, value) = attribute {
+            try xml.attribute(key, value)
+        }
+
+        try xml.text(text)
+        try xml.endElement()
+    }
+
+    // 102: a date as year, month and day (UNTDID 2379).
+    static fn date(_ xml: XmlWriter, _ name: String, _ day: Date) throws(XmlError) {
+        try xml.startElement(name)
+        try element(xml, "udt:DateTimeString", "\(day.year * 10000 + day.month * 100 + day.day)", ("format", "102"))
+        try xml.endElement()
+    }
+
+    static fn line(_ xml: XmlWriter, _ item: OrderItem, number: Int) throws(XmlError) {
+        try xml.startElement("ram:IncludedSupplyChainTradeLineItem")
+        try xml.startElement("ram:AssociatedDocumentLineDocument")
+        try element(xml, "ram:LineID", "\(number)")
+        try xml.endElement()
+        try xml.startElement("ram:SpecifiedTradeProduct")
+        try element(xml, "ram:Name", item.name)
+        try xml.endElement()
+        try xml.startElement("ram:SpecifiedLineTradeAgreement")
+        try xml.startElement("ram:NetPriceProductTradePrice")
+        try element(xml, "ram:ChargeAmount", Money.amount(item.price))
+        try xml.endElement()
+        try xml.endElement()
+        // C62: one of something (UN/ECE Recommendation 20).
+        try xml.startElement("ram:SpecifiedLineTradeDelivery")
+        try element(xml, "ram:BilledQuantity", "\(item.quantity)", ("unitCode", "C62"))
+        try xml.endElement()
+        try xml.startElement("ram:SpecifiedLineTradeSettlement")
+        try xml.startElement("ram:ApplicableTradeTax")
+        try element(xml, "ram:TypeCode", "VAT")
+        try element(xml, "ram:CategoryCode", "E")
+        try element(xml, "ram:RateApplicablePercent", "0")
+        try xml.endElement()
+        try xml.startElement("ram:SpecifiedTradeSettlementLineMonetarySummation")
+        try element(xml, "ram:LineTotalAmount", Money.amount(item.total))
+        try xml.endElement()
+        try xml.endElement()
+        try xml.endElement()
+    }
+
+    static fn party(_ xml: XmlWriter, _ name: String, _ address: Address, taxNumber: String?) throws(XmlError) {
+        try xml.startElement(name)
+        try element(xml, "ram:Name", address.companyName)
+        try xml.startElement("ram:PostalTradeAddress")
+        try element(xml, "ram:PostcodeCode", address.postcode)
+        try element(xml, "ram:LineOne", address.street)
+        try element(xml, "ram:CityName", address.city)
+        try element(xml, "ram:CountryID", address.country)
+        try xml.endElement()
+        // FC: a tax number that is no VAT number.
+        if let number = taxNumber {
+            try xml.startElement("ram:SpecifiedTaxRegistration")
+            try element(xml, "ram:ID", number, ("schemeID", "FC"))
+            try xml.endElement()
+        }
+
+        try xml.endElement()
+    }
+
+    static fn settlement(_ xml: XmlWriter, _ invoice: InvoiceModel) throws(XmlError) {
+        let total = Money.amount(invoice.total)
+        try xml.startElement("ram:ApplicableHeaderTradeSettlement")
+        try element(xml, "ram:InvoiceCurrencyCode", "EUR")
+        // E: exempt from tax, which must say why (EN 16931, BR-E-10).
+        try xml.startElement("ram:ApplicableTradeTax")
+        try element(xml, "ram:CalculatedAmount", "0.00")
+        try element(xml, "ram:TypeCode", "VAT")
+        try element(xml, "ram:ExemptionReason", "Small business, exempt from VAT")
+        try element(xml, "ram:BasisAmount", total)
+        try element(xml, "ram:CategoryCode", "E")
+        try element(xml, "ram:RateApplicablePercent", "0")
+        try xml.endElement()
+        try xml.startElement("ram:SpecifiedTradePaymentTerms")
+        try date(xml, "ram:DueDateDateTime", invoice.dueDate)
+        try xml.endElement()
+        try xml.startElement("ram:SpecifiedTradeSettlementHeaderMonetarySummation")
+        try element(xml, "ram:LineTotalAmount", total)
+        try element(xml, "ram:TaxBasisTotalAmount", total)
+        try element(xml, "ram:TaxTotalAmount", "0.00", ("currencyID", "EUR"))
+        try element(xml, "ram:GrandTotalAmount", total)
+        try element(xml, "ram:DuePayableAmount", total)
+        try xml.endElement()
+        try xml.endElement()
+    }
+}

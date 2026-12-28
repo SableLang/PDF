@@ -1,0 +1,44 @@
+module GraphicsExample
+
+import Pdf
+import Pdf.Svg
+import Pdf.Text
+import Sable.Time.{ OffsetDateTime }
+
+/// A page with a barcode and a chart on it.
+public struct GraphicsDocument: DocumentSource {
+    let code: String
+
+    public init(code: String) {
+        self.code = code
+    }
+
+    public var metadata: DocumentMetadata {
+        get {
+            let date = OffsetDateTime.of(year: 2026, month: 1, day: 1, offset: .utc)!
+            let metadata = DocumentMetadata()
+            metadata.title = "Barcode and chart"
+            metadata.creationDate = date
+            metadata.modifiedDate = date
+            return metadata
+        }
+    }
+
+    public fn compose(_ document: DocumentContainer) {
+        document.page { page in
+            page.size(PageSizes.a5)
+            page.margin(40)
+            page.content().column { column in
+                column.spacing(20)
+                column.item().text("Parcel label").fontSize(16).semiBold()
+                if let barcode = Code128.encode(code) {
+                    column.item().height(50).svg(barcode.svg(height: 40)).fitArea()
+                    column.item().text(code)
+                }
+
+                column.item().text("Parcels a month").fontSize(16).semiBold()
+                column.item().svg(SalesChart.svg(width: 340, height: 220)).fitArea()
+            }
+        }
+    }
+}

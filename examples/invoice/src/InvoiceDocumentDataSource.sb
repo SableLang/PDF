@@ -1,0 +1,31 @@
+module InvoiceExample
+
+import Sable.Math
+import Sable.Time.{ Date }
+
+/// Where the invoice comes from: here, one that is always the same.
+public enum InvoiceDocumentDataSource {
+    static let products: (String, Int)[] = [
+        ("Desk lamp", 3450), ("Office chair", 18900), ("Notebook, ruled", 495), ("Whiteboard marker", 180),
+        ("Monitor arm", 7925), ("Keyboard", 6490), ("Paper, 500 sheets", 625), ("Cable tray", 2375),
+    ]
+
+    /// Invoice 1042, long enough that its table goes on to a second page.
+    public static fn invoiceDetails() -> InvoiceModel {
+        var items: OrderItem[] = []
+        for index in 0..<32 {
+            let (name, cents) = products[index % products.count]
+            items.append(OrderItem(name: "\(name), type \(index / products.count + 1)", price: Decimal(cents + index * 5, scale: 2), quantity: index % 5 + 1))
+        }
+
+        return InvoiceModel(
+            invoiceNumber: 1042,
+            issueDate: Date.of(year: 2026, month: 3, day: 2)!,
+            dueDate: Date.of(year: 2026, month: 3, day: 16)!,
+            sellerAddress: Address(companyName: "Example Supplies", street: "1 Sample Street", postcode: "10115", city: "Berlin", state: "Berlin", country: "DE", email: "billing@seller.example", phone: "+49 30 0000001"),
+            customerAddress: Address(companyName: "Sample Customer", street: "2 Model Road", postcode: "20095", city: "Hamburg", state: "Hamburg", country: "DE", email: "office@customer.example", phone: "+49 40 0000002"),
+            items: items,
+            comments: "Please pay within fourteen days, and give the invoice's number with the payment."
+        )
+    }
+}

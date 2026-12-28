@@ -1,0 +1,78 @@
+module FacturXDocumentTests
+
+// The Factur-X invoice: its XML, that both ways of making the file attach
+// it and say so in the catalog and the XMP, and that veraPDF and Mustang
+// accept both.
+
+import FacturXExample
+import InvoiceExample
+import Pdf.Cos
+import Pdf.Testing
+import Sable.Serialize.Xml
+import Sable.Testing
+import Sable.Text
+
+let invoice: InvoiceModel = InvoiceDocumentDataSource.invoiceDetails()
+
+@test
+fn writesTheInvoice() throws {
+    let xml = String.fromUtf8Lossy(try CrossIndustryInvoice.write(invoice))
+    let total = Money.amount(invoice.total)
+    expect(xml.contains("<ram:ID>urn:cen.eu:en16931:2017</ram:ID>") && xml.contains("<ram:ID>1042</ram:ID>"))
+    expect(xml.contains("<udt:DateTimeString format=\"102\">20260302</udt:DateTimeString>"))
+    expect(xml.contains("<ram:GrandTotalAmount>\(total)</ram:GrandTotalAmount>"))
+    expect(xml.split("<ram:IncludedSupplyChainTradeLineItem>").count == invoice.items.count + 1)
+}
+
+fn expectCarriesTheInvoice(_ bytes: U8[]) throws {
+    let document = try CosDocument.parse(bytes)
+    let catalog = require(document.catalog)
+    let files = require(catalog.resolved(CosName("AF"), resolver: document)?.arrayValue)
+    expect(files.count == 1)
+    let file = require(files.elements[0].resolved(document).dictionaryValue)
+    expect(file.resolved(CosName("AFRelationship"), resolver: document)?.nameValue == CosName("Source"))
+    expect(file.string(CosName("UF"), resolver: document)?.textValue == "factur-x.xml")
+    let embedded = require(file.dictionary(CosName("EF"), resolver: document)?.resolved(CosName("F"), resolver: document)?.streamValue)
+    expect(try embedded.decodedData(resolver: document) == CrossIndustryInvoice.write(invoice))
+    let metadata = require(catalog.resolved(CosName("Metadata"), resolver: document)?.streamValue)
+    let xmp = String.fromUtf8Lossy(try metadata.decodedData(resolver: document))
+    expect(xmp.contains("<fx:DocumentFileName>factur-x.xml</fx:DocumentFileName>") && xmp.contains("<fx:ConformanceLevel>EN 16931</fx:ConformanceLevel>"))
+    expect(xmp.contains("<pdfaid:part>3</pdfaid:part>") && xmp.contains("<pdfaid:conformance>B</pdfaid:conformance>"))
+}
+
+@test
+fn carriesTheInvoice() throws {
+    try expectCarriesTheInvoice(FacturXDocument(invoice).generate())
+    try expectCarriesTheInvoice(FacturXDocument(invoice).generateInSteps())
+}
+
+@test
+fn isTheSameEachTime() throws {
+    expect(try FacturXDocument(invoice).generate() == FacturXDocument(invoice).generate())
+    expect(try FacturXDocument(invoice).generateInSteps() == FacturXDocument(invoice).generateInSteps())
+}
+
+@test
+fn passesVeraPdf() throws {
+    try ExternalValidator.veraPdf.require()
+    for (name, bytes) in [("factur-x.pdf", try FacturXDocument(invoice).generate()), ("factur-x-steps.pdf", try FacturXDocument(invoice).generateInSteps())] {
+        let path = try ExternalValidator.file(bytes, named: name, suite: "examples")
+        try ExternalValidator.veraPdf.validate(path, ["--flavour", "3b"]).expectPassed()
+    }
+}
+
+@test
+fn passesMustang() throws {
+    try ExternalValidator.mustang.require()
+    for (name, bytes) in [("mustang.pdf", try FacturXDocument(invoice).generate()), ("mustang-steps.pdf", try FacturXDocument(invoice).generateInSteps())] {
+        let path = try ExternalValidator.file(bytes, named: name, suite: "examples")
+        try ExternalValidator.mustang.validate(path, ["--action", "validate", "--source"]).expectPassed()
+    }
+}
+
+@test
+fn passesQpdf() throws {
+    try ExternalValidator.qpdf.require()
+    let path = try ExternalValidator.file(FacturXDocument(invoice).generateInSteps(), named: "qpdf.pdf", suite: "examples")
+    try ExternalValidator.qpdf.validate(path, ["--check"]).expectPassed()
+}

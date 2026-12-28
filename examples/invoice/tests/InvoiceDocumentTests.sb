@@ -1,0 +1,47 @@
+module InvoiceDocumentTests
+
+// The invoice: what its pages say, that its bytes are the same each time,
+// and that qpdf finds nothing wrong with it.
+
+import InvoiceExample
+import Pdf
+import Pdf.Testing
+import Sable.Testing
+
+let invoice: InvoiceModel = InvoiceDocumentDataSource.invoiceDetails()
+
+@test
+fn saysWhatTheInvoiceSays() throws {
+    let inspector = PdfInspector(bytes: try InvoiceDocument(model: invoice).generatePdf())
+    expect(inspector.pageCount == 2, "the table goes on to a second page")
+    let first = inspector.page(0).text
+    let second = inspector.page(1).text
+    expect(first.contains("Invoice #1042") && first.contains("Issue date: 2026-03-02"))
+    expect(first.contains("Example Supplies") && first.contains("Sample Customer"))
+    // The table's header is on each page.
+    expect(first.contains("Unit price") && second.contains("Unit price"))
+    let text = first + second
+    for item in invoice.items {
+        expect(text.contains(item.name) && text.contains(Money.euros(item.total)), "\(item.name) is missing")
+    }
+
+    expect(second.contains("Grand total: \(Money.euros(invoice.total))") && second.contains(invoice.comments))
+}
+
+@test
+fn isTheSameEachTime() throws {
+    let document = InvoiceDocument(model: invoice)
+    expect(try document.generatePdf() == document.generatePdf())
+}
+
+@test
+fn addsUp() {
+    expect(Money.amount(invoice.items[0].total) == "34.50" && Money.euros(invoice.items[1].total) == "€378.10")
+}
+
+@test
+fn passesQpdf() throws {
+    try ExternalValidator.qpdf.require()
+    let path = try ExternalValidator.file(InvoiceDocument(model: invoice).generatePdf(), named: "invoice.pdf", suite: "examples")
+    try ExternalValidator.qpdf.validate(path, ["--check"]).expectPassed()
+}

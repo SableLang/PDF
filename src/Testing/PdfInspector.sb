@@ -4,6 +4,7 @@ import Sable.Testing
 import Pdf
 import Pdf.Cos
 import Pdf.Content
+import Sable.Text
 
 /// A written PDF file read back through the parser (#14) and the content
 /// parser, for assertions in tests: its pages with their boxes, resources
@@ -79,11 +80,17 @@ public final class PdfInspector {
         }
 
         var fonts: String[] = []
+        var maps: [String: TextMap] = [:]
         var images: String[] = []
         if let resources = view.resources {
             if let entries = resources.dictionary(.Font, resolver: document) {
                 for key in entries.keys {
                     fonts.append(key.text)
+                    if let stream = entries.dictionary(key, resolver: document)?.resolved(CosName("ToUnicode"), resolver: document)?.streamValue {
+                        if let data = try? stream.decodedData(resolver: document) {
+                            maps[key.text] = TextMap(.fromUtf8Lossy(data))
+                        }
+                    }
                 }
             }
 
@@ -124,6 +131,54 @@ public final class PdfInspector {
             expect(false, "A page's content does not parse: \(error.description())", file: file, line: line)
         }
 
-        return InspectedPage(mediaBox: box, fontNames: fonts, imageNames: images, operations: operations)
+        return InspectedPage(mediaBox: box, fontNames: fonts, imageNames: images, operations: operations, text: PdfInspector.text(of: operations, fonts: maps))
+    }
+
+    // What the operations show: a string's codes by the font set, and a
+    // span's `/ActualText` in place of what is within it (14.9.4).
+    static fn text(of operations: ContentOperation[], fonts: [String: TextMap]) -> String {
+        var text = ""
+        var map: TextMap? = none
+        // For each marked content open, whether what is in it is replaced.
+        var replaced: Bool[] = []
+        for operation in operations {
+            switch operation.operatorName {
+                case "ET":
+                    if !text.isEmpty && !text.hasSuffix("\n") {
+                        text += "\n"
+                    }
+                case "Tf":
+                    map = none
+                    if let name = operation.operands.first?.nameValue {
+                        map = fonts[name.text]
+                    }
+                case "BMC":
+                    replaced.append(replaced.last ?? false)
+                case "BDC":
+                    let isWithin = replaced.last ?? false
+                    let actual = operation.operands.last?.dictionaryValue?.string(CosName("ActualText"))
+                    if let instead = actual, !isWithin {
+                        text += instead.textValue
+                    }
+
+                    replaced.append(isWithin || actual != none)
+                case "EMC":
+                    replaced.popLast()
+                case "Tj", "TJ":
+                    if let font = map, !(replaced.last ?? false) {
+                        for operand in operation.operands {
+                            for part in operand.arrayValue?.elements ?? [operand] {
+                                if let shown = part.stringValue {
+                                    text += font.text(of: shown.bytes)
+                                }
+                            }
+                        }
+                    }
+                default:
+                    break
+            }
+        }
+
+        return text
     }
 }

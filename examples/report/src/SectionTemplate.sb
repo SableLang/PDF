@@ -1,0 +1,52 @@
+module ReportExample
+
+import Pdf.Canvas
+import Pdf.Layout
+import Pdf.Text
+import Sable.Math
+
+/// A section: its title above it on each of its pages, and its parts in two
+/// columns, the labels in the first.
+public struct SectionTemplate: Component {
+    let section: ReportSection
+
+    public init(_ section: ReportSection) {
+        self.section = section
+    }
+
+    public fn compose(_ container: Container) {
+        let heading: (Container) -> Void = { header in
+            header.paddingBottom(5).semanticHeading1().text(section.title).style(Typography.headline)
+        }
+
+        container.repeatingHeader(heading).border(0.75).borderColor(Colors.Grey.medium).column { column in
+            for part in section.parts {
+                column.item().row { row in
+                    row.fixedItem(110).border(0.5).borderColor(Colors.Grey.lighten1).background(Colors.Grey.lighten3).padding(5).text(part.label)
+                    compose(part, into: row.flexItem().border(0.5).borderColor(Colors.Grey.lighten1).padding(5))
+                }
+            }
+        }
+    }
+
+    fn compose(_ part: ReportSectionElement, into container: Container) {
+        match part {
+            case .Text(_, let text) =>
+                _ = container.text(text)
+            case .Location(_, let latitude, let longitude) =>
+                container.text("\(SectionTemplate.degrees(latitude)), \(SectionTemplate.degrees(longitude))")
+            case .Map(_) =>
+                container.width(250).height(120).component(ImagePlaceholder())
+            case .Photos(_, let photos) =>
+                container.inlined { inlined in
+                    inlined.spacing(5)
+                    for photo in photos {
+                        inlined.item().height(75).image(photo).fitHeight()
+                    }
+                }
+        }
+    }
+
+    // To four places: about ten metres.
+    static fn degrees(_ value: F64) -> String => "\(Decimal(Int((value * 10_000).rounded()), scale: 4))"
+}

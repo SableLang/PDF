@@ -1,0 +1,74 @@
+module StandardReportTests
+
+// The report: its sections in the outline, its links and its page numbers;
+// and that making pictures and SVG of it changes nothing in it.
+
+import Pdf
+import Pdf.Cos
+import Pdf.Testing
+import ReportExample
+import Sable.Testing
+
+let model: ReportModel = ReportDataSource.report()
+
+@test
+fn hasTheSections() throws {
+    let bytes = try StandardReport(model).generatePdf()
+    let inspector = PdfInspector(bytes: bytes)
+    expect(inspector.pageCount > 5)
+    expect(inspector.page(0).text.contains("Table of contents") && inspector.page(0).text.contains("Inspector: "))
+    expect(!inspector.page(1).text.contains("Inspector: "), "the fields are on the first page alone")
+    expect(inspector.page(3).text.contains("IV"), "the page's number")
+
+    let document = try CosDocument.parse(bytes)
+    var titles: String[] = []
+    var item = document.catalog?.dictionary(CosName("Outlines"), resolver: document)?.dictionary(CosName("First"), resolver: document)
+    while let entry = item {
+        titles.append(entry.string(CosName("Title"), resolver: document)?.textValue ?? "")
+        item = entry.dictionary(CosName("Next"), resolver: document)
+    }
+
+    var expected = model.sections.map { $0.title }
+    expected.append(StandardReport.photos)
+    expect(titles == expected, "\(titles)")
+}
+
+@test
+fn linksToTheSections() throws {
+    let document = try CosDocument.parse(StandardReport(model).generatePdf())
+    let annotations = require(document.pages[0].dictionary.resolved(CosName("Annots"), resolver: document)?.arrayValue)
+    // The logo's, and a section's each.
+    expect(annotations.count >= model.sections.count + 2, "\(annotations.count) links")
+}
+
+@test
+fn isTheSameAfterPicturesOfIt() throws {
+    let report = StandardReport(model)
+    let before = try report.generatePdf()
+    let settings = ImageGenerationSettings()
+    settings.rasterDpi = 36
+    let pages = PdfInspector(bytes: before).pageCount
+    expect(try report.generateImages(settings: settings).count == pages)
+    expect(try report.generateSvg().count == pages)
+    expect(try report.generatePdf() == before)
+}
+
+@test
+fn romanNumerals() {
+    expect(RomanNumeral.text(14) == "XIV" && RomanNumeral.text(1999) == "MCMXCIX" && RomanNumeral.text(0) == "")
+}
+
+@test
+fn anotherHeaderFromTheSecondPageOn() throws {
+    let inspector = PdfInspector(bytes: try DifferentHeadersReport().generatePdf())
+    expect(inspector.pageCount > 1)
+    expect(inspector.page(0).text.contains("The first page") && !inspector.page(0).text.contains("A page after it"))
+    expect(!inspector.page(1).text.contains("The first page") && inspector.page(1).text.contains("A page after it"))
+}
+
+@test
+fn passesQpdf() throws {
+    try ExternalValidator.qpdf.require()
+    let path = try ExternalValidator.file(StandardReport(model).generatePdf(), named: "report.pdf", suite: "examples")
+    try ExternalValidator.qpdf.validate(path, ["--check"]).expectPassed()
+}

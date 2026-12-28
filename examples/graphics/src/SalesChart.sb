@@ -1,0 +1,21 @@
+module GraphicsExample
+
+import Anbu.Charts
+import Anbu.Text.{ FontChain }
+import Sable.Drawing.{ Color, Font }
+
+/// A bar chart of Anbu.Charts, got out as SVG.
+public enum SalesChart {
+    /// The chart, `width` by `height`.
+    public static fn svg(width: F32, height: F32) -> String {
+        let chart = Chart(ChartOptions(
+            xAxis: [AxisOptions(type: .Category)],
+            yAxis: [AxisOptions()],
+            series: [BasicSeriesOptions(kind: "bar", data: [12, 19, 8, 15, 22, 17])],
+            backgroundColor: .white
+        ))
+        // Its labels in the library's own Lato, never in what the machine has.
+        let lato = try! Font(#embed("../../../src/Text/Lato/Lato-Regular.ttf", bytes: true))
+        return ChartExport(width: width, height: height, fonts: FontChain([lato])).svg(chart)
+    }
+}

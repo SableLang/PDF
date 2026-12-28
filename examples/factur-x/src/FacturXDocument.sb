@@ -1,0 +1,45 @@
+module FacturXExample
+
+import InvoiceExample
+import Pdf
+import Pdf.Interactive
+import Pdf.Operations
+import Sable.Time.{ UtcDateTime }
+
+/// The invoice as one file for a person and for an accounting system.
+public struct FacturXDocument {
+    let invoice: InvoiceModel
+
+    public init(_ invoice: InvoiceModel) {
+        self.invoice = invoice
+    }
+
+    // When the attachment was made: the day of the invoice, so that the same
+    // invoice is the same file.
+    var date: UtcDateTime {
+        get {
+            let day = invoice.issueDate
+            return UtcDateTime.of(year: day.year, month: day.month, day: day.day, hour: 0, minute: 0, second: 0)!
+        }
+    }
+
+    /// The file made in one pass: the attachment and the metadata are
+    /// settings of the document.
+    public fn generate() throws -> U8[] {
+        let settings = DocumentSettings()
+        settings.pdfAConformance = .PdfA3B
+        settings.attachments = [EmbeddedFile(fileName: FacturXMetadata.fileName, data: try CrossIndustryInvoice.write(invoice), modificationDate: date, mimeType: "text/xml", description: "Factur-X Invoice", relationship: .Source)]
+        settings.xmpExtensions = [FacturXMetadata.properties]
+        return try InvoiceDocument(model: invoice, settings: settings).generatePdf()
+    }
+
+    /// The file made of a finished one, as where the PDF/A-3 comes from
+    /// elsewhere: the attachment and the metadata are added to it.
+    public fn generateInSteps() throws -> U8[] {
+        let settings = DocumentSettings()
+        settings.pdfAConformance = .PdfA3B
+        let plain = try InvoiceDocument(model: invoice, settings: settings).generatePdf()
+        let attachment = DocumentAttachment(data: try CrossIndustryInvoice.write(invoice), attachmentName: FacturXMetadata.fileName, modificationDate: date, mimeType: "text/xml", description: "Factur-X Invoice", relationship: .Source)
+        return try DocumentOperation.load(data: plain).addAttachment(attachment).extendMetadata(FacturXMetadata.properties).save()
+    }
+}

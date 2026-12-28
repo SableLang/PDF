@@ -1,0 +1,23 @@
+import Sable.Build
+
+// The invoice of examples/invoice as an electronic one (#57): Factur-X, which
+// is ZUGFeRD 2 — a PDF/A-3 that carries the invoice as XML, so that a person
+// and an accounting system read the same file. The program writes
+// factur-x.pdf, or the file its first argument names.
+//
+//     cd examples/factur-x && sable run
+
+let manifest = Package {
+    name: "factur-x-example",
+    version: "0.1.0",
+    edition: 2027,
+    publish: false,
+    targets: [
+        .library(path: "src/lib.sb"),
+        .executable("factur-x", path: "cli/main.sb"),
+    ],
+    dependencies: [
+        .path("pdf", "../.."),
+        .path("invoice-example", "../invoice"),
+    ],
+}

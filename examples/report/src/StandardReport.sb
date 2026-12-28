@@ -1,0 +1,92 @@
+module ReportExample
+
+import Pdf
+import Pdf.Canvas
+import Pdf.Layout
+import Pdf.Svg
+import Pdf.Text
+import Sable.Time.{ OffsetDateTime }
+
+/// The report as a document.
+public struct StandardReport: DocumentSource {
+    /// The name of the section that holds the photos.
+    public static let photos = "Photos"
+
+    let model: ReportModel
+
+    public init(_ model: ReportModel) {
+        self.model = model
+    }
+
+    public var metadata: DocumentMetadata => ReportDate.metadata(title: model.title)
+
+    public fn compose(_ document: DocumentContainer) {
+        document.page { page in
+            page.size(PageSizes.a4)
+            page.marginVertical(40)
+            page.marginHorizontal(50)
+            page.defaultTextStyle(Typography.normal)
+            composeHeader(page.header())
+            composeContent(page.content())
+            page.footer().alignCenter().text { text in
+                text.currentPageNumber().format { $0.map { RomanNumeral.text($0) } }
+                text.span(" / ")
+                text.totalPages().format { $0.map { RomanNumeral.text($0) } }
+            }
+        }
+    }
+
+    fn composeHeader(_ container: Container) {
+        container.column { column in
+            column.item().row { row in
+                row.spacing(50)
+                row.flexItem().offsetY(-10).text(model.title).style(Typography.title)
+                row.fixedItem(90).hyperlink("https://github.com/SableLang/PDF").maxHeight(30).svg(model.logo).fitArea()
+            }
+
+            column.item().showOnlyFirstOccurrence().column { fields in
+                fields.spacing(5)
+                _ = fields.item().paddingVertical(10).lineHorizontal(1).lineColor(Colors.Grey.lighten1)
+                var at = 0
+                while at < model.headerFields.count {
+                    fields.item().row { row in
+                        for field in model.headerFields[at..<(at + 2).min(model.headerFields.count)] {
+                            row.flexItem().text { text in
+                                text.span("\(field.label): ").semiBold()
+                                text.span(field.value)
+                            }
+                        }
+                    }
+
+                    at += 2
+                }
+            }
+        }
+    }
+
+    fn composeContent(_ container: Container) {
+        var titles: String[] = []
+        for section in model.sections {
+            titles.append(section.title)
+        }
+
+        titles.append(StandardReport.photos)
+        container.paddingVertical(20).column { column in
+            column.spacing(20)
+            column.item().component(TableOfContentsTemplate(titles: titles))
+            column.item().pageBreak()
+            for section in model.sections {
+                column.item().section(section.title).semanticSection().component(SectionTemplate(section))
+            }
+
+            column.item().pageBreak()
+            column.item().section(StandardReport.photos).column { photos in
+                photos.spacing(20)
+                photos.item().semanticHeading1().text(StandardReport.photos).style(Typography.headline)
+                for photo in model.photos {
+                    photos.item().component(PhotoTemplate(photo))
+                }
+            }
+        }
+    }
+}

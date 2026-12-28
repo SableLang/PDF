@@ -1,0 +1,27 @@
+module InvoiceExample
+
+import Pdf.Layout
+import Pdf.Text
+
+/// An address under its heading: a part of a document that is used twice.
+public struct AddressComponent: Component {
+    let title: String
+    let address: Address
+
+    public init(title: String, address: Address) {
+        self.title = title
+        self.address = address
+    }
+
+    public fn compose(_ container: Container) {
+        container.column { column in
+            column.spacing(2)
+            column.item().borderBottom(1).paddingBottom(5).text(title).semiBold()
+            column.item().text(address.companyName)
+            column.item().text(address.street)
+            column.item().text("\(address.postcode) \(address.city), \(address.state)")
+            column.item().text(address.email)
+            column.item().text(address.phone)
+        }
+    }
+}

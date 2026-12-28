@@ -1,0 +1,41 @@
+module GraphicsDocumentTests
+
+// The barcode's symbols, and that it and the chart are drawn on the page.
+
+import GraphicsExample
+import Pdf
+import Pdf.Testing
+import Sable.Testing
+
+@test
+fn encodesText() {
+    // "PJJ123C", a check symbol worked out by hand: 104 + 48·1 + 42·2 +
+    // 42·3 + 17·4 + 18·5 + 19·6 + 35·7 = 879, and 879 mod 103 = 55.
+    let code = Code128.encode("PJJ123C")!
+    expect(code.symbols == [104, 48, 42, 42, 17, 18, 19, 35, 55, 106] && code.width == 112)
+    expect(Code128.encode("") == none && Code128.encode("é") == none)
+}
+
+@test
+fn drawsABarForEachOfASymbols() {
+    // Three bars a symbol, and four in the stop.
+    let svg = Code128.encode("A")!.svg(height: 10)
+    expect(svg.split("M").count - 1 == 3 * 3 + 4)
+}
+
+@test
+fn drawsBoth() throws {
+    let document = GraphicsDocument(code: "PDF-1")
+    let bytes = try document.generatePdf()
+    let inspector = PdfInspector(bytes: bytes)
+    expect(inspector.pageCount == 1 && inspector.page(0).text.contains("PDF-1"))
+    expect(inspector.page(0).operations.count > 100)
+    expect(try document.generatePdf() == bytes)
+}
+
+@test
+fn passesQpdf() throws {
+    try ExternalValidator.qpdf.require()
+    let path = try ExternalValidator.file(GraphicsDocument(code: "PDF-1").generatePdf(), named: "graphics.pdf", suite: "examples")
+    try ExternalValidator.qpdf.validate(path, ["--check"]).expectPassed()
+}

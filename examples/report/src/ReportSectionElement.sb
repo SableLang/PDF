@@ -1,0 +1,26 @@
+module ReportExample
+
+/// A part of a section: its label, and what stands beside it.
+public union ReportSectionElement {
+    Text(label: String, text: String)
+
+    /// A place, in degrees.
+    Location(label: String, latitude: F64, longitude: F64)
+
+    /// Pictures, as files' bytes.
+    Photos(label: String, photos: U8[][])
+
+    /// A map, which this example only leaves room for: it uses no network.
+    Map(label: String)
+
+    public var label: String {
+        get {
+            match self {
+                case .Text(let label, _)        => return label
+                case .Location(let label, _, _) => return label
+                case .Photos(let label, _)      => return label
+                case .Map(let label)            => return label
+            }
+        }
+    }
+}

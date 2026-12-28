@@ -1,0 +1,33 @@
+module ReportExample
+
+import Pdf
+import Pdf.Canvas
+import Pdf.Text
+
+/// A document whose first page has another header than the rest.
+public struct DifferentHeadersReport: DocumentSource {
+    public init() { }
+
+    public var metadata: DocumentMetadata => ReportDate.metadata(title: "Two headers")
+
+    public fn compose(_ document: DocumentContainer) {
+        document.page { page in
+            page.size(PageSizes.a5)
+            page.margin(30)
+            page.defaultTextStyle(Typography.normal)
+            page.header().column { column in
+                column.item().showOnlyFirstOccurrence().background(Colors.Blue.lighten4).padding(20).text("The first page").style(Typography.title)
+                column.item().skipFirstOccurrence().background(Colors.Green.lighten4).padding(5).text("A page after it")
+            }
+
+            page.content().paddingVertical(10).column { column in
+                column.spacing(10)
+                for index in 1...30 {
+                    column.item().background(Colors.Grey.lighten3).padding(10).text("Item \(index)")
+                }
+            }
+
+            page.footer().alignCenter().text { $0.currentPageNumber() }
+        }
+    }
+}

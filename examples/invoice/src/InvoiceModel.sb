@@ -1,0 +1,37 @@
+module InvoiceExample
+
+import Sable.Math
+import Sable.Time.{ Date }
+
+/// An invoice, with nothing of how it looks.
+public struct InvoiceModel {
+    public let invoiceNumber: Int
+    public let issueDate: Date
+    public let dueDate: Date
+    public let sellerAddress: Address
+    public let customerAddress: Address
+    public let items: OrderItem[]
+    public let comments: String
+
+    public init(invoiceNumber: Int, issueDate: Date, dueDate: Date, sellerAddress: Address, customerAddress: Address, items: OrderItem[], comments: String) {
+        self.invoiceNumber = invoiceNumber
+        self.issueDate = issueDate
+        self.dueDate = dueDate
+        self.sellerAddress = sellerAddress
+        self.customerAddress = customerAddress
+        self.items = items
+        self.comments = comments
+    }
+
+    /// What the items come to.
+    public var total: Decimal {
+        get {
+            var sum = Decimal.zero
+            for item in items {
+                sum += item.total
+            }
+
+            return sum
+        }
+    }
+}

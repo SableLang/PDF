@@ -1,0 +1,22 @@
+import Sable.Build
+
+// Drawings made by code that is not the library's (#57): a Code 128 barcode
+// and a chart of Anbu.Charts, both put on the page as SVG. The program writes
+// graphics.pdf, or the file its first argument names.
+//
+//     cd examples/graphics && sable run
+
+let manifest = Package {
+    name: "graphics-example",
+    version: "0.1.0",
+    edition: 2027,
+    publish: false,
+    targets: [
+        .library(path: "src/lib.sb"),
+        .executable("graphics", path: "cli/main.sb"),
+    ],
+    dependencies: [
+        .path("pdf", "../.."),
+        .git("anbu", "https://github.com/SableLang/Anbu", rev: "f38c2afd693f4ec142b063e311a7830e8ecda68f"),
+    ],
+}

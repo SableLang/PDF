@@ -1,0 +1,67 @@
+module ReportExample
+
+import Sable.Time.{ Date }
+
+/// Where the report comes from: here, one that is always the same.
+public enum ReportDataSource {
+    static let sentences = [
+        "The path along the river was walked from the bridge to the weir.",
+        "Its surface is firm, and drains within a day of rain.",
+        "Two of the benches need new boards; the rest are sound.",
+        "The signs can be read from both directions, though one is hidden by leaves in summer.",
+        "Nothing was found that would keep the path closed.",
+        "The steps at the north end are steep, and have a rail on one side alone.",
+    ]
+
+    // Sentences, starting with another each time.
+    static fn text(_ start: Int, count: Int) -> String {
+        var all: String[] = []
+        for index in 0..<count {
+            all.append(sentences[(start + index) % sentences.count])
+        }
+
+        return all.joined(separator: " ")
+    }
+
+    /// The report.
+    public static fn report() -> ReportModel {
+        var sections: ReportSection[] = []
+        for (index, title) in ["Access", "Surface", "Furniture and signs", "Planting", "Safety"].enumerated() {
+            sections.append(ReportSection(title: title, parts: [
+                .Text(label: "Summary", text: text(index, count: 4)),
+                .Location(label: "Location", latitude: 50.0875 + F64(index) / 1000, longitude: 14.4213 - F64(index) / 1000),
+                .Text(label: "Findings", text: text(index + 2, count: 14)),
+                .Photos(label: "Photos", photos: [ReportPictures.landscape(index), ReportPictures.landscape(index + 5), ReportPictures.landscape(index + 9)]),
+                .Map(label: "Map"),
+                .Text(label: "To do", text: text(index + 3, count: 6)),
+            ]))
+        }
+
+        var photos: ReportPhoto[] = []
+        for index in 0..<3 {
+            photos.append(ReportPhoto(
+                photo: ReportPictures.landscape(index * 3 + 1),
+                mapDetails: ReportPictures.streets(spacing: 50),
+                mapContext: ReportPictures.streets(spacing: 20),
+                comments: text(index, count: 2),
+                date: Date.of(year: 2026, month: 5, day: 4 + index)!,
+                location: "Riverside, post \(index + 1)"
+            ))
+        }
+
+        return ReportModel(
+            title: "River path inspection",
+            logo: ReportPictures.logo,
+            headerFields: [
+                ReportHeaderField("Site", "Riverside"), ReportHeaderField("Length", "2.4 km"),
+                ReportHeaderField("Date", "2026-05-04"), ReportHeaderField("Weather", "Dry, 14 °C"),
+                ReportHeaderField("Inspector", "Sample Inspector"), ReportHeaderField("Client", "Example Council"),
+                ReportHeaderField("Reference", "RP-2026-05"), ReportHeaderField("Visit", "Second of four"),
+                ReportHeaderField("Start", "09:10"), ReportHeaderField("End", "12:45"),
+                ReportHeaderField("Status", "Open"), ReportHeaderField("Next visit", "2026-08-03"),
+            ],
+            sections: sections,
+            photos: photos
+        )
+    }
+}

@@ -1,0 +1,45 @@
+module ReportExample
+
+import Sable.Drawing.{ Jpeg, Png, Rgba8 }
+import Sable.Drawing.{ Image as Picture }
+
+/// The report's pictures, drawn as the program starts: no file is needed.
+public enum ReportPictures {
+    /// A hill before a sky, its colors set by the seed: a JPEG of 400 × 300.
+    public static fn landscape(_ seed: Int) -> U8[] {
+        var picture = Picture(width: 400, height: 300, fill: Rgba8(r: 0, g: 0, b: 0))
+        for y in 0..<300 {
+            for x in 0..<400 {
+                let away = (x - 80 - seed * 40 % 240).abs()
+                let ground = 130 + away * away / 300
+                if y > ground {
+                    picture[x, y] = Rgba8(r: U8(40 + seed * 17 % 60), g: U8(170 - (y - ground).min(120)), b: 70)
+                } else {
+                    picture[x, y] = Rgba8(r: U8(110 + y / 3), g: U8(150 + y / 4), b: 235)
+                }
+            }
+        }
+
+        return Jpeg.encode(picture, quality: 85)
+    }
+
+    /// Streets on a plain ground, as a map has them, `spacing` pixels apart:
+    /// a PNG of 200 × 150.
+    public static fn streets(spacing: Int) -> U8[] {
+        var picture = Picture(width: 200, height: 150, fill: Rgba8(r: 236, g: 239, b: 224))
+        for y in 0..<150 {
+            for x in 0..<200 {
+                if x % spacing < 3 || (y + x / 4) % spacing < 3 {
+                    picture[x, y] = Rgba8(r: 255, g: 255, b: 255)
+                } else if (x - 100) * (x - 100) + (y - 75) * (y - 75) < 36 {
+                    picture[x, y] = Rgba8(r: 211, g: 47, b: 47)
+                }
+            }
+        }
+
+        return Png.encode(picture)
+    }
+
+    /// The logo, as SVG.
+    public static let logo = "<svg xmlns='http://www.w3.org/2000/svg' width='90' height='30' viewBox='0 0 90 30'><rect width='90' height='30' rx='6' fill='#1565C0'/><path d='M12 22 L24 8 L36 22 Z' fill='#FFFFFF'/><circle cx='58' cy='15' r='7' fill='#90CAF9'/><circle cx='70' cy='15' r='7' fill='#FFFFFF' fill-opacity='0.6'/></svg>"
+}

@@ -1,0 +1,39 @@
+module ReportExample
+
+import Pdf.Canvas
+import Pdf.Layout
+import Pdf.Text
+
+/// A photo, the maps beside each other under it, and its details: all on one
+/// page.
+public struct PhotoTemplate: Component {
+    let photo: ReportPhoto
+
+    public init(_ photo: ReportPhoto) {
+        self.photo = photo
+    }
+
+    public fn compose(_ container: Container) {
+        container.showEntire().column { column in
+            column.spacing(5)
+            column.item().maxHeight(230).image(photo.photo).fitArea()
+            column.item().row { row in
+                row.spacing(5)
+                row.flexItem().image(photo.mapDetails)
+                row.flexItem().image(photo.mapContext)
+            }
+
+            column.item().table { table in
+                table.columns { columns in
+                    columns.fixed(80)
+                    columns.flex()
+                }
+
+                for (label, value) in [("Date", "\(photo.date)"), ("Location", photo.location), ("Comments", photo.comments)] {
+                    table.cell().border(0.5).borderColor(Colors.Grey.lighten1).background(Colors.Grey.lighten3).padding(5).text(label)
+                    table.cell().border(0.5).borderColor(Colors.Grey.lighten1).padding(5).text(value)
+                }
+            }
+        }
+    }
+}

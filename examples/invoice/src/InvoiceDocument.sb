@@ -1,0 +1,123 @@
+module InvoiceExample
+
+import Pdf
+import Pdf.Canvas
+import Pdf.Layout
+import Pdf.Text
+import Sable.Time.{ OffsetDateTime }
+
+/// How an invoice looks.
+public struct InvoiceDocument: DocumentSource {
+    let model: InvoiceModel
+
+    /// How it is written: Factur-X sets PDF/A-3 here.
+    public let settings: DocumentSettings
+
+    public init(model: InvoiceModel, settings: DocumentSettings = DocumentSettings()) {
+        self.model = model
+        self.settings = settings
+    }
+
+    /// The day of the invoice, not of the program's run: the same invoice is
+    /// the same file.
+    public var metadata: DocumentMetadata {
+        get {
+            let day = model.issueDate
+            let date = OffsetDateTime.of(year: day.year, month: day.month, day: day.day, offset: .utc)!
+            let metadata = DocumentMetadata()
+            metadata.title = "Invoice #\(model.invoiceNumber)"
+            metadata.author = model.sellerAddress.companyName
+            metadata.subject = "Invoice for \(model.customerAddress.companyName)"
+            metadata.language = "en-US"
+            metadata.creationDate = date
+            metadata.modifiedDate = date
+            return metadata
+        }
+    }
+
+    public fn compose(_ document: DocumentContainer) {
+        document.page { page in
+            page.size(PageSizes.a4)
+            page.margin(50)
+            page.defaultTextStyle { $0.fontSize(10) }
+            composeHeader(page.header())
+            composeContent(page.content())
+            page.footer().alignCenter().text { text in
+                text.span("Page ")
+                text.currentPageNumber()
+                text.span(" of ")
+                text.totalPages()
+            }
+        }
+    }
+
+    fn composeHeader(_ container: Container) {
+        container.row { row in
+            row.flexItem().column { column in
+                column.item().text("Invoice #\(model.invoiceNumber)").fontSize(20).semiBold().fontColor(Colors.Blue.medium)
+                column.item().text { text in
+                    text.span("Issue date: ").semiBold()
+                    text.span("\(model.issueDate)")
+                }
+
+                column.item().text { text in
+                    text.span("Due date: ").semiBold()
+                    text.span("\(model.dueDate)")
+                }
+            }
+
+            row.fixedItem(100).height(50).placeholder()
+        }
+    }
+
+    fn composeContent(_ container: Container) {
+        container.paddingVertical(40).column { column in
+            column.spacing(20)
+            column.item().row { row in
+                row.spacing(50)
+                row.flexItem().component(AddressComponent(title: "From", address: model.sellerAddress))
+                row.flexItem().component(AddressComponent(title: "For", address: model.customerAddress))
+            }
+
+            composeTable(column.item())
+            column.item().alignRight().text("Grand total: \(Money.euros(model.total))").fontSize(14).semiBold()
+            if !model.comments.isEmpty {
+                column.item().background(Colors.Grey.lighten3).padding(10).column { comments in
+                    comments.spacing(5)
+                    comments.item().text("Comments").fontSize(14).semiBold()
+                    comments.item().text(model.comments)
+                }
+            }
+        }
+    }
+
+    fn composeTable(_ container: Container) {
+        container.table { table in
+            table.columns { columns in
+                columns.fixed(25)
+                columns.flex(3)
+                columns.flex()
+                columns.flex()
+                columns.flex()
+            }
+
+            table.header { header in
+                let heading = { header.cell().borderBottom(1).paddingVertical(5) }
+                heading().text("#").semiBold()
+                heading().text("Product").semiBold()
+                heading().alignRight().text("Unit price").semiBold()
+                heading().alignRight().text("Quantity").semiBold()
+                heading().alignRight().text("Total").semiBold()
+            }
+
+            for (index, item) in model.items.enumerated() {
+                let cell = { table.cell().borderBottom(1).borderColor(Colors.Grey.lighten2).paddingVertical(5) }
+                cell().text("\(index + 1)")
+                cell().text(item.name)
+                cell().alignRight().text(Money.euros(item.price))
+                cell().alignRight().text("\(item.quantity)")
+                cell().alignRight().text(Money.euros(item.total))
+            }
+        }
+    }
+}

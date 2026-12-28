@@ -8,6 +8,7 @@ module PdfInspectorTests
 import Sable.Testing
 import Pdf
 import Pdf.Layout
+import Pdf.Text
 import Pdf.Testing
 
 @test
@@ -52,4 +53,18 @@ fn readsAHandWrittenFile() {
     expect(page.operators == ["q", "Q"])
     let second = inspector.page(1)
     expect(second.width == 50 && second.height == 60 && second.fontNames.isEmpty && second.imageNames.isEmpty && second.operators == ["q"])
+}
+
+@test
+fn readsThePagesText() throws {
+    let bytes = try Document.create { container in
+        container.page { page in
+            page.content().column { column in
+                column.item().text("Invoice #1042: office, €12.50")
+                column.item().text("Second")
+            }
+        }
+    }.generatePdf()
+
+    expect(PdfInspector(bytes: bytes).page(0).text == "Invoice #1042: office, €12.50\nSecond\n")
 }

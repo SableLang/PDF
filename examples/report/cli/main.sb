@@ -1,0 +1,34 @@
+module ReportProgram
+
+import ReportExample
+import Pdf
+import Sable.IO
+
+fn main() throws {
+    var path = "report.pdf"
+    var writesImages = false
+    var writesSvg = false
+    for argument in Environment.arguments() {
+        if argument == "--images" {
+            writesImages = true
+        } else if argument == "--svg" {
+            writesSvg = true
+        } else {
+            path = argument
+        }
+    }
+
+    let report = StandardReport(ReportDataSource.report())
+    try report.generatePdf(to: path)
+    if writesImages {
+        let settings = ImageGenerationSettings()
+        settings.rasterDpi = 72
+        try report.generateImages(path: { "\(path)-\($0 + 1).png" }, settings: settings)
+    }
+
+    if writesSvg {
+        for (index, page) in (try report.generateSvg()).enumerated() {
+            try File.write("\(path)-\(index + 1).svg", page)
+        }
+    }
+}

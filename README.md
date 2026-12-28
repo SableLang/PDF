@@ -21,7 +21,7 @@ let document = Document.create { container in
         page.content().paddingVertical(1.cm()).column { column in
             column.spacing(20)
             column.item().text(Placeholders.loremIpsum())
-            column.item().image(Placeholders.image(width: 200, height: 100))
+            column.item().image(Placeholders.image(200, 100))
         }
 
         page.footer().alignCenter().text { text in
@@ -33,7 +33,8 @@ let document = Document.create { container in
 try document.generatePdf(to: "hello.pdf")
 ```
 
-(What it is to look like. None of it is written yet: see Status.)
+Whole programs are in [examples/](examples/README.md): an invoice, a long
+report, a Factur-X invoice, and a page with a barcode and a chart.
 
 Beneath the composing API, the PDF format is written, read and edited here
 too: the object model, content streams, font embedding and subsetting,
@@ -43,9 +44,11 @@ overlays, attachments).
 
 ## Status
 
-Bootstrapped: the modules exist, each with its index comment and nothing
-else. [#1](https://github.com/SableLang/PDF/issues/1) tracks the work module
-by module, in the order it has to happen, and lists what is waiting on Sable.
+Composing, layout, text, images, tables, SVG, PDF, PNG, JPEG, WebP and SVG
+output, tagging, PDF/A, PDF/UA and the operations on finished files are
+written; the previewer's window is not.
+[#1](https://github.com/SableLang/PDF/issues/1) tracks the work module by
+module, and lists what is waiting on Sable.
 
 ## The modules
 

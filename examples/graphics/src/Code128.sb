@@ -1,0 +1,65 @@
+module GraphicsExample
+
+/// A Code 128 barcode (ISO/IEC 15417) of printable ASCII text, in its code
+/// set B.
+public struct Code128 {
+    // Each symbol's bars and spaces, bar first, by how many modules wide
+    // each is. 104 starts code set B, and 106 stops.
+    static let patterns: String[] = "212222 222122 222221 121223 121322 131222 122213 122312 132212 221213 221312 231212 112232 122132 122231 113222 123122 123221 223211 221132 221231 213212 223112 312131 311222 321122 321221 312212 322112 322211 212123 212321 232121 111323 131123 131321 112313 132113 132311 211313 231113 231311 112133 112331 132131 113123 113321 133121 313121 211331 231131 213113 213311 213131 311123 311321 331121 312113 312311 332111 314111 221411 431111 111224 111422 121124 121421 141122 141221 112214 112412 122114 122411 142112 142211 241211 221114 413111 241112 134111 111242 121142 121241 114212 124112 124211 411212 421112 421211 212141 214121 412121 111143 111341 131141 114113 114311 411113 411311 113141 114131 311141 411131 211412 211214 211232 2331112".split(separator: ' ')
+
+    /// The symbols: the start, a value for each character, the check symbol
+    /// and the stop.
+    public let symbols: Int[]
+
+    init(symbols: Int[]) {
+        self.symbols = symbols
+    }
+
+    /// The barcode of the text, or none where it is empty or has a character
+    /// that code set B has not.
+    public static fn encode(_ text: String) -> Code128? {
+        var symbols = [104]
+        var sum = 104
+        for byte in text.utf8 {
+            guard byte >= 32 && byte < 127 else {
+                return none
+            }
+
+            let value = Int(byte) - 32
+            sum += value * symbols.count
+            symbols.append(value)
+        }
+
+        guard symbols.count > 1 else {
+            return none
+        }
+
+        symbols.append(sum % 103)
+        symbols.append(106)
+        return Code128(symbols: symbols)
+    }
+
+    /// How many modules wide the bars are, without the quiet zones.
+    public var width: Int => (symbols.count - 1) * 11 + 13
+
+    /// The barcode as SVG, a unit a module, with the ten modules of quiet
+    /// zone each side that a scanner needs.
+    public fn svg(height: Int) -> String {
+        var path = ""
+        var x = 10
+        for symbol in symbols {
+            var isBar = true
+            for digit in Code128.patterns[symbol].utf8 {
+                let modules = Int(digit) - 0x30
+                if isBar {
+                    path += "M\(x) 0h\(modules)v\(height)h-\(modules)z"
+                }
+
+                x += modules
+                isBar = !isBar
+            }
+        }
+
+        return "<svg xmlns='http://www.w3.org/2000/svg' width='\(width + 20)' height='\(height)' viewBox='0 0 \(width + 20) \(height)'><path d='\(path)' fill='#000000'/></svg>"
+    }
+}
