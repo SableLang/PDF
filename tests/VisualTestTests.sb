@@ -106,14 +106,15 @@ fn tagged(_ build: @escaping (Container) -> Void) throws -> U8[] {
 fn boxesAndLines() -> (String, (Container) -> Void)[] => [("borders", drawBorders), ("gradients-and-shadows", drawGradientsAndShadows), ("lines", drawLines)]
 
 // Written before a validator is asked for, so that they are written where
-// there is none too.
-fn files() throws -> (String, String)[] {
-    return try boxesAndLines().map { name, build in (name, try ExternalValidator.file(tagged(build), named: "\(name).pdf", suite: "visual")) }
+// there is none too. Each validator has files of its own: the tests run at
+// the same time.
+fn files(for validator: String) throws -> (String, String)[] {
+    return try boxesAndLines().map { name, build in (name, try ExternalValidator.file(tagged(build), named: "\(name)-\(validator).pdf", suite: "visual")) }
 }
 
 @test
 fn qpdfPassesTheBoxesAndLines() throws {
-    let files = try files()
+    let files = try files(for: "qpdf")
     try ExternalValidator.qpdf.require()
     for (_, path) in files {
         try ExternalValidator.qpdf.validate(path, ["--check"]).expectPassed()
@@ -122,7 +123,7 @@ fn qpdfPassesTheBoxesAndLines() throws {
 
 @test
 fn veraPdfPassesTheBoxesAndLinesTagged() throws {
-    let files = try files()
+    let files = try files(for: "verapdf")
     try ExternalValidator.veraPdf.require()
     for (_, path) in files {
         for flavour in ["ua1", "3a"] {
