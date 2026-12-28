@@ -40,8 +40,31 @@ package final class RepeatContent: Container, Stateful {
         super.init()
     }
 
+    // Content composed late is kept while it is repeated, not composed anew
+    // for each page.
+    var isKept = false
+
+    fn keepContent() {
+        if isKept {
+            return
+        }
+
+        isKept = true
+        child.visitChildren { element in
+            if let lazy = element as? Lazy {
+                lazy.clearCacheAfterFullRender = false
+            }
+        }
+    }
+
+    package override fn measure(_ available: Size) -> SpacePlan {
+        keepContent()
+        return super.measure(available)
+    }
+
     /// Draws the child; once it has been drawn in full, starts it again.
     package override fn draw(_ available: Size) {
+        keepContent()
         let plan = child.measure(available)
         child.draw(available)
         if plan.type == .FullRender {

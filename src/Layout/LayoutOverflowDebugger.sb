@@ -1,0 +1,234 @@
+module Pdf.Layout
+
+/// Finds what most likely keeps a document from being laid out, and writes it
+/// down for the layout error (QuestPDF `LayoutOverflowDebugger` and
+/// `LayoutDebugging`).
+///
+/// ```sable
+/// let content = Container.detached()
+/// _ = content.width(100).width(50).minWidth(80)
+/// let cause = LayoutOverflowDebugger.findRootCause(in: content)
+/// assert(cause!.measurement.contains("[ROOT CAUSE]"))
+/// ```
+package enum LayoutOverflowDebugger {
+    /// What the marks in the measurements mean.
+    package static let legend = """
+        Legend:
+        [ROOT CAUSE]   - the element that most likely causes the problem, as far as the library can tell.
+        [WRAP]         - an element that does not fit in the space it is given: it, or something in it, causes the problem.
+        [PARTIAL]      - an element that fits in part and goes on on the next page. It may still contain the cause.
+        [FULL]         - an element that fits on the page.
+        [NOT MEASURED] - an element that was not reached. What is in it is left out.
+        """
+
+    /// The cause in a tree that does not fit on a page: the pointers on the
+    /// way to it, and what everything below the last of them measured; none
+    /// where it is not found. The tree is left with the proxies the search
+    /// put in it, the causes in a `LayoutOverflowVisualization`.
+    package static fn findRootCause(in root: Element) -> (ancestors: String, measurement: String)? {
+        let tree = record(root)
+        search(tree)
+        for node in tree.flatten() {
+            if node.value.isRootCause {
+                return (ancestors: ancestors(of: node), measurement: measurement(of: node) + legend)
+            }
+        }
+
+        return none
+    }
+
+    // ---- Measuring ------------------------------------------------------------
+
+    /// The tree with a recording proxy around each element, measured once in
+    /// a page's space.
+    package static fn record(_ root: Element) -> TreeNode<OverflowDebuggingProxy> {
+        var bare = root
+        while let proxy = bare as? ElementProxy {
+            bare = proxy.child
+        }
+
+        bare.removeProxies()
+        wrapChildren(of: bare)
+        let top = OverflowDebuggingProxy(bare)
+        let tree = top.extractElements(of: OverflowDebuggingProxy.self)[0]
+        for node in tree.flatten() {
+            node.value.isRecording = true
+        }
+
+        _ = top.measure(.max)
+        for node in tree.flatten() {
+            node.value.isRecording = false
+        }
+
+        return tree
+    }
+
+    static fn wrapChildren(of element: Element) {
+        for child in element.children() {
+            wrapChildren(of: child)
+        }
+
+        element.createProxy { child in
+            child is Empty ? child : OverflowDebuggingProxy(child)
+        }
+    }
+
+    // ---- Searching ------------------------------------------------------------
+
+    /// Marks the causes under the node.
+    package static fn search(_ start: TreeNode<OverflowDebuggingProxy>) {
+        var node = start
+        while isPassedThrough(node.value.element) {
+            if node.children.isEmpty {
+                return
+            }
+
+            node = node.children[0]
+        }
+
+        guard let plan = node.value.spacePlan, let space = node.value.availableSpace else {
+            return
+        }
+
+        if plan.type == .Empty || plan.type == .FullRender {
+            return
+        }
+
+        if plan.type == .PartialRender {
+            for child in node.children {
+                search(child)
+            }
+
+            return
+        }
+
+        let wrapping = node.children.filter { $0.value.spacePlan?.type == .Wrap }
+        if wrapping.isEmpty && fits(node.value, withMoreThan: space) {
+            mark(node.value)
+            return
+        }
+
+        if !wrapping.isEmpty {
+            for child in wrapping {
+                search(child)
+            }
+
+            if node.value.measure(space).type != .Wrap {
+                return
+            }
+
+            if fits(node.value, withMoreThan: space) {
+                mark(node.value)
+                return
+            }
+        }
+
+        for child in node.children {
+            if child.value.spacePlan?.type == .PartialRender {
+                search(child)
+            }
+        }
+
+        if node.value.measure(space).type != .Wrap {
+            return
+        }
+
+        mark(node.value)
+    }
+
+    static fn fits(_ proxy: OverflowDebuggingProxy, withMoreThan space: Size) -> Bool {
+        return LayoutOverflowVisualization.measure(proxy, withMoreThan: space).type != .Wrap
+    }
+
+    static fn mark(_ proxy: OverflowDebuggingProxy) {
+        if !proxy.isRootCause {
+            proxy.createProxy { LayoutOverflowVisualization($0) }
+        }
+    }
+
+    // Whether the element only passes on what its child answers.
+    static fn isPassedThrough(_ element: Element) -> Bool {
+        return isPointer(element) || element.elementName == "Container"
+    }
+
+    static fn isPointer(_ element: Element) -> Bool => element is DebugPointer || element is SourceCodePointer
+
+    // ---- Writing down ---------------------------------------------------------
+
+    static fn ancestors(of node: TreeNode<OverflowDebuggingProxy>) -> String {
+        var text = ""
+        for ancestor in node.ancestors().reversed() {
+            let element = ancestor.value.element
+            if let pointer = element as? DebugPointer {
+                text += "-> \(pointer.label)\n\n"
+            } else if let pointer = element as? SourceCodePointer {
+                text += "-> In method:   \(pointer.methodName)\n   Called from: \(pointer.calledFrom)\n   Source path: \(pointer.filePath)\n   Line number: \(pointer.lineNumber)\n\n"
+            }
+        }
+
+        return text
+    }
+
+    static fn measurement(of node: TreeNode<OverflowDebuggingProxy>) -> String {
+        var top = node
+        while let parent = top.parent {
+            if isPointer(parent.value.element) {
+                break
+            }
+
+            top = parent
+        }
+
+        var text = ""
+        write(top, depth: 0, into: &text)
+        return text
+    }
+
+    static fn write(_ node: TreeNode<OverflowDebuggingProxy>, depth: Int, into text: inout String) {
+        let element = node.value.element
+        if element.elementName == "Container" {
+            for child in node.children {
+                write(child, depth: depth, into: &text)
+            }
+
+            return
+        }
+
+        let indent = " ".repeated(depth * 3)
+        let title = "\(status(of: node.value)) \(element.elementName)"
+        text += "\(indent)\(title)\n\(indent)\("=".repeated(title.count + 1))\n"
+        if let plan = node.value.spacePlan, let space = node.value.availableSpace {
+            text += "\(indent)Available Space: \(space.description)\n\(indent)Space Plan: \(plan.description)\n"
+            if plan.type == .Wrap {
+                text += "\(indent)Wrap Reason: \(plan.wrapReason ?? "Unknown")\n"
+            }
+
+            text += "\(indent)\("-".repeated(title.count + 1))\n"
+        }
+
+        text += "\(indent)Configuration: \(element.companionHint() ?? "-")\n\n\n"
+        if node.value.spacePlan == none {
+            return
+        }
+
+        for child in node.children {
+            write(child, depth: depth + 1, into: &text)
+        }
+    }
+
+    static fn status(of proxy: OverflowDebuggingProxy) -> String {
+        if proxy.isRootCause {
+            return "[ROOT CAUSE]"
+        }
+
+        guard let plan = proxy.spacePlan else {
+            return "[NOT MEASURED]"
+        }
+
+        return match plan.type {
+            case .Wrap          => "[WRAP]"
+            case .PartialRender => "[PARTIAL]"
+            default             => "[FULL]"
+        }
+    }
+}

@@ -1,0 +1,32 @@
+module Pdf.Layout
+
+import Sable.Drawing.{ Color }
+
+/// SVG path data filled with a colour, at its own size, taking no space: the
+/// placeholder's icon (QuestPDF `SvgPath`).
+///
+/// ```sable
+/// let icon = SvgPath("M0 0H10V10Z", color: .black)
+/// assert(icon.measure(.max) == .fullRender(.zero))
+/// ```
+package final class SvgPath: Element {
+    /// The path data.
+    package let data: String
+
+    /// The colour.
+    package let color: Color
+
+    package init(_ data: String, color: Color) {
+        self.data = data
+        self.color = color
+        super.init()
+    }
+
+    package override fn measure(_ available: Size) -> SpacePlan {
+        return available.isNegative ? .wrap("The available space is negative.") : .fullRender(.zero)
+    }
+
+    package override fn draw(_ available: Size) {
+        canvas!.drawSvgPath(data, color: color)
+    }
+}

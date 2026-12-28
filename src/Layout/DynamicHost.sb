@@ -1,0 +1,137 @@
+module Pdf.Layout
+
+/// Places a dynamic component: composes it for each page, once to measure it
+/// and once to draw it, its state moving on only when it is drawn (QuestPDF
+/// `DynamicHost`).
+///
+/// ```sable
+/// let host = DynamicHost(name: "Nothing") { _ in
+///     DynamicComponentComposeResult(content: Container.detached(), hasMoreContent: false)
+/// }
+/// assert(host.measure(.max) == .fullRender(.zero))
+/// ```
+package final class DynamicHost: Element, Stateful, PageContextAware, ContentDirectionAware, ImageAware, LateContent {
+    package static let overflowMessage = "Dynamic component generated content that does not fit on a single page."
+
+    /// The component's name.
+    package let name: String
+
+    let compose: (DynamicContext) -> DynamicComponentComposeResult
+    let readState: (() -> any Any)?
+    let writeState: ((any Any) -> Void)?
+    let initialState: (any Any)?
+
+    package let preparation = ContentPreparation()
+
+    var renderCount = 0
+    var isRendered = false
+
+    package init(name: String, readState: (() -> any Any)? = none, writeState: ((any Any) -> Void)? = none, _ compose: @escaping (DynamicContext) -> DynamicComponentComposeResult) {
+        self.name = name
+        self.compose = compose
+        self.readState = readState
+        self.writeState = writeState
+        initialState = readState?()
+        super.init()
+    }
+
+    package var pageContext: PageContext {
+        get { return preparation.pageContext }
+        set { preparation.pageContext = newValue }
+    }
+
+    package var contentDirection: ContentDirection {
+        get { return preparation.contentDirection }
+        set { preparation.contentDirection = newValue }
+    }
+
+    package fn applyImageDefaults(_ defaults: ImageDefaults) {
+        preparation.imageDefaults = defaults
+    }
+
+    /// What it draws depends on the page.
+    package override fn applyCaching() -> Bool => false
+
+    package override fn measure(_ available: Size) -> SpacePlan {
+        if isRendered {
+            return .empty()
+        }
+
+        // Nothing can be composed in no space: the next page may have some.
+        if available.isCloseToZero {
+            return .partialRender(.zero)
+        }
+
+        let before = readState?()
+        let context = DynamicContext(preparation: preparation, canvas: canvas, availableSize: available)
+        let result = compose(context)
+        if let state = before {
+            writeState?(state)
+        }
+
+        ready(result.content, context)
+        let plan = result.content.measure(available)
+        context.release()
+        if plan.type == .Wrap || plan.type == .PartialRender {
+            pageContext.fail(.Layout(message: DynamicHost.overflowMessage))
+            return .wrap(DynamicHost.overflowMessage)
+        }
+
+        return result.hasMoreContent ? .partialRender(plan.size) : .fullRender(plan.size)
+    }
+
+    package override fn draw(_ available: Size) {
+        if isRendered {
+            return
+        }
+
+        let context = DynamicContext(preparation: preparation, canvas: canvas, availableSize: available)
+        let result = compose(context)
+        ready(result.content, context)
+        result.content.draw(available)
+        context.release()
+        renderCount += 1
+        if !result.hasMoreContent {
+            isRendered = true
+        }
+    }
+
+    // Content the component did not make with its context is prepared here.
+    fn ready(_ content: Element, _ context: DynamicContext) {
+        for element in context.created {
+            if element === content {
+                return
+            }
+        }
+
+        preparation.prepare(content, canvas: canvas)
+    }
+
+    package fn resetState(hard: Bool) {
+        renderCount = 0
+        isRendered = false
+        if let state = initialState {
+            writeState?(state)
+        }
+    }
+
+    package fn saveState() -> any Any => DynamicHostState(renderCount: renderCount, isRendered: isRendered, component: readState?())
+
+    package fn restoreState(_ state: any Any) {
+        let saved = state as! DynamicHostState
+        renderCount = saved.renderCount
+        isRendered = saved.isRendered
+        if let component = saved.component {
+            writeState?(component)
+        }
+    }
+
+    package override fn companionHint() -> String? => name
+}
+
+// What a host is put back to.
+struct DynamicHostState {
+    let renderCount: Int
+    let isRendered: Bool
+    let component: (any Any)?
+}

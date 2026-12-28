@@ -256,8 +256,8 @@ package struct DocumentGenerator {
 
             if plan.type == .Wrap {
                 context.decrementPageNumber()
-                // The search for the element at fault is #53's.
-                throw ended(canvas, .Layout(message: layoutErrorMessage(detailedLayoutErrors: options.enableDetailedLayoutErrors, rootCause: none)))
+                let cause = options.enableDetailedLayoutErrors ? LayoutOverflowDebugger.findRootCause(in: root) : none
+                throw ended(canvas, .Layout(message: layoutErrorMessage(detailedLayoutErrors: options.enableDetailedLayoutErrors, rootCause: cause)))
             }
 
             if plan.type == .Empty {

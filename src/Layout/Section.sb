@@ -1,0 +1,52 @@
+module Pdf.Layout
+
+/// Names its content as a section, which links go to and whose pages a text
+/// can print (QuestPDF `Section`).
+///
+/// ```sable
+/// let section = Section("totals")
+/// assert(section.companionHint()! == "totals")
+/// ```
+package final class Section: Container, Stateful, PageContextAware {
+    package var pageContext = PageContext()
+
+    /// Its name.
+    package let sectionName: String
+
+    var isRendered = false
+
+    package init(_ name: String) {
+        sectionName = name
+        super.init()
+    }
+
+    /// Where it is is where it is first drawn; each page it is drawn on is
+    /// one of its pages.
+    package override fn draw(_ available: Size) {
+        if !isRendered {
+            canvas!.drawSection(pageContext.documentLocationName(sectionName))
+            isRendered = true
+        }
+
+        pageContext.setSectionPage(sectionName)
+        child.draw(available)
+    }
+
+    package fn resetState(hard: Bool) {
+        if hard {
+            isRendered = false
+        }
+    }
+
+    package fn saveState() -> any Any => isRendered
+
+    package fn restoreState(_ state: any Any) {
+        isRendered = state as! Bool
+    }
+
+    package override fn companionHint() -> String? => sectionName
+
+    package override fn companionSearchableContent() -> String? => sectionName
+
+    package override fn companionProperties() -> (String, String)[] => [("SectionName", sectionName)]
+}

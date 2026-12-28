@@ -1,0 +1,69 @@
+module HyperlinkTests
+
+// Hyperlink and SectionLink: the area that is a link, the content's own size
+// and at the right in right-to-left content; nothing where nothing is drawn;
+// and what is wrong with an address or a name (#51).
+
+import Sable.Testing
+import Pdf.Canvas
+import Pdf.Layout
+import Pdf.Testing
+
+fn drawn(_ container: Container, _ direction: ContentDirection = .LeftToRight, documentId: Int? = none) -> String[] {
+    let canvas = OperationRecordingCanvas()
+    let context = PageContext()
+    if let id = documentId {
+        context.setDocumentId(id)
+    }
+
+    DocumentGenerator.applyContentDirection(container, direction)
+    DocumentGenerator.injectDependencies(container, canvas: canvas, context: context)
+    container.resetStatefulElements(hard: true)
+    container.draw(Size(width: 100, height: 50))
+    return canvas.descriptions
+}
+
+@test
+fn aLinkIsAsLargeAsItsContent() {
+    let container = Container.detached()
+    container.hyperlink("https://example.com").width(40).height(20).solidBlock()
+    expect(drawn(container).contains("DrawHyperlink 40.000 × 20.000 https://example.com"))
+    expect(!drawn(container).contains("Translate (60.000, 0.000)"))
+    expect(drawn(container, .RightToLeft).contains("Translate (60.000, 0.000)"))
+}
+
+@test
+fn aSectionLinkIsAsLargeAsItsContentAndNamesThePart() {
+    let container = Container.detached()
+    container.sectionLink("totals").width(40).height(20).solidBlock()
+    expect(drawn(container).contains("DrawSectionLink 40.000 × 20.000 totals"))
+    let second = drawn(container, .RightToLeft, documentId: 1)
+    expect(second.contains("DrawSectionLink 40.000 × 20.000 1:totals") && second.contains("Translate (60.000, 0.000)"))
+}
+
+@test
+fn nothingIsNoLink() {
+    let nothing = Container.detached()
+    _ = nothing.hyperlink("https://example.com").showIf { _ in false }
+    let tooWide = Container.detached()
+    tooWide.sectionLink("totals").width(400).solidBlock()
+    expect(drawn(nothing).isEmpty && drawn(tooWide).isEmpty)
+}
+
+@test
+fn blankNamesAreErrors() {
+    let container = Container.detached()
+    _ = container.hyperlink(" ").section("").sectionLink("\t")
+    expect(container.composeErrors.messages == [
+        "The URL cannot be null or whitespace.",
+        "The section name cannot be null or whitespace.",
+        "The section name cannot be null or whitespace.",
+    ])
+}
+
+@test
+fn theyTellTheirTarget() {
+    let link = Hyperlink("https://example.com")
+    let section = SectionLink("totals")
+    expect(link.companionProperties()[0] == ("Url", "https://example.com") && section.companionProperties()[0] == ("SectionName", "totals"))
+}

@@ -19,7 +19,7 @@ extension Container {
     ///     header = slot
     /// }
     /// let element = root.child as! RepeatingHeaderFooter
-    /// assert(element.content === content && header?.composeErrors.messages.isEmpty == true)
+    /// assert(element.content.children()[0] === content && header?.composeErrors.messages.isEmpty == true)
     /// ```
     public fn repeatingHeader(_ build: (Container) -> Void, file: String = #file, line: Int = #line, function: String = #function) -> Container {
         let element = RepeatingHeaderFooter()
@@ -28,8 +28,8 @@ extension Container {
         element.header = header
         element.content = content
         attachSlots(element, header, content, file: file, line: line, function: function)
-        build(header.attach(RepeatContent(.PageHeader), file: file, line: line, function: function))
-        return content
+        build(header.debugPointer(.ElementStructure, "Header").attach(RepeatContent(.PageHeader), file: file, line: line, function: function))
+        return content.debugPointer(.ElementStructure, "Content")
     }
 
     /// Puts a footer below the content, drawn again on every page the
@@ -45,7 +45,7 @@ extension Container {
     /// let root = Container.detached()
     /// let content = root.repeatingFooter { _ in }
     /// let element = root.child as! RepeatingHeaderFooter
-    /// assert(element.content === content && element.footer.children()[0] is RepeatContent)
+    /// assert(element.content.children()[0] === content && element.footer.children()[0].children()[0] is RepeatContent)
     /// ```
     public fn repeatingFooter(_ build: (Container) -> Void, file: String = #file, line: Int = #line, function: String = #function) -> Container {
         let element = RepeatingHeaderFooter()
@@ -54,8 +54,8 @@ extension Container {
         element.footer = footer
         element.content = content
         attachSlots(element, footer, content, file: file, line: line, function: function)
-        build(footer.attach(RepeatContent(.PageFooter), file: file, line: line, function: function))
-        return content
+        build(footer.debugPointer(.ElementStructure, "Footer").attach(RepeatContent(.PageFooter), file: file, line: line, function: function))
+        return content.debugPointer(.ElementStructure, "Content")
     }
 
     // Attaches the element and gives its two slots this document's compose

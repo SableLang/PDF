@@ -1,0 +1,104 @@
+module ComposeAndStyleTests
+
+// compose, style, styleIf, component and element: where the content goes,
+// where it says it was composed, and what placing twice is (#51, after
+// QuestPDF's ComposeAndStyleTests).
+
+import Sable.Testing
+import Pdf.Layout
+import Pdf.Testing
+
+fn block(_ container: Container) {
+    container.width(50).height(20).solidBlock()
+}
+
+fn padded(_ container: Container) -> Container => container.padding(10)
+
+struct Card: Component {
+    fn compose(_ container: Container) {
+        block(container)
+    }
+}
+
+@test
+fn contentIsPlacedWhereComposeIsCalled() {
+    let container = Container.detached()
+    container.padding(5).compose(block)
+    expect(container.measure(.max) == .fullRender(width: 60, height: 30))
+    let nothing = Container.detached()
+    nothing.compose { _ in }
+    expect(nothing.measure(.max) == .fullRender(.zero))
+}
+
+@test
+fn itRemembersWhereItWasCalled() {
+    let container = Container.detached()
+    container.compose(block, named: "block")
+    let pointer = container.child as! SourceCodePointer
+    expect(pointer.methodName == "block" && pointer.calledFrom.contains("itRemembersWhereItWasCalled"))
+    expect(pointer.filePath.contains("ComposeAndStyleTests.sb") && pointer.lineNumber > 10)
+    expect(pointer.companionHint()! == "block in ComposeAndStyleTests.sb:\(pointer.lineNumber)")
+    expect(pointer.companionSearchableContent()!.hasPrefix("block ") && pointer.companionProperties().count == 4)
+    let unnamed = Container.detached()
+    _ = unnamed.style(padded)
+    let style = unnamed.child as! SourceCodePointer
+    expect(style.methodName == style.calledFrom)
+}
+
+@test
+fn stylesNestInTheOrderOfTheirCalls() {
+    let container = Container.detached()
+    block(container.style(padded).styleIf(false, { $0.padding(1000) }).styleIf(true, { $0.padding(1) }))
+    expect(container.measure(.max) == .fullRender(width: 72, height: 42))
+    let same = Container.detached()
+    expect(same.styleIf(false, padded) === same)
+}
+
+@test
+fn aComponentIsNamedByItsType() {
+    let container = Container.detached()
+    container.component(Card())
+    let pointer = container.child as! DebugPointer
+    expect(pointer.type == .Component && pointer.label == "Card" && container.measure(.max) == .fullRender(width: 50, height: 20))
+    expect(pointer.companionSearchableContent()! == "Card" && pointer.companionProperties().count == 2)
+}
+
+@test
+fn contentTakesOneChild() {
+    for place in [{ container in container.compose(block) }, { container in _ = container.style(padded) }, { container in container.element(.detached()) }] as ((Container) -> Void)[] {
+        let container = Container.detached()
+        block(container)
+        place(container)
+        expect(container.composeErrors.messages == [Container.multipleChildrenMessage])
+    }
+
+    let twice = Container.detached()
+    twice.compose { content in
+        block(content)
+        block(content)
+    }
+
+    expect(twice.composeErrors.messages.contains(Container.multipleChildrenMessage))
+}
+
+@test
+fn contentMadeInAdvanceIsPlacedOnceAndKeepsWhereItWasMade() {
+    let content = Container.detached()
+    let made = content.codeLocation!
+    block(content)
+    let container = Container.detached()
+    container.padding(5).element(content)
+    expect(container.measure(.max) == .fullRender(width: 60, height: 30) && content.codeLocation! == made)
+    let other = Container.detached()
+    other.element(content)
+    expect(other.child is Empty && other.composeErrors.messages == ["This content has already been placed in the document."])
+}
+
+@test
+fn anErrorMadeInAdvanceIsTheDocuments() {
+    let content = Container.detached()
+    _ = content.hyperlink("")
+    let container = Container.detached()
+    container.element(content)
+    expect(container.composeErrors.messages == ["The URL cannot be null or whitespace."])
+}

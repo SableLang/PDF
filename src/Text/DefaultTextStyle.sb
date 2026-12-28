@@ -39,6 +39,11 @@ package final class DefaultTextStyle: Container {
             aware.applyTextStyle(style, fonts: fonts)
         }
 
+        if let late = element as? any LateContent {
+            let inForce = style
+            late.preparation.applyTextStyle = { root in DefaultTextStyle.apply(to: root, inherited: inForce, fonts: fonts) }
+        }
+
         for child in element.children() {
             apply(to: child, inherited: style, fonts: fonts)
         }

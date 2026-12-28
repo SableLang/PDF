@@ -1,0 +1,40 @@
+module Pdf.Layout
+
+import Sable.Math.Geometry
+
+/// Keeps where its content is drawn, on each page it is drawn on, for a
+/// dynamic component to ask for (QuestPDF `ElementPositionLocator`).
+///
+/// ```sable
+/// let locator = ElementPositionLocator("total")
+/// assert(locator.companionHint()! == "total")
+/// ```
+package final class ElementPositionLocator: Container, PageContextAware {
+    package var pageContext = PageContext()
+
+    /// What it is kept under.
+    package let id: String
+
+    package init(_ id: String) {
+        self.id = id
+        super.init()
+    }
+
+    package override fn draw(_ available: Size) {
+        child.draw(available)
+        let matrix = canvas!.matrix
+        let scaleX = (matrix.m11 * matrix.m11 + matrix.m12 * matrix.m12).squareRoot()
+        let scaleY = (matrix.m21 * matrix.m21 + matrix.m22 * matrix.m22).squareRoot()
+        pageContext.captureContentPosition(PageElementLocation(
+            id: id,
+            pageNumber: pageContext.currentPage,
+            x: matrix.m31,
+            y: matrix.m32,
+            width: available.width * scaleX,
+            height: available.height * scaleY,
+            transform: Matrix4x4(matrix)
+        ))
+    }
+
+    package override fn companionHint() -> String? => id
+}

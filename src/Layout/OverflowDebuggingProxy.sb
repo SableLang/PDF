@@ -1,0 +1,48 @@
+module Pdf.Layout
+
+/// Records the last space its element was offered and what it answered, for
+/// `LayoutOverflowDebugger` (QuestPDF `OverflowDebuggingProxy`).
+///
+/// ```sable
+/// let proxy = OverflowDebuggingProxy(Container())
+/// proxy.isRecording = true
+/// _ = proxy.measure(Size(width: 10, height: 10))
+/// assert(proxy.availableSpace! == Size(width: 10, height: 10) && proxy.spacePlan! == .fullRender(.zero))
+/// ```
+package final class OverflowDebuggingProxy: ElementProxy {
+    /// Whether measuring is recorded.
+    package var isRecording = false
+
+    /// The last space offered.
+    package private(set) var availableSpace: Size? = none
+
+    /// What was answered.
+    package private(set) var spacePlan: SpacePlan? = none
+
+    /// Offers of no space are not recorded: they only ask whether the element
+    /// is empty.
+    package override fn measure(_ available: Size) -> SpacePlan {
+        let plan = child.measure(available)
+        if isRecording && !available.isCloseToZero {
+            availableSpace = available
+            spacePlan = plan
+        }
+
+        return plan
+    }
+
+    /// Whether its element was found to be a cause.
+    package var isRootCause: Bool => child is LayoutOverflowVisualization
+
+    /// The element itself.
+    package var element: Element {
+        get {
+            var found = child
+            while let proxy = found as? ElementProxy {
+                found = proxy.child
+            }
+
+            return found
+        }
+    }
+}

@@ -1,0 +1,55 @@
+module PlaceholderTests
+
+// Placeholder and DebugArea: what they draw, with and without a text, and
+// that they take part in the layout as the content does (#53).
+
+import Sable.Drawing as Drawing
+import Sable.Drawing.{ Rgba8 }
+import Sable.Testing
+import Pdf
+import Pdf.Canvas.{ Colors }
+import Pdf.Layout
+import Pdf.Testing
+
+fn page(_ build: @escaping (Container) -> Void) -> Document {
+    return .create { container in
+        container.page { page in
+            page.size(80, 60)
+            build(page.content())
+        }
+    }
+}
+
+fn pixels(_ document: Document) -> Drawing.Image<Rgba8> {
+    let settings = ImageGenerationSettings()
+    settings.rasterDpi = 72
+    settings.imageFormat = .Png
+    return try! .decode(try! document.generateImages(settings: settings)[0])
+}
+
+@test
+fn aPlaceholderIsGreyWithAnIconOrAText() {
+    let icon = pixels(page { $0.placeholder() })
+    expect(icon[2, 2] == Colors.Grey.lighten2.rgba8 && icon[31, 30].r < 40)
+    let text = PdfInspector(bytes: try! page { $0.placeholder("chart") }.generatePdf()).page(0)
+    expect(text.fontNames.count == 1 && text.operators.contains("TJ"))
+}
+
+@test
+fn aDebugAreaIsAsLargeAsItsContent() {
+    let container = Container.detached()
+    container.debugArea("box").width(50).height(20).solidBlock()
+    let plan = container.measure(Size(width: 100, height: 100))
+    expect(plan == .fullRender(width: 50, height: 20))
+    let pointer = container.child as! DebugPointer
+    expect(pointer.label == "DebugArea")
+}
+
+@test
+fn itsTextIsDrawnWhereThereIsOne() {
+    fn fonts(_ text: String) -> Int {
+        return PdfInspector(bytes: try! page { container in _ = container.debugArea(text).width(60).height(40) }.generatePdf()).page(0).fontNames.count
+    }
+
+    expect(fonts("box") == 1 && fonts(" ") == 0)
+}

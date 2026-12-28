@@ -87,14 +87,25 @@ public final class LayoutTest {
             preconditionFailure("a layout test needs its content: call forContent(_:) first")
         }
 
-        let log = recording ? recorder : none
-        content.visitChildren { element in
+        // What a layout that failed put in the tree to find out why.
+        content.removeProxies(of: LayoutOverflowVisualization.self)
+        content.removeProxies(of: OverflowDebuggingProxy.self)
+        LayoutTest.observe(content, with: recording ? recorder : none)
+        return content
+    }
+
+    // The recorder given to the mocks under the element, and to those that
+    // are only composed while it is laid out.
+    static fn observe(_ root: Element, with log: DrawingRecorder?) {
+        root.visitChildren { element in
             if let observer = element as? ElementObserver {
                 observer.recorder = log
             }
-        }
 
-        return content
+            if let late = element as? any LateContent {
+                late.preparation.applyTextStyle = { content in LayoutTest.observe(content, with: log) }
+            }
+        }
     }
 
     /// Generates the document and answers its pages, or the error that

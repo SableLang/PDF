@@ -1,0 +1,67 @@
+module SectionTests
+
+// Section: its destination, made once; its pages; its state. And
+// ElementPositionLocator: where content is, under a transform, on each page
+// (#51).
+
+import Sable.Drawing.{ PointF }
+import Sable.Testing
+import Pdf.Canvas
+import Pdf.Layout
+import Pdf.Testing
+
+@test
+fn aSectionIsADestinationOnceAndKnowsItsPages() {
+    let container = Container.detached()
+    _ = container.section("totals")
+    let section = container.extractElements(of: Section.self)[0].value
+    let canvas = OperationRecordingCanvas()
+    let context = PageContext()
+    context.setDocumentId(2)
+    DocumentGenerator.injectDependencies(container, canvas: canvas, context: context)
+    for _ in 0..<3 {
+        context.incrementPageNumber()
+        container.draw(Size(width: 10, height: 10))
+        section.resetState(hard: false)
+    }
+
+    expect(canvas.descriptions == ["DrawSection 2:totals"])
+    expect(context.location("totals")!.pageStart == 1 && context.location("totals")!.pageEnd == 3)
+    let state = section.saveState()
+    section.resetState(hard: true)
+    section.restoreState(state)
+    container.draw(Size(width: 10, height: 10))
+    expect(canvas.descriptions.count == 1)
+    section.resetState(hard: true)
+    container.draw(Size(width: 10, height: 10))
+    expect(canvas.descriptions.count == 2)
+    expect(section.companionSearchableContent()! == "totals" && section.companionProperties()[0].1 == "totals")
+    let pointer = container.child as! DebugPointer
+    expect(pointer.type == .Section && pointer.label == "totals")
+}
+
+@test
+fn aPositionIsKeptAsItIsOnThePage() {
+    let content = Container.detached()
+    _ = content.captureContentPosition("box").width(10)
+    let canvas = RecordingCanvas(width: 200, height: 200)
+    canvas.zIndex = 0
+    let context = PageContext()
+    context.incrementPageNumber()
+    DocumentGenerator.injectDependencies(content, canvas: canvas, context: context)
+    canvas.save()
+    canvas.translate(PointF(x: 20, y: 30))
+    canvas.scale(x: 2, y: 3)
+    content.draw(Size(width: 10, height: 5))
+    canvas.restore()
+    canvas.translate(PointF(x: 50, y: 0))
+    canvas.rotate(degrees: 90)
+    context.incrementPageNumber()
+    content.draw(Size(width: 10, height: 5))
+    let found = context.capturedPositions(id: "box")
+    require(found.count == 2)
+    expect(found[0].pageNumber == 1 && found[0].x == 20 && found[0].y == 30 && found[0].width == 20 && found[0].height == 15)
+    expect(found[0].transform.m11 == 2 && found[0].transform.m22 == 3)
+    expect(found[1].pageNumber == 2 && found[1].x == 50 && (found[1].width - 10).abs() < 0.001 && (found[1].height - 5).abs() < 0.001)
+    expect(context.capturedPositions(id: "other").isEmpty)
+}

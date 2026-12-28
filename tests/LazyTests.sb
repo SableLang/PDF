@@ -1,0 +1,99 @@
+module LazyTests
+
+// Lazy: built when first measured, let go once drawn in full, kept where it
+// is repeated, and cached only where that is asked for (#51).
+
+import Sable.Testing
+import Pdf.Canvas
+import Pdf.Layout
+import Pdf.Testing
+
+@test
+fn itIsBuiltInEachPassAndLetGo() {
+    var built = 0
+    LayoutTest.havingSpace(width: 100, height: 50)
+        .forContent { container in
+            container.`lazy` { content in
+                built += 1
+                content.mock("a").continuousBlock(width: 100, height: 80)
+            }
+        }
+        .expectDrawResult { document in
+            document.page { page in
+                page.requiredArea(width: 100, height: 50)
+                page.mock("a").position(x: 0, y: 0).size(width: 100, height: 50)
+            }
+
+            document.page { page in
+                page.requiredArea(width: 100, height: 30)
+                page.mock("a").position(x: 0, y: 0).size(width: 100, height: 50)
+            }
+        }
+
+    expect(built == 2)
+}
+
+@test
+fn itsStateIsHardResetOnly() {
+    var built = 0
+    let element = Lazy { container in
+        built += 1
+        container.width(20).height(10).solidBlock()
+    }
+
+    element.canvas = TrackingCanvas(kind: .Discard)
+    expect(element.measure(.max) == .fullRender(width: 20, height: 10) && built == 1)
+    let before = element.saveState()
+    element.draw(.max)
+    expect(element.measure(.max).type == .Empty && element.child is Empty)
+    element.draw(.max)
+    element.resetState(hard: false)
+    expect(element.measure(.max).type == .Empty)
+    element.restoreState(before)
+    expect(element.measure(.max).type == .FullRender && built == 2)
+    element.draw(.max)
+    element.resetState(hard: true)
+    expect(element.measure(.max).type == .FullRender && built == 3)
+}
+
+@test
+fn repeatedContentIsKept() {
+    var built = 0
+    let container = Container.detached()
+    container.`repeat`().`lazy` { content in
+        built += 1
+        content.width(20).height(10).solidBlock()
+    }
+
+    DocumentGenerator.injectDependencies(container, canvas: TrackingCanvas(kind: .Discard), context: PageContext())
+    for _ in 0..<3 {
+        expect(container.measure(.max) == .fullRender(width: 20, height: 10))
+        container.draw(.max)
+    }
+
+    expect(built == 1)
+}
+
+@test
+fn onlyWithCacheIsCached() {
+    let plain = Container.detached()
+    plain.`lazy` { _ in }
+    let cached = Container.detached()
+    cached.lazyWithCache { _ in }
+    expect(!plain.applyCaching() && cached.applyCaching())
+}
+
+@test
+fn anErrorInItEndsTheDocument() {
+    let test = LayoutTest.havingSpace(width: 100, height: 50)
+        .forContent { container in
+            container.`lazy` { content in _ = content.hyperlink("") }
+        }
+
+    do {
+        _ = try test.generate()
+        fail("the document was laid out")
+    } catch {
+        expect(error.description.contains("The URL cannot be null or whitespace."))
+    }
+}

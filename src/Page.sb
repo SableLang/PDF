@@ -183,14 +183,14 @@ package final class Page: Element, Component {
     /// ```sable
     /// let page = Page(composeErrors: ComposeErrors())
     /// page.compose(page.body)
-    /// let layers = page.body.child.children()[0] as! Layers
+    /// let layers = page.body.child.children()[0].children()[0] as! Layers
     /// assert(layers.layers.count == 4 && layers.primary === layers.layers[2])
     /// ```
     package fn compose(_ container: Container) {
         let limits = bounds
-        container.defaultTextStyle(defaultTextStyle).layers { layers in
+        container.debugPointer(.DocumentStructure, "Page").defaultTextStyle(defaultTextStyle).layers { layers in
             _ = layers.layer().zIndex(.min).attach(PageColorFill(pageColor))
-            _ = layers.layer().attach(background)
+            _ = layers.layer().debugPointer(.DocumentStructure, "Background").attach(background)
             let margins = layers.primaryLayer()
                 .minWidth(limits.min.width)
                 .minHeight(limits.min.height)
@@ -202,11 +202,11 @@ package final class Page: Element, Component {
                 .paddingTop(marginTop)
                 .paddingBottom(marginBottom)
             let headed = margins.repeatingHeader { slot in
-                _ = slot.attach(header)
+                _ = slot.debugPointer(.DocumentStructure, "Header").attach(header)
             }
 
             let footed = headed.repeatingFooter { slot in
-                _ = slot.attach(footer)
+                _ = slot.debugPointer(.DocumentStructure, "Footer").attach(footer)
             }
 
             var filled = footed.enforceExtendWhenEmpty()
@@ -218,8 +218,8 @@ package final class Page: Element, Component {
                 filled = filled.extendVertical()
             }
 
-            _ = filled.attach(content)
-            _ = layers.layer().attach(foreground)
+            _ = filled.debugPointer(.DocumentStructure, "Content").attach(content)
+            _ = layers.layer().debugPointer(.DocumentStructure, "Foreground").attach(foreground)
         }
     }
 

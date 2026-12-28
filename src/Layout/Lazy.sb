@@ -1,0 +1,109 @@
+module Pdf.Layout
+
+/// Content built when it is first measured, and let go once it is drawn in
+/// full, so that a long document is never in memory as a whole (QuestPDF
+/// `Lazy`).
+///
+/// ```sable
+/// var built = 0
+/// let element = Lazy { container in
+///     built += 1
+///     _ = container.width(20).height(10)
+/// }
+/// assert(built == 0)
+/// _ = element.measure(.max)
+/// _ = element.measure(.max)
+/// assert(built == 1)
+/// ```
+package final class Lazy: Container, Stateful, PageContextAware, ContentDirectionAware, ImageAware, LateContent {
+    let build: (Container) -> Void
+
+    /// Whether what it draws may be kept from one pass to the next.
+    package let isCacheable: Bool
+
+    /// Whether the content is let go once it is drawn in full: not where it
+    /// is repeated.
+    package var clearCacheAfterFullRender = true
+
+    package let preparation = ContentPreparation()
+
+    var renderCount = 0
+    var isRendered = false
+
+    package init(isCacheable: Bool = false, _ build: @escaping (Container) -> Void) {
+        self.isCacheable = isCacheable
+        self.build = build
+        super.init()
+    }
+
+    package var pageContext: PageContext {
+        get { return preparation.pageContext }
+        set { preparation.pageContext = newValue }
+    }
+
+    package var contentDirection: ContentDirection {
+        get { return preparation.contentDirection }
+        set { preparation.contentDirection = newValue }
+    }
+
+    package fn applyImageDefaults(_ defaults: ImageDefaults) {
+        preparation.imageDefaults = defaults
+    }
+
+    package override fn applyCaching() -> Bool => isCacheable
+
+    package override fn measure(_ available: Size) -> SpacePlan {
+        if isRendered {
+            return .empty()
+        }
+
+        prepareContent()
+        return super.measure(available)
+    }
+
+    package override fn draw(_ available: Size) {
+        if isRendered {
+            return
+        }
+
+        prepareContent()
+        let isLast = child.measure(available).type == .FullRender
+        child.draw(available)
+        renderCount += 1
+        if isLast && clearCacheAfterFullRender {
+            isRendered = true
+            child.releaseResources()
+            child = Empty()
+        }
+    }
+
+    fn prepareContent() {
+        if !(child is Empty) {
+            return
+        }
+
+        let content = Container()
+        build(content)
+        preparation.prepare(content, canvas: canvas)
+        content.visitChildren { element in
+            if let lazy = element as? Lazy {
+                lazy.clearCacheAfterFullRender = clearCacheAfterFullRender
+            }
+        }
+
+        child = content
+    }
+
+    package fn resetState(hard: Bool) {
+        if hard {
+            renderCount = 0
+            isRendered = false
+        }
+    }
+
+    package fn saveState() -> any Any => (renderCount, isRendered)
+
+    package fn restoreState(_ state: any Any) {
+        (renderCount, isRendered) = state as! (Int, Bool)
+    }
+}

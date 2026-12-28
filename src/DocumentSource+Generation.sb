@@ -253,13 +253,13 @@ extension DocumentSource {
         if let merged = self as? MergedDocument {
             var parts: Element[] = []
             for part in container.parts {
-                parts.append(part)
+                parts.append(DebugPointer.over(part, .DocumentStructure, "Document"))
             }
 
             _ = try DocumentGenerator.renderMergedDocument(parts, to: canvas, options: options, continuousPageNumbers: merged.continuousPageNumbers)
             return
         }
 
-        _ = try DocumentGenerator.renderDocument(container.content, to: canvas, options: options)
+        _ = try DocumentGenerator.renderDocument(DebugPointer.over(container.content, .DocumentStructure, "Document"), to: canvas, options: options)
     }
 }

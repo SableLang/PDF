@@ -1,0 +1,84 @@
+module Pdf.Layout
+
+import Sable.Drawing.{ PointF, RectF, SizeF }
+import Pdf.Canvas.{ CanvasPaint, Colors }
+
+/// Stands around an element that does not fit, so that the rest of the
+/// document can still be laid out, and shows by how much it does not (QuestPDF
+/// `LayoutOverflowVisualization`): the space there was in green, what goes
+/// beyond it striped, and a red border around it all.
+///
+/// ```sable
+/// let element = LayoutOverflowVisualization(Constrained())
+/// assert(element.measure(.max) == .fullRender(.zero))
+/// ```
+package final class LayoutOverflowVisualization: ElementProxy, ContentDirectionAware {
+    package static let borderThickness: F32 = 1.5
+
+    package var contentDirection: ContentDirection = .LeftToRight
+
+    package override fn measure(_ available: Size) -> SpacePlan {
+        if available.isCloseToZero {
+            return .wrap("There is no available space.")
+        }
+
+        let plan = child.measure(available)
+        if plan.type == .FullRender || plan.type == .Empty {
+            return plan
+        }
+
+        let extended = LayoutOverflowVisualization.measure(child, withMoreThan: available)
+        if extended.type == .Wrap {
+            return extended
+        }
+
+        let size = Size(width: extended.width.min(other: available.width), height: extended.height.min(other: available.height))
+        return extended.type == .FullRender ? .fullRender(size) : .partialRender(size)
+    }
+
+    package override fn draw(_ available: Size) {
+        let plan = child.measure(available)
+        if plan.type == .FullRender || plan.type == .Empty {
+            child.draw(available)
+            return
+        }
+
+        let extended = LayoutOverflowVisualization.measure(child, withMoreThan: available)
+        let size = extended.type == .Wrap ? .max : extended.size
+        let target = canvas!
+        let isMirrored = contentDirection == .RightToLeft
+        target.save()
+        target.translate(PointF(x: isMirrored ? available.width - size.width : 0, y: 0))
+        child.draw(size)
+        target.restore()
+
+        target.save()
+        if isMirrored {
+            target.translate(PointF(x: available.width, y: 0))
+            target.scale(x: -1, y: 1)
+        }
+
+        let given = RectF(x: 0, y: 0, width: available.width, height: available.height)
+        let needed = RectF(x: 0, y: 0, width: size.width, height: size.height)
+        target.drawRectangle(at: .zero, size: SizeF(width: available.width, height: available.height), paint: CanvasPaint(color: Colors.Green.medium.withAlpha(64.0 / 255)))
+        target.save()
+        target.clipOverflowArea(availableSpace: given, requiredSpace: needed)
+        target.drawOverflowArea(needed)
+        target.restore()
+        target.drawRectangle(at: .zero, size: SizeF(width: size.width, height: size.height), paint: CanvasPaint(color: Colors.Red.medium, strokeWidth: LayoutOverflowVisualization.borderThickness))
+        target.restore()
+    }
+
+    /// What the element answers where there is more room: down, then across,
+    /// then both.
+    package static fn measure(_ element: Element, withMoreThan available: Size) -> SpacePlan {
+        for size in [Size(width: available.width, height: Size.infinity), Size(width: Size.infinity, height: available.height), Size.max] {
+            let plan = element.measure(size)
+            if plan.type == .FullRender {
+                return plan
+            }
+        }
+
+        return .wrap("Extending the available space does not allow the child to fit on the page.")
+    }
+}

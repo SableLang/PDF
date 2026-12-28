@@ -1,0 +1,48 @@
+module Pdf.Layout
+
+/// Where in the code a part of a document was composed, for a layout error to
+/// print (QuestPDF `SourceCodePointer`): put there by `Container.compose` and
+/// `Container.style`.
+///
+/// ```sable
+/// let pointer = SourceCodePointer(name: "header", calledFrom: "invoice()", file: "src/Invoice.sb", line: 12)
+/// assert(pointer.companionHint()! == "header in Invoice.sb:12")
+/// ```
+package final class SourceCodePointer: Container {
+    /// What it is called: the name given, or that of the function it was
+    /// called from.
+    package let methodName: String
+
+    /// The function it was called from.
+    package let calledFrom: String
+
+    /// The file the call is in.
+    package let filePath: String
+
+    /// The line of the call.
+    package let lineNumber: Int
+
+    package init(name: String? = none, calledFrom: String, file: String, line: Int) {
+        methodName = name ?? calledFrom
+        self.calledFrom = calledFrom
+        filePath = file
+        lineNumber = line
+        super.init()
+    }
+
+    // The file's name without its directories.
+    var fileName: String {
+        get {
+            let parts = filePath.split(separator: '/')
+            return parts.isEmpty ? filePath : String(parts[parts.count - 1])
+        }
+    }
+
+    package override fn companionHint() -> String? => "\(methodName) in \(fileName):\(lineNumber)"
+
+    package override fn companionSearchableContent() -> String? => "\(methodName) \(calledFrom) \(filePath)"
+
+    package override fn companionProperties() -> (String, String)[] {
+        return [("MethodName", methodName), ("CalledFrom", calledFrom), ("FilePath", filePath), ("LineNumber", "\(lineNumber)")]
+    }
+}

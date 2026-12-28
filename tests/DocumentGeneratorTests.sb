@@ -461,11 +461,12 @@ fn aWrappingRootIsTheLayoutErrorWithDetailedErrorsOff() {
 }
 
 @test
-fn aWrappingRootWithDetailedErrorsAndNoRootCause() {
+fn aWrappingRootWithDetailedErrorsIsTheCause() {
     var options = GenerationOptions()
     options.enableDetailedLayoutErrors = true
     let error = layoutError(Page(width: 100, height: 5, Lines(1)), options: options)
-    expect(error?.description() == introduction + "The library was unable to find the root cause of the layout overflow.")
+    expect(error!.description().contains("[ROOT CAUSE] "))
+    expect(DocumentGenerator.layoutErrorMessage(detailedLayoutErrors: true, rootCause: none) == introduction + "The library was unable to find the root cause of the layout overflow.")
 }
 
 @test
@@ -705,12 +706,12 @@ fn pageNumbersAreNotCachedButWhatIsBesideThemIs() {
     let stack = headed(header: number, body: lines)
     let root = DocumentGenerator.configureContent(stack, options: GenerationOptions())
     expect(root === stack)
-    // The header's container, its repeat() and the page number, uncached;
-    // the body's container cached.
+    // The header's container, its pointer, its repeat() and the page number,
+    // uncached; the body's container and pointer cached.
     let element = (stack as! Container).child as! RepeatingHeaderFooter
-    expect(element.header.children()[0].children()[0] === number)
+    expect(element.header.children()[0].children()[0].children()[0] === number)
     expect(element.content is SnapshotCacheRecorderProxy)
-    expect(element.content.children()[0].children()[0] === lines)
+    expect(element.content.children()[0].children()[0].children()[0] === lines)
 }
 
 // ---- Determinism --------------------------------------------------------------

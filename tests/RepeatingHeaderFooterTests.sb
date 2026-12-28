@@ -153,8 +153,8 @@ fn repeatingHeaderComposesTheHeaderInARepeat() {
     let root = Container.detached()
     let content = root.repeatingHeader { slot in slot.pageBreak() }
     let element = root.child as! RepeatingHeaderFooter
-    expect(element.content === content)
-    let repeated = element.header.children()[0] as! RepeatContent
+    expect(element.content.children()[0] === content)
+    let repeated = element.header.children()[0].children()[0] as! RepeatContent
     expect(repeated.context == .PageHeader && repeated.child is PageBreak)
     expect(element.footer.children()[0] is Empty)
     expect(element.codeLocation != none)
@@ -165,8 +165,8 @@ fn repeatingFooterComposesTheFooterInARepeat() {
     let root = Container.detached()
     let content = root.repeatingFooter { slot in slot.pageBreak() }
     let element = root.child as! RepeatingHeaderFooter
-    expect(element.content === content)
-    expect((element.footer.children()[0] as! RepeatContent).context == .PageFooter)
+    expect(element.content.children()[0] === content)
+    expect((element.footer.children()[0].children()[0] as! RepeatContent).context == .PageFooter)
     expect(element.header.children()[0] is Empty)
 }
 
@@ -175,8 +175,8 @@ fn aFooterChainedAfterAHeaderGoesInsideIt() {
     let root = Container.detached()
     let content = root.repeatingHeader { _ in }.repeatingFooter { _ in }
     let outer = root.child as! RepeatingHeaderFooter
-    let inner = outer.content.children()[0] as! RepeatingHeaderFooter
-    expect(inner.content === content)
+    let inner = outer.content.children()[0].children()[0] as! RepeatingHeaderFooter
+    expect(inner.content.children()[0] === content)
 }
 
 @test

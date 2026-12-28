@@ -1,0 +1,22 @@
+module Pdf.Layout
+
+// The debugging aids of a container that need no text (QuestPDF
+// `DebugExtensions`); `debugArea` and `placeholder` are Pdf's.
+
+extension Container {
+    /// Names the content for a layout error to print on the way to the
+    /// element at fault, when `Settings.enableDetailedLayoutErrors` is on. It
+    /// changes nothing about the layout.
+    ///
+    /// ```sable
+    /// Container.detached().debugPointer("totals").width(50)
+    /// ```
+    public fn debugPointer(_ label: String, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return debugPointer(.UserDefined, label, file: file, line: line, function: function)
+    }
+
+    /// The pointer of a type.
+    package fn debugPointer(_ type: DebugPointerType, _ label: String, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return attach(DebugPointer(type, label), file: file, line: line, function: function)
+    }
+}

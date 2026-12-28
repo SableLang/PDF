@@ -1,0 +1,47 @@
+module Pdf.Layout
+
+import Sable.Drawing.{ PointF, SizeF }
+
+/// Makes its content a link to a section of the document (QuestPDF
+/// `SectionLink`). The area that can be clicked is the content's own size, at
+/// the right in right-to-left content.
+///
+/// ```sable
+/// let link = SectionLink("totals")
+/// assert(link.companionHint()! == "totals")
+/// ```
+package final class SectionLink: Container, ContentDirectionAware, PageContextAware {
+    package var contentDirection: ContentDirection = .LeftToRight
+
+    package var pageContext = PageContext()
+
+    /// The section's name.
+    package let sectionName: String
+
+    /// What a reader that speaks says of it, where there is one.
+    package var linkDescription: String? = none
+
+    package init(_ name: String) {
+        sectionName = name
+        super.init()
+    }
+
+    package override fn draw(_ available: Size) {
+        let plan = child.measure(available)
+        if plan.type == .Empty || plan.type == .Wrap {
+            return
+        }
+
+        let target = canvas!
+        let left = contentDirection == .RightToLeft ? available.width - plan.width : 0
+        target.save()
+        target.translate(PointF(x: left, y: 0))
+        target.drawSectionLink(size: SizeF(width: plan.width, height: plan.height), name: pageContext.documentLocationName(sectionName), description: linkDescription)
+        target.restore()
+        child.draw(available)
+    }
+
+    package override fn companionHint() -> String? => sectionName
+
+    package override fn companionProperties() -> (String, String)[] => [("SectionName", sectionName)]
+}

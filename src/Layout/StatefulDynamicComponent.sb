@@ -1,0 +1,29 @@
+module Pdf.Layout
+
+/// A dynamic component that carries a state from page to page (QuestPDF
+/// `IDynamicComponent<TState>`).
+///
+/// `compose` moves on by assigning a new `state`. It may be called several
+/// times for a page, and the state is put back in between: it must be a
+/// value, and nothing else of the component may change.
+///
+/// ```sable
+/// struct Countdown: StatefulDynamicComponent {
+///     var state = 3
+///
+///     mutating fn compose(_ context: DynamicContext) -> DynamicComponentComposeResult {
+///         state -= 1
+///         let content = context.createElement { container in _ = container.height(10) }
+///         return DynamicComponentComposeResult(content: content, hasMoreContent: state > 0)
+///     }
+/// }
+///
+/// Container.detached().dynamic(Countdown())
+/// ```
+public protocol StatefulDynamicComponent: DynamicComponent {
+    /// What is carried.
+    associatedtype State
+
+    /// What it is now.
+    var state: State { get set }
+}

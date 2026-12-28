@@ -1,0 +1,139 @@
+module DynamicHostTests
+
+// Dynamic components: composed for each page with its number, the total and
+// the room there is; a state that moves on only when drawn; content that
+// must fit; and what DynamicContext makes and keeps (#51).
+
+import Sable.Testing
+import Pdf.Canvas
+import Pdf.Layout
+import Pdf.Testing
+
+final class Seen {
+    var totals: Int[] = []
+    var pages: Int[] = []
+    var composed = 0
+}
+
+struct Rows: StatefulDynamicComponent {
+    var state = 0
+    let count: Int
+    let seen: Seen
+
+    init(_ count: Int, _ seen: Seen = Seen()) {
+        self.count = count
+        self.seen = seen
+    }
+
+    mutating fn compose(_ context: DynamicContext) -> DynamicComponentComposeResult {
+        seen.composed += 1
+        seen.totals.append(context.totalPages)
+        seen.pages.append(context.pageNumber)
+        var rows: DynamicElement[] = []
+        var height: F32 = 0
+        while state < count {
+            let row = context.createElement { container in container.mock("row\(state)").solidBlock(width: 100, height: 30) }
+            if height + row.size.height > context.availableSize.height {
+                break
+            }
+
+            height += row.size.height
+            rows.append(row)
+            state += 1
+        }
+
+        let content = context.createElement { container in
+            container.column { column in
+                for row in rows {
+                    column.item().element(row)
+                }
+            }
+        }
+
+        return DynamicComponentComposeResult(content: content, hasMoreContent: state < count)
+    }
+}
+
+struct Fixed: DynamicComponent {
+    let height: F32
+
+    mutating fn compose(_ context: DynamicContext) -> DynamicComponentComposeResult {
+        let content = Container.detached()
+        content.height(height).solidBlock()
+        return DynamicComponentComposeResult(content: content, hasMoreContent: false)
+    }
+}
+
+@test
+fn itIsComposedForEachPageItsStateMovingOnWhenDrawn() {
+    let seen = Seen()
+    LayoutTest.havingSpace(width: 100, height: 70)
+        .forContent { container in container.dynamic(Rows(3, seen)) }
+        .expectDrawResult { document in
+            document.page { page in
+                page.requiredArea(width: 100, height: 60)
+                page.mock("row0").position(x: 0, y: 0).size(width: 100, height: 30)
+                page.mock("row1").position(x: 0, y: 30).size(width: 100, height: 30)
+            }
+
+            document.page { page in
+                page.requiredArea(width: 100, height: 30)
+                page.mock("row2").position(x: 0, y: 0).size(width: 100, height: 30)
+            }
+        }
+
+    expect(seen.totals[0] == Int.max && seen.totals[seen.totals.count - 1] == 2)
+    expect(seen.pages[0] == 1 && seen.pages[seen.pages.count - 1] == 2)
+}
+
+@test
+fn itsContentMustFitOnThePage() {
+    LayoutTest.havingSpace(width: 100, height: 70)
+        .forContent { container in container.dynamic(Fixed(height: 80)) }
+        .expectLayoutError(containing: "Dynamic component generated content that does not fit on a single page.")
+}
+
+@test
+fn noSpaceIsWaitedOut() {
+    let container = Container.detached()
+    let seen = Seen()
+    container.dynamic(Rows(1, seen))
+    expect(container.measure(.zero) == .partialRender(.zero) && seen.composed == 0)
+    let pointer = container.child as! DebugPointer
+    expect(pointer.type == .Dynamic && pointer.label == "Rows")
+}
+
+@test
+fn itsStateIsKeptAndPutBack() {
+    let container = Container.detached()
+    container.dynamic(Rows(3))
+    DocumentGenerator.injectDependencies(container, canvas: TrackingCanvas(kind: .Discard), context: PageContext())
+    let host = container.extractElements(of: DynamicHost.self)[0].value
+    let space = Size(width: 100, height: 70)
+    expect(host.measure(space) == .partialRender(width: 100, height: 60) && host.measure(space).type == .PartialRender)
+    host.draw(space)
+    let second = host.saveState()
+    expect(host.measure(space) == .fullRender(width: 100, height: 30))
+    host.draw(space)
+    expect(host.measure(space).type == .Empty)
+    host.draw(space)
+    host.restoreState(second)
+    expect(host.measure(space) == .fullRender(width: 100, height: 30))
+    host.resetState(hard: false)
+    expect(host.measure(space) == .partialRender(width: 100, height: 60))
+    expect(!host.applyCaching() && host.companionHint()! == "Rows")
+}
+
+@test
+fn whatIsMadeIsPreparedAsTheDocumentIs() {
+    let preparation = ContentPreparation()
+    preparation.contentDirection = .RightToLeft
+    var styled = 0
+    preparation.applyTextStyle = { _ in styled += 1 }
+    preparation.pageContext.captureContentPosition(PageElementLocation(id: "a", pageNumber: 1, x: 0, y: 0, width: 1, height: 1))
+    let context = DynamicContext(preparation: preparation, canvas: none, availableSize: .max)
+    let element = context.createElement { container in _ = container.alignRight().width(30).height(10) }
+    expect(element.size == Size(width: 30, height: 10) && styled == 1 && context.capturedPositions(id: "a").count == 1)
+    _ = context.createElement { container in _ = container.section("") }
+    expect(preparation.pageContext.failure!.description() == "The section name cannot be null or whitespace.")
+}

@@ -1,0 +1,33 @@
+module Pdf
+
+import Pdf.Canvas.{ Colors }
+import Pdf.Layout
+import Pdf.Text
+
+/// A grey box where something is still to come, with a picture's icon or a
+/// text in its middle (QuestPDF `Placeholder`).
+///
+/// ```sable
+/// import Pdf.Layout
+///
+/// Placeholder(text: "chart").compose(Container.detached())
+/// ```
+package struct Placeholder: Component {
+    // A framed picture of two hills under a sun, 24 by 24.
+    static let icon = "M2 4H22V20H2ZM4 6V18H20V6ZM5.5 16.5L10 10L13 14L15 12L18.5 16.5ZM15 8.75A1.25 1.25 0 1 0 17.5 8.75A1.25 1.25 0 1 0 15 8.75Z"
+
+    let text: String
+
+    package init(text: String) {
+        self.text = text
+    }
+
+    package fn compose(_ container: Container) {
+        let middle = container.background(Colors.Grey.lighten2).padding(5).alignMiddle().alignCenter()
+        if text.trimmed().isEmpty {
+            _ = middle.width(24).height(24).attach(SvgPath(Placeholder.icon, color: Colors.black))
+        } else {
+            middle.text(text).fontSize(14)
+        }
+    }
+}

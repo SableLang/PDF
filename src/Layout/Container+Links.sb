@@ -1,0 +1,59 @@
+module Pdf.Layout
+
+// What connects content to the rest of the document and beyond it (QuestPDF
+// `ElementExtensions`): links, sections and captured positions.
+
+extension Container {
+    /// Makes the content a link to a web address. What can be clicked is the
+    /// content's own size (QuestPDF makes all the space there is a link).
+    ///
+    /// ```sable
+    /// Container.detached().hyperlink("https://example.com").width(50).height(20)
+    /// ```
+    public fn hyperlink(_ url: String, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        if url.trimmed().isEmpty {
+            composeErrors.record("The URL cannot be null or whitespace.")
+        }
+
+        return attach(Hyperlink(url), file: file, line: line, function: function)
+    }
+
+    /// Names the content as a section: what `sectionLink(_:)` and a text's
+    /// links go to, and whose page numbers a text can print.
+    ///
+    /// ```sable
+    /// Container.detached().section("totals").width(50)
+    /// ```
+    public fn section(_ name: String, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        validate(sectionName: name)
+        return debugPointer(.Section, name, file: file, line: line, function: function)
+            .attach(Section(name), file: file, line: line, function: function)
+    }
+
+    /// Makes the content a link to a section. A link to a section the
+    /// document has none of is left out.
+    ///
+    /// ```sable
+    /// Container.detached().sectionLink("totals").width(50).height(20)
+    /// ```
+    public fn sectionLink(_ name: String, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        validate(sectionName: name)
+        return attach(SectionLink(name), file: file, line: line, function: function)
+    }
+
+    /// Keeps where the content is drawn, on every page it is on, for a
+    /// dynamic component to read with `DynamicContext.capturedPositions(id:)`.
+    ///
+    /// ```sable
+    /// Container.detached().captureContentPosition("total").width(50)
+    /// ```
+    public fn captureContentPosition(_ id: String, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return attach(ElementPositionLocator(id), file: file, line: line, function: function)
+    }
+
+    fn validate(sectionName name: String) {
+        if name.trimmed().isEmpty {
+            composeErrors.record("The section name cannot be null or whitespace.")
+        }
+    }
+}

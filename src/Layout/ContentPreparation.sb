@@ -1,0 +1,47 @@
+module Pdf.Layout
+
+import Pdf.Canvas
+
+/// What content built while a document is laid out needs before it can be
+/// measured, and what the rest of the document was given before: the text
+/// style, the direction and the image defaults in force where it stands, the
+/// page context and the canvas.
+///
+/// ```sable
+/// let preparation = ContentPreparation()
+/// preparation.contentDirection = .RightToLeft
+/// let content = AspectRatio(ratio: 1)
+/// preparation.prepare(content, canvas: none)
+/// assert(content.contentDirection == .RightToLeft)
+/// ```
+package final class ContentPreparation {
+    /// Gives a tree the text style in force; Pdf.Text sets it.
+    package var applyTextStyle: ((Element) -> Void)? = none
+
+    /// The direction in force.
+    package var contentDirection: ContentDirection = .LeftToRight
+
+    /// What images follow.
+    package var imageDefaults = ImageDefaults()
+
+    /// The document's page context.
+    package var pageContext = PageContext()
+
+    package init() { }
+
+    /// Makes the tree ready to be measured. An error made composing it ends
+    /// the document.
+    package fn prepare(_ root: Element, canvas: (any DrawingCanvas)?) {
+        applyTextStyle?(root)
+        DocumentGenerator.applyContentDirection(root, contentDirection)
+        imageDefaults.apply(to: root)
+        if let target = canvas {
+            DocumentGenerator.injectDependencies(root, canvas: target, context: pageContext)
+        }
+
+        root.resetStatefulElements(hard: true)
+        if let container = root as? Container, let error = container.composeErrors.first {
+            pageContext.fail(error)
+        }
+    }
+}

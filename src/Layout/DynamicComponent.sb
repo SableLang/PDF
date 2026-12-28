@@ -1,0 +1,26 @@
+module Pdf.Layout
+
+/// Content composed page by page, knowing the page's number, how many there
+/// are and the room there is (QuestPDF `IDynamicComponent`). Placed with
+/// `Container.dynamic(_:)`.
+///
+/// `compose` may be called several times for a page: what it draws must
+/// depend on nothing but its context. One that carries something from page to
+/// page is a `StatefulDynamicComponent`.
+///
+/// ```sable
+/// struct Stripe: DynamicComponent {
+///     mutating fn compose(_ context: DynamicContext) -> DynamicComponentComposeResult {
+///         let content = context.createElement { container in
+///             _ = container.width(context.pageNumber % 2 == 0 ? 20 : 40).height(5)
+///         }
+///         return DynamicComponentComposeResult(content: content, hasMoreContent: false)
+///     }
+/// }
+///
+/// Container.detached().dynamic(Stripe())
+/// ```
+public protocol DynamicComponent {
+    /// The content of the context's page.
+    mutating fn compose(_ context: DynamicContext) -> DynamicComponentComposeResult
+}

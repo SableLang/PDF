@@ -1,0 +1,61 @@
+module Pdf.Layout
+
+import Pdf.Canvas
+
+/// What a dynamic component is told about the page it composes for, and what
+/// it makes content with (QuestPDF `DynamicContext`).
+///
+/// ```sable
+/// let context = DynamicContext(preparation: ContentPreparation(), canvas: none, availableSize: Size(width: 100, height: 50))
+/// assert(context.availableSize.height == 50 && context.totalPages == Int.max)
+/// ```
+public final class DynamicContext {
+    let preparation: ContentPreparation
+    let canvas: (any DrawingCanvas)?
+    var created: DynamicElement[] = []
+
+    /// The page, counted from 1.
+    public let pageNumber: Int
+
+    /// The document's pages. The document is laid out twice: in the first
+    /// round they are not known, and this is `Int.max`.
+    public let totalPages: Int
+
+    /// The space there is on the page.
+    public let availableSize: Size
+
+    package init(preparation: ContentPreparation, canvas: (any DrawingCanvas)?, availableSize: Size) {
+        self.preparation = preparation
+        self.canvas = canvas
+        self.availableSize = availableSize
+        let context = preparation.pageContext
+        pageNumber = context.currentPage
+        totalPages = context.isInitialRenderingPhase ? .max : context.documentLength
+    }
+
+    /// Where the content under `Container.captureContentPosition(_:)` of this
+    /// id has been drawn so far, a location for each page and round.
+    public fn capturedPositions(id: String) -> PageElementLocation[] {
+        return preparation.pageContext.capturedPositions(id: id)
+    }
+
+    /// Content made and measured, to see whether it still fits before it is
+    /// placed.
+    public fn createElement(_ build: (Container) -> Void) -> DynamicElement {
+        let element = DynamicElement()
+        created.append(element)
+        build(element)
+        preparation.prepare(element, canvas: canvas)
+        element.size = element.measure(.max).size
+        return element
+    }
+
+    // Lets go of what it made.
+    fn release() {
+        for element in created {
+            element.releaseResources()
+        }
+
+        created = []
+    }
+}

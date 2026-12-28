@@ -1,0 +1,36 @@
+module Pdf
+
+import Sable.Drawing.{ Color }
+import Pdf.Canvas.{ Colors }
+import Pdf.Layout
+
+// What helps while a document is still being made (QuestPDF
+// `DebugExtensions` and `Placeholder`).
+
+extension Container {
+    /// Draws the content in a tinted box with a border, and the text, if there
+    /// is one, over it: what space does it take?
+    ///
+    /// ```sable
+    /// import Pdf.Layout
+    ///
+    /// Container.detached().debugArea("totals", Colors.Blue.medium).width(50).height(20)
+    /// ```
+    public fn debugArea(_ text: String = "", _ color: Color = Colors.Red.medium, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        let area = DebugArea(text: text, color: color)
+        component(area, file: file, line: line, function: function)
+        return area.content
+    }
+
+    /// Draws a grey box with a picture's icon in its middle, or the text:
+    /// something is still to come here.
+    ///
+    /// ```sable
+    /// import Pdf.Layout
+    ///
+    /// Container.detached().width(100).height(50).placeholder("chart")
+    /// ```
+    public fn placeholder(_ text: String = "", file: String = #file, line: Int = #line, function: String = #function) {
+        component(Placeholder(text: text), file: file, line: line, function: function)
+    }
+}

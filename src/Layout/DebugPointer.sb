@@ -1,0 +1,38 @@
+module Pdf.Layout
+
+/// A name in the element tree, which changes nothing about the layout and is
+/// printed by a layout error on the way to the element at fault (QuestPDF
+/// `DebugPointer`).
+///
+/// ```sable
+/// let pointer = DebugPointer(.UserDefined, "totals")
+/// assert(pointer.companionHint()! == "UserDefined / totals")
+/// ```
+package final class DebugPointer: Container {
+    /// What it marks.
+    package let type: DebugPointerType
+
+    /// What it is called.
+    package let label: String
+
+    package init(_ type: DebugPointerType, _ label: String) {
+        self.type = type
+        self.label = label
+        super.init()
+    }
+
+    /// The pointer over an element that is already built.
+    package static fn over(_ element: Element, _ type: DebugPointerType, _ label: String) -> DebugPointer {
+        let pointer = DebugPointer(type, label)
+        pointer.child = element
+        return pointer
+    }
+
+    package override fn companionHint() -> String? => "\(type.description) / \(label)"
+
+    package override fn companionSearchableContent() -> String? => label
+
+    package override fn companionProperties() -> (String, String)[] {
+        return [("Type", type.description), ("Label", label)]
+    }
+}

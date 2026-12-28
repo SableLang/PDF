@@ -1,0 +1,116 @@
+module LayoutOverflowDebuggerTests
+
+// LayoutOverflowDebugger: the element found to be the cause, the way to it
+// and what it measured; and the proxies it puts in the tree (#53).
+
+import Sable.Testing
+import Pdf.Layout
+import Pdf.Testing
+
+fn compose(_ build: (Container) -> Void) -> Container {
+    let page = Container.detached()
+    build(page.width(200).height(100))
+    return page
+}
+
+// The names of the elements marked as causes.
+fn causes(_ build: (Container) -> Void) -> String[] {
+    let page = compose(build)
+    let tree = LayoutOverflowDebugger.record(page)
+    LayoutOverflowDebugger.search(tree)
+    return tree.flatten().filter { $0.value.isRootCause }.map { $0.value.element.elementName }
+}
+
+fn tooTall(_ container: Container) {
+    container.width(50).height(150).solidBlock()
+}
+
+@test
+fn theElementThatDoesNotFitIsTheCause() {
+    expect(causes { $0.padding(10).width(300).height(10).solidBlock() } == ["Constrained"])
+    expect(causes { container in
+        container.row { row in
+            row.fixedItem(150).solidBlock(width: 10, height: 10)
+            row.fixedItem(150).solidBlock(width: 10, height: 10)
+        }
+    } == ["Row"])
+
+    expect(causes { $0.showEntire().continuousBlock(width: 100, height: 150) }.count == 1)
+    expect(causes { container in
+        container.column { outer in
+            outer.item().height(20).solidBlock()
+            outer.item().column { inner in tooTall(inner.item()) }
+        }
+    } == ["Constrained"])
+}
+
+@test
+fn whatFitsHasNoCause() {
+    let fits = compose { $0.width(50).height(50).solidBlock() }
+    expect(LayoutOverflowDebugger.findRootCause(in: fits) == none)
+}
+
+@test
+fn theWayToItIsWrittenDown() {
+    let page = compose { container in
+        container.debugPointer("invoice").compose({ content in content.debugPointer("totals").padding(5).compose(tooTall, named: "tooTall") }, named: "body")
+    }
+
+    let cause = LayoutOverflowDebugger.findRootCause(in: page)!
+    let lines = cause.ancestors.split("\n").map { String($0) }
+    expect(lines[0] == "-> invoice" && lines[2] == "-> In method:   body" && lines[3].hasPrefix("   Called from: "))
+    expect(lines[4].hasPrefix("   Source path: ") && lines[5].hasPrefix("   Line number: "))
+    expect(cause.ancestors.contains("-> totals") && cause.ancestors.contains("-> In method:   tooTall"))
+    expect(cause.measurement.hasPrefix("""
+        [ROOT CAUSE] Constrained
+        =========================
+        Available Space: (Width: 190.000, Height: 90.000)
+        Space Plan: Wrap
+        """), cause.measurement)
+    expect(cause.measurement.contains("Wrap Reason: ") && cause.measurement.contains("Configuration: ") && cause.measurement.contains("Legend:"))
+}
+
+@test
+fn theErrorPointsToTheMethodAndTheComponent() {
+    struct Tall: Component {
+        fn compose(_ container: Container) {
+            tooTall(container)
+        }
+    }
+
+    let test = LayoutTest.havingSpace(width: 200, height: 100).forContent { container in
+        container.compose({ content in content.component(Tall()) }, named: "summary")
+    }
+
+    do {
+        _ = try test.generate(detailedLayoutErrors: true)
+        fail("it was laid out")
+    } catch {
+        for part in ["-> In method:   summary", "-> Tall", "LayoutOverflowDebuggerTests.sb", "[ROOT CAUSE] Constrained"] {
+            expect(error.isLayout && error.description.contains(part), part)
+        }
+    }
+}
+
+@test
+fn onlyRealOffersAreRecorded() {
+    let proxy = OverflowDebuggingProxy(Container())
+    _ = proxy.measure(.max)
+    expect(proxy.spacePlan == none)
+    proxy.isRecording = true
+    _ = proxy.measure(.zero)
+    expect(proxy.spacePlan == none && proxy.availableSpace == none)
+    _ = proxy.measure(Size(width: 5, height: 5))
+    expect(proxy.availableSpace! == Size(width: 5, height: 5))
+}
+
+@test
+fn cachesAreTakenOutFirst() {
+    let page = compose { container in
+        container.column { column in tooTall(column.item()) }
+    }
+
+    _ = page.applyCaching()
+    let tree = LayoutOverflowDebugger.record(SnapshotCacheRecorderProxy(page))
+    expect(tree.value.child === page && page.extractElements(of: SnapshotCacheRecorderProxy.self).isEmpty)
+}

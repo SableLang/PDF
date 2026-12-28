@@ -1,0 +1,45 @@
+module Pdf
+
+import Sable.Drawing.{ Color }
+import Pdf.Canvas.{ Colors }
+import Pdf.Layout
+import Pdf.Text
+
+/// Content in a tinted, bordered box with a label over it, to see what space
+/// it takes (QuestPDF `DebugArea`).
+///
+/// ```sable
+/// import Pdf.Layout
+///
+/// let area = DebugArea(text: "totals", color: Colors.Blue.medium)
+/// area.compose(Container.detached())
+/// ```
+package struct DebugArea: Component {
+    /// Where the content goes.
+    package let content: Container = .detached()
+
+    let text: String
+    let color: Color
+
+    package init(text: String, color: Color) {
+        self.text = text
+        self.color = color
+    }
+
+    package fn compose(_ container: Container) {
+        container.border(1).borderColor(color).layers { layers in
+            layers.primaryLayer().element(content)
+            _ = layers.layer().background(color.withAlpha(64.0 / 255))
+            layers.layer()
+                .showIf(!text.trimmed().isEmpty)
+                .alignCenter()
+                .alignMiddle()
+                .shrink()
+                .background(Colors.white)
+                .padding(2)
+                .text(text)
+                .fontColor(color)
+                .fontSize(8)
+        }
+    }
+}

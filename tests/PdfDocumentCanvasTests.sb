@@ -349,8 +349,7 @@ fn anErrorOfTheContentIsThrownAsItIs() {
     pdf.beginPage(size: SizeF(width: 100, height: 100))
     let canvas = pdf.drawingCanvas
     var recorder = DrawRecorder()
-    recorder.pushLayer(opacity: 1, blend: .Xor)
-    recorder.popLayer()
+    recorder.fill(rect: RectF(x: 0, y: 0, width: 5, height: 5), with: .Conic(ConicGradient(center: PointF(x: 2, y: 2), stops: [GradientStop(0, .red), GradientStop(1, .blue)])))
     canvas.draw(snapshot: PageSnapshot(layers: [LayerSnapshot(zIndex: 0, list: recorder.list)]))
     let thrown = expectThrows(ContentError.self) {
         try pdf.endPage()

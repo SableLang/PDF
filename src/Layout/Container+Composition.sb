@@ -1,0 +1,166 @@
+module Pdf.Layout
+
+// The ways to split a document's code up, and content composed while it is
+// laid out (QuestPDF `ElementExtensions`, `ComponentExtensions`,
+// `DynamicComponentExtensions`).
+
+extension Container {
+    // ---- Reused code --------------------------------------------------------
+
+    /// Places the content a method composes, and remembers where it was called
+    /// from, for a layout error to say. `name` is what the error calls it; the
+    /// calling function's name where it is left out.
+    ///
+    /// ```sable
+    /// fn header(_ container: Container) {
+    ///     _ = container.width(100).height(20)
+    /// }
+    ///
+    /// Container.detached().compose(header, named: "header")
+    /// ```
+    public fn compose(_ build: (Container) -> Void, named name: String? = none, file: String = #file, line: Int = #line, function: String = #function) {
+        let pointer = SourceCodePointer(name: name, calledFrom: function, file: file, line: line)
+        build(attach(pointer, named: name, file: file, line: line, function: function))
+    }
+
+    /// Goes on in the style a method gives: the container it returns.
+    ///
+    /// ```sable
+    /// fn card(_ container: Container) -> Container => container.padding(10).border(1)
+    ///
+    /// Container.detached().style(card).width(50)
+    /// ```
+    public fn style(_ apply: (Container) -> Container, named name: String? = none, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        let pointer = SourceCodePointer(name: name, calledFrom: function, file: file, line: line)
+        return apply(attach(pointer, named: name, file: file, line: line, function: function))
+    }
+
+    /// Goes on in the style a method gives where the condition holds, and as
+    /// it is where it does not.
+    ///
+    /// ```sable
+    /// Container.detached().styleIf(1 > 2, { $0.padding(10) }).width(50)
+    /// ```
+    public fn styleIf(_ condition: Bool, _ apply: (Container) -> Container, named name: String? = none, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return condition ? style(apply, named: name, file: file, line: line, function: function) : self
+    }
+
+    /// Places a component's content. A layout error calls it by its type's
+    /// name.
+    ///
+    /// ```sable
+    /// struct Card: Component {
+    ///     fn compose(_ container: Container) {
+    ///         _ = container.width(100).height(20)
+    ///     }
+    /// }
+    ///
+    /// Container.detached().component(Card())
+    /// ```
+    public fn component<C: Component>(_ component: C, file: String = #file, line: Int = #line, function: String = #function) {
+        component.compose(debugPointer(.Component, Container.shortName(C.self), file: file, line: line, function: function))
+    }
+
+    /// Places content made in advance with `Container.detached()`, or by a
+    /// dynamic component with `DynamicContext.createElement`. It can be placed
+    /// once.
+    ///
+    /// ```sable
+    /// let box = Container.detached()
+    /// _ = box.width(20).height(20)
+    /// Container.detached().padding(5).element(box)
+    /// ```
+    public fn element(_ content: Container, file: String = #file, line: Int = #line, function: String = #function) {
+        if content.isPlaced {
+            composeErrors.record(Container.alreadyPlacedMessage)
+            return
+        }
+
+        let isFree = child is Empty
+        let made = content.codeLocation
+        _ = attach(content, file: file, line: line, function: function)
+        if isFree {
+            content.isPlaced = true
+            content.codeLocation = made ?? content.codeLocation
+        }
+    }
+
+    // ---- Content composed while laying out ------------------------------------
+
+    /// Composes the content only when it is needed, and lets it go once it is
+    /// drawn, which keeps a long document's memory small. It is composed at
+    /// least twice: the document is laid out in two rounds.
+    ///
+    /// ```sable
+    /// Container.detached().`lazy` { container in _ = container.height(20) }
+    /// ```
+    public fn `lazy`(file: String = #file, line: Int = #line, function: String = #function, _ build: @escaping (Container) -> Void) {
+        _ = attach(Lazy(build), file: file, line: line, function: function)
+    }
+
+    /// The same, but what is drawn may be kept from the first round for the
+    /// second: more memory, less work. For content that does not depend on the
+    /// document's length.
+    ///
+    /// ```sable
+    /// Container.detached().lazyWithCache { container in _ = container.height(20) }
+    /// ```
+    public fn lazyWithCache(file: String = #file, line: Int = #line, function: String = #function, _ build: @escaping (Container) -> Void) {
+        _ = attach(Lazy(isCacheable: true, build), file: file, line: line, function: function)
+    }
+
+    /// Places a component that composes its content page by page
+    /// (`DynamicComponent`, or `StatefulDynamicComponent` where it carries
+    /// something from one page to the next).
+    ///
+    /// ```sable
+    /// struct Stripe: DynamicComponent {
+    ///     mutating fn compose(_ context: DynamicContext) -> DynamicComponentComposeResult {
+    ///         let content = context.createElement { container in _ = container.height(5) }
+    ///         return DynamicComponentComposeResult(content: content, hasMoreContent: false)
+    ///     }
+    /// }
+    ///
+    /// Container.detached().dynamic(Stripe())
+    /// ```
+    public fn dynamic<C: DynamicComponent>(_ component: C, file: String = #file, line: Int = #line, function: String = #function) {
+        var held = component
+        host(DynamicHost(name: Container.shortName(C.self)) { context in held.compose(context) }, file: file, line: line, function: function)
+    }
+
+    /// Places a component that carries a state from page to page.
+    ///
+    /// ```sable
+    /// struct Countdown: StatefulDynamicComponent {
+    ///     var state = 3
+    ///
+    ///     mutating fn compose(_ context: DynamicContext) -> DynamicComponentComposeResult {
+    ///         state -= 1
+    ///         let content = context.createElement { container in _ = container.height(10) }
+    ///         return DynamicComponentComposeResult(content: content, hasMoreContent: state > 0)
+    ///     }
+    /// }
+    ///
+    /// Container.detached().dynamic(Countdown())
+    /// ```
+    public fn dynamic<C: StatefulDynamicComponent>(_ component: C, file: String = #file, line: Int = #line, function: String = #function) {
+        var held = component
+        let element = DynamicHost(
+            name: Container.shortName(C.self),
+            readState: { held.state },
+            writeState: { state in held.state = state as! C.State }
+        ) { context in held.compose(context) }
+        host(element, file: file, line: line, function: function)
+    }
+
+    fn host(_ element: DynamicHost, file: String, line: Int, function: String) {
+        _ = debugPointer(.Dynamic, element.name, file: file, line: line, function: function)
+            .attach(element, file: file, line: line, function: function)
+    }
+
+    // A type's name without its module.
+    static fn shortName<T>(_ type: T.Type) -> String {
+        let segments = type.name.split(separator: '.')
+        return String(segments[segments.count - 1])
+    }
+}

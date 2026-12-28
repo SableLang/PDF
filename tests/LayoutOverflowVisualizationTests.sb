@@ -1,0 +1,49 @@
+module LayoutOverflowVisualizationTests
+
+// LayoutOverflowVisualization: what does not fit is given its room and drawn
+// with the space there was, the stripes beyond it and a border (#53).
+
+import Sable.Testing
+import Pdf.Canvas
+import Pdf.Layout
+import Pdf.Testing
+
+fn wrapped(_ width: F32, _ height: F32, _ direction: ContentDirection = .LeftToRight) -> (LayoutOverflowVisualization, OperationRecordingCanvas) {
+    let content = Container.detached()
+    content.width(width).height(height).solidBlock()
+    let element = LayoutOverflowVisualization(content)
+    let canvas = OperationRecordingCanvas()
+    DocumentGenerator.applyContentDirection(element, direction)
+    DocumentGenerator.injectDependencies(element, canvas: canvas, context: PageContext())
+    return (element, canvas)
+}
+
+@test
+fn itTakesWhatThereIs() {
+    let (element, _) = wrapped(80, 150)
+    expect(element.measure(Size(width: 100, height: 100)) == .fullRender(width: 80, height: 100))
+    expect(element.measure(Size(width: 50, height: 200)) == .fullRender(width: 50, height: 150))
+    expect(element.measure(Size(width: 100, height: 200)) == .fullRender(width: 80, height: 150))
+    expect(element.measure(.zero).wrapReason! == "There is no available space.")
+    let hopeless = wrapped(20_000, 10).0
+    expect(hopeless.measure(Size(width: 5, height: 5)).wrapReason! == "Extending the available space does not allow the child to fit on the page.")
+}
+
+@test
+fn itIsDrawnOverTheContent() {
+    let (element, canvas) = wrapped(80, 150)
+    element.draw(Size(width: 100, height: 100))
+    let names = canvas.descriptions.map { String($0.split(" ")[0]) }
+    let from = names.count - 9
+    expect(names[from..<names.count].toArray() == ["Restore", "Save", "DrawRectangle", "Save", "ClipOverflowArea", "DrawOverflowArea", "Restore", "DrawRectangle", "Restore"], "\(names)")
+    let (fitting, plain) = wrapped(80, 50)
+    fitting.draw(Size(width: 100, height: 100))
+    expect(!plain.descriptions.map { String($0.split(" ")[0]) }.contains("DrawOverflowArea"))
+}
+
+@test
+fn itIsMirroredFromTheRight() {
+    let (element, canvas) = wrapped(80, 150, .RightToLeft)
+    element.draw(Size(width: 100, height: 100))
+    expect(canvas.descriptions.contains("Translate (20.000, 0.000)") && canvas.descriptions.contains("Scale (-1.000, 1.000)"))
+}

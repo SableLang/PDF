@@ -22,6 +22,14 @@ module Pdf.Layout
 // and ImageFileCache keeps the small files `image(path:)` reads. SVG is
 // Pdf.Svg's, above this module, since its text is in Pdf.Text's fonts.
 //
+// Content composed while the document is laid out (#51): Lazy and
+// DynamicHost keep a ContentPreparation, what their content is prepared
+// with, which the passes over the tree fill in as they reach them; Pdf.Text
+// puts the text style there, so this module needs nothing of it.
+//
+// A layout that fails (#53): LayoutOverflowDebugger finds the cause and
+// writes down the DebugPointers and SourceCodePointers on the way to it.
+//
 // Elements draw through Pdf.Canvas's DrawingCanvas, the layer below this
 // one, on Sable's PointF, SizeF and RectF: an element converts its Position
 // and Size at the call.
