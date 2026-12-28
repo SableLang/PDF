@@ -92,6 +92,9 @@ What each validator judges today:
 | Mustang | the Factur-X example, made in one pass, with PDF/UA-1 too, and in steps | `examples/factur-x` |
 | mutool | the same document of everything, each page's picture within a mean of 2 of 255 of our raster back end's | `SecondRendererTests` |
 
+`PdfARulesTests` checks the rules PDF/A has for bytes and objects on the same
+documents, with no validator.
+
 ## The workflows
 
 - `.github/workflows/ci.yml`, every push and pull request: installs qpdf with

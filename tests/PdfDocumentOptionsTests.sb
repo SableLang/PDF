@@ -6,6 +6,7 @@ module PdfDocumentOptionsTests
 import Sable.Testing
 import Sable.Drawing
 import Sable.IO
+import Pdf.Conformance
 import Pdf.Cos
 import Pdf.Canvas
 
@@ -38,4 +39,10 @@ fn aGivenFileIdentifierIsTheFirstOfTheId() {
 fn optionsCompareByValue() {
     expect(PdfDocumentOptions(rasterDpi: 144) == PdfDocumentOptions(rasterDpi: 144))
     expect(PdfDocumentOptions(rasterDpi: 144) != PdfDocumentOptions())
+}
+
+@test
+fn pdfAIsWrittenWithinItsLimits() {
+    expect(PdfDocumentOptions().writeOptions.limits == .Pdf && PdfDocumentOptions(profile: ConformanceProfile(isPdfUa: true)).writeOptions.limits == .Pdf)
+    expect(PdfDocumentOptions(profile: ConformanceProfile(pdfAPart: 3, pdfALevel: .B)).writeOptions.limits == .PdfA)
 }

@@ -13,6 +13,7 @@ import Sable.Drawing
 import Sable.IO
 import Sable.IO.Compression.{ Zlib }
 import Sable.IO.Hashing.{ Crc32 }
+import Pdf.{ Document, PdfAConformance }
 import Pdf.Cos
 import Pdf.Content
 import Pdf.Images
@@ -737,5 +738,27 @@ fn qpdfFindsNothingWrongWithTheImages() throws {
         _ = output.add(try output.embedder.embed(Image(width: 3, height: 3) { (x, y) in Rgba8(r: (x * 80) as U8, g: 0, b: (y * 80) as U8, a: 128) }, iccProfile: profile("RGB "), into: output.writer))
         let path = try ExternalValidator.file(try output.file(pages: 2), named: "images-\(compress).pdf", suite: "image-embedder")
         try ExternalValidator.qpdf.validate(path, ["--check"]).expectPassed()
+    }
+}
+
+// PDF/A's colours are those of its output intent, which is sRGB (ISO
+// 19005-2 6.2.4.3).
+@test
+fn aDocumentInPdfAHasNoCmykImage() throws {
+    for conformance in [PdfAConformance.None, .PdfA2B] {
+        let made = Document.create { container in
+            container.page { page in _ = page.content().width(50).image(handMade([30, 60, 90, 120], adobe: 0)) }
+        }
+
+        made.settings.pdfAConformance = conformance
+        let file = try CosDocument.parse(made.generatePdf())
+        var spaces: String[] = []
+        for (_, object) in file.objects {
+            if let image = object.streamValue?.dictionary, image.name(.Subtype) == CosName("Image") {
+                spaces.append(image.name(.ColorSpace, resolver: file)?.text ?? "other")
+            }
+        }
+
+        expect(spaces == [conformance == .None ? "DeviceCMYK" : "DeviceRGB"], "\(spaces)")
     }
 }

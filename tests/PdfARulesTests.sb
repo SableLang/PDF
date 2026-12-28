@@ -1,0 +1,186 @@
+module PdfARulesTests
+
+// What ISO 19005-2 and -3 ask of a file's bytes and objects (#25), row by
+// row of the issue's tables: every object of every conformance document is
+// looked at, so that a rule the writer breaks is seen without veraPDF too.
+// The rules a type keeps by itself are tested with it: strings and names
+// (CosEncoder), stream lengths (CosWriter), the depth of q (ContentWriter),
+// widths and maps (FontEmbedder), texts of glyphs (ToUnicodeCMap), CMYK
+// images (ImageEmbedder).
+
+import ConformanceCase
+import Pdf
+import Pdf.Cos
+import Pdf.Interactive
+import Pdf.Layout
+import Pdf.Metadata
+import Pdf.Text
+import Sable.Testing
+import Sable.Text
+
+let conformances: PdfAConformance[] = [.PdfA2A, .PdfA2B, .PdfA2U, .PdfA3A, .PdfA3B, .PdfA3U]
+
+fn written(_ example: ConformanceCase, _ conformance: PdfAConformance) throws -> U8[] {
+    let settings = DocumentSettings()
+    settings.pdfAConformance = conformance
+    return try example.document(settings).generatePdf()
+}
+
+// Every dictionary of the file, those within others and of streams too.
+fn dictionaries(_ file: CosDocument) -> CosDictionary[] {
+    var found: CosDictionary[] = []
+    var waiting: CosObject[] = [.Dictionary(file.trailer)]
+    for (_, object) in file.objects {
+        waiting.append(object)
+    }
+
+    while !waiting.isEmpty {
+        let object = waiting.removeLast()
+        if let list = object.arrayValue {
+            waiting.append(contentsOf: list.elements)
+        }
+
+        if let dictionary = object.streamValue?.dictionary ?? object.dictionaryValue {
+            found.append(dictionary)
+            for key in dictionary.keys {
+                waiting.append(dictionary.get(key)!)
+            }
+        }
+    }
+
+    return found
+}
+
+fn names(_ object: CosObject?) -> String[] {
+    guard let given = object else {
+        return []
+    }
+
+    return (given.arrayValue?.elements ?? [given]).compactMap { $0.nameValue?.text }
+}
+
+@test(arguments: conformances)
+fn theFileIsMadeAsAsked(_ conformance: PdfAConformance) throws {
+    for example in ConformanceCase.all {
+        let bytes = try written(example, conformance)
+        // 6.1.2 and 6.1.3: the header, a comment of four high bytes, and
+        // nothing after the end.
+        expect(String.fromUtf8Lossy(bytes[0..<9]) == "%PDF-1.7\n" && bytes[9] == 0x25 && bytes[10..<14].allSatisfy { $0 >= 128 }, example.name)
+        expect(String.fromUtf8Lossy(bytes[(bytes.count - 7)...]) == "\n%%EOF\n", example.name)
+        let file = try CosDocument.parse(bytes)
+        expect(file.warnings.isEmpty && !file.isEncrypted && file.fileIdentifier?.0.count == 16, example.name)
+        for (_, object) in file.objects {
+            guard let stream = object.streamValue else {
+                continue
+            }
+
+            // 6.1.7: within the file, by a filter that is allowed.
+            let dictionary = stream.dictionary
+            expect(!dictionary.contains(.F) && !dictionary.contains(.FFilter) && !dictionary.contains(.FDecodeParms), example.name)
+            expect(names(dictionary.get(.Filter)).allSatisfy { $0 == "FlateDecode" || $0 == "DCTDecode" }, "\(example.name): \(names(dictionary.get(.Filter)))")
+        }
+    }
+}
+
+@test(arguments: conformances)
+fn nothingForbiddenIsWritten(_ conformance: PdfAConformance) throws {
+    // 6.1.12, 6.2.4 to 6.2.9, 6.3 to 6.5, 6.9, and what 6.2.11.4 asks of a
+    // CIDSet, which is not written.
+    let forbidden = ["Perms", "Encrypt", "Alternates", "OPI", "Ref", "PS", "TR", "TR2", "HTP", "HTO", "HT", "CIDSet", "AA", "XFA", "AcroForm", "NeedAppearances", "OpenAction", "OCProperties", "JavaScript"]
+    let blendModes = ["Normal", "Compatible", "Multiply", "Screen", "Overlay", "Darken", "Lighten", "ColorDodge", "ColorBurn", "HardLight", "SoftLight", "Difference", "Exclusion", "Hue", "Saturation", "Color", "Luminosity"]
+    for example in ConformanceCase.all {
+        let file = try CosDocument.parse(written(example, conformance))
+        for dictionary in dictionaries(file) {
+            for key in forbidden {
+                // A resource may have any name; these are none of ours.
+                expect(!dictionary.contains(CosName(key)), "\(example.name): /\(key)")
+            }
+
+            expect(dictionary.bool(CosName("Interpolate")) != true, "\(example.name): /Interpolate")
+            expect(!names(dictionary.get(.ColorSpace)).contains("DeviceCMYK") && !names(dictionary.get(CosName("CS"))).contains("DeviceCMYK"), "\(example.name): DeviceCMYK")
+            expect(names(dictionary.get(CosName("BM"))).allSatisfy { blendModes.contains($0) }, "\(example.name): /BM")
+            expect(names(dictionary.get(.Subtype)).allSatisfy { $0 != "PS" }, "\(example.name): a PostScript XObject")
+        }
+
+        for page in file.pages {
+            for link in page.dictionary.array(CosName("Annots"), resolver: file)?.elements ?? [] {
+                // 6.3 and 6.5: links only, printed and not hidden, to an
+                // address or a place in the document.
+                let annotation = link.resolved(file).dictionaryValue!
+                expect(annotation.name(.Subtype) == CosName("Link") && annotation.int(.F) == 4, example.name)
+                let action = annotation.dictionary(CosName("A"), resolver: file)?.name(CosName("S"))?.text
+                expect(action == "URI" || action == none && annotation.contains(CosName("Dest")), "\(example.name): \(action:?)")
+            }
+        }
+    }
+}
+
+@test(arguments: conformances)
+fn everyFontIsWithinTheFile(_ conformance: PdfAConformance) throws {
+    for example in ConformanceCase.all {
+        let file = try CosDocument.parse(written(example, conformance))
+        var count = 0
+        for font in dictionaries(file) where font.name(.Type) == CosName("Font") {
+            count += 1
+            if let list = font.array(CosName("DescendantFonts"), resolver: file) {
+                // 6.2.11.3 and 6.2.11.7.
+                expect(font.name(CosName("Encoding")) == CosName("Identity-H") && font.contains(CosName("ToUnicode")), example.name)
+                let cid = list[0].resolved(file).dictionaryValue!
+                let descriptor = cid.dictionary(CosName("FontDescriptor"), resolver: file)!
+                expect(descriptor.contains(CosName("FontFile2")) || descriptor.contains(CosName("FontFile3")), example.name)
+                expect(cid.name(.Subtype) != CosName("CIDFontType2") || cid.name(CosName("CIDToGIDMap")) == CosName("Identity"), example.name)
+                expect(cid.contains(CosName("W")) && cid.dictionary(CosName("CIDSystemInfo"), resolver: file)?.string(CosName("Registry"))?.textValue == "Adobe", example.name)
+            }
+        }
+
+        expect(count > 0, example.name)
+    }
+}
+
+@test(arguments: conformances)
+fn theCatalogSaysWhatIsAsked(_ conformance: PdfAConformance) throws {
+    for example in ConformanceCase.all {
+        let file = try CosDocument.parse(written(example, conformance))
+        let catalog = file.catalog!
+        let intents = catalog.array(CosName("OutputIntents"), resolver: file)!
+        let intent = intents[0].resolved(file).dictionaryValue!
+        expect(intents.count == 1 && intent.name(CosName("S")) == CosName("GTS_PDFA1") && intent.contains(CosName("DestOutputProfile")), example.name)
+        expect(!catalog.stream(.Metadata, resolver: file)!.dictionary.contains(.Filter), example.name)
+        expect(!String.fromUtf8Lossy(XmpPacket.read(from: file)!).contains("bytes="), example.name)
+        // 6.7, at level A.
+        let isTagged = conformance == .PdfA2A || conformance == .PdfA3A
+        expect(catalog.contains(CosName("StructTreeRoot")) == isTagged && (catalog.dictionary(CosName("MarkInfo"), resolver: file)?.bool(CosName("Marked")) ?? false) == isTagged, example.name)
+        expect(catalog.string(CosName("Lang"))?.textValue == "en-US", example.name)
+        // 6.8, in PDF/A-3 only.
+        let files = try EmbeddedFiles.read(from: file)
+        let takesFiles = example.name == "invoice" && (conformance == .PdfA3A || conformance == .PdfA3B || conformance == .PdfA3U)
+        expect(files.count == (takesFiles ? 1 : 0), example.name)
+        if takesFiles {
+            expect(files[0].relationship == .Source && files[0].mimeType == "text/xml" && catalog.array(CosName("AF"), resolver: file)?.count == 1)
+        }
+    }
+}
+
+// 6.1.13: what is past PDF/A's limits is refused, and plain PDF's are its
+// own.
+@test
+fn aStringPastTheLimitIsRefused() throws {
+    fn made(_ length: Int, _ conformance: PdfAConformance) throws -> U8[] {
+        let document = Document.create { container in
+            container.page { page in page.content().text("Words") }
+        }
+
+        document.settings.pdfAConformance = conformance
+        document.metadata.title = (0..<length).map { _ in "a" }.joined(separator: "")
+        return try document.generatePdf()
+    }
+
+    expect(try !made(32_767, .PdfA2B).isEmpty && !made(40_000, .None).isEmpty)
+    do {
+        _ = try made(32_768, .PdfA2B)
+        expect(false, "written")
+    } catch {
+        let cause = (error as? DocumentError)?.source as? CosError
+        expect(cause?.description().contains("past the limit of 32767") ?? false, "\(error)")
+    }
+}
