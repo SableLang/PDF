@@ -114,3 +114,101 @@ fn aBadSizeIsThrown() {
         expect(message == "Font size must be greater than 0.")
     }
 }
+
+// ---- Paging, by the layout test engine --------------------------------------
+
+@test
+fn aLongTextGoesOnOverThePages() {
+    let test = LayoutTest.havingSpace(width: 100, height: 30)
+    test.forContent { content in
+        content.shrinkVertical().mock("text").text("one\ntwo\nthree\nfour\nfive")
+    }
+
+    test.expectDrawResult { document in
+        for height in [F32(28.8), 28.8, 14.4] {
+            document.page { page in
+                // As wide as its longest line.
+                page.requiredArea(width: 27.792, height: height)
+                page.mock("text").position(x: 0, y: 0).size(width: 100, height: height)
+            }
+        }
+    }
+}
+
+@test
+fn aTallElementGoesToTheNextPageWithItsLine() {
+    let test = LayoutTest.havingSpace(width: 100, height: 60)
+    test.forContent { content in
+        content.text { text in
+            text.span("a\n")
+            text.element().mock("box").solidBlock(width: 20, height: 50)
+        }
+    }
+
+    do {
+        let pages = try test.generate()
+        expect(pages.count == 2 && pages[0].mocks.isEmpty && pages[1].mocks.map { $0.mockId } == ["box"])
+    } catch {
+        fail(error.description)
+    }
+}
+
+// A line on each page of a section that says where it is; 123 is what there is
+// no number for.
+@test
+fn eachPageHasItsOwnNumbers() throws {
+    let bytes = try Document.create { container in
+        container.page { page in
+            page.size(300, 200)
+            page.header().text { text in
+                text.currentPageNumber()
+                text.span(" of ")
+                text.totalPages()
+                text.span(", ")
+                text.pageNumberWithinSection("part").format { number in
+                    number.map { "<\($0)>" }
+                }
+
+                text.span(" of ")
+                text.totalPagesWithinSection("part")
+                text.span(" from ")
+                text.beginPageNumberOfSection("part")
+                text.span(" to ")
+                text.endPageNumberOfSection("part")
+                text.span(" not ")
+                text.currentPageNumber().format { _ in none }
+                text.beginPageNumberOfSection("gone")
+            }
+
+            page.content().column { column in
+                column.item().section("part").column { part in
+                    part.item().text("First")
+                    part.item().pageBreak()
+                    part.item().text("Second")
+                }
+            }
+        }
+    }.withMetadata(.fixed).generatePdf()
+
+    let file = PdfInspector(bytes: bytes)
+    let lines = file.pages.map { String($0.text.split("\n")[0]) }
+    expect(lines == ["1 of 2, <1> of 2 from 1 to 2 not 123123", "2 of 2, <2> of 2 from 1 to 2 not 123123"], "\(lines)")
+}
+
+@test
+fn aLinkHasAnAnnotationForEachOfItsLines() throws {
+    let bytes = try Document.create { container in
+        container.page { page in
+            page.size(100, 200)
+            page.content().section("part").width(55).text { text in
+                text.span("See ")
+                text.hyperlink("aaaa bbbb", url: "https://example.com")
+                text.sectionLink(" cc", sectionName: "part")
+            }
+        }
+    }.withMetadata(.fixed).generatePdf()
+
+    let links = PdfInspector(bytes: bytes).page(0).links
+    expect(links.map { $0.uri ?? "" } == ["https://example.com", "https://example.com", ""], "\(links.map { $0.uri ?? "" })")
+    expect(links[0].rect[1] > links[1].rect[1])
+}

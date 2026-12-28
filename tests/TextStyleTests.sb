@@ -3,8 +3,12 @@ module TextStyleTests
 // TextStyle: each setter over the library's default, the messages of what is
 // refused, and the three merges (#38).
 
+import Sable.Concurrency
 import Sable.Testing
 import Sable.Drawing.{ Color }
+import Pdf
+import Pdf.Layout
+import Pdf.Testing
 import Pdf.Text
 
 let empty: TextStyle = .default
@@ -126,4 +130,20 @@ fn equalStylesHashEqually() {
     var seen: [TextStyle: Int] = [:]
     seen[a] = 1
     expect(a == b && seen[b] == 1 && seen[empty] == none)
+}
+
+@test
+fn aStyleIsSharedByDocumentsMadeAtOnce() {
+    let style = empty.bold().fontSize(9).fontColor(.red).enableFontFeature("smcp")
+    fn made() -> U8[] {
+        return try! Document.create { container in
+            container.page { page in
+                page.content().defaultTextStyle(style).text("Shared")
+            }
+        }.withMetadata(.fixed).generatePdf()
+    }
+
+    let expected = made()
+    let same = (0..<64).parallel.withDegree(8).map { _ in made() == expected }
+    expect(!same.contains(false))
 }

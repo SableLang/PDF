@@ -4,9 +4,12 @@ module LinearizedLayoutTests
 // true of the file, the hint tables lead to each page's own objects, and the
 // document is the one that went in. qpdf checks them in CI.
 
+import ConformanceDocuments
 import Sable.Testing
 import Sable.IO
 import Sable.Text
+import Pdf
+import Pdf.Conformance
 import Pdf.Cos
 import Pdf.Operations
 import Pdf.Security
@@ -137,6 +140,57 @@ fn whatPagesShareIsInTheTables() {
     expect(tables.pages[1].shared.contains(5) && tables.pages[3].shared.contains(5) && !tables.pages[2].shared.contains(5))
 }
 
+// The first page's part of the file and another page's, with nothing else,
+// are that page to the parser.
+@test
+fn eachPagesBytesAreThePage() {
+    let bytes = linearized(file(5))
+    let read = try! CosDocument.parse(bytes)
+    let parameters = read.objects.values.compactMap { $0.dictionaryValue }.first { $0.contains(CosName("Linearized")) }!
+    let hint = parameters.array(CosName("H"))!
+    let stream = read.resolve(ObjectReference(number: number(at: hint[0].intValue!, bytes)!))!.streamValue!
+    let tables = HintTables.decode(try! stream.decodedData(), sharedAt: stream.dictionary.int(CosName("S"))!, outlineAt: stream.dictionary.int(CosName("O")), pageCount: 5)!
+    let start = tables.firstPageOffset + hint[1].intValue!
+    var at = start + tables.pages[0].length
+    for index in 1..<5 {
+        let end = at + tables.pages[index].length
+        var part = "%PDF-1.7\n".utf8.toArray()
+        part.append(contentsOf: bytes[start..<start + tables.pages[0].length])
+        part.append(contentsOf: bytes[at..<end])
+        let wanted = read.pages[index].reference!
+        let tail = "999998 0 obj\n<</Type/Pages/Kids[\(wanted.number) 0 R]/Count 1>>\nendobj\n999999 0 obj\n<</Type/Catalog/Pages 999998 0 R>>\nendobj\ntrailer\n<</Root 999999 0 R>>\n"
+        part.append(contentsOf: tail.utf8)
+        let alone = try! CosDocument.parse(part)
+        require(alone.pages.count == 1)
+        let page = alone.pages[0].dictionary
+        expect(page.array(.MediaBox)?[2].intValue == 100 + index)
+        let content = page.stream(.Contents, resolver: alone)!
+        expect(String.fromUtf8Lossy(try! content.decodedData()) == "0 0 \(index) 5 re f")
+        // The font every page has came with the first page.
+        let fonts = page.dictionary(.Resources, resolver: alone)!.dictionary(.Font, resolver: alone)!
+        expect(fonts.dictionary(CosName("F0"), resolver: alone)?.name(CosName("BaseFont")) == CosName("Shared"))
+        at = end
+    }
+}
+
+// A tagged report with pictures and fonts, and the same encrypted.
+fn reports() -> (String, U8[])[] {
+    let settings = DocumentSettings()
+    settings.pdfUaConformance = .PdfUa1
+    let report = try! everyElement(settings).generatePdf()
+    return [
+        ("tagged", try! DocumentOperation.load(data: report).linearize().save()),
+        ("encrypted", try! DocumentOperation.load(data: report).encrypt(Encryption256Bit(ownerPassword: "owner")).linearize().save()),
+    ]
+}
+
+@test
+fn aTaggedReportIsLinearisedToo() {
+    for (_, bytes) in reports() {
+        check(bytes)
+    }
+}
+
 // Whether the first of one text is before the first of another.
 fn isBefore(_ one: String, _ other: String, _ text: String) -> Bool => text.split(other)[0].contains(one)
 
@@ -188,6 +242,40 @@ fn qpdfFindsNothingWrong() throws {
         let path = try ExternalValidator.file(linearized(file(count)), named: "linearized-\(count).pdf", suite: "operations")
         try ExternalValidator.qpdf.validate(path, ["--check-linearization"]).expectPassed()
     }
+
+    for (name, bytes) in reports() {
+        let path = try ExternalValidator.file(bytes, named: "linearized-\(name).pdf", suite: "operations")
+        try ExternalValidator.qpdf.validate(path, ["--check-linearization"]).expectPassed()
+    }
+}
+
+// The numbers qpdf shows under a name, in the order it does.
+fn shown(_ name: String, _ output: String) -> Int[] {
+    return output.split("\n").compactMap { line in
+        let parts = String(line).trimmed().split(": ")
+        guard parts.count == 2, String(parts[0]) == name else {
+            return none
+        }
+
+        return try? Int.parse(String(parts[1]))
+    }
+}
+
+@test
+fn qpdfReadsTheTablesAsWeDo() throws {
+    let bytes = linearized(file(4))
+    let path = try ExternalValidator.file(bytes, named: "linearized-tables.pdf", suite: "operations")
+    try ExternalValidator.qpdf.require()
+    let read = try! CosDocument.parse(bytes)
+    let parameters = read.objects.values.compactMap { $0.dictionaryValue }.first { $0.contains(CosName("Linearized")) }!
+    let stream = read.resolve(ObjectReference(number: number(at: parameters.array(CosName("H"))![0].intValue!, bytes)!))!.streamValue!
+    let tables = HintTables.decode(try! stream.decodedData(), sharedAt: stream.dictionary.int(CosName("S"))!, pageCount: 4)!
+    let completed = try ExternalValidator.qpdf.run(["--show-linearization", path])
+    require(completed.succeeded, completed.errors)
+    expect(shown("nobjects", completed.output) == tables.pages.map { $0.objectCount }, completed.output)
+    expect(shown("length", completed.output) == tables.pages.map { $0.length }, completed.output)
+    expect(shown("nshared_objects", completed.output) == tables.pages.map { $0.shared.count }, completed.output)
+    expect(shown("group length", completed.output) == tables.sharedLengths, completed.output)
 }
 
 // Takes nothing.

@@ -7,6 +7,7 @@ module SecondRendererTests
 
 import ConformanceDocuments
 import Pdf
+import Pdf.Operations
 import Pdf.Testing
 import Sable.Drawing
 import Sable.IO
@@ -48,4 +49,34 @@ fn muPdfDrawsWhatWeDo() throws {
         let mean = difference(own, theirs)
         expect(mean < tolerance, "page \(index + 1) differs by \(mean) of 255")
     }
+}
+
+// A page's picture, by MuPDF.
+fn picture(_ bytes: U8[], page: Int, _ name: String) throws -> U8[] {
+    let path = try ExternalValidator.file(bytes, named: "\(name).pdf", suite: "mutool")
+    let drawn = "\(path)-\(page).png"
+    let completed = try ExternalValidator.mutool.run(["draw", "-q", "-r", "72", "-o", drawn, path, "\(page)"])
+    require(completed.succeeded, "mutool: \(completed.errors)")
+    return try File.readBytes(drawn)
+}
+
+@test
+fn aLinearisedFileLooksTheSame() throws {
+    let bytes = try everyElement().generatePdf()
+    let linear = try DocumentOperation.load(data: bytes).linearize().save()
+    try ExternalValidator.mutool.require()
+    for page in 1...2 {
+        expect(try picture(bytes, page: page, "original") == try picture(linear, page: page, "linearized"), "page \(page)")
+    }
+}
+
+// Its size, its turn and its font are its parent's.
+@test
+fn aMergedPageLooksTheSame() throws {
+    let text = "BT /F0 24 Tf 30 60 Td (Inherited) Tj ET 1 0 0 rg 20 20 40 10 re f"
+    let source = "%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 200 120]/Rotate 90/Resources<</Font<</F0 4 0 R>>>>>>\nendobj\n3 0 obj\n<</Type/Page/Parent 2 0 R/Contents 5 0 R>>\nendobj\n4 0 obj\n<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>\nendobj\n5 0 obj\n<</Length \(text.utf8.count)>>stream\n\(text)\nendstream\nendobj\ntrailer\n<</Root 1 0 R>>\n%%EOF\n".utf8.toArray()
+    let whole = try DocumentOperation.load(data: source).save()
+    let merged = try DocumentOperation.load(data: try everyElement().generatePdf()).merge(data: source).save()
+    try ExternalValidator.mutool.require()
+    expect(try picture(whole, page: 1, "inherited") == try picture(merged, page: 3, "merged"))
 }

@@ -30,7 +30,16 @@ public final class TextDescriptor {
 
     // ---- The paragraph -------------------------------------------------------
 
-    /// Sets the style its spans start from.
+    /// Sets the style its spans start from. A span's own settings are added
+    /// to it.
+    ///
+    /// ```sable
+    /// _ = Container.detached().text { text in
+    ///     text.defaultTextStyle { $0.fontSize(14).italic() }
+    ///     text.span("Large and slanted, ")
+    ///     text.span("and bold as well").bold()
+    /// }
+    /// ```
     public fn defaultTextStyle(_ style: TextStyle) {
         self.style = style
     }
@@ -72,6 +81,13 @@ public final class TextDescriptor {
 
     /// Keeps the first lines, so many of them, the last ending in the
     /// ellipsis where there were more. A negative number is an error.
+    ///
+    /// ```sable
+    /// _ = Container.detached().width(80).text { text in
+    ///     text.clampLines(2, ellipsis: " (more)")
+    ///     text.span("A summary that is longer than the two lines it may take")
+    /// }
+    /// ```
     public fn clampLines(_ maxLines: Int, ellipsis: String = "…") {
         block.clampLines(maxLines, ellipsis: ellipsis, errors)
     }
@@ -84,6 +100,15 @@ public final class TextDescriptor {
 
     /// Indents the first line, and the first after each line break, in
     /// points. A negative one is an error.
+    ///
+    /// ```sable
+    /// _ = Container.detached().text { text in
+    ///     text.paragraphSpacing(8)
+    ///     text.paragraphFirstLineIndentation(20)
+    ///     text.line("The first paragraph.")
+    ///     text.span("The second.")
+    /// }
+    /// ```
     public fn paragraphFirstLineIndentation(_ value: F32) {
         block.setFirstLineIndentation(value, errors)
     }
@@ -101,7 +126,16 @@ public final class TextDescriptor {
         return TextSpanDescriptor(span, errors: errors)
     }
 
-    /// Adds words. None adds nothing.
+    /// Adds words. None adds nothing. A line may end at a soft hyphen,
+    /// U+00AD, which is seen only there, and, in a span that breaks anywhere,
+    /// after any character.
+    ///
+    /// ```sable
+    /// _ = Container.detached().width(60).text { text in
+    ///     text.span("Donau\u{AD}dampf\u{AD}schiff ")
+    ///     text.span("0123456789012345678901234567890").breakAnywhere()
+    /// }
+    /// ```
     @discardable
     public fn span(_ text: String?) -> TextSpanDescriptor => add(text)
 
@@ -114,6 +148,15 @@ public final class TextDescriptor {
     public fn emptyLine() -> TextSpanDescriptor => add("\n")
 
     /// Adds words that link to an address. An empty address is an error.
+    ///
+    /// ```sable
+    /// import Pdf.Canvas
+    ///
+    /// _ = Container.detached().text { text in
+    ///     text.span("See ")
+    ///     text.hyperlink("the documentation", url: "https://example.com").fontColor(Colors.Blue.medium).underline()
+    /// }
+    /// ```
     @discardable
     public fn hyperlink(_ text: String?, url: String) -> TextSpanDescriptor {
         if url.trimmed().isEmpty {
@@ -162,7 +205,17 @@ public final class TextDescriptor {
         }
     }
 
-    /// Adds the number of the page it is on.
+    /// Adds the number of the page it is on, as `format` writes it where it is
+    /// given one.
+    ///
+    /// ```sable
+    /// _ = Container.detached().text { text in
+    ///     text.span("Page ")
+    ///     text.currentPageNumber().format { number in number.map { "\($0)." } }
+    ///     text.span(" of ")
+    ///     text.totalPages().bold()
+    /// }
+    /// ```
     @discardable
     public fn currentPageNumber() -> TextPageNumberDescriptor => pageNumber { $0.currentPage }
 
@@ -207,7 +260,19 @@ public final class TextDescriptor {
         return container.alignBottom().shrink()
     }
 
-    /// The same, filled by a closure.
+    /// The same, filled by a closure: a picture, a drawing, or anything else.
+    ///
+    /// ```sable
+    /// import Pdf
+    /// import Pdf.Svg
+    ///
+    /// _ = Container.detached().text { text in
+    ///     text.span("A picture ")
+    ///     text.element { $0.height(12).width(24).image(Placeholders.image(24, 12)) }
+    ///     text.span(" and a drawing in the middle of the line ")
+    ///     text.element(.Middle) { $0.width(12).height(12).svg("<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12'><rect width='12' height='12'/></svg>") }
+    /// }
+    /// ```
     public fn element(_ alignment: TextInjectedElementAlignment = .AboveBaseline, _ build: (Container) -> Void) {
         build(element(alignment))
     }

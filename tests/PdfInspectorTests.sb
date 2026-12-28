@@ -5,6 +5,7 @@ module PdfInspectorTests
 // sizes. A file that does not parse is a test failure, so it is not tested
 // here.
 
+import Sable.IO
 import Sable.Testing
 import Pdf
 import Pdf.Layout
@@ -218,4 +219,23 @@ fn whatAFileHasNotIsNone() {
     // A packet that cannot be decoded is none.
     expect(written("/Metadata 10 0 R", [(10, "<</Type/Metadata/Filter/Unknown/Length 1>>stream\nx\nendstream")]).xmp == none)
     expect(written("/Outlines<<>>", []).outline.isEmpty)
+}
+
+@test
+fn aFileQpdfWroteIsReadAlike() throws {
+    let settings = DocumentSettings()
+    settings.pdfUaConformance = .PdfUa1
+    let bytes = try everyElement(settings).generatePdf()
+    let path = try ExternalValidator.file(bytes, named: "inspected.pdf", suite: "inspector")
+    try ExternalValidator.qpdf.require()
+    let written = "\(path)-qpdf.pdf"
+    let completed = try ExternalValidator.qpdf.run(["--object-streams=generate", "--recompress-flate", path, written])
+    require(completed.succeeded, completed.errors)
+    let ours = PdfInspector(bytes: bytes)
+    let theirs = PdfInspector(bytes: try File.readBytes(written))
+    expect(theirs.hasObjectStreams && theirs.pageCount == ours.pageCount)
+    expect(theirs.pages.map { $0.text } == ours.pages.map { $0.text })
+    expect(theirs.fonts.map { $0.baseFont }.sorted() == ours.fonts.map { $0.baseFont }.sorted())
+    expect(theirs.images.count == ours.images.count && theirs.outline.map { $0.1 } == ours.outline.map { $0.1 })
+    expect(theirs.structureTree?.outline == ours.structureTree?.outline && theirs.xmp == ours.xmp)
 }

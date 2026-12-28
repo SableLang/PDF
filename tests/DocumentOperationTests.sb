@@ -5,6 +5,7 @@ module DocumentOperationTests
 // are written as text here, without cross-references, which the parser finds
 // again; their pages are told apart by the width of their media box.
 
+import ConformanceDocuments
 import Sable.Testing
 import Sable.IO
 import Sable.Math.Geometry
@@ -512,4 +513,54 @@ fn theStructureKeepsWhatHasContentLeft() {
     expect(numbers.count == 2 && numbers[0].intValue == 0)
     let identifiers = NameTree(root.dictionary(CosName("IDTree"), resolver: output)!, resolver: output)
     expect(identifiers.names.map { $0.textValue } == ["a"])
+}
+
+// Every row of what is kept of the loaded file and what of a merged one.
+@test
+fn theLoadedFilesOwnPartsAreKeptAndAMergedFilesAreNot() {
+    let own = "/Lang(de)/ViewerPreferences<</DisplayDocTitle true>>/OutputIntents[<</S/GTS_PDFA1>>]/MarkInfo<</Marked true>>/AF[60 0 R]/Metadata 61 0 R/Outlines 62 0 R/PageLabels<</Nums[0<</S/D>>]>>/StructTreeRoot 64 0 R/AcroForm<</Fields[66 0 R]>>/Names<</EmbeddedFiles<</Names[(data)60 0 R]>>/Dests<</Names[(here)[10 0 R/Fit]]>>>>"
+    let objects = object(60, "<</Type/Filespec/F(data.xml)/UF(data.xml)/EF<</F 67 0 R>>>>") + stream(61, "<x/>", "/Type/Metadata/Subtype/XML")
+        + object(62, "<</First 63 0 R/Last 63 0 R/Count 1>>") + object(63, "<</Title(One)/Parent 62 0 R/Dest[10 0 R/Fit]>>")
+        + object(64, "<</Type/StructTreeRoot/K 65 0 R>>") + object(65, "<</S/P/P 64 0 R/Pg 10 0 R/K 0>>")
+        + object(66, "<</Subtype/Widget/FT/Tx/T(field)/Rect[0 0 1 1]>>") + stream(67, "<data/>", "/Type/EmbeddedFile")
+    let rich = file(201, 1, page: "/Annots[66 0 R]", catalog: own, objects: objects)
+    let kept = ["Lang", "ViewerPreferences", "OutputIntents", "MarkInfo", "AF", "Metadata", "Outlines", "StructTreeRoot", "AcroForm", "Names"]
+
+    let loaded = parsed(DocumentOperation.load(data: rich).merge(data: file()))
+    for key in kept {
+        expect(loaded.catalog!.contains(CosName(key)), key)
+    }
+
+    expect(!loaded.catalog!.contains(CosName("PageLabels")))
+    let names = loaded.catalog!.dictionary(CosName("Names"), resolver: loaded)!
+    expect(names.contains(CosName("Dests")) && (try! EmbeddedFiles.read(from: loaded)).count == 1)
+
+    let merged = parsed(DocumentOperation.load(data: file()).merge(data: rich))
+    expect(widths(merged) == [101, 102, 103, 201])
+    expect(!merged.catalog!.contains(CosName("PageLabels")))
+    for key in kept {
+        expect(!merged.catalog!.contains(CosName(key)), key)
+    }
+
+    expect(annotations(merged.pages[3], merged).isEmpty)
+}
+
+@test
+fn qpdfPassesReportsAndAttachments() throws {
+    let settings = DocumentSettings()
+    settings.pdfUaConformance = .PdfUa1
+    let report = try everyElement(settings).generatePdf()
+    let attachment = DocumentAttachment(data: "<data/>".utf8.toArray(), attachmentName: "data.xml", modificationDate: .unixEpoch)
+    let jobs = [
+        ("report-first", DocumentOperation.load(data: report).takePages("1")),
+        ("report-last", DocumentOperation.load(data: report).takePages("2")),
+        ("report-twice", DocumentOperation.load(data: report).merge(data: report, pageSelector: "2")),
+        ("report-attached", try DocumentOperation.load(data: report).addAttachment(attachment)),
+        ("report-unrestricted", DocumentOperation.load(data: report).removeRestrictions()),
+    ]
+    let files = try jobs.map { name, operation in try ExternalValidator.file(try operation.save(), named: "operation-\(name).pdf", suite: "operations") }
+    try ExternalValidator.qpdf.require()
+    for path in files {
+        try ExternalValidator.qpdf.validate(path, ["--check"]).expectPassed()
+    }
 }
