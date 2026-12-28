@@ -277,6 +277,7 @@ public final class DocumentOperation {
             DocumentOperation.removeRestrictions(of: &document)
         }
 
+        DocumentOperation.completePages(of: &document)
         return try written(document)
     }
 
@@ -323,6 +324,18 @@ public final class DocumentOperation {
         }
 
         return PageAssembler(documents: documents, chosen: chosen).assembled()
+    }
+
+    // A page must have resources, its own or inherited, empty where it needs
+    // none (7.7.3.3); one that has none is given them.
+    static fn completePages(of document: inout CosDocument) {
+        for page in document.pages {
+            if page.resources == none, let reference = page.reference {
+                var dictionary = page.dictionary
+                dictionary.set(.Resources, .Dictionary(CosDictionary()))
+                document.set(.Dictionary(dictionary), at: reference)
+            }
+        }
     }
 
     fn extendMetadata(of document: inout CosDocument) throws(DocumentOperationError) {

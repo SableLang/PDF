@@ -415,3 +415,19 @@ fn qpdfPassesWhatIsWritten() throws {
         try ExternalValidator.qpdf.validate(path, ["--check"]).expectPassed()
     }
 }
+
+@test
+fn aPageWithoutResourcesIsGivenThem() {
+    // Required, and empty where the page needs none (7.7.3.3).
+    let given = DocumentOperation.load(data: file())
+    for operation in [given, given.takePages("2,1"), given.merge(data: file()), given.linearize()] {
+        let document = parsed(operation)
+        for page in document.pages {
+            expect(page.resources?.count == 0)
+        }
+    }
+
+    // What is inherited stays so.
+    let inherited = parsed(.load(data: file(node: "/Resources<</ProcSet[/PDF]>>")))
+    expect(inherited.pages[0].resources?.count == 1 && !inherited.pages[0].dictionary.contains(.Resources))
+}

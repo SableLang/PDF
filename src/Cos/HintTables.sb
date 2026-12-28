@@ -36,6 +36,26 @@ package struct HintTables {
         }
     }
 
+    /// A run of objects one after another, as the generic hint table gives
+    /// it (F.4.3).
+    @derive(Equatable, Debug)
+    package struct Run {
+        /// The number of the first, and where it is.
+        package var firstNumber: Int
+        package var firstOffset: Int
+
+        /// How many they are, and their bytes.
+        package var objectCount: Int
+        package var length: Int
+
+        package init(firstNumber: Int, firstOffset: Int, objectCount: Int, length: Int) {
+            self.firstNumber = firstNumber
+            self.firstOffset = firstOffset
+            self.objectCount = objectCount
+            self.length = length
+        }
+    }
+
     /// Where the first page's page object is.
     package var firstPageOffset: Int
 
@@ -54,27 +74,42 @@ package struct HintTables {
     /// The length of each shared object, the first page's first.
     package var sharedLengths: Int[]
 
-    package init(firstPageOffset: Int, pages: Page[], firstSharedNumber: Int, firstSharedOffset: Int, firstPageShared: Int, sharedLengths: Int[]) {
+    /// The outline's objects, its root first, or none in a file without one.
+    package var outline: Run?
+
+    package init(firstPageOffset: Int, pages: Page[], firstSharedNumber: Int, firstSharedOffset: Int, firstPageShared: Int, sharedLengths: Int[], outline: Run? = none) {
         self.firstPageOffset = firstPageOffset
         self.pages = pages
         self.firstSharedNumber = firstSharedNumber
         self.firstSharedOffset = firstSharedOffset
         self.firstPageShared = firstPageShared
         self.sharedLengths = sharedLengths
+        self.outline = outline
     }
 
-    /// Both tables, the page offset table first (Tables F.3 and F.4), then
-    /// the shared object table (Tables F.5 and F.6).
+    /// The tables, the page offset table first (Tables F.3 and F.4), then the
+    /// shared object table (Tables F.5 and F.6), then the outline's.
     package var encoded: U8[] {
         get {
             var bits = pageTable
             bits.bytes.append(contentsOf: sharedTable.bytes)
+            if let run = outline {
+                bits.left = 0
+                for value in [run.firstNumber, run.firstOffset, run.objectCount, run.length] {
+                    bits.write(value, 32)
+                }
+            }
+
             return bits.bytes
         }
     }
 
     /// How long the page offset table is: the hint stream's `/S`.
     package var pageTableLength: Int => pageTable.bytes.count
+
+    /// Where the outline's table begins: the hint stream's `/O`, or none
+    /// with no outline.
+    package var outlineTableOffset: Int? => outline == none ? none : pageTable.bytes.count + sharedTable.bytes.count
 
     var pageTable: HintBitWriter {
         get {
@@ -121,9 +156,9 @@ package struct HintTables {
     }
 
     /// The tables of a hint stream's data, for a file of so many pages, the
-    /// shared object table from the byte given; none for data that ends
-    /// before they do.
-    package static fn decode(_ data: U8[], sharedAt: Int, pageCount: Int) -> HintTables? {
+    /// shared object table and the outline's, if it has one, from the bytes
+    /// given; none for data that ends before they do.
+    package static fn decode(_ data: U8[], sharedAt: Int, outlineAt: Int? = none, pageCount: Int) -> HintTables? {
         // A page takes a bit at least, or the table says nothing of it.
         if sharedAt < 0 || sharedAt > data.count || pageCount < 1 || pageCount > data.count * 8 {
             return none
@@ -159,7 +194,22 @@ package struct HintTables {
             return none
         }
 
-        return HintTables(firstPageOffset: header[1], pages: pages, firstSharedNumber: shared[0], firstSharedOffset: shared[1], firstPageShared: shared[2], sharedLengths: sharedLengths)
+        var outline: Run? = none
+        if let start = outlineAt {
+            if start < 0 || start > data.count {
+                return none
+            }
+
+            var last = HintBitReader(data: data, at: start * 8)
+            let values = [32, 32, 32, 32].map { last.read($0) }
+            if last.isPast {
+                return none
+            }
+
+            outline = Run(firstNumber: values[0], firstOffset: values[1], objectCount: values[2], length: values[3])
+        }
+
+        return HintTables(firstPageOffset: header[1], pages: pages, firstSharedNumber: shared[0], firstSharedOffset: shared[1], firstPageShared: shared[2], sharedLengths: sharedLengths, outline: outline)
     }
 
     // The least of the values, and the bits the rest are above it by.

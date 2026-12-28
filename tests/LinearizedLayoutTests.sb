@@ -70,7 +70,7 @@ fn check(_ bytes: U8[], password: String = "") {
     let hintLength = hint[1].intValue!
     let stream = read.resolve(ObjectReference(number: number(at: hintAt, bytes)!))!.streamValue!
     expect(String.fromUtf8Lossy(bytes[hintAt + hintLength - 7..<hintAt + hintLength]) == "endobj\n")
-    let tables = require(HintTables.decode(try! stream.decodedData(resolver: read), sharedAt: stream.dictionary.int(CosName("S"))!, pageCount: count))
+    let tables = require(HintTables.decode(try! stream.decodedData(resolver: read), sharedAt: stream.dictionary.int(CosName("S"))!, outlineAt: stream.dictionary.int(CosName("O")), pageCount: count))
 
     // What is after the hint stream is that much further than it says.
     var at = tables.firstPageOffset + hintLength
@@ -94,6 +94,20 @@ fn check(_ bytes: U8[], password: String = "") {
             expect(number(at: at, bytes) == tables.firstSharedNumber + index)
             at += others[index]
         }
+    }
+
+    // The outline's objects, of numbers one after another, its root first.
+    let root = read.catalog?.get(CosName("Outlines"))?.referenceValue
+    expect(tables.outline?.firstNumber == root?.number)
+    if let run = tables.outline {
+        var place = run.firstOffset + hintLength
+        let end = place + run.length
+        for index in 0..<run.objectCount {
+            expect(number(at: place, bytes) == run.firstNumber + index)
+            place += String.fromUtf8Lossy(bytes[place..<end]).split("endobj\n")[0].utf8.count + 7
+        }
+
+        expect(place == end)
     }
 }
 
@@ -131,9 +145,10 @@ fn anOutlineShownAtTheStartComesFirst() {
     let bytes = linearized(file(2, catalog: "/PageMode/UseOutlines/OpenAction 7 0 R"))
     check(bytes)
     let text = String.fromUtf8Lossy(bytes)
-    expect(isBefore("/Title(One)", "/MediaBox", text))
+    // After the first page, and before the second.
+    expect(isBefore("/MediaBox[0 0 100 100]", "/Title(One)", text) && isBefore("/Title(One)", "/MediaBox[0 0 101 100]", text))
     let other = String.fromUtf8Lossy(linearized(file(2)))
-    expect(isBefore("/MediaBox", "/Title(One)", other))
+    expect(isBefore("/MediaBox[0 0 101 100]", "/Title(One)", other))
 }
 
 @test

@@ -7,10 +7,11 @@ import Sable.IO
 // Annex F.3), in the parts qpdf puts them in:
 //
 // - `opening` (part 4): the catalog, and what a reader needs to open the file;
-// - `first` (part 6): the first page, and everything it needs;
+// - `first` (part 6): the first page, and everything it needs, then the
+//   outline where the file opens with it shown (`/PageMode /UseOutlines`);
 // - `others` (part 7): each other page with what it alone needs;
 // - `shared` (part 8): what more than one of those needs;
-// - `rest` (part 9): the page tree, the outline, and everything else.
+// - `rest` (part 9): the page tree, everything else, and the outline.
 //
 // The first two are written first and numbered last, so that each of the two
 // cross-reference tables is of one range.
@@ -22,6 +23,10 @@ struct LinearizedLayout {
     var others: ObjectReference[][] = []
     var shared: ObjectReference[] = []
     var rest: ObjectReference[] = []
+
+    // The outline's objects, its root first, one after another in the part
+    // they are in.
+    var outline: ObjectReference[] = []
 
     // What each page needs, the page first.
     var needed: ObjectReference[][] = []
@@ -54,13 +59,13 @@ struct LinearizedLayout {
         }
 
         var opened: CosObject[] = []
-        var outline: CosObject[] = []
+        var outlines: CosObject[] = []
         var remaining = [catalog.get(.Pages) ?? .Null]
         let isOutlineShown = catalog.name(CosName("PageMode"), resolver: document) == CosName("UseOutlines")
         for position in 0..<catalog.count {
             match catalog.key(at: position).text {
                 case "ViewerPreferences", "PageMode", "Threads", "OpenAction", "AcroForm" => opened.append(catalog.value(at: position))
-                case "Outlines"                                                           => outline.append(catalog.value(at: position))
+                case "Outlines"                                                           => outlines.append(catalog.value(at: position))
                 case _                                                                    => remaining.append(catalog.value(at: position))
             }
         }
@@ -85,7 +90,7 @@ struct LinearizedLayout {
 
         // Each object to one part, the first here that wants it.
         var taken = Set<ObjectReference>()
-        let outlined = LinearizedLayout.reached(from: outline, document, stops)
+        let outlined = LinearizedLayout.reached(from: outlines, document, stops)
         let elsewhere = LinearizedLayout.reached(from: remaining, document, stops)
         let start = LinearizedLayout.reached(from: opened, document, stops)
         var isElsewhere = Set<ObjectReference>()
@@ -95,15 +100,14 @@ struct LinearizedLayout {
 
         taken.insert(root)
         opening.append(root)
-        if isOutlineShown {
-            LinearizedLayout.take(outlined, &taken, into: &opening)
-        } else {
-            // Theirs, whichever page needs them too.
-            LinearizedLayout.take(outlined, &taken, into: &rest)
-        }
-
+        // Its own, whichever page needs them too.
+        LinearizedLayout.take(outlined, &taken, into: &outline)
         LinearizedLayout.take(start, &taken, into: &opening)
         LinearizedLayout.take(needed[0], &taken, into: &first)
+        if isOutlineShown {
+            first.append(contentsOf: outline)
+        }
+
         for index in 1..<pages.count {
             var own: ObjectReference[] = []
             LinearizedLayout.take(needed[index].filter { uses[$0] == 1 && !isElsewhere.contains($0) }, &taken, into: &own)
@@ -114,11 +118,10 @@ struct LinearizedLayout {
             LinearizedLayout.take(needed[index].filter { uses[$0]! > 1 }, &taken, into: &shared)
         }
 
-        // The page tree before the outline.
-        let kept = rest
-        rest = []
         LinearizedLayout.take(elsewhere, &taken, into: &rest)
-        rest.append(contentsOf: kept)
+        if !isOutlineShown {
+            rest.append(contentsOf: outline)
+        }
     }
 
     static fn take(_ references: ObjectReference[], _ taken: inout Set<ObjectReference>, into part: inout ObjectReference[]) {
@@ -232,6 +235,10 @@ struct LinearizedLayout {
         let tables = hintTables(numbers, writer, front, firstEnd: firstEnd)
         var hintStream = CosStream(data: tables.encoded)
         hintStream.dictionary.set(CosName("S"), .Integer(tables.pageTableLength as I64))
+        if let at = tables.outlineTableOffset {
+            hintStream.dictionary.set(CosName("O"), .Integer(at as I64))
+        }
+
         let hintWriter = try LinearizedLayout.writer(count, settings)
         try hintWriter.writeStream(hintStream, as: ObjectReference(number: hints))
         let hintAt = hintWriter.entries[hints - 1]!.fields.1
@@ -323,6 +330,11 @@ struct LinearizedLayout {
             pages.append(HintTables.Page(objectCount: others[index].count, length: length, shared: needed[index + 1].compactMap { places[$0] }))
         }
 
+        var run: HintTables.Run? = none
+        if let root = outline.first {
+            run = HintTables.Run(firstNumber: numbers[root]!, firstOffset: offset(root, numbers, writer) + front, objectCount: outline.count, length: outline.reduce(0) { $0 + lengths[$1]! })
+        }
+
         return HintTables(
             firstPageOffset: start + front,
             pages: pages,
@@ -330,6 +342,7 @@ struct LinearizedLayout {
             firstSharedOffset: shared.isEmpty ? 0 : offset(shared[0], numbers, writer) + front,
             firstPageShared: first.count,
             sharedLengths: groups.map { lengths[$0]! },
+            outline: run,
         )
     }
 

@@ -54,3 +54,20 @@ fn whatIsNoTableIsNone() {
     let noise = U8[](repeating: 0xFF, count: 200)
     expect(HintTables.decode(noise, sharedAt: 60, pageCount: 3) == none)
 }
+
+@test
+fn theOutlinesTableComesLast() {
+    var given = tables([HintTables.Page(objectCount: 1, length: 9, shared: [])], [9])
+    expect(given.outlineTableOffset == none)
+    let before = given.encoded
+    given.outline = HintTables.Run(firstNumber: 5, firstOffset: 0x1234, objectCount: 2, length: 300)
+    let at = require(given.outlineTableOffset)
+    let bytes = given.encoded
+    expect(at == before.count && bytes[0..<at].toArray() == before)
+    let run: U8[] = [0, 0, 0, 5, 0, 0, 0x12, 0x34, 0, 0, 0, 2, 0, 0, 1, 44]
+    expect(bytes[at..<bytes.count].toArray() == run)
+    expect(HintTables.decode(bytes, sharedAt: given.pageTableLength, outlineAt: at, pageCount: 1) == given)
+    for wrong in [-1, at + 1, bytes.count + 1] {
+        expect(HintTables.decode(bytes, sharedAt: given.pageTableLength, outlineAt: wrong, pageCount: 1) == none)
+    }
+}
