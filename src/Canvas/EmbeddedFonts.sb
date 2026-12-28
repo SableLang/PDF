@@ -3,7 +3,7 @@ module Pdf.Canvas
 import Anbu.Draw.{ FontHandle }
 import Pdf.Cos.{ CosWriter }
 import Pdf.Fonts.{ EmbeddedFace, EmbeddedGlyph, FontEmbedder }
-import Sable.Drawing.{ GlyphID }
+import Sable.Drawing.{ Font, GlyphID }
 import Sable.IO
 
 /// The fonts of a `FontTable` embedded in the file a `PdfBackEnd` writes, by
@@ -60,6 +60,8 @@ public final class EmbeddedFonts<W: Writer>: PdfFontResolver {
         faces[handle.id] = face
         return try embedder.show(GlyphID(U16(id)), of: face, text: text, into: writer)
     }
+
+    public fn font(for handle: FontHandle) -> Font? => table.font(for: handle)
 
     /// The fonts written, once every page has been played.
     public fn finish() throws {

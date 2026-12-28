@@ -2,6 +2,7 @@ module Pdf.Canvas
 
 import Anbu.Draw.{ FontHandle }
 import Pdf.Fonts.{ EmbeddedGlyph }
+import Sable.Drawing.{ Font }
 
 /// What the PDF back end asks of the fonts a page's glyph runs are in, to
 /// write a run as text (`TJ` under `Tf`, ISO 32000-2 9.4.3): each glyph's
@@ -35,8 +36,14 @@ public protocol PdfFontResolver {
     /// Whether a glyph 0, which stands for a character the font does not
     /// have, is left out; it is drawn unless a resolver says otherwise.
     var hidesMissingGlyphs: Bool { get }
+
+    /// The font itself, whose colour glyphs are drawn as pictures; none, as
+    /// unless a resolver says otherwise, shows every glyph by its outline.
+    fn font(for handle: FontHandle) -> Font?
 }
 
 extension PdfFontResolver {
     public var hidesMissingGlyphs: Bool => false
+
+    public fn font(for handle: FontHandle) -> Font? => none
 }

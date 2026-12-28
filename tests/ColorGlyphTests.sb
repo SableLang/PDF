@@ -1,0 +1,51 @@
+module ColorGlyphTests
+
+// Colour glyphs (emoji) in a PDF: pictures in the font's own colours, each
+// embedded once, the text still read (#9). The font is Anbu's test font, a
+// glyph for each kind of colour table.
+
+import Pdf
+import Pdf.Canvas
+import Pdf.Layout
+import Pdf.Testing
+import Pdf.Text
+import Sable.IO
+import Sable.Testing
+
+fn pdf(_ build: @escaping (TextDescriptor) -> Void) throws -> PdfInspector {
+    try FontManager.registerFontFromBinaryData(try File.readBytes("tests/data/emoji/AnbuTestEmoji.ttf"))
+    let settings = DocumentSettings()
+    settings.compressDocument = false
+    return PdfInspector(try Document.create { container in
+        container.page { page in
+            page.size(200, 100)
+            page.content().text(build)
+        }
+    }.withSettings(settings).generatePdf())
+}
+
+fn drawn(_ page: InspectedPage) -> Int => page.operators.filter { $0 == "Do" }.count
+
+@test
+fn anEmojiIsAPictureWithItsText() throws {
+    let file = try pdf { text in
+        _ = text.span("Go 😀 on").fontFamily("Anbu Test Emoji", "Lato").fontSize(20)
+    }
+
+    let page = file.page(0)
+    expect(drawn(page) == 1, "\(page.operators)")
+    // The glyph itself is there too, unseen, for readers that take the text
+    // from what is shown.
+    expect(page.operators.contains("Tr"))
+    expect(page.text.contains("😀") && page.text.contains("Go") && page.text.contains("on"), page.text)
+}
+
+@test
+fn aPictureIsEmbeddedOnceForItsSize() throws {
+    let file = try pdf { text in
+        text.span("😀😀").fontFamily("Anbu Test Emoji").fontSize(20)
+        text.span("😀").fontFamily("Anbu Test Emoji").fontSize(20).fontColor(Colors.Red.medium)
+    }
+
+    expect(drawn(file.page(0)) == 3 && file.page(0).imageNames.count == 1, "\(file.page(0).imageNames)")
+}

@@ -3,7 +3,7 @@ module Pdf.Canvas
 import Sable.Drawing
 import Sable.IO
 import Sable.Math.Geometry
-import Anbu.Draw.{ DrawCommand, DrawGeometry, DrawList, DrawPath, DrawSlice, FontHandle, ImageHandle, ImageResolver }
+import Anbu.Draw.{ DrawCommand, DrawGeometry, DrawList, DrawPath, DrawSlice, FontHandle, ImageHandle, ImageResolver, GlyphPicture }
 import Anbu.Draw as Draw
 import Pdf.Cos
 import Pdf.Fonts.{ EmbeddedGlyph }
@@ -28,7 +28,7 @@ import Sable.Text
 /// | `PushLayer` / `PopLayer` | an isolated transparency group, a form XObject drawn with `/ca` and `/BM` (11.4, 11.6.6) |
 /// | `DrawImage` | an image XObject through `Pdf.Images`' `ImageEmbedder`, each image once, placed with `cm` and `Do` (8.9.4) |
 /// | `DrawShadow` | unblurred, its path filled; blurred, an image of its colour whose `/SMask` is its coverage rasterised at `rasterDpi` (11.6.5.3) |
-/// | `DrawGlyphs` | `BT`, `Tf`, `Tm`, `TJ`, `ET` in the font `fonts` gives, with `/ActualText` where a cluster is not one glyph of one character (9.4, 14.9.4) |
+/// | `DrawGlyphs` | `BT`, `Tf`, `Tm`, `TJ`, `ET` in the font `fonts` gives, with `/ActualText` where a cluster is not one glyph of one character (9.4, 14.9.4); a colour glyph as an image, itself unseen over it (`3 Tr`, 9.3.6) for its text |
 /// | `PushMarker` / `PopMarker` | with a `ContentMarking`, `BDC` / `EMC` around what is drawn between them (14.6); nothing without |
 ///
 /// The page is the canvas's, y down from the top left, under the flip the
@@ -95,6 +95,9 @@ public final class PdfBackEnd<W: Writer> {
     // Each image drawn, by its handle's id, as embedded and as named.
     var embedded: [U64: EmbeddedImage]
 
+    // Each colour glyph drawn, as embedded.
+    var pictures: [PictureKey: EmbeddedPicture]
+
     // The state of the list being played: the writers, the page's first,
     // each layer's after it; what each push opened; the matrix in force.
     var writers: ContentWriter[]
@@ -117,6 +120,7 @@ public final class PdfBackEnd<W: Writer> {
         self.scanned = 0
         self.aliases = [:]
         self.embedded = [:]
+        self.pictures = [:]
         self.writers = []
         self.levels = []
         self.matrix = .identity
@@ -636,10 +640,40 @@ public final class PdfBackEnd<W: Writer> {
         var glyphs: ContentGlyph[] = []
         glyphs.reserveCapacity(run.count)
         var shownIn: EmbeddedGlyph? = none
+        let colours = resolver.font(for: font).filter { $0.hasColorGlyphs }
         for offset in 0..<run.count {
             let placed = list.glyph(at: run.first + offset)
             if placed.id == 0 && resolver.hidesMissingGlyphs {
                 continue
+            }
+
+            if let face = colours, let picture = try picture(of: placed.id, font, face, size, paint) {
+                if let last = shownIn {
+                    try show(glyphs, at: origin, in: last, size: size, paint: paint)
+                    glyphs = []
+                    shownIn = none
+                }
+
+                // Unseen, the glyph itself is what a reader finds and copies;
+                // a font of pictures alone has none to show.
+                let reading = texts.text[offset]
+                var unseen: EmbeddedGlyph? = none
+                if !reading.isEmpty && (face.table("glyf") != none || face.outlineFormat == .Cff) {
+                    unseen = try resolver.glyph(placed.id, in: font, text: reading)
+                }
+
+                try show(picture, at: placed.position, size: size, paint: paint, text: unseen == none ? reading : "")
+                if let shown = unseen {
+                    content.setRenderMode(.Invisible)
+                    try show([ContentGlyph(code: shown.code, x: 0, width: shown.width, text: reading, actualText: texts.actual[offset] || shown.needsActualText)], at: placed.position, in: shown, size: size, paint: .Solid(.black))
+                    content.setRenderMode(.Fill)
+                }
+
+                continue
+            }
+
+            if shownIn == none {
+                origin = placed.position
             }
 
             guard let shown = try resolver.glyph(placed.id, in: font, text: texts.text[offset]) else {
@@ -667,6 +701,73 @@ public final class PdfBackEnd<W: Writer> {
 
         if let last = shownIn {
             try show(glyphs, at: origin, in: last, size: size, paint: paint)
+        }
+    }
+
+    // The glyph's picture, if it is one of colour (an emoji), made for its
+    // size at `rasterDpi` and embedded once. `Anbu.Draw.GlyphPicture` makes
+    // it, from whichever colour table the font has, as it does for the raster
+    // back end.
+    fn picture(of id: U32, _ handle: FontHandle, _ font: Font, _ size: F32, _ paint: Paint) throws -> EmbeddedPicture? {
+        if id > 0xFFFF {
+            return none
+        }
+
+        let glyph = GlyphID(U16(id))
+        if !font.isColorGlyph(glyph) {
+            return none
+        }
+
+        var ink = Color.black
+        if case .Solid(let colour) = paint {
+            ink = Color(r: colour.r, g: colour.g, b: colour.b)
+        }
+
+        // The resolution on the page, under the matrix's scale.
+        let scale = matrix.determinant.abs().squareRoot()
+        let wanted = (size * rasterDpi / 72 * (scale > 0 && scale.isFinite ? scale : 1)).rounded(.Up)
+        let ppem = wanted >= F32(GlyphPicture.largest) ? GlyphPicture.largest : (wanted >= 1 ? Int(wanted) : 1)
+        // One with nothing in the text's colour is kept under black.
+        let plain = PictureKey(font: handle.id, glyph: id, ppem: ppem, ink: Color.black.rgba8)
+        let key = PictureKey(font: handle.id, glyph: id, ppem: ppem, ink: ink.rgba8)
+        if let known = pictures[key] {
+            return known
+        }
+
+        if let known = pictures[plain], !known.usesInk {
+            return known
+        }
+
+        guard let drawn = GlyphPicture.of(glyph, in: font, ppem: ppem, ink: ink) else {
+            return none
+        }
+
+        let made = EmbeddedPicture(image: try embedder.embed(drawn.image, into: writer), left: drawn.left, top: drawn.top, ppem: drawn.ppem, width: drawn.image.width, height: drawn.image.height, usesInk: drawn.usesInk)
+        pictures[drawn.usesInk ? key : plain] = made
+        return made
+    }
+
+    // A colour glyph drawn with its origin at the point, its text, if any is
+    // given, about it as `/ActualText` (14.9.4); of the paint only the alpha
+    // counts.
+    fn show(_ picture: EmbeddedPicture, at origin: PointF, size: F32, paint: Paint, text: String) throws {
+        var alpha: F32 = 1
+        if case .Solid(let colour) = paint {
+            alpha = colour.a
+        }
+
+        if !text.isEmpty {
+            var properties = CosDictionary()
+            properties.set(CosName("ActualText"), .text(text))
+            try content.beginMarkedContent(CosName("Span"), properties: properties)
+        }
+
+        let pixel = size / F32(picture.ppem)
+        let area = RectF(x: origin.x + F32(picture.left) * pixel, y: origin.y - F32(picture.top) * pixel, width: F32(picture.width) * pixel, height: F32(picture.height) * pixel)
+        let name = content.resourceName(for: .Reference(standIn(picture.image.reference)), as: .Image)
+        try picture.image.draw(on: content, named: name, in: area, alpha: alpha)
+        if !text.isEmpty {
+            try content.endMarkedContent()
         }
     }
 
@@ -817,6 +918,28 @@ union ReplayLevel {
     // shows nothing.
     Mask(MaskKind)
     Masked(SoftMask?)
+}
+
+// A colour glyph's picture is one for a font, a glyph, a size in pixels and
+// the text's colour, which some have parts in.
+@derive(Equatable, Hashable)
+struct PictureKey {
+    let font: U64
+    let glyph: U32
+    let ppem: Int
+    let ink: Rgba8
+}
+
+// A colour glyph's picture in the file, and its place from the glyph's
+// origin, in its own pixels.
+struct EmbeddedPicture {
+    let image: EmbeddedImage
+    let left: Int
+    let top: Int
+    let ppem: Int
+    let width: Int
+    let height: Int
+    let usesInk: Bool
 }
 
 // Each glyph's text in a run, and whether it is `/ActualText`.
