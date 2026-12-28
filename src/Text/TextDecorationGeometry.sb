@@ -1,0 +1,116 @@
+module Pdf.Text
+
+import Pdf.Canvas
+import Sable.Drawing.{ Color, Font, Path2D, PointF, SizeF }
+
+/// Where the lines under, over and through a text are and how thick, from
+/// its font: SkParagraph's `Decorations.cpp` (Skia, BSD licence), which
+/// QuestPDF draws with.
+///
+/// All three lines are as thick as the font's underline (`post`'s
+/// underlineThickness), or a fourteenth of the size where it gives none,
+/// times the style's factor, and are drawn about these places, measured down
+/// from the baseline:
+///
+/// - under: where the font puts its underline, or its descent where it says
+///   nothing;
+/// - over: the font's ascent;
+/// - through: the font's strikeout position, or half its x-height, or a third
+///   of its ascent.
+///
+/// ```sable
+/// import Sable.Drawing
+///
+/// let font = try! Font.load("tests/fonts/SableTestSans.ttf")
+/// let geometry = TextDecorationGeometry(font: font, size: 20, thickness: 2)
+/// assert(geometry.thickness > 0 && geometry.underline > 0 && geometry.strikethrough < 0 && geometry.overline < geometry.strikethrough)
+/// ```
+@derive(Equatable, Debug)
+package struct TextDecorationGeometry {
+    /// How thick each line is.
+    package let thickness: F32
+
+    /// Where the middle of each is, down from the baseline.
+    package let underline: F32
+    package let overline: F32
+    package let strikethrough: F32
+
+    // A fourteenth of the size, which dashes and dots are in proportion to.
+    let unit: F32
+
+    /// Of the font at a size, `thickness` times as thick as it says.
+    package init(font: Font, size: F32, thickness factor: F32) {
+        let scale = font.metrics.scale(forSize: size)
+        unit = size / 14
+        thickness = (font.underlineThickness > 0 ? F32(font.underlineThickness) * scale : size / 14) * factor
+        underline = font.underlinePosition < 0 ? -F32(font.underlinePosition) * scale : -F32(font.metrics.descender) * scale
+        let ascent = F32(font.metrics.ascender) * scale
+        overline = -ascent
+        var through = -ascent / 3
+        if let struck = font.os2?.strikeoutPosition, struck > 0 {
+            through = -F32(struck) * scale
+        } else if let height = font.metrics.xHeight, height > 0 {
+            through = -F32(height) * scale / 2
+        }
+
+        strikethrough = through
+    }
+
+    /// Draws the lines a style asks for along a stretch of text.
+    package fn paint(_ style: TextStyle, on canvas: any DrawingCanvas, left: F32, right: F32, baseline: F32) {
+        let color = style.decorationColor ?? .black
+        let kind = style.decorationStyle ?? .Solid
+        if style.hasUnderline == true {
+            line(kind, color, canvas, left, right, baseline + underline)
+        }
+
+        if style.hasOverline == true {
+            line(kind, color, canvas, left, right, baseline + overline)
+        }
+
+        if style.hasStrikethrough == true {
+            line(kind, color, canvas, left, right, baseline + strikethrough)
+        }
+    }
+
+    fn line(_ kind: TextDecorationStyle, _ color: Color, _ canvas: any DrawingCanvas, _ left: F32, _ right: F32, _ y: F32) {
+        match kind {
+            case .Solid => bar(color, canvas, left, right, y)
+            case .Double => {
+                bar(color, canvas, left, right, y)
+                // 3 points below, as Skia has it, or further where that
+                // would make one line of the two.
+                bar(color, canvas, left, right, y + (thickness * 2).max(other: 3))
+            }
+            case .Dotted => canvas.drawLine(from: PointF(x: left, y: y), to: PointF(x: right, y: y), paint: CanvasPaint(color: color, strokeWidth: thickness, dash: [unit, 1.5 * unit]))
+            case .Dashed => canvas.drawLine(from: PointF(x: left, y: y), to: PointF(x: right, y: y), paint: CanvasPaint(color: color, strokeWidth: thickness, dash: [4 * unit, 2 * unit]))
+            case .Wavy   => canvas.drawPath(wave(left, right, y), paint: CanvasPaint(color: color, strokeWidth: thickness))
+        }
+    }
+
+    fn bar(_ color: Color, _ canvas: any DrawingCanvas, _ left: F32, _ right: F32, _ y: F32) {
+        canvas.drawRectangle(at: PointF(x: left, y: y - thickness / 2), size: SizeF(width: right - left, height: thickness), paint: CanvasPaint(color: color))
+    }
+
+    // Half waves two thicknesses long, up and down in turn, the last cut
+    // where the text ends (`Decorations::calculateWaves`).
+    fn wave(_ left: F32, _ right: F32, _ y: F32) -> Path2D {
+        var path = Path2D()
+        path.moveTo(PointF(x: left, y: y))
+        var x = left
+        var up = true
+        while x + thickness * 2 < right {
+            path.quadTo(PointF(x: x + thickness, y: up ? y - thickness : y + thickness), PointF(x: x + thickness * 2, y: y))
+            x += thickness * 2
+            up = !up
+        }
+
+        let rest = right - x
+        if rest > 0 {
+            let side: F32 = up ? -1 : 1
+            path.quadTo(PointF(x: x + rest / 2, y: y + side * rest / 2), PointF(x: right, y: y + side * (rest - rest * rest / (thickness * 2))))
+        }
+
+        return path
+    }
+}

@@ -1,0 +1,426 @@
+module Pdf.Text
+
+import Anbu.Layout.{ LayoutNodeId, LayoutSize, LayoutStyle, LayoutTree, LineAlign, StyleLength, UnicodeBidi, WritingDirection }
+import Anbu.Text.{ InlineParagraph, LineWrapper, TextLayout, WrappedLine }
+import Pdf.Canvas
+import Pdf.Layout.{ Size }
+import Sable.Drawing.{ PointF, RectF, SizeF }
+import Sable.Text
+
+/// Text in several styles, with boxes among it, broken into lines at a
+/// width: what QuestPDF has SkParagraph do.
+///
+/// `Anbu.Layout`'s inline formatting context breaks, orders and aligns the
+/// lines: the paragraph is a block of it, each span a text leaf and each box
+/// an atomic one. How tall a line is follows SkParagraph and not CSS, so it
+/// is computed here from what is on it: the walk is given lines a point
+/// tall, and its answer read as which line each piece is on.
+///
+/// - Lines are filled greedily, at UAX #14's opportunities; a word wider
+///   than a whole line is broken between characters, as every word of a span
+///   with `breakAnywhere` is.
+/// - White space at a line's end hangs: it is not in the line's width.
+/// - A line is as tall as the tallest of its spans, each its fonts' ascent,
+///   descent and line gap, or that scaled to its `lineHeight` times its size.
+///
+/// ```sable
+/// var builder = ParagraphBuilder(fonts: DocumentFonts())
+/// builder.addText("The quick brown fox", style: .libraryDefault)
+/// let paragraph = try! builder.build()
+/// paragraph.layout(width: 60)
+/// assert(paragraph.lines.count == 2 && paragraph.lines[1].top == paragraph.lines[0].bottom)
+/// assert(paragraph.size.width <= 60)
+/// ```
+package final class Paragraph {
+    /// How much wider than its width a line may be: what adding up its
+    /// pieces in another order may come to, so that a paragraph laid out in
+    /// the width it said it has breaks the same.
+    package static let slack: F32 = 0.005
+
+    /// Its text, a box being U+FFFC.
+    package let text: String
+
+    /// How it is laid out.
+    package let options: ParagraphOptions
+
+    let parts: ParagraphPart[]
+    let boxCount: Int
+    let fonts: DocumentFonts
+    var laidOutAt: F32? = none
+    var pieces: ParagraphPiece[] = []
+
+    /// The lines, at the width of the last `layout(width:)`.
+    package private(set) var lines: ParagraphLine[] = []
+
+    /// How wide the widest line is, and how tall they are together.
+    package private(set) var size: Size = .zero
+
+    /// Where each box is, in the order they were added; none for one that is
+    /// on no line kept.
+    package private(set) var placeholderRects: RectF?[] = []
+
+    init(_ text: String, parts: ParagraphPart[], boxCount: Int, options: ParagraphOptions, fonts: DocumentFonts) {
+        self.text = text
+        self.parts = parts
+        self.boxCount = boxCount
+        self.options = options
+        self.fonts = fonts
+    }
+
+    /// The families its styles name that there are none of, once each.
+    package var missingFamilies: String[] {
+        get {
+            var found: String[] = []
+            for part in parts {
+                if case .Span(let span) = part {
+                    for family in span.fonts.missing {
+                        if !found.contains(family) {
+                            found.append(family)
+                        }
+                    }
+                }
+            }
+
+            return found
+        }
+    }
+
+    /// The characters no font of theirs draws, once each, in the order they
+    /// are first met: not white space, nor what is never drawn.
+    package var unresolvedCodePoints: Int[] {
+        get {
+            var found: Int[] = []
+            for part in parts {
+                guard case .Span(let span) = part else {
+                    continue
+                }
+
+                for range in span.fonts.chain.uncovered(span.text) {
+                    for character in span.text[range].toString() {
+                        let code = Int(character.codePoint)
+                        if ParagraphPiece.isSeen(character) && !character.isWhitespace && !span.fonts.chain.uncovered("\(character)").isEmpty && !found.contains(code) {
+                            found.append(code)
+                        }
+                    }
+                }
+            }
+
+            return found
+        }
+    }
+
+    // Whether a line may end between two spans.
+    static fn breaks(between before: ParagraphSpan, and after: ParagraphSpan) -> Bool {
+        return InlineParagraph.breaks(between: before.inline.shaped.text, and: after.inline.shaped.text, style: before.inline.style)
+    }
+
+    // ---- Layout --------------------------------------------------------------
+
+    /// Breaks it into lines of the width. The same width again, within a
+    /// hundredth of a point, does nothing.
+    package fn layout(width: F32) {
+        if let known = laidOutAt, (known - width).abs() < 0.01 {
+            return
+        }
+
+        laidOutAt = width
+        lines = []
+        pieces = []
+        size = .zero
+        placeholderRects = RectF?[](repeating: none, count: boxCount)
+        if parts.isEmpty || options.maxLines == 0 {
+            return
+        }
+
+        let walk = ParagraphWalk(parts, options: options, width: width)
+        var ellipsis: ParagraphSpan? = none
+        if let most = options.maxLines, walk.lineCount > most {
+            ellipsis = makeEllipsis(walk, line: most - 1)
+            walk.clamp(to: most, ellipsis: ellipsis?.inline.width ?? 0)
+        }
+
+        settle(walk, ellipsis)
+    }
+
+    // The ellipsis, in the style of the last text on the line it ends.
+    fn makeEllipsis(_ walk: ParagraphWalk, line: Int) -> ParagraphSpan? {
+        if options.ellipsis.isEmpty {
+            return none
+        }
+
+        var style: TextStyle? = none
+        for placed in walk.texts() {
+            if placed.line <= line {
+                style = placed.span.style
+            }
+        }
+
+        guard let chosen = style, let found = try? fonts.fonts(for: chosen, drawing: options.ellipsis) else {
+            return none
+        }
+
+        return ParagraphSpan(options.ellipsis, start: 0, style: chosen, fonts: found, rightToLeft: options.direction == .RightToLeft)
+    }
+
+    // How tall each line is and where everything is on it.
+    fn settle(_ walk: ParagraphWalk, _ ellipsis: ParagraphSpan?) {
+        let count = options.maxLines == none ? walk.lineCount : walk.lineCount.min(other: options.maxLines!)
+        let texts = walk.texts().filter { $0.line < count }
+        let boxes = walk.boxes().filter { $0.line < count }
+
+        // How far the text reaches, then the boxes against it.
+        var above = F32[](repeating: 0, count: count)
+        var below = F32[](repeating: 0, count: count)
+        var ends = Int[](repeating: 0, count: count)
+        var measured = Bool[](repeating: false, count: count)
+        for placed in texts {
+            let reach = placed.span.extent(from: placed.piece.start, to: placed.piece.end)
+            let k = placed.line
+            above[k] = measured[k] ? above[k].max(other: reach.above) : reach.above
+            below[k] = measured[k] ? below[k].max(other: reach.below) : reach.below
+            measured[k] = true
+            ends[k] = ends[k].max(other: placed.span.start + placed.piece.end)
+        }
+
+        let textAbove = above
+        let textBelow = below
+        for box in boxes {
+            let k = box.line
+            let reach = Paragraph.reach(box.alignment, height: box.height, above: textAbove[k], below: textBelow[k])
+            above[k] = above[k].max(other: reach.above)
+            below[k] = below[k].max(other: reach.below)
+            ends[k] = ends[k].max(other: box.start + 3)
+        }
+
+        var baselines: F32[] = []
+        var tops: F32[] = []
+        var y: F32 = 0
+        for k in 0..<count {
+            tops.append(y)
+            baselines.append(y + above[k])
+            y += above[k] + below[k]
+            ends[k] = contentEnd(ends[k])
+        }
+
+        var lefts = F32[](repeating: .infinity, count: count)
+        var rights = F32[](repeating: -F32.infinity, count: count)
+        for box in boxes {
+            let k = box.line
+            let reach = Paragraph.reach(box.alignment, height: box.height, above: textAbove[k], below: textBelow[k])
+            placeholderRects[box.index] = RectF(x: box.left, y: baselines[k] - reach.above, width: box.width, height: box.height)
+            lefts[k] = lefts[k].min(other: box.left)
+            rights[k] = rights[k].max(other: box.left + box.width)
+        }
+
+        for made in place(texts, baselines, ends) {
+            pieces.append(made)
+        }
+
+        if let mark = ellipsis, let at = ellipsisPlace(walk, texts, mark, count - 1) {
+            pieces.append(Paragraph.placed(mark, line: count - 1, at: PointF(x: at, y: baselines[count - 1] + mark.shift)))
+        }
+
+        for piece in pieces {
+            for stretch in piece.stretches() {
+                lefts[piece.line] = lefts[piece.line].min(other: stretch.left)
+                rights[piece.line] = rights[piece.line].max(other: stretch.right)
+            }
+        }
+
+        var widest: F32 = 0
+        for k in 0..<count {
+            let width = rights[k] > lefts[k] ? rights[k] - lefts[k] : 0
+            widest = widest.max(other: width)
+            lines.append(ParagraphLine(top: tops[k], bottom: tops[k] + above[k] + below[k], baseline: baselines[k], left: lefts[k].isFinite ? lefts[k] : 0, width: width))
+        }
+
+        size = Size(width: widest, height: y)
+    }
+
+    // The pieces of text, each span's lines laid out at their places.
+    fn place(_ texts: PlacedText[], _ baselines: F32[], _ ends: Int[]) -> ParagraphPiece[] {
+        var made: ParagraphPiece[] = []
+        var first = 0
+        while first < texts.count {
+            let span = texts[first].span
+            var last = first
+            while last < texts.count && texts[last].span === span {
+                last += 1
+            }
+
+            var placed: WrappedLine[] = []
+            var origins: PointF[] = []
+            var spacing: F32[] = []
+            var levels: Int[] = []
+            var pens: F32[] = []
+            for at in first..<last {
+                let piece = texts[at].piece
+                placed.append(span.inline.line(from: piece.start, to: piece.end, origin: piece.origin, hyphenated: piece.isHyphenated, isCut: piece.elidedFrom >= 0, isBroken: piece.isBroken))
+                origins.append(PointF(x: texts[at].left, y: baselines[texts[at].line] + span.shift))
+                spacing.append(piece.spacing)
+                levels.append(piece.level)
+                pens.append(piece.origin)
+            }
+
+            let layout = TextLayout(
+                span.inline.shaped,
+                placed: placed,
+                at: origins,
+                spacing: spacing.contains(where: { $0 > 0 }) ? spacing : [],
+                levels: levels.contains(where: { $0 >= 0 }) ? levels : [],
+                pens: pens,
+                style: span.inline.style
+            )
+            for at in first..<last {
+                let piece = texts[at].piece
+                let line = texts[at].line
+                var end = piece.end.min(other: ends[line] - span.start)
+                if piece.elidedFrom >= 0 {
+                    end = end.min(other: piece.elidedFrom)
+                }
+
+                made.append(ParagraphPiece(span, line: line, layout: layout, index: at - first, end: end, endsLine: end + span.start == ends[line]))
+            }
+
+            first = last
+        }
+
+        return made
+    }
+
+    // Where the ellipsis starts: after the text it cuts, on the left of it in
+    // a line from right to left, or where the walk put it after a box.
+    fn ellipsisPlace(_ walk: ParagraphWalk, _ texts: PlacedText[], _ mark: ParagraphSpan, _ line: Int) -> F32? {
+        for index in 0..<texts.count {
+            if texts[index].line != line || !texts[index].piece.ellipsis {
+                continue
+            }
+
+            for piece in pieces {
+                if piece.line != line || piece.span !== texts[index].span {
+                    continue
+                }
+
+                let own = piece.layout.lines[piece.index]
+                let rightToLeft = own.direction == .RightToLeft
+                let stretches = piece.stretches()
+                if stretches.isEmpty {
+                    return rightToLeft ? own.x + own.advance - mark.inline.width : own.x
+                }
+
+                return rightToLeft ? stretches[0].left - mark.inline.width : stretches[stretches.count - 1].right
+            }
+        }
+
+        return walk.ellipsisAfterBox()
+    }
+
+    static fn placed(_ span: ParagraphSpan, line: Int, at origin: PointF) -> ParagraphPiece {
+        let whole = span.inline.line(from: 0, to: span.inline.count)
+        let layout = TextLayout(span.inline.shaped, placed: [whole], at: [origin], style: span.inline.style)
+        return ParagraphPiece(span, line: line, layout: layout, index: 0, end: .max)
+    }
+
+    // How far a box reaches above the baseline and below it, the text of its
+    // line reaching as far as given.
+    static fn reach(_ alignment: TextInjectedElementAlignment, height: F32, above: F32, below: F32) -> (above: F32, below: F32) {
+        return match alignment {
+            case .AboveBaseline => (above: height, below: 0)
+            case .BelowBaseline => (above: 0, below: height)
+            case .Top           => (above: above, below: height - above)
+            case .Bottom        => (above: height - below, below: below)
+            case .Middle        => (above: (above - below + height) / 2, below: (below - above + height) / 2)
+        }
+    }
+
+    // Where the content of a line that ends at the offset does: before the
+    // white space that hangs there.
+    fn contentEnd(_ end: Int) -> Int {
+        var at = String.Index(utf8Offset: end)
+        while at > text.startIndex {
+            let before = text.index(before: at)
+            if !Paragraph.hangs(text[before]) {
+                break
+            }
+
+            at = before
+        }
+
+        return at.utf8Offset
+    }
+
+    // As Anbu.Text's lines have it: white space that is not a no-break one,
+    // and what ends a line.
+    static fn hangs(_ character: Char) -> Bool {
+        let code = character.codePoint
+        return code == 0x20 || (code >= 0x09 && code <= 0x0D) || code == 0x85 || code == 0x2028 || code == 0x2029
+            || (code >= 0x1680 && code != 0x2007 && code != 0x202F && character.generalCategory == .SpaceSeparator)
+    }
+
+    // ---- Queries -------------------------------------------------------------
+
+    /// The rectangles of a range of its text: on each line it is on, one for
+    /// each stretch of it that nothing parts, as tall as the line.
+    package fn rects(for range: Range<String.Index>) -> RectF[] {
+        let from = range.lowerBound.utf8Offset
+        let to = range.upperBound.utf8Offset
+        var found: (line: Int, left: F32, right: F32)[] = []
+        for piece in pieces {
+            // The ellipsis is no part of the text.
+            if piece.end == .max {
+                continue
+            }
+
+            for stretch in piece.stretches(from: from - piece.span.start, to: to - piece.span.start) {
+                if let last = found.last, last.line == piece.line && (last.right - stretch.left).abs() < 0.01 {
+                    found[found.count - 1].right = stretch.right
+                } else {
+                    found.append((line: piece.line, left: stretch.left, right: stretch.right))
+                }
+            }
+        }
+
+        return found.map { RectF(x: $0.left, y: lines[$0.line].top, width: $0.right - $0.left, height: lines[$0.line].height) }
+    }
+
+    // ---- Painting ------------------------------------------------------------
+
+    /// Draws the lines of the range where they are: of each, the
+    /// backgrounds, then the glyphs, then the decorations.
+    package fn paint(on canvas: any DrawingCanvas, lines range: Range<Int>) {
+        var byLine = ParagraphPiece[][](repeating: [], count: lines.count)
+        for piece in pieces {
+            byLine[piece.line].append(piece)
+        }
+
+        for k in range {
+            for piece in byLine[k] {
+                guard let color = piece.span.style.backgroundColor, color.a > 0 else {
+                    continue
+                }
+
+                for stretch in piece.stretches() {
+                    canvas.drawRectangle(at: PointF(x: stretch.left, y: lines[k].top), size: SizeF(width: stretch.right - stretch.left, height: lines[k].height), paint: CanvasPaint(color: color))
+                }
+            }
+
+            for piece in byLine[k] {
+                for run in piece.glyphRuns() {
+                    canvas.drawGlyphRun(run)
+                }
+            }
+
+            for piece in byLine[k] {
+                let style = piece.span.style
+                if style.hasUnderline != true && style.hasOverline != true && style.hasStrikethrough != true {
+                    continue
+                }
+
+                let decoration = TextDecorationGeometry(font: piece.span.font, size: piece.span.size, thickness: style.decorationThickness ?? 1)
+                for stretch in piece.stretches() {
+                    decoration.paint(style, on: canvas, left: stretch.left, right: stretch.right, baseline: lines[k].baseline + piece.span.shift)
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,177 @@
+module Pdf.Text
+
+import Anbu.Layout.{ InlineTextPiece, InlineTextRequest }
+import Anbu.Text.{ InlineParagraph, ParagraphStyle, ShapedText, TextLayout, TextSpacing, WrappedLine }
+import Sable.Drawing.{ Feature, Font }
+import Sable.Math.Geometry
+import Sable.Text
+
+/// A stretch of a paragraph's text in one style, shaped: what `Paragraph`
+/// gives the line walk as one text leaf, and what its pieces are drawn from.
+///
+/// Its size is the style's, six tenths of it for a sub- or superscript, and
+/// `shift` is how far that is lowered.
+///
+/// ```sable
+/// let fonts = DocumentFonts()
+/// let style = TextStyle.default.superscript().resolved(in: .default)
+/// let span = ParagraphSpan("2", start: 0, style: style, fonts: try! fonts.fonts(for: style), rightToLeft: false)
+/// assert((span.size - 7.2).abs() < 0.001 && (span.shift + 4.2).abs() < 0.001)
+/// ```
+package final class ParagraphSpan {
+    /// The text, as it is in the paragraph.
+    package let text: String
+
+    /// Where it starts in the paragraph's text, in UTF-8 bytes.
+    package let start: Int
+
+    /// Its resolved style.
+    package let style: TextStyle
+
+    /// The fonts it is drawn in.
+    package let fonts: TextFonts
+
+    /// The size it is drawn at, and how far below the line's baseline its
+    /// own is.
+    package let size: F32
+    package let shift: F32
+
+    /// Its lines, prepared.
+    package let inline: InlineParagraph
+
+    /// Whether a line may end after it, where text follows; none where
+    /// none does.
+    package var breaksAfter: Bool? = none
+
+    /// Whether text comes right before it.
+    package var followsText = false
+
+    // How far each font of the chain reaches above and below the line's
+    // baseline.
+    let extents: (above: F32, below: F32)[]
+
+    package init(_ text: String, start: Int, style: TextStyle, fonts: TextFonts, rightToLeft: Bool) {
+        let position = style.fontPosition ?? .Normal
+        let full = style.size ?? 12
+        let size = full * position.scale
+        let shift = full * position.shift
+        self.text = text
+        self.start = start
+        self.style = style
+        self.fonts = fonts
+        self.size = size
+        self.shift = shift
+        // Both are factors of the size the style names.
+        let spacing = TextSpacing(letter: (style.letterSpacing ?? 0) * full, word: (style.wordSpacing ?? 0) * full)
+        var features = [Feature("liga"): 0]
+        for setting in style.fontFeatures ?? [] {
+            features[Feature(setting.name)] = setting.enabled ? 1 : 0
+        }
+
+        let written = ParagraphSpan.withoutTabs(text)
+        let reversed = style.direction == .RightToLeft || (rightToLeft && style.direction != .LeftToRight)
+        let direction: TextDirection = reversed ? .RightToLeft : .LeftToRight
+
+        let shaped = ShapedText(written, fonts: fonts.chain, size: size, direction: direction, features: features, spacing: spacing)
+        // Spaces are kept and always hang at a line's end, as SkParagraph
+        // has them.
+        inline = InlineParagraph(shaped, style: ParagraphStyle(wrap: style.breaksAnywhere == true ? .Anywhere : .BreakWord, wordBreak: style.breaksAnywhere == true ? .BreakAll : .Normal, whiteSpace: .PreserveBreaks, spacing: spacing))
+        var extents: (above: F32, below: F32)[] = []
+        for index in 0..<fonts.chain.count {
+            extents.append(ParagraphSpan.extent(of: fonts.chain[index], size: size, lineHeight: style.lineHeight ?? 0, shift: shift))
+        }
+
+        self.extents = extents
+    }
+
+    // A tab is a space: there are no tab stops. Both are one byte.
+    static fn withoutTabs(_ text: String) -> String => text.contains("\t") ? text.replacing("\t", with: " ") : text
+
+    // How far a font's text reaches: its ascent and descent, each with half
+    // of its line gap, scaled in proportion to a line height that is not 0;
+    // SkParagraph's `Run::calculateMetrics`.
+    static fn extent(of font: Font, size: F32, lineHeight: F32, shift: F32) -> (above: F32, below: F32) {
+        let scale = font.metrics.scale(forSize: size)
+        let gap = F32(font.metrics.lineGap) * scale / 2
+        var above = F32(font.metrics.ascender) * scale + gap
+        var below = -F32(font.metrics.descender) * scale + gap
+        let height = above + below
+        if lineHeight > 0 && height > 0 {
+            let factor = lineHeight * size / height
+            above *= factor
+            below *= factor
+        }
+
+        return (above: above - shift, below: below + shift)
+    }
+
+    /// The font its decorations are placed by: its first.
+    package var font: Font => fonts.chain[0]
+
+    /// How far the text between the offsets, the span's own, reaches above
+    /// the line's baseline and below it.
+    package fn extent(from start: Int, to end: Int) -> (above: F32, below: F32) {
+        var found: (above: F32, below: F32)? = none
+        for run in inline.shaped.runs {
+            if run.range.lowerBound.utf8Offset >= end || run.range.upperBound.utf8Offset <= start {
+                continue
+            }
+
+            let own = extents[run.font]
+            if let known = found {
+                found = (above: known.above.max(other: own.above), below: known.below.max(other: own.below))
+            } else {
+                found = own
+            }
+        }
+
+        return found ?? extents[0]
+    }
+
+    /// The letter spacing after the character that ends at the offset, which
+    /// a line that ends there leaves out (CSS Text 3 § 8.1.1).
+    package fn trailingSpacing(before end: Int) -> F32 => inline.style.spacing.trailing(in: text, before: end)
+
+    /// What the line walk asks for: the next piece of the text that fits.
+    /// Every line is told to be one point tall, all of it above the
+    /// baseline: the walk says what is on which line and where along it, and
+    /// `Paragraph` how tall it is.
+    package fn piece(_ request: InlineTextRequest) -> InlineTextPiece {
+        let mayStart = !followsText && inline.breaksBefore
+        let mayEnd = breaksAfter ?? inline.breaksAfter
+        let text = request.wantsText ? inline.shaped.text : none
+        var found: WrappedLine? = none
+        if request.end >= 0 {
+            found = inline.line(from: request.start, to: request.end, origin: request.origin)
+        } else if request.elides {
+            found = inline.cut(from: request.start, room: request.room, origin: request.origin)
+        } else {
+            found = inline.line(from: request.start, room: request.room, closing: request.closing, force: request.force, origin: request.origin)
+        }
+
+        guard let line = found else {
+            return InlineTextPiece(end: request.start, advance: 0, hanging: 0, ascent: 0, descent: 0, isMandatory: false, length: inline.count, breaksBefore: mayStart, breaksAfter: mayEnd, isLeftToRight: inline.isLeftToRight, text: text)
+        }
+
+        let advance = inline.advance(of: line, origin: request.origin)
+        let stretching = inline.expansions(of: line)
+        return InlineTextPiece(
+            end: line.range.upperBound.utf8Offset,
+            advance: advance,
+            hanging: advance - line.advance,
+            ascent: 1,
+            descent: 0,
+            isMandatory: line.isMandatory,
+            length: inline.count,
+            breaksBefore: mayStart,
+            breaksAfter: mayEnd,
+            isLeftToRight: inline.isLeftToRight,
+            text: text,
+            expansions: stretching.content,
+            trailingExpansions: stretching.trailing,
+            hyphen: inline.hyphen(of: line),
+            hyphenAfter: breaksAfter == true ? inline.hyphenAfter : 0,
+            isBroken: line.isCut
+        )
+    }
+}

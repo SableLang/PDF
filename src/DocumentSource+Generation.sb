@@ -85,7 +85,7 @@ extension DocumentSource {
         let settings = self.settings
         let container = DocumentContainer()
         let options = PdfDocumentOptions(compress: settings.compressDocument, rasterDpi: F32(settings.imageRasterDpi))
-        let canvas = PdfDocumentCanvas(sink: writer, options: options, images: container.images)
+        let canvas = PdfDocumentCanvas(sink: writer, options: options, images: container.images, fonts: container.fonts)
         var failure: DocumentError? = none
         do {
             try render(to: canvas, settings: settings, container: container)
@@ -172,6 +172,7 @@ extension DocumentSource {
             rasterDpi: F32(settings.rasterDpi),
             transparentBackground: settings.useTransparentBackground && format != .Jpeg,
             images: container.images,
+            fonts: container.fonts,
             encode: { pixels in
                 return match format {
                     case .Jpeg => Jpeg.encode(pixels, quality: quality)

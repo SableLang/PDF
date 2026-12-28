@@ -1,0 +1,34 @@
+module Pdf.Text
+
+/// One line of a laid-out paragraph, in points from the paragraph's top left
+/// corner.
+///
+/// ```sable
+/// let line = ParagraphLine(top: 10, bottom: 24, baseline: 21, left: 0, width: 40)
+/// assert(line.height == 14)
+/// ```
+@derive(Equatable, Debug)
+package struct ParagraphLine {
+    /// Where it starts and ends, down.
+    package let top: F32
+    package let bottom: F32
+
+    /// Where its letters stand.
+    package let baseline: F32
+
+    /// Where what is drawn of it starts, and how wide that is: without the
+    /// white space at its end.
+    package let left: F32
+    package let width: F32
+
+    package init(top: F32, bottom: F32, baseline: F32, left: F32, width: F32) {
+        self.top = top
+        self.bottom = bottom
+        self.baseline = baseline
+        self.left = left
+        self.width = width
+    }
+
+    /// How tall it is.
+    package var height: F32 => bottom - top
+}

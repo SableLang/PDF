@@ -1,0 +1,462 @@
+module ParagraphTests
+
+// Paragraph, over Anbu's inline formatting context: runs, line breaking,
+// line metrics, alignment, clamping, rectangles and what is painted (#39,
+// #40). Lato at 12 points unless the test says otherwise.
+
+import Sable.Testing
+import Sable.Concurrency
+import Sable.Drawing
+import Sable.Text
+import Pdf.Canvas
+import Pdf.Layout
+import Pdf.Testing
+import Pdf.Text
+
+let plain: TextStyle = .libraryDefault
+
+fn style(_ make: (TextStyle) -> TextStyle) -> TextStyle => make(.default).resolved(in: .default)
+
+fn sans(_ make: (TextStyle) -> TextStyle = { $0 }) -> TextStyle {
+    try! FontManager.registerFontFromFile("tests/fonts/SableTestSans.ttf")
+    return style { make($0.fontFamily("Sable Test Sans")) }
+}
+
+fn laid(_ parts: (String, TextStyle)[], width: F32 = 1000, _ options: ParagraphOptions = ParagraphOptions()) -> Paragraph {
+    var builder = ParagraphBuilder(options, fonts: DocumentFonts())
+    for (text, style) in parts {
+        builder.addText(text, style: style)
+    }
+
+    let paragraph = try! builder.build()
+    paragraph.layout(width: width)
+    return paragraph
+}
+
+fn laid(_ text: String, width: F32 = 1000, _ options: ParagraphOptions = ParagraphOptions()) -> Paragraph => laid([(text, plain)], width: width, options)
+
+fn width(_ text: String, _ style: TextStyle = plain) -> F32 => laid([(text, style)]).size.width
+
+fn operations(_ paragraph: Paragraph, _ lines: Range<Int>? = none) -> CanvasOperation[] {
+    let canvas = OperationRecordingCanvas()
+    paragraph.paint(on: canvas, lines: lines ?? 0..<paragraph.lines.count)
+    return canvas.operations
+}
+
+fn runs(_ paragraph: Paragraph, _ lines: Range<Int>? = none) -> CanvasGlyphRun[] {
+    var found: CanvasGlyphRun[] = []
+    for operation in operations(paragraph, lines) {
+        if case .DrawGlyphRun(let run) = operation {
+            found.append(run)
+        }
+    }
+
+    return found
+}
+
+// Each line's text as a reader takes it.
+fn texts(_ paragraph: Paragraph) -> String[] {
+    return (0..<paragraph.lines.count).map { line in
+        var text = ""
+        for run in runs(paragraph, line..<line + 1) {
+            text += run.text!.toString()
+        }
+
+        return text
+    }
+}
+
+fn near(_ a: F32, _ b: F32, _ by: F32 = 0.02) -> Bool => (a - b).abs() < by
+
+// ---- Runs --------------------------------------------------------------------
+
+@test
+fn oneStyleIsOneRun() {
+    let paragraph = laid([("Hello ", plain), ("world", plain)])
+    let found = runs(paragraph)
+    require(found.count == 1)
+    expect(found[0].text! == "Hello world" && found[0].glyphs.count == 11 && found[0].size == 12)
+    expect(paragraph.lines.count == 1 && paragraph.lines[0].left == 0 && paragraph.size.width == paragraph.lines[0].width)
+    expect(near(found[0].glyphs[0].position.y, paragraph.lines[0].baseline))
+}
+
+@test
+fn stylesFollowEachOtherOnALine() {
+    let paragraph = laid([("ab", plain), ("cd", style { $0.bold().fontSize(20).fontColor(.red) }), ("ef", plain)])
+    let found = runs(paragraph)
+    require(found.count == 3)
+    expect(found.map { $0.text!.toString() } == ["ab", "cd", "ef"] && found[1].size == 20 && found[1].paint == .Solid(.red))
+    expect(found[0].font == found[2].font && found[0].font != found[1].font)
+    expect(found[0].glyphs[0].position.y == found[1].glyphs[0].position.y)
+    expect(near(found[1].glyphs[0].position.x, width("ab")))
+    expect(near(paragraph.size.width, width("ab") + width("cd", style { $0.bold().fontSize(20) }) + width("ef")))
+}
+
+@test
+fn subscriptsAreSmallerAndLower() {
+    let low = runs(laid([("a", plain), ("2", style { $0.`subscript`() })]))
+    let high = runs(laid([("a", plain), ("2", style { $0.superscript() })]))
+    expect(near(low[1].size, 7.2) && near(low[1].glyphs[0].position.y - low[0].glyphs[0].position.y, 3))
+    expect(near(high[1].size, 7.2) && near(high[1].glyphs[0].position.y - high[0].glyphs[0].position.y, -4.2))
+}
+
+@test
+fn ligaturesAreOffUnlessAsked() {
+    expect(runs(laid("fi"))[0].glyphs.count == 2)
+    let joined = runs(laid([("fi", style { $0.enableFontFeature(FontFeatures.standardLigatures) })]))[0]
+    expect(joined.glyphs.count == 1 && joined.text! == "fi" && joined.clusters == [0])
+}
+
+@test
+fn kerningCanBeTurnedOff() {
+    expect(width("AVAVAV") < width("AVAVAV", style { $0.disableFontFeature(FontFeatures.kerning) }) - 1)
+}
+
+@test
+fn spacingWidensCharactersAndWords() {
+    expect(near(width("a b", style { $0.wordSpacing(0.5) }) - width("a b"), 6))
+    // Not after the last of a line.
+    expect(near(width("abc", style { $0.letterSpacing(0.1) }) - width("abc"), 2.4))
+}
+
+@test
+fn whatNoFontDrawsIsNamed() {
+    let paragraph = laid("a\u{200B}日本日 \u{AD}b\n")
+    expect(paragraph.unresolvedCodePoints == [0x65E5, 0x672C], "\(paragraph.unresolvedCodePoints)")
+    expect(laid([("a", style { $0.fontFamily("Nowhere") }), ("b", style { $0.fontFamily("Nowhere").bold() })]).missingFamilies == ["Nowhere"])
+    expect(laid("abc").missingFamilies.isEmpty && laid("abc").unresolvedCodePoints.isEmpty)
+}
+
+// ---- Breaking ----------------------------------------------------------------
+
+@test
+fn wordsAreFilledGreedily() {
+    let paragraph = laid("aaa bbb ccc", width: width("aaa bbb") + 0.01)
+    expect(texts(paragraph) == ["aaa bbb", "ccc"], "\(texts(paragraph))")
+    expect(near(paragraph.size.width, width("aaa bbb")) && paragraph.lines[1].top == paragraph.lines[0].bottom)
+}
+
+@test
+fn aParagraphBreaksTheSameInTheWidthItSaidItHas() {
+    let text = "The quick brown fox jumps over the lazy dog, and then once more over the other one."
+    for width in 40..<120 {
+        let parts = [(text, plain), (" And in bold too, it runs on", style { $0.bold() }), (" to here.", plain)]
+        let first = laid(parts, width: F32(width))
+        let again = laid(parts, width: first.size.width)
+        expect(first.lines.count == again.lines.count && first.size.width <= F32(width) + 0.01, "\(width)")
+    }
+}
+
+@test
+fn lineFeedsEndLines() {
+    let paragraph = laid("a\n\nb\n")
+    expect(texts(paragraph) == ["a", "", "b", ""])
+    expect(near(paragraph.lines[1].height, paragraph.lines[0].height) && paragraph.lines[1].width == 0)
+}
+
+@test
+fn aSoftHyphenIsDrawnOnlyWhereItEndsALine() {
+    let whole = laid("Server\u{AD}datei")
+    expect(texts(whole) == ["Serverdatei"] && runs(whole)[0].glyphs.count == 11)
+    let broken = laid("Server\u{AD}datei", width: width("Server-") + 0.1)
+    expect(texts(broken) == ["Server-", "datei"], "\(texts(broken))")
+    // The hyphen counts: without room for it the word is broken before.
+    let tight = laid("Server\u{AD}datei", width: width("Server") + 0.1)
+    expect(tight.lines[0].width <= width("Server") + 0.11 && texts(tight)[0] != "Server-")
+}
+
+@test
+fn aSoftHyphenAtTheEndOfASpanIsDrawnToo() {
+    let parts = [("Server\u{AD}", plain), ("datei", style { $0.bold() })]
+    expect(texts(laid(parts)) == ["Serverdatei"])
+    expect(texts(laid(parts, width: width("Server-") + 0.1)) == ["Server-", "datei"])
+}
+
+@test
+fn zeroWidthCharactersBreakOrJoinAndDrawNothing() {
+    let narrow = width("house") + 1
+    expect(texts(laid("light\u{200B}house", width: narrow)) == ["light", "house"])
+    let apart = runs(laid("light\u{200B}house"))[0]
+    expect(apart.text! == "lighthouse" && apart.glyphs.count == 10)
+    let joined = laid("ab\u{2060}\u{FEFF}cd")
+    expect(texts(joined) == ["abcd"] && runs(joined)[0].glyphs.count == 4)
+    // A no-break space holds its words together.
+    expect(texts(laid("a b\u{A0}c", width: width("a b") + 1)) == ["a", "b\u{A0}c"])
+}
+
+@test
+fn whiteSpaceHangsAtALinesEnd() {
+    let paragraph = laid("aaa     bbb", width: width("bbb") + 1)
+    expect(paragraph.lines.count == 2 && near(paragraph.lines[0].width, width("aaa")) && texts(paragraph) == ["aaa", "bbb"])
+    expect(near(laid("aaa   ").size.width, width("aaa")) && near(laid([("aaa", plain), ("  ", style { $0.bold() })]).size.width, width("aaa")))
+}
+
+@test
+fn aSpanMayBreakAnywhere() {
+    let free = style { $0.breakAnywhere() }
+    let room = width("aaa bb") + 0.1
+    expect(texts(laid([("aaa bbbb", free)], width: room))[0] == "aaa bb")
+    expect(texts(laid([("aaa bbbb", plain)], width: room)) == ["aaa", "bbbb"])
+    // Only inside that span.
+    let mixed = texts(laid([("aaa ", plain), ("bbbb", free), (" cccc", plain)], width: room))
+    expect(mixed[0] == "aaa bb" && mixed[1] == "bb", "\(mixed)")
+}
+
+@test
+fn aWordWiderThanTheLineIsBrokenInside() {
+    let paragraph = laid("a bbbbbbbbbb", width: width("bbbb") + 0.1)
+    expect(texts(paragraph) == ["a", "bbbb", "bbbb", "bb"], "\(texts(paragraph))")
+    // One character is never broken.
+    let narrow = laid("WW", width: 2)
+    expect(narrow.lines.count == 2 && narrow.size.width > 2)
+}
+
+@test
+fn aWordOfTwoSpansIsNotParted() {
+    let paragraph = laid([("aaa bb", plain), ("bb", style { $0.bold() })], width: width("aaa bbb"))
+    expect(texts(paragraph) == ["aaa", "bbbb"], "\(texts(paragraph))")
+}
+
+@test
+fn softHyphensAtEveryWidth() {
+    for width in 25...150 {
+        let paragraph = laid("Ser\u{AD}ver\u{AD}kon\u{AD}fi\u{AD}gu\u{AD}ra\u{AD}ti\u{AD}ons\u{AD}da\u{AD}tei.", width: F32(width))
+        expect(paragraph.lines.count >= 1 && paragraph.size.width <= F32(width) + 0.01, "\(width)")
+    }
+}
+
+// ---- Order -------------------------------------------------------------------
+
+@test
+fn textIsOrderedInItsParagraphsDirection() {
+    let ltr = laid("abc!")
+    let rtl = laid("abc!", ParagraphOptions(direction: .RightToLeft))
+    expect(ltr.lines[0].left == 0 && near(rtl.lines[0].left + rtl.lines[0].width, 1000))
+    // From right to left the mark goes on after the word, on its left.
+    let end = rtl.rects(for: rtl.text.startIndex..<String.Index(utf8Offset: 3))
+    expect(end.count == 1 && near(end[0].x + end[0].width, 1000))
+}
+
+@test
+fn rightToLeftTextIsReversed() {
+    var options = FontOptions()
+    options.useSystemFonts = false
+    let paragraph = laid("ab \u{5D0}\u{5D1} cd")
+    let first = paragraph.rects(for: String.Index(utf8Offset: 3)..<String.Index(utf8Offset: 5))
+    let second = paragraph.rects(for: String.Index(utf8Offset: 5)..<String.Index(utf8Offset: 7))
+    expect(first.count == 1 && second.count == 1 && first[0].x > second[0].x)
+    // A range over both directions is in two parts.
+    let mixed = paragraph.rects(for: String.Index(utf8Offset: 0)..<String.Index(utf8Offset: 5))
+    expect(mixed.count == 2, "\(mixed)")
+}
+
+@test
+fn aSpansDirectionIsItsOwn() {
+    let plainOrder = laid([("a", plain), ("1) 2", plain)])
+    let isolated = laid([("a", plain), ("1) 2", style { $0.directionFromRightToLeft() })])
+    expect(texts(plainOrder) == ["a1) 2"])
+    let one = String.Index(utf8Offset: 1)..<String.Index(utf8Offset: 2)
+    let two = String.Index(utf8Offset: 4)..<String.Index(utf8Offset: 5)
+    expect(plainOrder.rects(for: one)[0].x < plainOrder.rects(for: two)[0].x)
+    expect(isolated.rects(for: one)[0].x > isolated.rects(for: two)[0].x)
+}
+
+// ---- Metrics -----------------------------------------------------------------
+
+@test
+fn aLineIsAsTallAsItsFontOrItsLineHeight() {
+    // Lato: 1974, 426 and no gap in 2000 units.
+    let own = laid("a").lines[0]
+    expect(near(own.height, 14.4) && near(own.baseline, 11.844), "\(own)")
+    for factor in [0.5, 1, 2] as F32[] {
+        let line = laid([("a", style { $0.lineHeight(factor) })]).lines[0]
+        expect(near(line.height, 12 * factor) && near(line.baseline, 12 * factor * 1974 / 2400), "\(factor)")
+    }
+}
+
+@test
+fn theTallestTextOfALineCounts() {
+    let paragraph = laid([("a", plain), ("b", style { $0.fontSize(24) }), ("\nc", plain)])
+    expect(near(paragraph.lines[0].height, 28.8) && near(paragraph.lines[1].height, 14.4))
+    // A superscript raises the line it reaches out of.
+    let raised = laid([("a", plain), ("b", style { $0.superscript() })]).lines[0]
+    expect(near(raised.baseline, (11.844 as F32).max(other: 0.6 * 11.844 + 4.2)))
+}
+
+@test(arguments: [
+    (TextInjectedElementAlignment.AboveBaseline, 30 as F32, 2.556 as F32, 0 as F32),
+    (.BelowBaseline, 11.844, 30, 11.844),
+    (.Top, 11.844, 18.156, 0),
+    (.Bottom, 27.444, 2.556, 0),
+    (.Middle, 19.644, 10.356, 0),
+])
+fn aBoxStandsInItsLine(_ alignment: TextInjectedElementAlignment, _ above: F32, _ below: F32, _ top: F32) {
+    var builder = ParagraphBuilder(fonts: DocumentFonts())
+    builder.addText("ab", style: plain)
+    builder.addPlaceholder(width: 50, height: 30, alignment: alignment)
+    builder.addText("cd", style: plain)
+    let paragraph = try! builder.build()
+    paragraph.layout(width: 500)
+    let line = paragraph.lines[0]
+    expect(near(line.baseline, above) && near(line.height, above + below), "\(line)")
+    let rect = paragraph.placeholderRects[0]!
+    expect(near(rect.x, width("ab")) && near(rect.y, top) && rect.width == 50 && rect.height == 30, "\(rect)")
+    expect(near(line.width, width("ab") + 50 + width("cd")) && texts(paragraph) == ["abcd"])
+}
+
+@test
+fn boxesAloneAndBoxesThatWrap() {
+    var builder = ParagraphBuilder(fonts: DocumentFonts())
+    for _ in 0..<3 {
+        builder.addPlaceholder(width: 40, height: 10, alignment: .AboveBaseline)
+    }
+
+    let paragraph = try! builder.build()
+    paragraph.layout(width: 90)
+    expect(paragraph.lines.count == 2 && paragraph.placeholderRects[2]!.y == 10 && paragraph.placeholderRects[2]!.x == 0)
+    expect(paragraph.size.width == 80 && paragraph.size.height == 20)
+}
+
+@test
+fn aMarkerShapesOnlyWithItsBox() {
+    var builder = ParagraphBuilder(fonts: DocumentFonts())
+    builder.addText("a", style: plain)
+    builder.addText("\n ", style: .paragraphMarker)
+    builder.addPlaceholder(width: 0, height: 10, alignment: .Middle)
+    builder.addText(" \n", style: .paragraphMarker)
+    builder.addText("b", style: plain)
+    let paragraph = try! builder.build()
+    paragraph.layout(width: 100)
+    expect(paragraph.lines.count == 3 && near(paragraph.lines[1].height, 10) && near(paragraph.lines[0].height, 14.4) && near(paragraph.size.height, 38.8), "\(paragraph.lines)")
+}
+
+// ---- Alignment ---------------------------------------------------------------
+
+@test(arguments: [
+    (TextAlignment.Left, ContentDirection.LeftToRight, 0 as F32),
+    (.Center, .LeftToRight, 0.5),
+    (.Right, .LeftToRight, 1),
+    (.Start, .LeftToRight, 0),
+    (.End, .LeftToRight, 1),
+    (.Justify, .LeftToRight, 0),
+    (.Left, .RightToLeft, 0),
+    (.Center, .RightToLeft, 0.5),
+    (.Right, .RightToLeft, 1),
+    (.Start, .RightToLeft, 1),
+    (.End, .RightToLeft, 0),
+    (.Justify, .RightToLeft, 1),
+])
+fn linesAreAligned(_ alignment: TextAlignment, _ direction: ContentDirection, _ share: F32) {
+    let line = laid("abc ", width: 100, ParagraphOptions(alignment: alignment, direction: direction)).lines[0]
+    expect(near(line.left, (100 - line.width) * share) && near(line.width, width("abc")), "\(line)")
+}
+
+@test
+fn justifiedLinesFillTheWidthButTheLast() {
+    let paragraph = laid("aaa bbb ccc ddd\neee fff ggg hhh", width: 65, ParagraphOptions(alignment: .Justify))
+    let lines = paragraph.lines
+    require(lines.count == 4)
+    expect(near(lines[0].width, 65, 0.05) && lines[1].width < 64 && near(lines[2].width, 65, 0.05) && lines[3].width < 64, "\(lines)")
+}
+
+// ---- Clamping ----------------------------------------------------------------
+
+@test
+fn linesAreClampedWithAnEllipsis() {
+    let text = "aaa bbb ccc ddd eee"
+    let room = width("aaa bbb") + 0.1
+    let one = laid(text, width: room, ParagraphOptions(maxLines: 1))
+    expect(texts(one).count == 1 && texts(one)[0].hasSuffix("…") && one.size.width <= room + 0.01, "\(texts(one))")
+    let two = laid(text, width: room, ParagraphOptions(maxLines: 2, ellipsis: " [more]"))
+    expect(texts(two)[0] == "aaa bbb" && texts(two)[1].hasSuffix(" [more]"), "\(texts(two))")
+    let bare = laid(text, width: room, ParagraphOptions(maxLines: 1, ellipsis: ""))
+    expect(texts(bare) == ["aaa bbb"])
+    let zero = laid(text, width: room, ParagraphOptions(maxLines: 0))
+    expect(zero.lines.isEmpty && zero.size == .zero)
+    // Nothing is left out, and nothing is said to be.
+    expect(texts(laid("aaa", width: room, ParagraphOptions(maxLines: 1))) == ["aaa"])
+}
+
+@test
+fn anEllipsisWiderThanTheLine() {
+    let paragraph = laid("aaa bbb", width: width("aaa") + 0.1, ParagraphOptions(maxLines: 1, ellipsis: "wwwwwwwwwwww"))
+    expect(paragraph.lines.count == 1)
+}
+
+@test
+fn anEllipsisAfterABox() {
+    var builder = ParagraphBuilder(ParagraphOptions(maxLines: 1), fonts: DocumentFonts())
+    builder.addText("a", style: plain)
+    for _ in 0..<3 {
+        builder.addPlaceholder(width: 30, height: 10, alignment: .AboveBaseline)
+    }
+
+    let paragraph = try! builder.build()
+    paragraph.layout(width: 60)
+    expect(paragraph.lines.count == 1 && paragraph.placeholderRects[0] != none && paragraph.placeholderRects[2] == none)
+    expect(texts(paragraph)[0] == "a…", "\(texts(paragraph))")
+}
+
+// ---- Rectangles --------------------------------------------------------------
+
+@test
+fn aRangeHasARectangleOnEachLine() {
+    let paragraph = laid("aaa bbb ccc", width: width("aaa bbb") + 0.1)
+    let rects = paragraph.rects(for: String.Index(utf8Offset: 4)..<String.Index(utf8Offset: 11))
+    require(rects.count == 2)
+    expect(near(rects[0].x, width("aaa "), 5) && near(rects[0].width, width("bbb")) && rects[0].y == 0 && near(rects[0].height, 14.4))
+    expect(rects[1].x == 0 && near(rects[1].width, width("ccc")) && near(rects[1].y, 14.4))
+    expect(paragraph.rects(for: paragraph.text.startIndex..<paragraph.text.startIndex).isEmpty)
+}
+
+// ---- Painting ----------------------------------------------------------------
+
+@test
+fn onlyTheLinesAskedForAreDrawn() {
+    let styled = style { $0.backgroundColor(.yellow).underline() }
+    let paragraph = laid([("aaa bbb ccc", styled)], width: width("bbb") + 0.1)
+    let drawn = operations(paragraph, 1..<2)
+    require(drawn.count == 3)
+    guard case .DrawRectangle(let at, let size, let paint) = drawn[0], case .DrawGlyphRun(let run) = drawn[1], case .DrawRectangle(let under, _, _) = drawn[2] else {
+        fail("not a background, glyphs and an underline: \(drawn)")
+        return
+    }
+
+    let line = paragraph.lines[1]
+    expect(at == PointF(x: 0, y: line.top) && near(size.height, line.height) && near(size.width, width("bbb")) && paint.fill == .Solid(.yellow))
+    expect(run.text! == "bbb" && under.y > line.baseline && under.y < line.bottom)
+}
+
+@test
+fn backgroundsAreAsTallAsTheirLine() {
+    for factor in [0.5, 2] as F32[] {
+        let paragraph = laid([("a", style { $0.backgroundColor(.yellow).lineHeight(factor) }), ("b", plain.lineHeight(factor))])
+        guard case .DrawRectangle(_, let size, _) = operations(paragraph)[0] else {
+            fail("no background")
+            return
+        }
+
+        expect(near(size.height, 12 * factor))
+    }
+}
+
+@test
+fn manyThreadsLayOutTheSame() {
+    let text = "The quick brown fox jumps over the lazy dog"
+    let expected = laid(text, width: 80).lines
+    let threads = (0..<8).map { _ in
+        Thread.spawn {
+            for _ in 0..<5 {
+                if laid(text, width: 80).lines != expected {
+                    return false
+                }
+            }
+
+            return true
+        }
+    }
+
+    for thread in threads {
+        expect(thread.join())
+    }
+}

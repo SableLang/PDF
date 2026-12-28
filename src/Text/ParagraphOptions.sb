@@ -1,0 +1,34 @@
+module Pdf.Text
+
+import Pdf.Layout.{ ContentDirection }
+
+/// How a paragraph is laid out: what is the same for all of its text
+/// (SkParagraph's `ParagraphStyle`, as QuestPDF fills it in).
+///
+/// ```sable
+/// let options = ParagraphOptions(maxLines: 2)
+/// assert(options.alignment == .Start && options.direction == .LeftToRight && options.ellipsis == "…")
+/// ```
+@derive(Equatable, Debug)
+package struct ParagraphOptions {
+    /// Where its lines sit in the width.
+    package var alignment: TextAlignment
+
+    /// The direction its lines read in, whatever the text's own (UAX #9's
+    /// paragraph level).
+    package var direction: ContentDirection
+
+    /// How many lines are kept; none for all.
+    package var maxLines: Int?
+
+    /// What the last line kept ends in where text was left out; empty for
+    /// nothing.
+    package var ellipsis: String
+
+    package init(alignment: TextAlignment = .Start, direction: ContentDirection = .LeftToRight, maxLines: Int? = none, ellipsis: String = "…") {
+        self.alignment = alignment
+        self.direction = direction
+        self.maxLines = maxLines
+        self.ellipsis = ellipsis
+    }
+}

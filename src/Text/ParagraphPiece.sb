@@ -1,0 +1,178 @@
+module Pdf.Text
+
+import Anbu.Draw.{ PositionedGlyph }
+import Anbu.Text.{ TextLayout }
+import Pdf.Canvas
+import Sable.Drawing.{ PointF, RectF }
+import Sable.Text
+
+/// What one line of a paragraph holds of one span: a line of the span's own
+/// `TextLayout`, whose origin is on the span's baseline.
+package struct ParagraphPiece {
+    /// The span.
+    package let span: ParagraphSpan
+
+    /// The paragraph's line it is on.
+    package let line: Int
+
+    /// The span's lines, and which of them this is.
+    package let layout: TextLayout
+    package let index: Int
+
+    /// Where it stops being drawn, in the span's own offsets: the white
+    /// space at its line's end, and what an ellipsis took the place of.
+    package let end: Int
+
+    /// Whether the line's content ends with it, whose last character then
+    /// has no letter spacing.
+    package let endsLine: Bool
+
+    package init(_ span: ParagraphSpan, line: Int, layout: TextLayout, index: Int, end: Int, endsLine: Bool = false) {
+        self.span = span
+        self.line = line
+        self.layout = layout
+        self.index = index
+        self.end = end
+        self.endsLine = endsLine
+    }
+
+    /// Its stretches from left to right, of the text between the offsets of
+    /// the span: one, unless text in the other direction parts them.
+    package fn stretches(from: Int = 0, to: Int = Int.max) -> (left: F32, right: F32)[] {
+        let line = layout.lines[index]
+        var found: (left: F32, right: F32)[] = []
+        for cluster in line.clusters {
+            let at = cluster.range.lowerBound.utf8Offset
+            if at >= end || at >= to || cluster.range.upperBound.utf8Offset <= from {
+                continue
+            }
+
+            var left = line.x + cluster.x
+            var right = left + cluster.advance
+            if endsLine && cluster.range.upperBound.utf8Offset == end {
+                let spacing = span.trailingSpacing(before: end)
+                if cluster.isRightToLeft {
+                    left += spacing
+                } else {
+                    right -= spacing
+                }
+            }
+
+            if let last = found.last, (left - last.right).abs() < 0.01 {
+                found[found.count - 1].right = right
+            } else {
+                found.append((left: left, right: right))
+            }
+        }
+
+        return found
+    }
+
+    /// Its glyphs, a run for each stretch in one font. What draws nothing
+    /// has none, though the font may have a glyph for it: a reader would
+    /// take it for a space.
+    package fn glyphRuns() -> CanvasGlyphRun[] {
+        let line = layout.lines[index]
+        let source = span.text
+        // Each cluster's text, without what is not seen.
+        var texts: [Int: String] = [:]
+        for cluster in line.clusters {
+            let at = cluster.range.lowerBound.utf8Offset
+            if at < end {
+                texts[at] = ParagraphPiece.visible(source[cluster.range].toString(), hyphenated: line.isHyphenated && cluster.range.upperBound.utf8Offset == line.range.upperBound.utf8Offset)
+            }
+        }
+
+        var runs: CanvasGlyphRun[] = []
+        var glyphs: PositionedGlyph[] = []
+        var clusters: Int[] = []
+        var font = -1
+        for placed in layout.glyphs(ofLine: index) {
+            guard let text = texts[placed.cluster], !text.isEmpty else {
+                continue
+            }
+
+            if placed.font != font && !glyphs.isEmpty {
+                runs.append(run(glyphs, clusters, font, texts))
+                glyphs = []
+                clusters = []
+            }
+
+            font = placed.font
+            glyphs.append(PositionedGlyph(id: U32(placed.glyph.value), at: placed.position))
+            clusters.append(placed.cluster)
+        }
+
+        if !glyphs.isEmpty {
+            runs.append(run(glyphs, clusters, font, texts))
+        }
+
+        return runs
+    }
+
+    fn run(_ glyphs: PositionedGlyph[], _ clusters: Int[], _ font: Int, _ texts: [Int: String]) -> CanvasGlyphRun {
+        // The clusters' texts one after another, in the order they are read.
+        var text = ""
+        var places: [Int: Int] = [:]
+        for cluster in clusters.sorted() {
+            if places[cluster] == none {
+                places[cluster] = text.utf8Count
+                text += texts[cluster] ?? ""
+            }
+        }
+
+        return CanvasGlyphRun(
+            font: span.fonts.handles[font],
+            size: span.size,
+            glyphs: glyphs,
+            paint: .Solid(span.style.color ?? .black),
+            text: text[text.startIndex..<text.endIndex],
+            clusters: clusters.map { places[$0]! }
+        )
+    }
+
+    // The text without the characters that are not seen: a soft hyphen, the
+    // zero-width ones, the controls, those of the bidirectional order, and
+    // what stands for an element. A soft hyphen that ends its line is seen,
+    // and read as a hyphen.
+    static fn visible(_ text: String, hyphenated: Bool) -> String {
+        var plain = true
+        for character in text {
+            if !isSeen(character) {
+                plain = false
+            }
+        }
+
+        if plain {
+            return text
+        }
+
+        var kept = ""
+        for character in text {
+            if isSeen(character) {
+                kept += "\(character)"
+            } else if hyphenated && character.codePoint == 0xAD {
+                kept += "-"
+            }
+        }
+
+        return kept
+    }
+
+    /// Whether the character is one that is drawn, white space included.
+    package static fn isSeen(_ character: Char) -> Bool {
+        let code = character.codePoint
+        if code < 0x20 || (code >= 0x7F && code < 0xA0) || code == 0xAD {
+            return false
+        }
+
+        if code < 0x200B {
+            return code != 0x61C
+        }
+
+        // The joiners shape what is around them, and are drawn no more than
+        // the rest: U+200B to U+200F, the embeddings and separators, the word
+        // joiner to the isolates, the byte order mark and U+FFFC.
+        return !(code <= 0x200F || (code >= 0x2028 && code <= 0x202E) || (code >= 0x2060 && code <= 0x206F) || code == 0xFEFF || code == 0xFFFC)
+    }
+}

@@ -1,0 +1,99 @@
+module Pdf.Text
+
+import Sable.Text
+
+/// Gathers a paragraph's text and boxes (SkParagraph's `ParagraphBuilder`):
+/// text in resolved styles, and boxes that stand in its lines as a character
+/// would, U+FFFC in the paragraph's text.
+///
+/// ```sable
+/// var builder = ParagraphBuilder(fonts: DocumentFonts())
+/// builder.addText("An image ", style: .libraryDefault)
+/// builder.addPlaceholder(width: 20, height: 10, alignment: .Middle)
+/// let paragraph = try! builder.build()
+/// paragraph.layout(width: 200)
+/// assert(paragraph.lines.count == 1 && paragraph.placeholderRects[0]!.width == 20)
+/// ```
+package struct ParagraphBuilder {
+    let options: ParagraphOptions
+    let fonts: DocumentFonts
+    var items: ParagraphItem[]
+
+    /// Of nothing yet.
+    package init(_ options: ParagraphOptions = ParagraphOptions(), fonts: DocumentFonts) {
+        self.options = options
+        self.fonts = fonts
+        self.items = []
+        self.length = 0
+    }
+
+    /// How long the text is so far, in UTF-8 bytes: where what is added next
+    /// starts.
+    package private(set) var length: Int
+
+    /// Adds text in a resolved style. Lines end at its line feeds. No text
+    /// adds nothing.
+    package mutating fn addText(_ text: String, style: TextStyle) {
+        if text.isEmpty {
+            return
+        }
+
+        length += text.utf8Count
+        if case .Some(.Text(let before, let known)) = items.last, known == style {
+            items[items.count - 1] = .Text(before + text, style)
+            return
+        }
+
+        items.append(.Text(text, style))
+    }
+
+    /// Adds a box.
+    package mutating fn addPlaceholder(width: F32, height: F32, alignment: TextInjectedElementAlignment) {
+        length += 3
+        items.append(.Box(width: width, height: height, alignment: alignment))
+    }
+
+    /// The paragraph of what was added.
+    package fn build() throws(FontRegistrationError) -> Paragraph {
+        var given = items
+        // A line break at the end starts a line, which is empty.
+        if case .Some(.Text(let text, let style)) = items.last, text.hasSuffix("\n") {
+            given.append(.Text("\u{200B}", style))
+        }
+
+        let rightToLeft = options.direction == .RightToLeft
+        var text = ""
+        var spans: ParagraphSpan[] = []
+        var parts: ParagraphPart[] = []
+        var boxes = 0
+        for item in given {
+            match item {
+                case .Text(let words, let style) => {
+                    let found = try fonts.fonts(for: style, drawing: words)
+                    let span = ParagraphSpan(words, start: text.utf8Count, style: style, fonts: found, rightToLeft: rightToLeft)
+                    if case .Some(.Span(let before)) = parts.last {
+                        before.breaksAfter = Paragraph.breaks(between: before, and: span)
+                        span.followsText = true
+                    }
+
+                    spans.append(span)
+                    parts.append(.Span(span))
+                    text += words
+                }
+                case .Box(let width, let height, let alignment) => {
+                    parts.append(.Box(index: boxes, start: text.utf8Count, width: width, height: height, alignment: alignment))
+                    boxes += 1
+                    text += "\u{FFFC}"
+                }
+            }
+        }
+
+        return Paragraph(text, parts: parts, boxCount: boxes, options: options, fonts: fonts)
+    }
+}
+
+// What is added to a paragraph.
+union ParagraphItem {
+    Text(String, TextStyle)
+    Box(width: F32, height: F32, alignment: TextInjectedElementAlignment)
+}

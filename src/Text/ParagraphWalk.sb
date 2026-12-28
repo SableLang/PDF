@@ -1,0 +1,142 @@
+module Pdf.Text
+
+import Anbu.Layout.{ LayoutNodeId, LayoutSize, LayoutStyle, LayoutTree, LineAlign, UnicodeBidi, WritingDirection }
+
+/// A paragraph's parts laid out in lines by `Anbu.Layout`'s inline
+/// formatting context, at one width: which line each piece is on, and where
+/// along it.
+package final class ParagraphWalk {
+    let tree: LayoutTree
+    let block: LayoutNodeId
+    let width: F32
+    var spans: (node: LayoutNodeId, span: ParagraphSpan)[] = []
+    var placeholders: (node: LayoutNodeId, box: PlacedBox)[] = []
+
+    package init(_ parts: ParagraphPart[], options: ParagraphOptions, width: F32) {
+        tree = LayoutTree()
+        // No box is moved to a pixel.
+        tree.pointScaleFactor = 0
+        self.width = width + Paragraph.slack
+        var style = LayoutStyle()
+        style.display = .Block
+        style.setSize(.Width, .points(self.width))
+        style.writingDirection = options.direction == .RightToLeft ? .Rtl : .Ltr
+        style.textAlign = match options.alignment {
+            case .Left    => .Left
+            case .Center  => .Center
+            case .Right   => .Right
+            case .Justify => .Justify
+            case .Start   => .Start
+            case .End     => .End
+        }
+
+        block = tree.createNode()
+        tree.setStyle(block, style)
+        for part in parts {
+            match part {
+                case .Span(let span) => add(span)
+                case .Box(let index, let start, let across, let height, let alignment) => {
+                    var own = LayoutStyle()
+                    own.display = .InlineBlock
+                    own.setSize(.Width, .points(across))
+                    own.setSize(.Height, .points(1))
+                    let node = tree.createNode()
+                    tree.setStyle(node, own)
+                    tree.addChild(block, node)
+                    placeholders.append((node: node, box: PlacedBox(index: index, start: start, line: 0, left: 0, width: across, height: height, alignment: alignment)))
+                }
+            }
+        }
+
+        tree.calculateLayout(block, ownerWidth: self.width, ownerHeight: .nan)
+    }
+
+    fn add(_ span: ParagraphSpan) {
+        var style = LayoutStyle()
+        style.display = .Inline
+        var parent = block
+        // A span with a direction of its own is an isolate in it (UAX #9's
+        // LRI and RLI; #3, row 9).
+        if let direction = span.style.direction, direction != .Auto {
+            var isolate = style
+            isolate.writingDirection = direction == .RightToLeft ? .Rtl : .Ltr
+            parent = tree.createNode()
+            tree.setStyle(parent, isolate)
+            tree.setUnicodeBidi(parent, .Isolate)
+            tree.addChild(block, parent)
+            style.writingDirection = isolate.writingDirection
+        }
+
+        let node = tree.createNode()
+        tree.setStyle(node, style)
+        tree.setMeasureFunction(node, (request) => LayoutSize(width: span.inline.width, height: 1))
+        tree.setTextFunction(node, (request) => span.piece(request))
+        tree.addChild(parent, node)
+        spans.append((node: node, span: span))
+    }
+
+    /// How many lines there are.
+    package var lineCount: Int => Int(tree.unroundedLayout(of: block).height.rounded())
+
+    /// Keeps so many lines, the last ending where an ellipsis so wide fits
+    /// after it.
+    package fn clamp(to lines: Int, ellipsis: F32) {
+        tree.setTextOverflow(block, clamp: lines, elides: false, ellipsis: ellipsis)
+        tree.calculateLayout(block, ownerWidth: width, ownerHeight: .nan)
+    }
+
+    /// Where the ellipsis is that follows a box rather than text.
+    package fn ellipsisAfterBox() -> F32? => tree.lineEllipsis(of: block).last?.x
+
+    // Where a node's box is in the block.
+    fn origin(_ node: LayoutNodeId) -> (left: F32, top: F32) {
+        var left: F32 = 0
+        var top: F32 = 0
+        var at = node
+        while at != block {
+            let box = tree.unroundedLayout(of: at)
+            left += box.left
+            top += box.top
+            at = tree.parent(of: at)
+        }
+
+        return (left: left, top: top)
+    }
+
+    /// The pieces of text, span after span.
+    package fn texts() -> PlacedText[] {
+        var found: PlacedText[] = []
+        for (node, span) in spans {
+            let corner = origin(node)
+            for k in 0..<tree.fragmentCount(of: node) {
+                let piece = tree.textPiece(of: node, at: k)
+                if !piece.holdsText {
+                    continue
+                }
+
+                let fragment = tree.unroundedFragment(of: node, at: k)
+                found.append(PlacedText(span: span, piece: piece, line: Int((corner.top + fragment.top).rounded()), left: corner.left + fragment.left + piece.x))
+            }
+        }
+
+        return found
+    }
+
+    /// The boxes that are on a line.
+    package fn boxes() -> PlacedBox[] {
+        var found: PlacedBox[] = []
+        for (node, box) in placeholders {
+            if tree.isCutAway(node) {
+                continue
+            }
+
+            let corner = origin(node)
+            var placed = box
+            placed.line = Int(corner.top.rounded())
+            placed.left = corner.left
+            found.append(placed)
+        }
+
+        return found
+    }
+}

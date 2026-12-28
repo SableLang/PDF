@@ -279,6 +279,15 @@ public final class RecordingCanvas: DrawingCanvas {
         layers[at].recorder.drawImage(image, in: RectF(x: 0, y: 0, width: size.width, height: size.height))
     }
 
+    public fn drawPath(_ path: Path2D, paint: CanvasPaint) {
+        let at = drawing()
+        if let stroke = paint.stroke {
+            layers[at].recorder.stroke(path, stroke, with: paint.fill)
+        } else {
+            layers[at].recorder.fill(path, with: paint.fill, rule: .NonZero)
+        }
+    }
+
     public fn drawSvgPath(_ data: String, color: Color) {
         let parsed = Path2D.parse(data)
         precondition(parsed != none, "SVG path data that does not parse: \(data)")

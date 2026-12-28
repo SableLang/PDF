@@ -1,0 +1,85 @@
+module TextDecorationGeometryTests
+
+// TextDecorationGeometry: where the three lines are and how thick, from the
+// font, and what each of the five styles draws (#40).
+
+import Sable.Testing
+import Sable.Drawing
+import Pdf.Canvas
+import Pdf.Testing
+import Pdf.Text
+
+let font: Font = try! .load("tests/fonts/SableTestSans.ttf")
+
+fn near(_ a: F32, _ b: F32) -> Bool => (a - b).abs() < 0.001
+
+fn drawn(_ make: (TextStyle) -> TextStyle, thickness: F32 = 1, right: F32 = 100) -> CanvasOperation[] {
+    let canvas = OperationRecordingCanvas()
+    TextDecorationGeometry(font: font, size: 14, thickness: thickness).paint(make(.default), on: canvas, left: 10, right: right, baseline: 50)
+    return canvas.operations
+}
+
+@test(arguments: [(10 as F32, 1 as F32), (10, 2), (10, 0.5), (40, 1), (40, 2), (40, 0.5)])
+fn theFontSaysWhere(_ size: F32, _ factor: F32) {
+    let geometry = TextDecorationGeometry(font: font, size: size, thickness: factor)
+    let scale = size / F32(font.metrics.unitsPerEm)
+    expect(near(geometry.thickness, F32(font.underlineThickness) * scale * factor))
+    expect(near(geometry.underline, -F32(font.underlinePosition) * scale) && near(geometry.overline, -F32(font.metrics.ascender) * scale))
+    if let struck = font.os2?.strikeoutPosition, struck > 0 {
+        expect(near(geometry.strikethrough, -F32(struck) * scale))
+    }
+}
+
+@test
+fn eachLineIsDrawnAboutItsPlace() {
+    let geometry = TextDecorationGeometry(font: font, size: 14, thickness: 1)
+    let all = drawn { $0.underline().overline().strikethrough().decorationColor(.red) }
+    require(all.count == 3)
+    let places = [geometry.underline, geometry.overline, geometry.strikethrough]
+    for index in 0..<3 {
+        guard case .DrawRectangle(let at, let size, let paint) = all[index] else {
+            fail("not a rectangle")
+            return
+        }
+
+        expect(at.x == 10 && near(at.y, 50 + places[index] - geometry.thickness / 2) && size.width == 90 && near(size.height, geometry.thickness) && paint.fill == .Solid(.red))
+    }
+
+    expect(drawn { $0 }.isEmpty)
+}
+
+@test
+fn aDoubleLineIsTwo() {
+    for (factor, gap) in [(1 as F32, 3 as F32), (10, 20 * TextDecorationGeometry(font: font, size: 14, thickness: 1).thickness)] {
+        let both = drawn({ $0.underline().decorationDouble() }, thickness: factor)
+        guard both.count == 2, case .DrawRectangle(let first, _, _) = both[0], case .DrawRectangle(let second, _, _) = both[1] else {
+            fail("not two rectangles")
+            return
+        }
+
+        expect(near(second.y - first.y, gap))
+    }
+}
+
+@test
+fn dotsAndDashesAreInProportionToTheSize() {
+    for (style, dash) in [(TextStyle.default.underline().decorationDotted(), [1, 1.5] as F32[]), (TextStyle.default.underline().decorationDashed(), [4, 2])] {
+        guard case .DrawLine(let from, let to, let paint) = drawn({ _ in style })[0] else {
+            fail("not a line")
+            return
+        }
+
+        expect(from.x == 10 && to.x == 100 && from.y == to.y && paint.dash == dash && paint.isStroked)
+    }
+}
+
+@test
+fn aWaveEndsWithTheText() {
+    guard case .DrawPath(let path, let paint) = drawn({ $0.underline().decorationWavy() }, thickness: 3)[0] else {
+        fail("not a path")
+        return
+    }
+
+    let thickness = TextDecorationGeometry(font: font, size: 14, thickness: 3).thickness
+    expect(near(path.bounds.x, 10) && near(path.bounds.width, 90) && near(paint.strokeWidth!, thickness))
+}
