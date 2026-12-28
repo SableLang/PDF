@@ -1,0 +1,420 @@
+module ConformanceCase
+
+// The documents of QuestPDF's conformance tests, written anew (#21, #25,
+// #26, #50, #52): one for each thing that is tagged or marked in a way of
+// its own, with the structure it is to have.
+
+import ConformanceDocuments
+import Pdf
+import Pdf.Canvas
+import Pdf.Interactive.{ EmbeddedFile }
+import Pdf.Layout
+import Pdf.Svg
+import Pdf.Testing
+import Pdf.Text
+
+// One paragraph a page, three in all.
+struct ThreePages: StatefulDynamicComponent {
+    var state = 1
+
+    mutating fn compose(_ context: DynamicContext) -> DynamicComponentComposeResult {
+        let index = state
+        let content = context.createElement { container in container.text("Composed for page \(index)") }
+        state += 1
+        return DynamicComponentComposeResult(content: content, hasMoreContent: index < 3)
+    }
+}
+
+/// A document and the structure it is to have.
+public struct ConformanceCase {
+    /// What it shows, as its files are named.
+    public let name: String
+
+    /// Its structure, as `SemanticTreeNode.outline` has it.
+    public let outline: String
+
+    let make: (DocumentSettings) -> Document
+
+    init(_ name: String, _ outline: String, make: @escaping (DocumentSettings) -> Document) {
+        self.name = name
+        self.outline = outline
+        self.make = make
+    }
+
+    // Pages of one set, whose content starts with a heading of its name.
+    init(_ name: String, _ outline: String, page build: @escaping (PageDescriptor) -> Void) {
+        self.init(name, outline, make: { settings in
+            let metadata = DocumentMetadata.fixed
+            metadata.title = name
+            metadata.language = "en-US"
+            return Document.create { container in
+                container.page { page in
+                    page.size(300, 400)
+                    page.margin(20)
+                    page.defaultTextStyle { $0.fontSize(10) }
+                    build(page)
+                }
+            }.withSettings(settings).withMetadata(metadata)
+        })
+    }
+
+    // One column of content.
+    init(_ name: String, _ outline: String, content build: @escaping (ColumnDescriptor) -> Void) {
+        self.init(name, outline, page: { page in
+            page.content().column { column in
+                column.spacing(8)
+                build(column)
+            }
+        })
+    }
+
+    // A table of three columns under a heading.
+    init(_ name: String, table outline: String, _ build: @escaping (TableDescriptor) -> Void) {
+        self.init(name, "Document [H1 (Sales), Table [\(outline)]]", content: { column in
+            column.item().semanticHeading1().text("Sales")
+            column.item().semanticTable().table { table in
+                table.columns { columns in
+                    columns.flex(2)
+                    columns.flex()
+                    columns.flex()
+                }
+
+                build(table)
+            }
+        })
+    }
+
+    /// The document with the settings. An invoice brings its attachment
+    /// where the settings allow one.
+    public fn document(_ settings: DocumentSettings = DocumentSettings()) -> Document => make(settings)
+
+    static let rows: (String, Int, Int)[] = [("Apples", 12, 30), ("Pears", 7, 21)]
+
+    static fn body(_ table: TableDescriptor, rowHeaders: Bool = false) {
+        for (name, count, price) in rows {
+            let cell = table.cell()
+            if rowHeaders {
+                cell.semanticHorizontalHeader().text(name)
+            } else {
+                cell.text(name)
+            }
+
+            table.cell().text("\(count)")
+            table.cell().text("\(price)")
+        }
+    }
+
+    static fn header(_ table: TableDescriptor) {
+        table.header { header in
+            for name in ["Fruit", "Count", "Price"] {
+                header.cell().borderBottom(1).text(name)
+            }
+        }
+    }
+
+    static var pages: ConformanceCase[] => [
+        ConformanceCase("dynamic", "Document [H1 (Dynamic), P, P, P]", content: { column in
+            column.item().semanticHeading1().text("Dynamic")
+            column.item().dynamic(ThreePages())
+        }),
+        ConformanceCase("lazy", "Document [H1 (Lazy), Sect [H2 (Late), P], Sect [H2 (Late), P]]", content: { column in
+            let late = { (container: Container) in
+                container.semanticSection().column { inner in
+                    inner.item().semanticHeading2().text("Late")
+                    inner.item().text("Composed when it is drawn")
+                }
+            }
+
+            column.item().semanticHeading1().text("Lazy")
+            column.item().`lazy`(late)
+            column.item().lazyWithCache(late)
+        }),
+        // Said on the first page, an artifact on the second.
+        ConformanceCase("header", "Document [P, H1 (Header), P, P]", page: { page in
+            page.header().paddingBottom(10).text("A page's header")
+            twoPages(page.content(), "Header")
+        }),
+        ConformanceCase("footer", "Document [H1 (Footer), P, P, P]", page: { page in
+            twoPages(page.content(), "Footer")
+            page.footer().column { column in
+                column.item().text("A page's footer")
+                column.item().alignCenter().text { text in
+                    text.currentPageNumber()
+                    text.span(" / ")
+                    text.totalPages()
+                }
+            }
+        }),
+        ConformanceCase("hyperlink", "Document [H1 (Links), P [Link], Link (The home page) [P], Link [P], P]", content: { column in
+            column.item().semanticHeading1().text("Links")
+            column.item().text { text in
+                text.span("In a text: ")
+                text.hyperlink("a page", url: "https://example.com/page")
+            }
+
+            column.item().semanticLink("The home page").hyperlink("https://example.com").text("Home")
+            column.item().sectionLink("end").text("To the end")
+            column.item().section("end").text("The end")
+        }),
+        // No link on the second page: an annotation cannot be an artifact.
+        ConformanceCase("hyperlink-in-footer", "Document [H1 (Linked footer), P, Link (The home page) [P], P]", page: { page in
+            twoPages(page.content(), "Linked footer")
+            page.footer().semanticLink("The home page").hyperlink("https://example.com").text("example.com")
+        }),
+        ConformanceCase("ignore", "Document [H1 (Ignored), P, P]", content: { column in
+            column.item().semanticHeading1().text("Ignored")
+            column.item().text("Before")
+            column.item().semanticIgnore().column { inner in
+                inner.item().text("Decoration")
+                inner.item().semanticFigure("Nothing").width(20).height(20).image(gradient())
+                inner.item().hyperlink("https://example.com").text("No link")
+            }
+
+            column.item().text("After")
+        }),
+        ConformanceCase("image", "Document [H1 (Image), Figure (A gradient) [Caption [P]]]", content: { column in
+            column.item().semanticHeading1().text("Image")
+            column.item().semanticImage("A gradient").column { inner in
+                inner.item().width(120).image(gradient())
+                inner.item().semanticCaption().text("Figure 1: a gradient")
+            }
+        }),
+        ConformanceCase("svg", "Document [H1 (Drawing), Figure (A blue circle), Formula (x squared) [P]]", content: { column in
+            column.item().semanticHeading1().text("Drawing")
+            column.item().semanticFigure("A blue circle").width(60).height(60).svg("<svg xmlns='http://www.w3.org/2000/svg' width='60' height='60'><defs><linearGradient id='g'><stop offset='0' stop-color='#1565C0'/><stop offset='1' stop-color='#42A5F5' stop-opacity='0.5'/></linearGradient></defs><circle cx='30' cy='30' r='28' fill='url(#g)'/></svg>")
+            column.item().semanticFormula("x squared").text { text in
+                text.span("x")
+                text.span("2").superscript()
+            }
+        }),
+        ConformanceCase("line", "Document [H1 (Lines), P, P]", content: { column in
+            column.item().semanticHeading1().text("Lines")
+            column.item().text("Above")
+            _ = column.item().lineHorizontal(1)
+            _ = column.item().lineHorizontal(2).lineDashPattern([4, 2])
+            _ = column.item().lineHorizontal(3).lineGradient([Colors.Red.medium, Colors.Orange.medium])
+            _ = column.item().height(20).lineVertical(2)
+            column.item().text("Below")
+        }),
+        ConformanceCase("styled-box", "Document [H1 (Boxes), P, Sect [P], P]", content: { column in
+            column.item().semanticHeading1().text("Boxes")
+            column.item().background(Colors.Grey.lighten3).border(1).padding(5).text("A background and a border")
+            column.item().shadow(BoxShadowStyle(offsetX: 2, offsetY: 2, blur: 6)).cornerRadius(8).background(Colors.white).semanticSection().padding(5).text("A shadow and round corners")
+            column.item().backgroundLinearGradient(45, [Colors.Blue.lighten4, Colors.Green.lighten4]).padding(5).text("A gradient")
+        }),
+        ConformanceCase("list", "Document [Sect [H1 (List), L [LI [Lbl, LBody [P]], LI [Lbl, LBody [P, L [LI [Lbl, LBody [P]], LI [Lbl, LBody [P]]]]]]]]", content: { column in
+            column.item().semanticSection().column { inner in
+                inner.item().semanticHeading1().text("List")
+                inner.item().semanticList().column { list in
+                    item(list, "1.") { $0.text("One") }
+                    item(list, "2.") { body in
+                        body.column { nested in
+                            nested.item().text("Two")
+                            nested.item().semanticList().column { deeper in
+                                item(deeper, "a.") { $0.text("Two and a bit") }
+                                item(deeper, "b.") { $0.text("Nearly three") }
+                            }
+                        }
+                    }
+                }
+            }
+        }),
+        ConformanceCase("multi-column", "Document [\((1...25).map { _ in "P" }.joined(separator: ", "))]", page: { page in
+            page.content().multiColumn { columns in
+                columns.columns(3)
+                columns.spacing(20)
+                _ = columns.spacer().alignCenter().lineVertical(1)
+                columns.content().column { column in
+                    for index in 1...25 {
+                        column.item().height(30).text("Text \(index)")
+                    }
+                }
+            }
+        }),
+        // As they are composed, whatever is drawn over what.
+        ConformanceCase("order", "Document [H1 (Order), P, H2 (Left), P, H2 (Right), P, P]", content: { column in
+            column.item().semanticHeading1().text("Order")
+            column.item().text("First")
+            column.item().row { row in
+                for name in ["Left", "Right"] {
+                    row.flexItem().column { inner in
+                        inner.item().semanticHeading2().text(name)
+                        inner.item().text("Under it")
+                    }
+                }
+            }
+
+            column.item().text("Last")
+        }),
+        ConformanceCase("repeating", "Document [H1 (Repeating), P, P, P, P]", content: { column in
+            column.item().semanticHeading1().text("Repeating")
+            column.item().repeatingHeader { $0.text("Above, on every page") }.repeatingFooter { $0.text("Below, on every page") }.column { inner in
+                inner.item().text("Page one")
+                inner.item().pageBreak()
+                inner.item().text("Page two")
+            }
+        }),
+        ConformanceCase("table-of-contents", "Document [H1 (Contents), TOC [TOCI [Link (Apples) [P, P]], TOCI [Link (Pears) [P, P]]], Sect [H2 (Apples), P], Sect [H2 (Pears), P]]", content: { column in
+            column.item().semanticHeading1().text("Contents")
+            column.item().semanticTableOfContents().column { contents in
+                for name in ["Apples", "Pears"] {
+                    contents.item().semanticTableOfContentsItem().semanticLink(name).sectionLink(name).row { row in
+                        row.flexItem().text(name)
+                        row.autoItem().text { text in text.beginPageNumberOfSection(name) }
+                    }
+                }
+            }
+
+            for name in ["Apples", "Pears"] {
+                column.item().pageBreak()
+                column.item().section(name).semanticSection().column { inner in
+                    inner.item().semanticHeading2().text(name)
+                    inner.item().text("About them")
+                }
+            }
+        }),
+    ]
+
+    static let plainRow = "TR [TD [P], TD [P], TD [P]]"
+    static let headedRow = "TR [TH [P], TD [P], TD [P]]"
+    static let headerRow = "TR [TH [P], TH [P], TH [P]]"
+
+    static var tables: ConformanceCase[] => [
+        ConformanceCase("table-plain", table: "TBody [\(plainRow), \(plainRow)]") { table in body(table) },
+        ConformanceCase("table-column-headers", table: "THead [\(headerRow)], TBody [\(plainRow), \(plainRow)]") { table in
+            header(table)
+            body(table)
+        },
+        ConformanceCase("table-row-headers", table: "THead [\(headerRow)], TBody [\(headedRow), \(headedRow)]") { table in
+            header(table)
+            body(table, rowHeaders: true)
+        },
+        ConformanceCase("table-column-spans", table: "THead [TR [TH [P], TH [P]], \(headerRow)], TBody [\(headedRow), \(headedRow)]") { table in
+            table.header { header in
+                header.cell().text("What")
+                header.cell().columnSpan(2).text("How much")
+                for name in ["Fruit", "Count", "Price"] {
+                    header.cell().text(name)
+                }
+            }
+
+            body(table, rowHeaders: true)
+        },
+        ConformanceCase("table-row-spans", table: "THead [\(headerRow)], TBody [TR [TH [P], TD [P], TD [P]], TR [TD [P], TD [P]], \(headedRow)]") { table in
+            header(table)
+            table.cell().rowSpan(2).semanticHorizontalHeader().text("Apples")
+            for value in [12, 30, 14, 33] {
+                table.cell().text("\(value)")
+            }
+
+            table.cell().semanticHorizontalHeader().text("Pears")
+            table.cell().text("7")
+            table.cell().text("21")
+        },
+        ConformanceCase("table-footer", table: "THead [\(headerRow)], TBody [\(plainRow), \(plainRow)], TFoot [TR [TD [P], TD [P]]]") { table in
+            header(table)
+            body(table)
+            table.footer { footer in
+                footer.cell().columnSpan(2).text("Total")
+                footer.cell().text("51")
+            }
+        },
+        ConformanceCase("table-caption", "Document [H1 (Sales), Table [Caption [P], THead [\(headerRow)], TBody [\(plainRow), \(plainRow)]]]", content: { column in
+            column.item().semanticHeading1().text("Sales")
+            column.item().semanticTable().repeatingHeader { $0.semanticCaption().text("Table 1: fruit") }.table { table in
+                table.columns { columns in
+                    columns.flex(2)
+                    columns.flex()
+                    columns.flex()
+                }
+
+                header(table)
+                body(table)
+            }
+        }),
+    ]
+
+    // An invoice with its data attached, as ZUGFeRD has it: only PDF/A-3
+    // takes the attachment and says so in the metadata.
+    static var invoice: ConformanceCase => ConformanceCase("invoice", "Document [H1 (Invoice), P, Table [THead [\(headerRow)], TBody [\(plainRow), \(plainRow)]]]", make: { settings in
+        let level = settings.pdfAConformance
+        if level == .PdfA3A || level == .PdfA3B || level == .PdfA3U {
+            settings.attachments = [EmbeddedFile(fileName: "factur-x.xml", data: "<invoice/>".utf8.toArray(), modificationDate: .fromUnix(1_700_000_000), mimeType: "text/xml", description: "Factur-X Invoice", relationship: .Source)]
+            settings.xmpExtensions = [invoiceProperties]
+        }
+
+        let page = ConformanceCase("invoice", "", content: { column in
+            column.item().semanticHeading1().text("Invoice")
+            column.item().text("Number 1042")
+            column.item().semanticTable().table { table in
+                table.columns { columns in
+                    columns.flex(2)
+                    columns.flex()
+                    columns.flex()
+                }
+
+                header(table)
+                body(table)
+            }
+        })
+
+        return page.document(settings)
+    })
+
+    static var everything: ConformanceCase => ConformanceCase("everything", "Document [P, H1 (Styles), P [Link], L [LI [Lbl, LBody [P]], LI [Lbl, LBody [P]]], Table [THead [TR [TH [P], TH [P]]], TBody [TR [TD [P], TD [P]], TR [TD [P], TD [P]], TR [TD [P], TD [P]]]], H1 (Pictures), Figure (A gradient), Figure (A blue circle), Figure (A box with a shadow) [P], Link [P]]", make: { settings in everyElement(settings) })
+
+    /// Every document.
+    public static var all: ConformanceCase[] {
+        get {
+            var all = pages
+            all.append(contentsOf: tables)
+            all.append(invoice)
+            all.append(everything)
+            return all
+        }
+    }
+
+    static fn twoPages(_ container: Container, _ title: String) {
+        container.column { column in
+            column.item().semanticHeading1().text(title)
+            column.item().text("Page one")
+            column.item().pageBreak()
+            column.item().text("Page two")
+        }
+    }
+
+    static fn item(_ list: ColumnDescriptor, _ label: String, _ body: (Container) -> Void) {
+        list.item().semanticListItem().row { row in
+            row.fixedItem(20).semanticListLabel().text(label)
+            body(row.flexItem().semanticListItemBody())
+        }
+    }
+
+    // What the metadata says of the invoice, and the schema that describes
+    // it (ISO 19005-3 6.6.2.3).
+    static let invoiceProperties: String = {
+        let namespace = "urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#"
+        let property = { (name: String) in
+            "<rdf:li rdf:parseType=\"Resource\"><pdfaProperty:name>\(name)</pdfaProperty:name><pdfaProperty:valueType>Text</pdfaProperty:valueType><pdfaProperty:category>external</pdfaProperty:category><pdfaProperty:description>\(name) of the invoice</pdfaProperty:description></rdf:li>"
+        }
+
+        return """
+            <rdf:Description rdf:about="" xmlns:fx="\(namespace)">
+            <fx:DocumentType>INVOICE</fx:DocumentType>
+            <fx:DocumentFileName>factur-x.xml</fx:DocumentFileName>
+            <fx:Version>1.0</fx:Version>
+            <fx:ConformanceLevel>EN 16931</fx:ConformanceLevel>
+            </rdf:Description>
+            <rdf:Description rdf:about="" xmlns:pdfaExtension="http://www.aiim.org/pdfa/ns/extension/" xmlns:pdfaSchema="http://www.aiim.org/pdfa/ns/schema#" xmlns:pdfaProperty="http://www.aiim.org/pdfa/ns/property#">
+            <pdfaExtension:schemas><rdf:Bag>
+            <rdf:li rdf:parseType="Resource">
+            <pdfaSchema:schema>Factur-X PDFA Extension Schema</pdfaSchema:schema>
+            <pdfaSchema:namespaceURI>\(namespace)</pdfaSchema:namespaceURI>
+            <pdfaSchema:prefix>fx</pdfaSchema:prefix>
+            <pdfaSchema:property><rdf:Seq>\(property("DocumentType"))\(property("DocumentFileName"))\(property("Version"))\(property("ConformanceLevel"))</rdf:Seq></pdfaSchema:property>
+            </rdf:li>
+            </rdf:Bag></pdfaExtension:schemas>
+            </rdf:Description>
+            """
+    }()
+}

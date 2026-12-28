@@ -45,6 +45,7 @@ fn expectCarriesTheInvoice(_ bytes: U8[]) throws {
 @test
 fn carriesTheInvoice() throws {
     try expectCarriesTheInvoice(FacturXDocument(invoice).generate())
+    try expectCarriesTheInvoice(FacturXDocument(invoice).generate(pdfUa: .PdfUa1))
     try expectCarriesTheInvoice(FacturXDocument(invoice).generateInSteps())
 }
 
@@ -64,9 +65,18 @@ fn passesVeraPdf() throws {
 }
 
 @test
+fn passesVeraPdfAsPdfUaToo() throws {
+    try ExternalValidator.veraPdf.require()
+    let path = try ExternalValidator.file(FacturXDocument(invoice).generate(pdfUa: .PdfUa1), named: "factur-x-ua.pdf", suite: "examples")
+    for flavour in ["3b", "ua1"] {
+        try ExternalValidator.veraPdf.validate(path, ["--flavour", flavour, "--format", "json"]).expectPassed()
+    }
+}
+
+@test
 fn passesMustang() throws {
     try ExternalValidator.mustang.require()
-    for (name, bytes) in [("mustang.pdf", try FacturXDocument(invoice).generate()), ("mustang-steps.pdf", try FacturXDocument(invoice).generateInSteps())] {
+    for (name, bytes) in [("mustang.pdf", try FacturXDocument(invoice).generate()), ("mustang-ua.pdf", try FacturXDocument(invoice).generate(pdfUa: .PdfUa1)), ("mustang-steps.pdf", try FacturXDocument(invoice).generateInSteps())] {
         let path = try ExternalValidator.file(bytes, named: name, suite: "examples")
         try ExternalValidator.mustang.validate(path, ["--action", "validate", "--source"]).expectPassed()
     }

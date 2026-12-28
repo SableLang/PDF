@@ -1,0 +1,32 @@
+module ConformanceCaseTests
+
+// QuestPDF's conformance documents: each has the structure written beside
+// it, and is written at every level. veraPDF judges the files
+// (VeraPdfConformanceTests).
+
+import ConformanceCase
+import Pdf
+import Pdf.Cos
+import Pdf.Metadata
+import Pdf.Testing
+import Sable.Testing
+import Sable.Text
+
+@test(arguments: ConformanceCase.all.map { $0.name })
+fn hasItsStructure(_ name: String) throws {
+    let example = require(ConformanceCase.all.first { $0.name == name })
+    let found = try SemanticTreeRecorder.tree(of: example.document()).outline
+    expect(found == example.outline, "\(found)\nnot\n\(example.outline)")
+}
+
+@test(arguments: ConformanceCase.all.map { $0.name })
+fn claimsBothStandards(_ name: String) throws {
+    let example = require(ConformanceCase.all.first { $0.name == name })
+    let settings = DocumentSettings()
+    settings.pdfAConformance = .PdfA3A
+    settings.pdfUaConformance = .PdfUa1
+    let file = try CosDocument.parse(example.document(settings).generatePdf())
+    let packet = String.fromUtf8Lossy(require(XmpPacket.read(from: file)))
+    expect(packet.contains("<pdfaid:part>3<") && packet.contains("<pdfaid:conformance>A<") && packet.contains("<pdfuaid:part>1<"))
+    expect(packet.contains("<fx:Version>") == (name == "invoice"))
+}

@@ -1,29 +1,58 @@
 module VeraPdfConformanceTests
 
 // Every level of PDF/A and PDF/UA the library writes (#25, #26), judged by
-// veraPDF, the reference validator, with the level's own profile.
+// veraPDF, the reference validator, with the level's own profile: every
+// document of ConformanceCase at every level, and at PDF/A-3a and PDF/UA-1
+// at once.
 
-import ConformanceDocuments
+import ConformanceCase
 import Pdf
 import Pdf.Testing
 import Sable.Testing
 
-fn judge(_ settings: DocumentSettings, flavour: String) throws {
+// Judges them all in one run, which is one start of Java and not one a
+// file; only where something is rejected each by itself, for its report.
+fn judge(_ suite: String, flavours: String[], _ change: (DocumentSettings) -> Void) throws {
     try ExternalValidator.veraPdf.require()
-    let path = try ExternalValidator.file(everyElement(settings).generatePdf(), named: "\(flavour).pdf", suite: "verapdf")
-    try ExternalValidator.veraPdf.validate(path, ["--flavour", flavour, "--format", "json"]).expectPassed()
+    var paths: String[] = []
+    for example in ConformanceCase.all {
+        let settings = DocumentSettings()
+        change(settings)
+        paths.append(try ExternalValidator.file(example.document(settings).generatePdf(), named: "\(example.name).pdf", suite: "verapdf-\(suite)"))
+    }
+
+    for flavour in flavours {
+        let arguments = ["--flavour", flavour, "--format", "json"]
+        var words = arguments
+        words.append(contentsOf: paths)
+        let completed = try ExternalValidator.veraPdf.run(words)
+        // It has judged each: none is passed for not having been read.
+        if completed.succeeded && paths.allSatisfy({ completed.output.contains($0) }) {
+            continue
+        }
+
+        for path in paths {
+            try ExternalValidator.veraPdf.validate(path, arguments).expectPassed()
+        }
+
+        expect(completed.succeeded, "veraPDF rejects the files of \(suite) together: \(completed.errors)")
+    }
 }
 
 @test(arguments: [(PdfAConformance.PdfA2A, "2a"), (.PdfA2B, "2b"), (.PdfA2U, "2u"), (.PdfA3A, "3a"), (.PdfA3B, "3b"), (.PdfA3U, "3u")])
 fn eachLevelOfPdfA(_ conformance: PdfAConformance, _ flavour: String) throws {
-    let settings = DocumentSettings()
-    settings.pdfAConformance = conformance
-    try judge(settings, flavour: flavour)
+    try judge(flavour, flavours: [flavour]) { settings in settings.pdfAConformance = conformance }
 }
 
 @test
 fn pdfUa() throws {
-    let settings = DocumentSettings()
-    settings.pdfUaConformance = .PdfUa1
-    try judge(settings, flavour: "ua1")
+    try judge("ua1", flavours: ["ua1"]) { settings in settings.pdfUaConformance = .PdfUa1 }
+}
+
+@test
+fn pdfAAndPdfUaAtOnce() throws {
+    try judge("3a-ua1", flavours: ["3a", "ua1"]) { settings in
+        settings.pdfAConformance = .PdfA3A
+        settings.pdfUaConformance = .PdfUa1
+    }
 }
