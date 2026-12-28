@@ -1,0 +1,23 @@
+module EmbeddedFaceTests
+
+// EmbeddedFace: whether a face is embedded or drawn, and the count of its
+// glyphs; what it writes is FontEmbedderTests'.
+
+import Sable.Testing
+import Sable.Drawing
+import Sable.IO
+import Pdf.Cos
+import Pdf.Fonts
+
+@test
+fn aGlyphIsCountedOnce() {
+    let embedder = FontEmbedder()
+    let face = embedder.face(try! Font.load("tests/fonts/SableTestSans.ttf"))
+    let writer = CosWriter(sink: MemoryStream())
+    expect(!face.isType3 && face.glyphCount == 0 && face.font.family == "Sable Test Sans")
+    for id in [3, 4, 3, 5, 4] {
+        _ = try! embedder.show(GlyphID(U16(id)), of: face, text: "a", into: writer)
+    }
+
+    expect(face.glyphCount == 3)
+}

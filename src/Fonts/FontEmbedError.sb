@@ -1,0 +1,35 @@
+module Pdf.Fonts
+
+import Pdf.Content
+import Pdf.Cos
+import Sable.Drawing
+
+/// Why a font could not be embedded: what Sable's font reader threw making
+/// its subset or outlining a glyph, or what the writer threw, carried
+/// unchanged.
+///
+/// ```sable
+/// import Pdf.Cos
+///
+/// let error = FontEmbedError.Cos(.Invalid(what: "a number not reserved"))
+/// assert(error.description() == CosError.Invalid(what: "a number not reserved").description())
+/// ```
+public union FontEmbedError: Error {
+    /// What reading or subsetting the font threw.
+    Font(FontError)
+
+    /// What writing a Type 3 font's glyph threw.
+    Content(ContentError)
+
+    /// What writing the font's objects threw.
+    Cos(CosError)
+
+    /// What went wrong, in a sentence.
+    public fn description() -> String {
+        return match self {
+            case .Font(let error)    => error.description()
+            case .Content(let error) => error.description()
+            case .Cos(let error)     => error.description()
+        }
+    }
+}

@@ -1,0 +1,63 @@
+module Pdf.Canvas
+
+import Anbu.Draw.{ FontHandle }
+import Pdf.Cos.{ CosWriter }
+import Pdf.Fonts.{ EmbeddedFace, EmbeddedGlyph, FontEmbedder }
+import Sable.Drawing.{ GlyphID }
+import Sable.IO
+
+/// The fonts of a `FontTable` embedded in the file a `PdfBackEnd` writes, by
+/// a `FontEmbedder` (#18): what `PdfDocumentCanvas` resolves glyph runs
+/// through.
+///
+/// ```sable
+/// import Pdf.Cos
+/// import Sable.Drawing
+/// import Sable.IO
+///
+/// let table = FontTable()
+/// let handle = table.add(try! Font.load("tests/fonts/SableTestSans.ttf"))
+/// let fonts = EmbeddedFonts(table, writer: CosWriter(sink: MemoryStream()))
+/// assert(try! fonts.glyph(3, in: handle, text: "a")!.code == 3)
+/// assert(try! fonts.glyph(3, in: FontHandle(9), text: "a") == none)
+/// ```
+public final class EmbeddedFonts<W: Writer>: PdfFontResolver {
+    let table: FontTable
+    let writer: CosWriter<W>
+    let embedder: FontEmbedder
+
+    // Each handle's face, once a glyph of it has been shown: finding one
+    // hashes the font.
+    var faces: [U64: EmbeddedFace]
+
+    /// The table's fonts, embedded in the writer's file.
+    public init(_ table: FontTable, writer: CosWriter<W>) {
+        self.table = table
+        self.writer = writer
+        self.embedder = FontEmbedder()
+        self.faces = [:]
+    }
+
+    public fn glyph(_ id: U32, in handle: FontHandle, text: String) throws -> EmbeddedGlyph? {
+        if id > 0xFFFF {
+            return none
+        }
+
+        if let face = faces[handle.id] {
+            return try embedder.show(GlyphID(U16(id)), of: face, text: text, into: writer)
+        }
+
+        guard let font = table.font(for: handle) else {
+            return none
+        }
+
+        let face = embedder.face(font)
+        faces[handle.id] = face
+        return try embedder.show(GlyphID(U16(id)), of: face, text: text, into: writer)
+    }
+
+    /// The fonts written, once every page has been played.
+    public fn finish() throws {
+        try embedder.finish(into: writer)
+    }
+}

@@ -1,0 +1,149 @@
+module Pdf.Fonts
+
+import Pdf.Cos
+import Sable.Drawing
+import Sable.Text
+
+/// A face's font descriptor (ISO 32000-2 9.8): its name, its flags and its
+/// metrics in thousandths of an em, without the font program, which the
+/// embedder adds.
+///
+/// `/StemV`, which the format requires and fonts do not give, is estimated
+/// from the weight as 50 + (weight ÷ 65)², as other writers do. `/CIDSet` is
+/// not written: ISO 19005-2 makes it optional, and one that is not exact
+/// fails.
+///
+/// ```sable
+/// let font = try! Font.load("tests/fonts/SableTestSans.ttf")
+/// let descriptor = FontDescriptor(font, name: FontDescriptor.postScriptName(of: font))
+/// assert((descriptor.flags & 4) != 0 && (descriptor.flags & 32) == 0)
+/// assert(descriptor.dictionary.count > 10)
+/// ```
+public struct FontDescriptor: Sendable {
+    /// `/Flags` (9.8.2).
+    public let flags: Int
+
+    /// The dictionary, without a font program.
+    public let dictionary: CosDictionary
+
+    /// The descriptor of the font under the name, its subset tag included.
+    public init(_ font: Font, name: String) {
+        let units = font.header.unitsPerEm
+        let scaled: (Int) -> CosObject = { value in .Integer(GlyphWidths.scaled(value, unitsPerEm: units) as I64) }
+        let flags = FontDescriptor.flags(of: font)
+        var dictionary = CosDictionary()
+        dictionary.set(.Type, .name("FontDescriptor"))
+        dictionary.set(CosName("FontName"), .name(name))
+        if !font.family.isEmpty {
+            dictionary.set(CosName("FontFamily"), .text(font.family))
+        }
+
+        if let os2 = font.os2, os2.widthClass >= 1 && os2.widthClass <= 9 {
+            let stretches = ["UltraCondensed", "ExtraCondensed", "Condensed", "SemiCondensed", "Normal", "SemiExpanded", "Expanded", "ExtraExpanded", "UltraExpanded"]
+            dictionary.set(CosName("FontStretch"), .name(stretches[os2.widthClass - 1]))
+        }
+
+        // The format has the hundreds from 100 to 900 alone.
+        let weight = ((font.weight + 50) / 100 * 100).max(100).min(900)
+        dictionary.set(CosName("FontWeight"), .Integer(weight as I64))
+        dictionary.set(CosName("Flags"), .Integer(flags as I64))
+        let header = font.header
+        dictionary.set(CosName("FontBBox"), .Array(CosArray([scaled(header.xMin), scaled(header.yMin), scaled(header.xMax), scaled(header.yMax)])))
+        dictionary.set(CosName("ItalicAngle"), .number(F64(font.italicAngle)))
+        dictionary.set(CosName("Ascent"), scaled(font.metrics.ascender))
+        dictionary.set(CosName("Descent"), scaled(font.metrics.descender))
+        dictionary.set(CosName("CapHeight"), scaled(FontDescriptor.capHeight(of: font)))
+        if let height = font.metrics.xHeight {
+            dictionary.set(CosName("XHeight"), scaled(height))
+        }
+
+        let stem = F64(font.weight) / 65
+        dictionary.set(CosName("StemV"), .Integer(Int((50 + stem * stem).rounded(.ToNearestOrAwayFromZero)) as I64))
+        if let os2 = font.os2, os2.averageWidth > 0 {
+            dictionary.set(CosName("AvgWidth"), scaled(os2.averageWidth))
+        }
+
+        if font.horizontalHeader.advanceWidthMax > 0 {
+            dictionary.set(CosName("MaxWidth"), scaled(font.horizontalHeader.advanceWidthMax))
+        }
+
+        self.flags = flags
+        self.dictionary = dictionary
+    }
+
+    /// The font's PostScript name as a PDF name may have it, or one made of
+    /// its family and style: of the characters `!` to `~` but the
+    /// delimiters, and at most 120 bytes, which leaves room for a subset
+    /// tag within the 127 of a name (Annex C).
+    ///
+    /// ```sable
+    /// let font = try! Font.load("tests/fonts/SableTestSans.ttf")
+    /// assert(FontDescriptor.postScriptName(of: font) == "SableTestSans-Regular")
+    /// ```
+    public static fn postScriptName(of font: Font) -> String {
+        let given = clean(font.postScriptName ?? "")
+        if !given.isEmpty {
+            return given
+        }
+
+        let family = clean(font.family)
+        let style = clean(font.style)
+        let made = style.isEmpty ? family : "\(family)-\(style)"
+        return family.isEmpty ? "Font" : clean(made)
+    }
+
+    static fn clean(_ name: String) -> String {
+        let delimiters = "[](){}<>/%#".utf8.toArray()
+        var bytes: U8[] = []
+        for byte in name.utf8 {
+            if byte > 0x20 && byte < 0x7F && !delimiters.contains(byte) && bytes.count < 120 {
+                bytes.append(byte)
+            }
+        }
+
+        return .fromUtf8Lossy(bytes)
+    }
+
+    // Bit 1 fixed pitch, 2 serif, 3 symbolic (always: the glyphs of a
+    // CIDFont are shown by CID, in no standard encoding), 4 script, 7 italic.
+    static fn flags(of font: Font) -> Int {
+        var flags = 4
+        if font.isFixedPitch {
+            flags |= 1
+        }
+
+        var italic = font.italicAngle != 0 || font.header.isItalic
+        if let os2 = font.os2 {
+            italic = italic || os2.isItalic
+            // IBM's classes 1 to 5 and 7 are serif, 10 scripts; PANOSE's
+            // family 2 has serifs of the styles 2 to 10, and 3 is script.
+            let family = os2.familyClass >> 8
+            let kind = os2.panose.count > 1 ? Int(os2.panose[0]) : 0
+            let serif = os2.panose.count > 1 ? Int(os2.panose[1]) : 0
+            if (family >= 1 && family <= 5) || family == 7 || (family == 0 && kind == 2 && serif >= 2 && serif <= 10) {
+                flags |= 2
+            }
+
+            if family == 10 || kind == 3 {
+                flags |= 8
+            }
+        }
+
+        return italic ? flags | 64 : flags
+    }
+
+    // The font's own, else the top of its H, else its ascent.
+    static fn capHeight(of font: Font) -> Int {
+        if let height = font.metrics.capHeight, height > 0 {
+            return height
+        }
+
+        if let glyph = font.glyph(for: 'H'), let outline = try? font.outline(of: glyph) {
+            if !outline.isEmpty {
+                return Int(outline.bounds.maxY.rounded(.ToNearestOrAwayFromZero))
+            }
+        }
+
+        return font.metrics.ascender
+    }
+}

@@ -261,7 +261,7 @@ fn anImageOnEveryPageIsWrittenOnce() {
     let table = ImageTable()
     let logo = table.add(Image(width: 3, height: 2) { (x, _) in Rgba8(r: (x * 100) as U8, g: 20, b: 30) })
     let pdf = PdfDocumentCanvas(sink: MemoryStream(), options: PdfDocumentOptions(compress: false), images: table)
-    expect(pdf.images != none && pdf.fonts == none)
+    expect(pdf.images != none && pdf.fonts.fonts.isEmpty)
     for _ in 0..<3 {
         pdf.beginPage(size: SizeF(width: 100, height: 100))
         let canvas = pdf.drawingCanvas

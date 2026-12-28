@@ -1,0 +1,23 @@
+module FontEmbedErrorTests
+
+// FontEmbedError: what it carries is said unchanged.
+
+import Sable.Testing
+import Sable.Drawing
+import Pdf.Content
+import Pdf.Cos
+import Pdf.Fonts
+
+@test
+fn whatWasThrownIsSaidUnchanged() {
+    let cos = CosError.Invalid(what: "a number")
+    expect(FontEmbedError.Cos(cos).description() == cos.description())
+    let content = ContentError.UnbalancedMarkedContent(what: "EMC")
+    expect(FontEmbedError.Content(content).description() == content.description())
+    do {
+        _ = try Font([1, 2, 3])
+        fail("three bytes are a font")
+    } catch {
+        expect(FontEmbedError.Font(error).description() == error.description())
+    }
+}

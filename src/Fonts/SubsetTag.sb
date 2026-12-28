@@ -1,0 +1,44 @@
+module Pdf.Fonts
+
+import Sable.Crypto
+import Sable.Drawing
+import Sable.Text
+
+/// The tag a subset font's name begins with (ISO 32000-2 9.9.2): six
+/// uppercase letters, before `+` and the font's PostScript name.
+///
+/// The letters come from the SHA-256 of the face's fingerprint and the
+/// glyphs kept, so a document always has the same tags, and two subsets of
+/// a face have different ones.
+///
+/// ```sable
+/// import Sable.Crypto
+/// import Sable.Drawing
+///
+/// let face = Sha256.hash([1, 2, 3])
+/// let tag = SubsetTag.of(face, glyphs: [GlyphID(0), GlyphID(36)])
+/// assert(tag.count == 6 && tag == SubsetTag.of(face, glyphs: [GlyphID(0), GlyphID(36)]))
+/// assert(tag != SubsetTag.of(face, glyphs: [GlyphID(0), GlyphID(37)]))
+/// ```
+public struct SubsetTag {
+    /// The tag of the face with the fingerprint, of the glyphs, sorted.
+    public static fn of(_ fingerprint: Digest, glyphs: GlyphID[:]) -> String {
+        var hash = Sha256()
+        hash.update(fingerprint.bytes)
+        var ids: U8[] = []
+        ids.reserveCapacity(glyphs.count * 2)
+        for glyph in glyphs {
+            ids.append(U8(glyph.value >> 8))
+            ids.append(U8(glyph.value & 0xFF))
+        }
+
+        hash.update(ids)
+        let digest = hash.finalize().bytes
+        var letters: U8[] = []
+        for index in 0..<6 {
+            letters.append(0x41 + digest[index] % 26)
+        }
+
+        return .fromUtf8Lossy(letters)
+    }
+}

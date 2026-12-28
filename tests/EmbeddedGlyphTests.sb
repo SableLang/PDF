@@ -1,0 +1,16 @@
+module EmbeddedGlyphTests
+
+// EmbeddedGlyph: a code of 2 bytes said by its font's map, unless told.
+
+import Sable.Testing
+import Pdf.Cos
+import Pdf.Fonts
+
+@test
+fn aGlyphIsOfTwoBytesByDefault() {
+    let glyph = EmbeddedGlyph(font: ObjectReference(number: 7), code: 300, width: 556)
+    expect(glyph.font.number == 7 && glyph.code == 300 && glyph.width == 556)
+    expect(glyph.codeLength == 2 && !glyph.needsActualText)
+    let other = EmbeddedGlyph(font: ObjectReference(number: 7), code: 30, codeLength: 1, width: 556, needsActualText: true)
+    expect(other != glyph && other.codeLength == 1 && other.needsActualText)
+}

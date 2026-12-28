@@ -6,6 +6,7 @@ import Sable.Math.Geometry
 import Anbu.Draw.{ DrawCommand, DrawGeometry, DrawList, DrawPath, DrawSlice, FontHandle, ImageHandle, ImageResolver, ImageTable }
 import Anbu.Draw as Draw
 import Pdf.Cos
+import Pdf.Fonts.{ EmbeddedGlyph }
 import Pdf.Content
 import Pdf.Images.{ EmbeddedImage, ImageEmbedder }
 import Sable.Text
@@ -67,7 +68,7 @@ public final class PdfBackEnd<W: Writer> {
     /// resolver's pixels as samples. None draws no image.
     public var images: (any ImageResolver)?
 
-    /// The fonts glyph runs are shown in, or none until #18.
+    /// The fonts glyph runs are shown in, or none: every run is skipped.
     public var fonts: (any PdfFontResolver)?
 
     /// How many glyph runs were skipped for want of their font.
@@ -422,7 +423,7 @@ public final class PdfBackEnd<W: Writer> {
             return
         }
 
-        guard let resolver = fonts, let reference = resolver.font(for: font) else {
+        guard let resolver = fonts else {
             skippedGlyphRuns += 1
             return
         }
@@ -432,25 +433,43 @@ public final class PdfBackEnd<W: Writer> {
         }
 
         let texts = PdfBackEnd.clusterTexts(run, text, list)
-        let origin = list.glyph(at: run.first).position
+        var origin = list.glyph(at: run.first).position
         var glyphs: ContentGlyph[] = []
         glyphs.reserveCapacity(run.count)
+        var shownIn: EmbeddedGlyph? = none
         for offset in 0..<run.count {
             let placed = list.glyph(at: run.first + offset)
-            let shown = resolver.glyph(placed.id, in: font, text: texts.text[offset])
+            guard let shown = try resolver.glyph(placed.id, in: font, text: texts.text[offset]) else {
+                skippedGlyphRuns += 1
+                return
+            }
+
+            // A face drawn as Type 3 fonts has several: a run of each.
+            if let last = shownIn, last.font != shown.font {
+                try show(glyphs, at: origin, in: last, size: size, colour: colour)
+                glyphs = []
+                origin = placed.position
+            }
+
+            shownIn = shown
             glyphs.append(ContentGlyph(
                 code: shown.code,
                 x: placed.position.x - origin.x,
                 y: placed.position.y - origin.y,
                 width: shown.width,
                 text: texts.text[offset],
-                actualText: texts.actual[offset]
+                actualText: texts.actual[offset] || shown.needsActualText
             ))
         }
 
-        content.setFont(content.resourceName(for: .Reference(standIn(reference)), as: .Font), size: size)
+        try show(glyphs, at: origin, in: shownIn!, size: size, colour: colour)
+    }
+
+    // Glyphs of one font dictionary, that of `shown`.
+    fn show(_ glyphs: ContentGlyph[], at origin: PointF, in shown: EmbeddedGlyph, size: F32, colour: Color) throws {
+        content.setFont(content.resourceName(for: .Reference(standIn(shown.font)), as: .Font), size: size)
         content.setFillColor(colour)
-        try content.showGlyphs(ContentGlyphRun(origin: origin, glyphs: glyphs))
+        try content.showGlyphs(ContentGlyphRun(origin: origin, glyphs: glyphs, codeLength: shown.codeLength))
     }
 
     /// Each glyph's text: its cluster's, on the cluster's first glyph in the

@@ -1,0 +1,106 @@
+module Pdf.Fonts
+
+import Pdf.Cos
+import Sable.Crypto
+import Sable.Drawing
+import Sable.IO
+
+/// Embeds a document's fonts: each face once, as the subset of the glyphs
+/// drawn in it, with the map from its codes to text (ISO 32000-2 9.6 to
+/// 9.10).
+///
+/// A face is a composite font (`/Type0`, `Identity-H`) over a CIDFont:
+/// `/CIDFontType2` with a TrueType program in `/FontFile2`, or
+/// `/CIDFontType0` with a CID-keyed CFF in `/FontFile3`. A glyph's code is its
+/// CID: its glyph id, or in a CID-keyed font the CID its charset gives it,
+/// so that the subsets of a face in every document have one mapping. A face
+/// whose licence allows embedding but no subset is embedded whole; one whose
+/// licence forbids embedding is drawn as Type 3 fonts (`EmbeddedFace`). A
+/// variable font is a face at each place on its axes, embedded as that
+/// design alone.
+///
+/// **Text.** A code stands for the text its glyph was first drawn for. A
+/// glyph drawn later for other text, or for none, is to be wrapped in
+/// `/ActualText` (`EmbeddedGlyph.needsActualText`).
+///
+/// The font dictionaries' numbers are reserved as glyphs are first shown,
+/// and the fonts written by `finish(into:)`, once, when the last page has
+/// been: every call must be given the same writer. What is written depends
+/// on what was drawn, in its order, alone.
+///
+/// ```sable
+/// import Pdf.Cos
+/// import Sable.Drawing
+/// import Sable.IO
+/// import Sable.Text
+///
+/// let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+/// let embedder = FontEmbedder()
+/// let font = try! Font.load("tests/fonts/SableTestSans.ttf")
+/// let face = embedder.face(font)
+/// let shown = try! embedder.show(font.glyph(for: 'A')!, of: face, text: "A", into: writer)
+/// assert(shown.code == font.glyph(for: 'A')!.value && shown.width == 667)
+/// try! embedder.finish(into: writer)
+/// try! writer.flush()
+/// let file = String.fromUtf8Lossy(writer.sink.bytes)
+/// assert(file.contains("/Subtype/Type0") && file.contains("/Encoding/Identity-H"))
+/// ```
+public final class FontEmbedder {
+    var faces: EmbeddedFace[]
+    var known: [Digest: Int]
+
+    /// An embedder that has embedded nothing yet.
+    public init() {
+        self.faces = []
+        self.known = [:]
+    }
+
+    /// The font's face in the document: the same for a font read twice. It
+    /// hashes the whole font: keep what it returns.
+    public fn face(_ font: Font) -> EmbeddedFace {
+        let digest = FontEmbedder.identity(of: font)
+        if let index = known[digest] {
+            return faces[index]
+        }
+
+        known[digest] = faces.count
+        let face = EmbeddedFace(font, digest: digest)
+        faces.append(face)
+        return face
+    }
+
+    // The font's fingerprint; a variable font's is its default design's, so
+    // with it where the font is on each axis.
+    static fn identity(of font: Font) -> Digest {
+        let fingerprint = font.fingerprint
+        if !font.isVariable {
+            return fingerprint
+        }
+
+        var hash = Sha256()
+        hash.update(fingerprint.bytes)
+        for (tag, value) in font.axisValues {
+            hash.update(" \(tag)=\(value)".utf8.toArray())
+        }
+
+        return hash.finalize()
+    }
+
+    /// The glyph as the face shows it, noted as drawn for the text: empty
+    /// for a glyph that stands for none, or that goes on with a cluster
+    /// whose text another was given.
+    public fn show<W: Writer>(_ glyph: GlyphID, of face: EmbeddedFace, text: String, into writer: CosWriter<W>) throws(FontEmbedError) -> EmbeddedGlyph {
+        do {
+            return try face.show(glyph, text: text, into: writer)
+        } catch {
+            throw .Cos(error)
+        }
+    }
+
+    /// Every face drawn in, written, in the order they were first asked for.
+    public fn finish<W: Writer>(into writer: CosWriter<W>) throws(FontEmbedError) {
+        for face in faces {
+            try face.write(into: writer)
+        }
+    }
+}

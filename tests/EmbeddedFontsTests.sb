@@ -1,0 +1,115 @@
+module EmbeddedFontsTests
+
+// EmbeddedFonts: a document's text in fonts of its table, found again in the
+// file with its fonts, the same bytes serially and in parallel, and drawn
+// by the raster back end from the same table.
+
+import Sable.Testing
+import Sable.Concurrency
+import Sable.Drawing
+import Sable.IO
+import Sable.Text
+import Anbu.Draw.{ FontHandle, PositionedGlyph }
+import Pdf.Cos
+import Pdf.Canvas
+
+// The text set in the font at a size, each glyph after the last.
+fn run(_ text: String, _ font: Font, _ handle: FontHandle, at origin: PointF, size: F32 = 20) -> CanvasGlyphRun {
+    var glyphs: PositionedGlyph[] = []
+    var clusters: Int[] = []
+    var x = origin.x
+    var offset = 0
+    for char in text.scalars {
+        let glyph = font.glyph(for: char)!
+        glyphs.append(PositionedGlyph(id: U32(glyph.value), at: PointF(x: x, y: origin.y)))
+        clusters.append(offset)
+        offset += "\(char)".utf8.count
+        x += F32(font.advance(of: glyph)) * size / F32(font.header.unitsPerEm)
+    }
+
+    return CanvasGlyphRun(font: handle, size: size, glyphs: glyphs, paint: .Solid(.black), text: text.asSubstring, clusters: clusters)
+}
+
+fn generated(compress: Bool = false) -> U8[] {
+    let table = FontTable()
+    let sans = try! Font.load("tests/fonts/SableTestSans.ttf")
+    let handle = table.add(sans)
+    let pdf = PdfDocumentCanvas(sink: MemoryStream(), options: PdfDocumentOptions(compress: compress), fonts: table)
+    pdf.beginDocument()
+    for page in ["Hello", "World"] {
+        pdf.beginPage(size: SizeF(width: 200, height: 100))
+        pdf.drawingCanvas.drawGlyphRun(run(page, sans, handle, at: PointF(x: 10, y: 50)))
+        pdf.drawingCanvas.drawGlyphRun(run("no font", sans, FontHandle(8), at: PointF(x: 10, y: 80)))
+        try! pdf.endPage()
+    }
+
+    try! pdf.endDocument()
+    return pdf.sink.bytes
+}
+
+@test
+fn aDocumentsTextIsInOneFont() {
+    let bytes = generated()
+    _ = try! CosDocument.parse(bytes)
+    let text = String.fromUtf8Lossy(bytes)
+    expect(text.split("/Subtype/Type0").count == 2, text)
+    expect(text.contains("]TJ") && text.contains("begincmap") && !text.contains("/ActualText"))
+}
+
+// Whether 125 more are the bytes expected.
+fn same(as expected: U8[]) -> Bool {
+    for _ in 0..<125 {
+        if generated(compress: true) != expected {
+            return false
+        }
+    }
+
+    return true
+}
+
+@test
+fn aThousandInParallelAreTheSameBytes() {
+    let expected = generated(compress: true)
+    let threads = (0..<8).map { _ in
+        Thread.spawn { same(as: expected) }
+    }
+
+    for thread in threads {
+        expect(thread.join())
+    }
+}
+
+@test
+fn aHandleOrGlyphOutsideIsNone() {
+    let table = FontTable()
+    let handle = table.add(try! Font.load("tests/fonts/SableTestSans.ttf"))
+    let fonts = EmbeddedFonts(table, writer: CosWriter(sink: MemoryStream()))
+    expect(try! fonts.glyph(3, in: FontHandle(2), text: "a") == none)
+    expect(try! fonts.glyph(0x10000, in: handle, text: "a") == none)
+    expect(try! fonts.glyph(3, in: handle, text: "a") == fonts.glyph(3, in: handle, text: "a"))
+}
+
+@test
+fn theRasterBackEndDrawsFromTheTable() {
+    let table = FontTable()
+    let sans = try! Font.load("tests/fonts/SableTestSans.ttf")
+    let canvas = ImageDocumentCanvas(rasterDpi: 72, fonts: table)
+    canvas.beginDocument()
+    canvas.beginPage(size: SizeF(width: 100, height: 40))
+    // Added as the page is laid out.
+    let handle = table.add(sans)
+    canvas.drawingCanvas.drawGlyphRun(run("Hill", sans, handle, at: PointF(x: 5, y: 30), size: 30))
+    try! canvas.endPage()
+    try! canvas.endDocument()
+    let image: Image<Rgba8> = try! Png.decode(canvas.images[0])
+    var dark = 0
+    for y in 0..<image.height {
+        for x in 0..<image.width {
+            if image[x, y].r < 80 {
+                dark += 1
+            }
+        }
+    }
+
+    expect(canvas.backEnd.skippedGlyphRuns == 0 && dark > 100, "\(dark) dark pixels")
+}

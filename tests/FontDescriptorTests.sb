@@ -1,0 +1,63 @@
+module FontDescriptorTests
+
+// FontDescriptor: the flags, the metrics scaled to thousandths, and the
+// PostScript name made fit for a PDF name (ISO 32000-2 9.8, Annex C).
+
+import Sable.Testing
+import Sable.Drawing
+import Pdf.Cos
+import Pdf.Fonts
+
+@test
+fn theDescriptorOfASansFace() {
+    let font = try! Font.load("tests/fonts/SableTestSans.ttf")
+    let descriptor = FontDescriptor(font, name: "ABCDEF+Test")
+    let dictionary = descriptor.dictionary
+    expect(dictionary.get(.Type) == .name("FontDescriptor"))
+    expect(dictionary.get(CosName("FontName")) == .name("ABCDEF+Test"))
+    expect(dictionary.get(CosName("FontFamily")) == .text("Sable Test Sans"))
+    expect(dictionary.get(CosName("Flags")) == .Integer(4) && descriptor.flags == 4)
+    expect(dictionary.get(CosName("FontWeight")) == .Integer(400))
+    expect(dictionary.get(CosName("FontStretch")) == .name("Normal"))
+    // 50 + (400 / 65)² is 87.87.
+    expect(dictionary.get(CosName("StemV")) == .Integer(88))
+    let ascent = GlyphWidths.scaled(font.metrics.ascender, unitsPerEm: 2048)
+    expect(dictionary.get(CosName("Ascent")) == .Integer(ascent as I64) && ascent > 700)
+    guard case .Some(.Integer(let descent)) = dictionary.get(CosName("Descent")) else {
+        fail("no /Descent")
+        return
+    }
+
+    expect(descent < 0)
+    guard case .Some(.Integer(let cap)) = dictionary.get(CosName("CapHeight")) else {
+        fail("no /CapHeight")
+        return
+    }
+
+    expect(cap > 600 && cap < 800)
+    expect(dictionary.get(CosName("FontBBox")) != none && dictionary.get(CosName("ItalicAngle")) != none)
+    expect(dictionary.get(CosName("CIDSet")) == none)
+}
+
+@test(arguments: ["SableTestSans.ttf", "SableTestCff.otf", "SableTestCid.otf"])
+fn everyFaceHasWhatTheFormatRequires(_ file: String) {
+    let font = try! Font.load("tests/fonts/\(file)")
+    let descriptor = FontDescriptor(font, name: FontDescriptor.postScriptName(of: font))
+    for key in ["Type", "FontName", "Flags", "FontBBox", "ItalicAngle", "Ascent", "Descent", "CapHeight", "StemV"] {
+        expect(descriptor.dictionary.contains(CosName(key)), "\(file): \(key)")
+    }
+
+    // Symbolic, and never non-symbolic.
+    expect((descriptor.flags & 4) != 0 && (descriptor.flags & 32) == 0)
+}
+
+@test
+fn aPostScriptNameHasNoSpaceOrDelimiter() {
+    for file in ["SableTestSans.ttf", "SableTestCff.otf", "SableTestCid.otf"] {
+        let name = FontDescriptor.postScriptName(of: try! Font.load("tests/fonts/\(file)"))
+        expect(!name.isEmpty && name.utf8.count <= 120)
+        for byte in name.utf8 {
+            expect(byte > 0x20 && byte < 0x7F && !"[](){}<>/%#".utf8.toArray().contains(byte), name)
+        }
+    }
+}

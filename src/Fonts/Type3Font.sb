@@ -1,0 +1,91 @@
+module Pdf.Fonts
+
+import Pdf.Content
+import Pdf.Cos
+import Sable.Drawing
+import Sable.IO
+import Sable.Math.Geometry
+
+/// The Type 3 fonts (ISO 32000-2 9.6.4) of a face that may not be embedded:
+/// each glyph drawn as a content stream of its outline, in the colour of the
+/// text, so that the text keeps its look and is still searched and copied,
+/// without the font's program in the file.
+///
+/// A font has codes of one byte, so a face has a font for each 256 glyphs.
+struct Type3Font {
+    static fn write<W: Writer>(_ face: EmbeddedFace, into writer: CosWriter<W>) throws(FontEmbedError) {
+        for index in 0..<face.references.count {
+            let start = index * 256
+            let end = (start + 256).min(face.uses.count)
+            try write(face, face.uses[start..<end].toArray(), as: face.references[index], into: writer)
+        }
+    }
+
+    static fn write<W: Writer>(_ face: EmbeddedFace, _ uses: GlyphUse[], as reference: ObjectReference, into writer: CosWriter<W>) throws(FontEmbedError) {
+        let units = face.font.header.unitsPerEm
+        let scale = units > 0 ? 1000 / F32(units) : 1
+        var procedures = CosDictionary()
+        var differences = CosArray([.Integer(0)])
+        var widths = CosArray()
+        for use in uses {
+            var outline = Path2D()
+            do {
+                outline = try face.font.outline(of: use.glyph).transformed(by: Matrix3x2(scale, 0, 0, scale, 0, 0))
+            } catch {
+                throw .Font(error)
+            }
+
+            var data: U8[] = []
+            do {
+                let content = ContentWriter()
+                try content.glyphMetrics(width: F32(use.width), bounds: outline.isEmpty ? .zero : outline.bounds)
+                if !outline.isEmpty {
+                    content.path(outline)
+                    try content.fill(.NonZero)
+                }
+
+                data = try content.finish()
+            } catch {
+                throw .Content(error)
+            }
+
+            let name = CosName("g\(use.glyph.value)")
+            do {
+                let procedure = try writer.reserve()
+                try writer.writeStream(CosStream(data: data), as: procedure)
+                procedures.set(name, .Reference(procedure))
+            } catch {
+                throw .Cos(error)
+            }
+
+            differences.append(.Name(name))
+            widths.append(.Integer(use.width as I64))
+        }
+
+        let header = face.font.header
+        let box = [header.xMin, header.yMin, header.xMax, header.yMax].map { F64(GlyphWidths.scaled($0, unitsPerEm: units)) }
+        var encoding = CosDictionary()
+        encoding.set(.Type, .name("Encoding"))
+        encoding.set(CosName("Differences"), .Array(differences))
+        var dictionary = CosDictionary()
+        dictionary.set(.Type, .name("Font"))
+        dictionary.set(.Subtype, .name("Type3"))
+        dictionary.set(CosName("FontBBox"), .Array(.numbers(box)))
+        dictionary.set(CosName("FontMatrix"), .Array(.numbers([0.001, 0, 0, 0.001, 0, 0])))
+        dictionary.set(CosName("CharProcs"), .Dictionary(procedures))
+        dictionary.set(CosName("Encoding"), .Dictionary(encoding))
+        dictionary.set(CosName("FirstChar"), .Integer(0))
+        dictionary.set(CosName("LastChar"), .Integer((uses.count - 1) as I64))
+        dictionary.set(CosName("Widths"), .Array(widths))
+        dictionary.set(.Resources, .Dictionary(CosDictionary()))
+        do {
+            let unicode = try writer.reserve()
+            let map = ToUnicodeCMap(uses.filter { $0.text != none }.map { (code: $0.code, text: $0.text!) }, codeLength: 1)
+            try writer.writeStream(CosStream(data: map.data), as: unicode)
+            dictionary.set(CosName("ToUnicode"), .Reference(unicode))
+            try writer.write(.Dictionary(dictionary), as: reference)
+        } catch {
+            throw .Cos(error)
+        }
+    }
+}

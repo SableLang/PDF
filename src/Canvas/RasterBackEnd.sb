@@ -20,7 +20,7 @@ import Anbu.Draw.{ DrawCommand, DrawList, DrawRecorder, ImageHandle, ImageResolv
 /// | `PushLayer` / `PopLayer` | `Canvas.beginLayer(opacity:blend:)` / `endLayer` |
 /// | `DrawImage` | the pixels `images` resolves, filling the destination with bilinear sampling; drawn at less than half its size on either axis, first resized to its size on the device with Lanczos 3, so that it does not alias |
 /// | `DrawShadow` | Anbu's: the shape's coverage blurred by the shadow's sigma (`Pdf.Content.BoxShadow.shadowSigma(blur:)`, #3 row 35) on the device's grid. It shows under its box too, as QuestPDF's does (`cutOut: false`) |
-/// | `DrawGlyphs` | Anbu's: each glyph's outline, unhinted, in the font `fonts` gives (handle `n` is `fonts[n - 1]`); until fonts come (#18) runs are skipped and counted in `skippedGlyphRuns` |
+/// | `DrawGlyphs` | Anbu's: each glyph's outline, unhinted, in the font `fonts` gives (handle `n` is `fonts[n - 1]`); a run in a font it does not have is skipped and counted in `skippedGlyphRuns` |
 /// | `PushMarker` / `PopMarker` | nothing: tags and links do not draw |
 ///
 /// The list is drawn after whatever transform the canvas has. The output is
@@ -43,7 +43,7 @@ public final class RasterBackEnd {
     public var images: (any ImageResolver)?
 
     /// The fonts glyph runs are drawn in: handle `n` names `fonts[n - 1]`
-    /// (Anbu's `SoftwareBackEnd.fonts`). Empty until #18.
+    /// (Anbu's `SoftwareBackEnd.fonts`).
     public var fonts: Font[] {
         get => software.fonts
         set { software.fonts = newValue }

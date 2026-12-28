@@ -1,0 +1,237 @@
+module FontEmbedderTests
+
+// FontEmbedder, EmbeddedFace and Type3Font: each kind of face written and
+// read back by Pdf.Cos; its program a font Sable reads, with the glyphs
+// drawn; first text, later text and no text; a face read twice embedded
+// once; fsType's whole faces and Type 3 fonts (ISO 32000-2 9.6 to 9.10).
+
+import Sable.Testing
+import Sable.Drawing
+import Sable.IO
+import Sable.Text
+import Pdf.Cos
+import Pdf.Fonts
+
+fn writer() -> CosWriter<MemoryStream> {
+    return CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+}
+
+// The file with the embedder's fonts in it, under a catalog's /Fonts.
+fn finished(_ embedder: FontEmbedder, _ writer: CosWriter<MemoryStream>, _ fonts: ObjectReference[]) -> CosDocument {
+    try! embedder.finish(into: writer)
+    let root = try! writer.reserve()
+    var catalog = CosDictionary()
+    catalog.set(.Type, .name("Catalog"))
+    catalog.set(CosName("Fonts"), .Array(CosArray(fonts.map { CosObject.Reference($0) })))
+    try! writer.write(.Dictionary(catalog), as: root)
+    try! writer.finish(root: root, info: none)
+    return try! .parse(writer.sink.bytes)
+}
+
+fn dictionary(_ object: CosObject?, _ file: CosDocument) -> CosDictionary {
+    guard let found = object else {
+        return CosDictionary()
+    }
+
+    if let reference = found.referenceValue {
+        let resolved = file.resolve(reference)!
+        return resolved.streamValue?.dictionary ?? resolved.dictionaryValue!
+    }
+
+    return found.dictionaryValue!
+}
+
+fn data(_ object: CosObject?, _ file: CosDocument) -> U8[] => file.resolve(object!.referenceValue!)!.streamValue!.data
+
+fn text(_ name: CosName) -> String => .fromUtf8Lossy(name.bytes)
+
+fn show(_ text: String, _ font: Font, _ embedder: FontEmbedder, _ writer: CosWriter<MemoryStream>) -> EmbeddedGlyph[] {
+    let face = embedder.face(font)
+    return text.scalars.map { try! embedder.show(font.glyph(for: $0)!, of: face, text: "\($0)", into: writer) }
+}
+
+// The font's bytes with OS/2.fsType set, its checksums left wrong.
+fn licensed(_ file: String, _ type: U16) -> Font {
+    var bytes = try! File.readBytes("tests/fonts/\(file)")
+    let count = Int(bytes[4]) << 8 | Int(bytes[5])
+    for index in 0..<count {
+        let at = 12 + index * 16
+        if bytes[at] == 0x4F && bytes[at + 1] == 0x53 && bytes[at + 2] == 0x2F && bytes[at + 3] == 0x32 {
+            let table = Int(bytes[at + 8]) << 24 | Int(bytes[at + 9]) << 16 | Int(bytes[at + 10]) << 8 | Int(bytes[at + 11])
+            bytes[table + 8] = U8(type >> 8)
+            bytes[table + 9] = U8(type & 0xFF)
+        }
+    }
+
+    return try! Font(bytes)
+}
+
+@test
+fn aTrueTypeFaceIsACidFontType2() {
+    let output = writer()
+    let embedder = FontEmbedder()
+    let font = try! Font.load("tests/fonts/SableTestSans.ttf")
+    let shown = show("Hello", font, embedder, output)
+    expect(shown[2] == shown[3] && shown[0].font == shown[4].font)
+    expect(shown[0].code == font.glyph(for: 'H')!.value && shown[0].width == 722)
+    let file = finished(embedder, output, [shown[0].font])
+    let type0 = dictionary(.Reference(shown[0].font), file)
+    expect(type0.get(.Subtype) == .name("Type0") && type0.get(CosName("Encoding")) == .name("Identity-H"))
+    let name = type0.get(CosName("BaseFont"))!.nameValue!
+    expect(text(name).contains("+"))
+    let cid = dictionary(type0.array(CosName("DescendantFonts"), resolver: file)!.elements[0], file)
+    expect(cid.get(.Subtype) == .name("CIDFontType2") && cid.get(CosName("CIDToGIDMap")) == .name("Identity"))
+    expect(cid.get(CosName("BaseFont"))!.nameValue! == name)
+    let descriptor = dictionary(cid.get(CosName("FontDescriptor")), file)
+    let program = data(descriptor.get(CosName("FontFile2")), file)
+    expect(dictionary(descriptor.get(CosName("FontFile2")), file).get(CosName("Length1")) == .Integer(program.count as I64))
+    // The subset keeps the glyph ids, and drops what was not drawn.
+    let subset = try! Font(program)
+    let h = font.glyph(for: 'H')!
+    expect(try! subset.outline(of: h).bounds == font.outline(of: h).bounds)
+    expect(program.count < 27488 / 3)
+    let map = String.fromUtf8Lossy(data(type0.get(CosName("ToUnicode")), file))
+    expect(map.contains("<0048>") && map.contains("<006F>"), map)
+}
+
+@test(arguments: ["SableTestCff.otf", "SableTestCid.otf"])
+fn aCffFaceIsACidFontType0(_ name: String) {
+    let output = writer()
+    let embedder = FontEmbedder()
+    let font = try! Font.load("tests/fonts/\(name)")
+    let face = embedder.face(font)
+    let glyph = GlyphID(2)
+    let shown = try! embedder.show(glyph, of: face, text: "x", into: output)
+    expect(Int(shown.code) == (font.cid(of: glyph) ?? 2))
+    let file = finished(embedder, output, [shown.font])
+    let type0 = dictionary(.Reference(shown.font), file)
+    expect(text(type0.get(CosName("BaseFont"))!.nameValue!).contains("-Identity-H"))
+    let cid = dictionary(type0.array(CosName("DescendantFonts"), resolver: file)!.elements[0], file)
+    expect(cid.get(.Subtype) == .name("CIDFontType0") && !cid.contains(CosName("CIDToGIDMap")))
+    let system = dictionary(cid.get(CosName("CIDSystemInfo")), file)
+    expect(system.get(CosName("Ordering")) == .text(font.cidSystemInfo?.ordering ?? "Identity"))
+    let descriptor = dictionary(cid.get(CosName("FontDescriptor")), file)
+    expect(dictionary(descriptor.get(CosName("FontFile3")), file).get(.Subtype) == .name("CIDFontType0C"))
+    // A bare CFF: major version 1.
+    expect(data(descriptor.get(CosName("FontFile3")), file)[0] == 1)
+}
+
+@test
+fn aFaceReadTwiceIsEmbeddedOnceAndACollectionsFacesApart() {
+    let embedder = FontEmbedder()
+    let a = embedder.face(try! Font.load("tests/fonts/SableTestSans.ttf"))
+    let b = embedder.face(try! Font.load("tests/fonts/SableTestSans.ttf"))
+    expect(a === b)
+    let pair = try! File.readBytes("tests/fonts/SableTestPair.ttc")
+    let first = embedder.face(try! Font(pair, index: 0))
+    let second = embedder.face(try! Font(pair, index: 1))
+    expect(first !== second && first !== a)
+    let output = writer()
+    let one = try! embedder.show(GlyphID(3), of: first, text: "a", into: output)
+    let two = try! embedder.show(GlyphID(3), of: second, text: "a", into: output)
+    expect(one.font != two.font)
+    let file = finished(embedder, output, [one.font, two.font])
+    expect(dictionary(.Reference(one.font), file).get(.Subtype) == .name("Type0"))
+    expect(dictionary(.Reference(two.font), file).get(.Subtype) == .name("Type0"))
+    // Faces nothing was drawn in are not in the file.
+    expect(a.glyphCount == 0 && String.fromUtf8Lossy(output.sink.bytes).split("/Type0").count == 3)
+}
+
+@test
+fn aVariableFontIsAFaceAtEachDesign() {
+    let embedder = FontEmbedder()
+    let font = try! Font.load("tests/fonts/SableTestVar.ttf")
+    let bold = font.varied([("wght", 900)])
+    let regular = embedder.face(font)
+    let heavy = embedder.face(bold)
+    expect(regular !== heavy && heavy === embedder.face(font.varied([("wght", 900)])))
+    let output = writer()
+    let bar = font.glyph(for: 'I')!
+    let thin = try! embedder.show(bar, of: regular, text: "I", into: output)
+    let thick = try! embedder.show(bar, of: heavy, text: "I", into: output)
+    expect(thick.width > thin.width && thick.font != thin.font)
+    let file = finished(embedder, output, [thin.font, thick.font])
+    let type0 = dictionary(.Reference(thick.font), file)
+    let cid = dictionary(type0.array(CosName("DescendantFonts"), resolver: file)!.elements[0], file)
+    let program = data(dictionary(cid.get(CosName("FontDescriptor")), file).get(CosName("FontFile2")), file)
+    let subset = try! Font(program)
+    expect(!subset.isVariable && (try! subset.outline(of: bar).bounds.width) == (try! bold.outline(of: bar).bounds.width).rounded())
+}
+
+@test
+fn theFirstTextIsTheMapsAndAnotherIsActualText() {
+    let output = writer()
+    let embedder = FontEmbedder()
+    let font = try! Font.load("tests/fonts/SableTestSans.ttf")
+    let face = embedder.face(font)
+    let hyphen = font.glyph(for: '-')!
+    // Drawn for nothing first: the text it is drawn for next is its own.
+    expect(try! embedder.show(hyphen, of: face, text: "", into: output).needsActualText)
+    expect(!(try! embedder.show(hyphen, of: face, text: "-", into: output)).needsActualText)
+    expect(try! embedder.show(hyphen, of: face, text: "\u{2010}", into: output).needsActualText)
+    expect(!(try! embedder.show(hyphen, of: face, text: "-", into: output)).needsActualText)
+    let mark = font.glyph(for: 'x')!
+    let shown = try! embedder.show(mark, of: face, text: "", into: output)
+    expect(shown.needsActualText && face.glyphCount == 2)
+    let file = finished(embedder, output, [shown.font])
+    let map = String.fromUtf8Lossy(data(dictionary(.Reference(shown.font), file).get(CosName("ToUnicode")), file))
+    // A glyph drawn for nothing alone has a code point for private use.
+    expect(map.contains("<002D>") && map.contains("<E000>") && !map.contains("<2010>"), map)
+}
+
+@test
+fn aFaceNotToBeSubsettedIsEmbeddedWhole() {
+    let output = writer()
+    let embedder = FontEmbedder()
+    let font = licensed("SableTestSans.ttf", 0x0100)
+    let shown = show("A", font, embedder, output)
+    let file = finished(embedder, output, [shown[0].font])
+    let type0 = dictionary(.Reference(shown[0].font), file)
+    expect(!text(type0.get(CosName("BaseFont"))!.nameValue!).contains("+"))
+    let cid = dictionary(type0.array(CosName("DescendantFonts"), resolver: file)!.elements[0], file)
+    let program = data(dictionary(cid.get(CosName("FontDescriptor")), file).get(CosName("FontFile2")), file)
+    let z = font.glyph(for: 'z')!
+    expect(try! Font(program).outline(of: z).bounds == font.outline(of: z).bounds)
+}
+
+@test(arguments: [U16(0x0002), U16(0x0200)])
+fn aFaceNotToBeEmbeddedIsDrawnAsType3Fonts(_ type: U16) {
+    let output = writer()
+    let embedder = FontEmbedder()
+    let font = licensed("SableTestSans.ttf", type)
+    let face = embedder.face(font)
+    expect(face.isType3)
+    var shown: EmbeddedGlyph[] = []
+    for id in 1..<260 {
+        shown.append(try! embedder.show(GlyphID(U16(id)), of: face, text: "a", into: output))
+    }
+
+    // 256 codes of a byte each to a font.
+    expect(shown[0].codeLength == 1 && shown[0].code == 0 && shown[255].code == 255 && shown[256].code == 0)
+    expect(shown[0].font == shown[255].font && shown[256].font != shown[0].font)
+    let file = finished(embedder, output, [shown[0].font, shown[256].font])
+    expect(!String.fromUtf8Lossy(output.sink.bytes).contains("/FontFile"))
+    let last = dictionary(.Reference(shown[256].font), file)
+    expect(last.get(.Subtype) == .name("Type3") && last.get(CosName("LastChar")) == .Integer(2))
+    expect(last.array(CosName("Widths"), resolver: file)!.count == 3)
+    expect(last.contains(CosName("ToUnicode")) && last.contains(CosName("FontMatrix")))
+    let procedures = dictionary(last.get(CosName("CharProcs")), file)
+    expect(procedures.count == 3)
+    let drawn = String.fromUtf8Lossy(data(procedures.get(CosName("g257")), file))
+    expect(drawn.contains(" d1\n") && drawn.contains("f"), drawn)
+}
+
+@test
+fn theSameGlyphsAreTheSameBytes() {
+    var files: U8[][] = []
+    for _ in 0..<3 {
+        let output = writer()
+        let embedder = FontEmbedder()
+        let font = try! Font.load("tests/fonts/SableTestSans.ttf")
+        let shown = show("The same bytes", font, embedder, output)
+        _ = finished(embedder, output, [shown[0].font])
+        files.append(output.sink.bytes)
+    }
+
+    expect(files[0] == files[1] && files[1] == files[2])
+}

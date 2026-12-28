@@ -5,7 +5,15 @@ module Pdf.Fonts
 // a glyph stands for more than its map can say.
 //
 // Nothing in QuestPDF's C# did this: Skia's PDF back end did. Parsing and
-// subsetting fonts belongs in Sable.Drawing (#5, #6).
+// subsetting fonts is Sable.Drawing's (#5, #6). Written from ISO 32000-2
+// 9.6 to 9.10 and ISO 19005-2 6.2.11.
+//
+// `FontEmbedder` has a document's faces, an `EmbeddedFace` each, and says how
+// each glyph is shown, an `EmbeddedGlyph`; when the document ends it writes
+// them, with a `FontDescriptor`, `GlyphWidths`, a `SubsetTag` and a
+// `ToUnicodeCMap`, or as `Type3Font`s where the licence forbids embedding.
+//
+// Waiting: `.notdef` left out under PDF/A on #25.
 //
 // Issue: #18.
 //

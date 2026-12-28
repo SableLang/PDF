@@ -1,0 +1,19 @@
+module FontTableTests
+
+// FontTable: handles from 1 in the order fonts are added.
+
+import Sable.Testing
+import Sable.Drawing
+import Anbu.Draw.{ FontHandle }
+import Pdf.Canvas
+
+@test
+fn handlesCountFromOne() {
+    let table = FontTable()
+    expect(table.fonts.isEmpty && table.font(for: FontHandle(1)) == none)
+    let sans = table.add(try! Font.load("tests/fonts/SableTestSans.ttf"))
+    let cff = table.add(try! Font.load("tests/fonts/SableTestCff.otf"))
+    expect(sans == FontHandle(1) && cff == FontHandle(2) && table.fonts.count == 2)
+    expect(table.font(for: sans)!.outlineFormat == .TrueType && table.font(for: cff)!.outlineFormat == .Cff)
+    expect(table.font(for: FontHandle.unresolved) == none && table.font(for: FontHandle(3)) == none)
+}

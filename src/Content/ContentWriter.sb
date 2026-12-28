@@ -493,7 +493,7 @@ public final class ContentWriter {
     ///
     /// The text matrix is `[1 0 skew -1 x y]` at the run's origin, undoing
     /// the page's flip for the glyphs. The glyphs are hexadecimal strings of
-    /// 2-byte codes in one array; between two, where the layout put the
+    /// codes in one array, of 2 bytes each, or as many as the run says; between two, where the layout put the
     /// second elsewhere than the first's width would, the difference is
     /// written as an adjustment in thousandths of an em, rounded, and
     /// carried so that rounding never accumulates. Consecutive codes with no
@@ -570,9 +570,16 @@ public final class ContentWriter {
             if glyph.y != 0 {
                 try flush(&array, &codes)
                 try textMatrix(run, x: glyph.x, y: glyph.y)
-                codes.append(U8(glyph.code >> 8))
-                codes.append(U8(glyph.code & 0xFF))
+                if glyph.actualText {
+                    try beginSpan(glyph.text)
+                }
+
+                ContentWriter.append(glyph.code, length: run.codeLength, to: &codes)
                 try flush(&array, &codes)
+                if glyph.actualText {
+                    stream.keyword("EMC")
+                }
+
                 placed = false
                 continue
             }
@@ -600,15 +607,10 @@ public final class ContentWriter {
 
             if glyph.actualText {
                 try flush(&array, &codes)
-                try nameOperand(CosName("Span"))
-                var properties = CosDictionary()
-                properties.set(CosName("ActualText"), .text(glyph.text))
-                try dictionaryOperand(properties)
-                stream.keyword("BDC")
+                try beginSpan(glyph.text)
             }
 
-            codes.append(U8(glyph.code >> 8))
-            codes.append(U8(glyph.code & 0xFF))
+            ContentWriter.append(glyph.code, length: run.codeLength, to: &codes)
             pen += glyph.width * size / 1000
             if glyph.actualText {
                 try flush(&array, &codes)
@@ -617,6 +619,23 @@ public final class ContentWriter {
         }
 
         try flush(&array, &codes)
+    }
+
+    // `/Span<</ActualText(…)>>BDC`, inside a text object (14.9.4).
+    fn beginSpan(_ text: String) throws(ContentError) {
+        try nameOperand(CosName("Span"))
+        var properties = CosDictionary()
+        properties.set(CosName("ActualText"), .text(text))
+        try dictionaryOperand(properties)
+        stream.keyword("BDC")
+    }
+
+    static fn append(_ code: U16, length: Int, to codes: inout U8[]) {
+        if length > 1 {
+            codes.append(U8(code >> 8))
+        }
+
+        codes.append(U8(code & 0xFF))
     }
 
     /// `d1`: a Type 3 glyph's width and bounding box (9.6.5), the first

@@ -1,0 +1,133 @@
+module Pdf.Fonts
+
+import Pdf.Cos
+import Sable.Drawing
+
+/// The widths of a CIDFont's glyphs, as `/DW` and `/W` say them (ISO
+/// 32000-2 9.7.4.3): in thousandths of an em, whole numbers, halves rounded
+/// away from zero.
+///
+/// `/DW` is the commonest width, the smaller of two as common; the glyphs of
+/// that width are left out of `/W`. In `/W` a run of consecutive CIDs is `c
+/// [w …]`, or `first last w` where four or more, or all of it, have one
+/// width.
+///
+/// ```sable
+/// let widths = GlyphWidths([(cid: 3, width: 278), (cid: 4, width: 556), (cid: 5, width: 600), (cid: 9, width: 278)])
+/// assert(widths.defaultWidth == 278)
+/// assert(widths.array.count == 2)
+/// ```
+public struct GlyphWidths: Sendable {
+    /// `/DW`: the commonest width, or 1000, the format's default, of none.
+    public let defaultWidth: Int
+
+    /// `/W`: the widths of the glyphs of any other width.
+    public let array: CosArray
+
+    /// The widths of the glyphs, in the order of their CIDs, each CID once.
+    public init(_ glyphs: (cid: Int, width: Int)[:]) {
+        let common = GlyphWidths.commonest(glyphs)
+        var array = CosArray()
+        var rest: (cid: Int, width: Int)[] = []
+        for glyph in glyphs {
+            if glyph.width != common {
+                rest.append(glyph)
+            }
+        }
+
+        var at = 0
+        while at < rest.count {
+            var end = at + 1
+            while end < rest.count && rest[end].cid == rest[end - 1].cid + 1 {
+                end += 1
+            }
+
+            GlyphWidths.append(rest[at..<end], to: &array)
+            at = end
+        }
+
+        self.defaultWidth = common
+        self.array = array
+    }
+
+    /// A glyph's advance in thousandths of an em.
+    ///
+    /// ```sable
+    /// assert(GlyphWidths.scaled(1139, unitsPerEm: 2048) == 556)
+    /// assert(GlyphWidths.scaled(-1, unitsPerEm: 2000) == -1)
+    /// ```
+    public static fn scaled(_ value: Int, unitsPerEm: Int) -> Int {
+        if unitsPerEm <= 0 {
+            return 0
+        }
+
+        return Int((F64(value) * 1000 / F64(unitsPerEm)).rounded(.ToNearestOrAwayFromZero))
+    }
+
+    static fn commonest(_ glyphs: (cid: Int, width: Int)[:]) -> Int {
+        if glyphs.isEmpty {
+            return 1000
+        }
+
+        var widths = glyphs.map { $0.width }
+        widths.sort()
+        var best = widths[0]
+        var most = 0
+        var at = 0
+        while at < widths.count {
+            var end = at
+            while end < widths.count && widths[end] == widths[at] {
+                end += 1
+            }
+
+            if end - at > most {
+                most = end - at
+                best = widths[at]
+            }
+
+            at = end
+        }
+
+        return best
+    }
+
+    // Consecutive CIDs, none of the default width.
+    static fn append(_ run: (cid: Int, width: Int)[:], to array: inout CosArray) {
+        var list = CosArray()
+        var listStart = 0
+        var at = 0
+        while at < run.count {
+            var end = at
+            while end < run.count && run[end].width == run[at].width {
+                end += 1
+            }
+
+            if end - at >= 4 || (end - at >= 2 && end - at == run.count) {
+                if !list.isEmpty {
+                    array.append(.Integer(run[listStart].cid as I64))
+                    array.append(.Array(list))
+                    list = CosArray()
+                }
+
+                array.append(.Integer(run[at].cid as I64))
+                array.append(.Integer(run[end - 1].cid as I64))
+                array.append(.Integer(run[at].width as I64))
+            } else {
+                if list.isEmpty {
+                    listStart = at
+                }
+
+                for index in at..<end {
+                    list.append(.Integer(run[index].width as I64))
+                }
+            }
+
+            at = end
+        }
+
+        if !list.isEmpty {
+            array.append(.Integer(run[listStart].cid as I64))
+            array.append(.Array(list))
+        }
+    }
+}

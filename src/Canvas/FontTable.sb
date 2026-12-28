@@ -1,0 +1,42 @@
+module Pdf.Canvas
+
+import Anbu.Draw.{ FontHandle }
+import Sable.Drawing.{ Font }
+
+/// The fonts a document's glyph runs are in, by the handles its canvases
+/// record: what each back end finds a run's font by, as Anbu's `ImageTable`
+/// is for images. Handles are given from 1, in the order fonts are added, as
+/// `RasterBackEnd.fonts` numbers them.
+///
+/// ```sable
+/// let table = FontTable()
+/// let handle = table.add(try! Font.load("tests/fonts/SableTestSans.ttf"))
+/// assert(handle.id == 1 && table.font(for: handle)!.family == "Sable Test Sans")
+/// assert(table.font(for: FontHandle(2)) == none)
+/// ```
+public final class FontTable {
+    /// The fonts, that of handle `n` at `n - 1`.
+    public private(set) var fonts: Font[]
+
+    /// A table of no fonts.
+    public init() {
+        self.fonts = []
+    }
+
+    /// The font added, and its handle. One added twice has two handles, and
+    /// is still embedded once.
+    @discardable
+    public fn add(_ font: Font) -> FontHandle {
+        fonts.append(font)
+        return FontHandle(U64(fonts.count))
+    }
+
+    /// The handle's font, or none for a handle it did not give.
+    public fn font(for handle: FontHandle) -> Font? {
+        if handle.id == 0 || handle.id > U64(fonts.count) {
+            return none
+        }
+
+        return fonts[Int(handle.id) - 1]
+    }
+}

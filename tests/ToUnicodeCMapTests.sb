@@ -1,0 +1,75 @@
+module ToUnicodeCMapTests
+
+// ToUnicodeCMap: ranges within one 256 of codes and of values, blocks of 100,
+// surrogate pairs and longer texts, codes of one byte (ISO 32000-2 9.10.3).
+
+import Sable.Testing
+import Sable.Text
+import Pdf.Fonts
+
+fn text(_ entries: (code: U16, text: String)[], codeLength: Int = 2) -> String {
+    return .fromUtf8Lossy(ToUnicodeCMap(entries, codeLength: codeLength).data)
+}
+
+@test
+fn theWholeOfASmallMap() {
+    let map = text([(code: 1, text: "A"), (code: 2, text: "B"), (code: 9, text: "fi"), (code: 10, text: "😀")])
+    expect(map == """
+        /CIDInit /ProcSet findresource begin
+        12 dict begin
+        begincmap
+        /CIDSystemInfo <</Registry (Adobe) /Ordering (UCS) /Supplement 0>> def
+        /CMapName /Adobe-Identity-UCS def
+        /CMapType 2 def
+        1 begincodespacerange
+        <0000> <FFFF>
+        endcodespacerange
+        2 beginbfchar
+        <0009> <00660069>
+        <000A> <D83DDE00>
+        endbfchar
+        1 beginbfrange
+        <0001> <0002> <0041>
+        endbfrange
+        endcmap
+        CMapName currentdict /CMap defineresource pop
+        end
+        end
+        """, map)
+}
+
+@test
+fn aRangeCrossesNo256OfCodesOrValues() {
+    // The codes pass 0x100 between b and c; the values between ÿ and Ā.
+    let codes = text([(code: 0xFE, text: "a"), (code: 0xFF, text: "b"), (code: 0x100, text: "c"), (code: 0x101, text: "d")])
+    expect(codes.contains("2 beginbfrange\n<00FE> <00FF> <0061>\n<0100> <0101> <0063>\nendbfrange"), codes)
+    let values = text([(code: 1, text: "þ"), (code: 2, text: "ÿ"), (code: 3, text: "Ā"), (code: 4, text: "ā")])
+    expect(values.contains("2 beginbfrange\n<0001> <0002> <00FE>\n<0003> <0004> <0100>\nendbfrange"), values)
+    // Neither a gap in the codes nor one in the values is a range.
+    expect(!text([(code: 1, text: "a"), (code: 3, text: "b"), (code: 4, text: "z")]).contains("bfrange"))
+}
+
+@test
+fn aBlockHasAHundredEntriesAtMost() {
+    var entries: (code: U16, text: String)[] = []
+    for index in 0..<250 {
+        entries.append((code: U16(index * 2), text: "ab"))
+    }
+
+    let map = text(entries)
+    expect(map.contains("endcodespacerange\n100 beginbfchar\n") && map.contains("endbfchar\n50 beginbfchar\n"), map)
+    expect(map.split("beginbfchar").count == 4)
+}
+
+@test
+fn codesOfOneByteHaveTwoDigits() {
+    let map = text([(code: 0, text: "A"), (code: 0xAB, text: "é")], codeLength: 1)
+    expect(map.contains("<00> <FF>\nendcodespacerange") && map.contains("<00> <0041>\n<AB> <00E9>\n"), map)
+}
+
+@test
+fn aTextOfNoneOrOfANoncharacterIsNotMapped() {
+    expect(ToUnicodeCMap.canMap("a") && ToUnicodeCMap.canMap("fi") && ToUnicodeCMap.canMap("😀"))
+    expect(!ToUnicodeCMap.canMap("") && !ToUnicodeCMap.canMap("a\u{0}"))
+    expect(!ToUnicodeCMap.canMap("\u{FEFF}") && !ToUnicodeCMap.canMap("\u{FFFE}"))
+}

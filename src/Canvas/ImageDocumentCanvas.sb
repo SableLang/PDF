@@ -39,6 +39,9 @@ public final class ImageDocumentCanvas: DocumentCanvas {
     /// What makes a page's pixels into the bytes kept for it.
     public let encode: (Image<Rgba8>) -> U8[]
 
+    /// The fonts glyph runs are in.
+    public let fonts: FontTable
+
     /// What draws the pages.
     public let backEnd: RasterBackEnd
 
@@ -56,11 +59,13 @@ public final class ImageDocumentCanvas: DocumentCanvas {
         rasterDpi: F32 = 288,
         transparentBackground: Bool = false,
         images: (any ImageResolver)? = none,
+        fonts: FontTable = FontTable(),
         encode: @escaping (Image<Rgba8>) -> U8[] = { Png.encode($0) }
     ) {
         self.rasterDpi = rasterDpi
         self.transparentBackground = transparentBackground
         self.encode = encode
+        self.fonts = fonts
         self.backEnd = RasterBackEnd(images: images)
         self.images = []
         self.proxy = ProxyCanvas(target: TrackingCanvas(kind: .Discard))
@@ -93,6 +98,11 @@ public final class ImageDocumentCanvas: DocumentCanvas {
         recording = none
         proxy.target = TrackingCanvas(kind: .Discard)
         let background = transparentBackground ? .transparent : Color.white
+        // Fonts are added as pages are laid out.
+        if backEnd.fonts.count != fonts.fonts.count {
+            backEnd.fonts = fonts.fonts
+        }
+
         let pixels = try backEnd.render(page.snapshot(), size: size, dpi: rasterDpi, background: background)
         images.append(encode(pixels))
     }

@@ -4,7 +4,9 @@ module ContentGlyphRunTests
 
 import Sable.Testing
 import Sable.Drawing
+import Sable.Text
 import Pdf.Content
+import Pdf.Cos
 
 @test
 fn aRunKeepsWhatItIsGiven() {
@@ -13,6 +15,15 @@ fn aRunKeepsWhatItIsGiven() {
     expect(run.origin == PointF(x: 3, y: 4))
     expect(run.glyphs == glyphs)
     expect(run.skew == 0.25)
-    expect(ContentGlyphRun(origin: PointF.zero, glyphs: []).skew == 0)
+    expect(ContentGlyphRun(origin: PointF.zero, glyphs: []).skew == 0 && run.codeLength == 2)
     expect(run.debugDescription().contains("ContentGlyphRun"))
+}
+
+@test
+fn aGlyphOffTheBaselineKeepsItsActualText() {
+    let writer = ContentWriter()
+    writer.setFont(CosName("F0"), size: 10)
+    try! writer.showGlyphs(ContentGlyphRun(origin: .zero, glyphs: [ContentGlyph(code: 7, x: 1, y: 2, width: 500, text: "é", actualText: true)], codeLength: 1))
+    let text = String.fromUtf8Lossy(try! writer.finish())
+    expect(text.contains("1 0 0 -1 1 2 Tm/Span<</ActualText") && text.contains("BDC[<07>]TJ EMC"), text)
 }

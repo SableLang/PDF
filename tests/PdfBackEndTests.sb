@@ -13,6 +13,7 @@ import Sable.IO
 import Anbu.Draw.{ DrawRecorder, DrawList, FontHandle, ImageHandle, ImageTable, PositionedGlyph }
 import Anbu.Draw as Draw
 import Pdf.Cos
+import Pdf.Fonts.{ EmbeddedGlyph }
 import Pdf.Content
 import Pdf.Canvas
 import Sable.Text
@@ -469,11 +470,13 @@ final class FakeFonts: PdfFontResolver {
         self.reference = reference
     }
 
-    fn font(for handle: FontHandle) -> ObjectReference? => handle.id == 1 ? reference : none
+    fn glyph(_ id: U32, in handle: FontHandle, text: String) throws -> EmbeddedGlyph? {
+        if handle.id != 1 {
+            return none
+        }
 
-    fn glyph(_ id: U32, in handle: FontHandle, text: String) -> ContentGlyph {
         asked.append(text)
-        return ContentGlyph(code: U16(id), x: 0, width: 500, text: text)
+        return EmbeddedGlyph(font: reference, code: U16(id), width: 500)
     }
 }
 
@@ -541,6 +544,28 @@ fn aLigatureIsShownAsActualText() {
     expect(fonts.asked == ["fi", "x", "é", ""])
     var parser = ContentParser()
     expect(ContentParser.isMarkedContentBalanced(try! parser.parse(text.utf8.toArray())))
+}
+
+// Fonts of one-byte codes, a dictionary for each two glyphs, as a face drawn
+// as Type 3 fonts has.
+struct Pairs: PdfFontResolver {
+    let fonts: ObjectReference[]
+
+    fn glyph(_ id: U32, in handle: FontHandle, text: String) throws -> EmbeddedGlyph? {
+        return EmbeddedGlyph(font: fonts[Int(id) / 2], code: U16(id % 2), codeLength: 1, width: 500, needsActualText: text == "d")
+    }
+}
+
+@test
+fn aRunInSeveralFontsIsShownInEach() {
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+    let back = PdfBackEnd(writer: writer, fonts: Pairs(fonts: [try! writer.reserve(), try! writer.reserve()]))
+    let page = canvas()
+    page.drawGlyphRun(run("abcd".asSubstring, clusters: [0, 1, 2, 3], ids: [0, 1, 2, 3]))
+    let content = ContentWriter(pageHeight: 100)
+    try! back.replay(page.snapshot().layers[0].list, into: content, page: SizeF(width: 200, height: 100))
+    let text = String.fromUtf8Lossy(try! content.finish())
+    expect(text == "1 0 0 -1 0 100 cm\nBT/F0 12 Tf 1 0 0 -1 10 50 Tm[<0001>]TJ/F1 12 Tf 1 0 0 -1 22 50 Tm[<00>]TJ/Span<</ActualText(d)>>BDC[<01>]TJ EMC ET\n", text)
 }
 
 @test

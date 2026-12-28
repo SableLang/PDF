@@ -1,0 +1,43 @@
+module Pdf.Fonts
+
+import Pdf.Cos
+
+/// How a glyph of an embedded font is shown in a content stream: in which
+/// font dictionary, by which code, and how wide that font says it is.
+///
+/// ```sable
+/// import Pdf.Cos
+///
+/// let glyph = EmbeddedGlyph(font: ObjectReference(number: 4), code: 36, width: 667)
+/// assert(glyph.codeLength == 2 && !glyph.needsActualText)
+/// ```
+@derive(Equatable, Debug)
+public struct EmbeddedGlyph: Sendable {
+    /// The font's dictionary, written when the document ends. A face drawn
+    /// as Type 3 fonts has one for each 256 glyphs.
+    public var font: ObjectReference
+
+    /// The glyph's code in the font.
+    public var code: U16
+
+    /// How many bytes a code of the font is: 2, or 1 in a Type 3 font.
+    public var codeLength: Int
+
+    /// The font's width for the glyph, in thousandths of an em, as `/W` or
+    /// `/Widths` has it: a whole number.
+    public var width: F32
+
+    /// Whether the font's `ToUnicode` map does not give the text the glyph
+    /// is drawn for here, so that it is to be said with `/ActualText`
+    /// (ISO 32000-2 14.9.4).
+    public var needsActualText: Bool
+
+    /// A glyph of a font.
+    public init(font: ObjectReference, code: U16, codeLength: Int = 2, width: F32, needsActualText: Bool = false) {
+        self.font = font
+        self.code = code
+        self.codeLength = codeLength
+        self.width = width
+        self.needsActualText = needsActualText
+    }
+}

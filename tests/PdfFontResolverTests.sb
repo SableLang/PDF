@@ -1,6 +1,6 @@
 module PdfFontResolverTests
 
-// PdfFontResolver: the seam #18 fills. A resolver's fonts are named in the
+// PdfFontResolver: what the back end asks of fonts. A resolver's fonts are named in the
 // page's resources under the reference it gives, each glyph shown with the
 // code and advance it gives, and asked with the text the glyph stands for;
 // a font it does not have is a run skipped.
@@ -10,6 +10,7 @@ import Sable.Drawing
 import Sable.IO
 import Anbu.Draw.{ FontHandle, PositionedGlyph }
 import Pdf.Cos
+import Pdf.Fonts.{ EmbeddedGlyph }
 import Pdf.Content
 import Pdf.Canvas
 import Sable.Text
@@ -23,11 +24,13 @@ final class Narrow: PdfFontResolver {
         self.reference = reference
     }
 
-    fn font(for handle: FontHandle) -> ObjectReference? => handle == FontHandle(4) ? reference : none
+    fn glyph(_ id: U32, in handle: FontHandle, text: String) throws -> EmbeddedGlyph? {
+        if handle != FontHandle(4) {
+            return none
+        }
 
-    fn glyph(_ id: U32, in handle: FontHandle, text: String) -> ContentGlyph {
         asked.append(id)
-        return ContentGlyph(code: U16(id - 1), x: 0, width: 600, text: text)
+        return EmbeddedGlyph(font: reference, code: U16(id - 1), width: 600)
     }
 }
 
@@ -53,5 +56,5 @@ fn aResolversCodesAndAdvancesAreWhatIsShown() {
     let text = String.fromUtf8Lossy(try! content.finish())
     expect(text == "1 0 0 -1 0 100 cm\nBT 0 0 1 rg/F0 10 Tf 1 0 0 -1 5 20 Tm[<00210022>-100<0023>]TJ ET\n", text)
     expect(fonts.asked == [0x22, 0x23, 0x24] && back.skippedGlyphRuns == 0)
-    expect(fonts.font(for: FontHandle(5)) == none)
+    expect(try! fonts.glyph(1, in: FontHandle(5), text: "a") == none)
 }

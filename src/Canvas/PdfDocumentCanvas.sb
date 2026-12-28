@@ -43,9 +43,12 @@ import Pdf.Content.{ ContentWriter, TransparencyGroup }
 /// nothing depends on the clock or on the order of a hash map, and the
 /// file identifier is the MD5 of the file unless the options give one.
 ///
-/// Waiting: the fonts of glyph runs on #18 (until then runs are skipped,
-/// `PdfBackEnd.skippedGlyphRuns`); the semantic tree, marked content and
-/// artifacts on #21; outlines on #22; metadata on #24; PDF/A and PDF/UA on
+/// **Fonts.** A glyph run is in a font of `fonts`, embedded once as the
+/// subset of the glyphs the document draws (`Pdf.Fonts`), and written by
+/// `endDocument`; one whose handle is not in the table is skipped
+/// (`PdfBackEnd.skippedGlyphRuns`).
+///
+/// Waiting: the semantic tree, marked content and artifacts on #21; outlines on #22; metadata on #24; PDF/A and PDF/UA on
 /// #25 and #26.
 ///
 /// ```sable
@@ -70,13 +73,13 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
     /// What image handles are resolved through (`PdfBackEnd.images`).
     public let images: (any ImageResolver)?
 
-    /// The fonts glyph runs are shown in (`PdfBackEnd.fonts`), or none
-    /// until #18.
-    public let fonts: (any PdfFontResolver)?
+    /// The fonts glyph runs are in.
+    public let fonts: FontTable
 
     let proxy: ProxyCanvas
     var initial: W
     var back: PdfBackEnd<W>?
+    var embedded: EmbeddedFonts<W>?
     var recording: RecordingCanvas?
     var size: SizeF
     var pagesReference: ObjectReference?
@@ -88,13 +91,14 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
 
     /// A canvas writing to the sink, which stays the caller's: it is never
     /// closed.
-    public init(sink: W, options: PdfDocumentOptions = PdfDocumentOptions(), images: (any ImageResolver)? = none, fonts: (any PdfFontResolver)? = none) {
+    public init(sink: W, options: PdfDocumentOptions = PdfDocumentOptions(), images: (any ImageResolver)? = none, fonts: FontTable = FontTable()) {
         self.options = options
         self.images = images
         self.fonts = fonts
         self.proxy = ProxyCanvas(target: TrackingCanvas(kind: .Discard))
         self.initial = sink
         self.back = none
+        self.embedded = none
         self.recording = none
         self.size = .zero
         self.pagesReference = none
@@ -126,7 +130,9 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
         }
 
         let writer = CosWriter(sink: initial, options: options.writeOptions)
-        back = PdfBackEnd(writer: writer, rasterDpi: options.rasterDpi, images: images, fonts: fonts)
+        let embedded = EmbeddedFonts(fonts, writer: writer)
+        self.embedded = embedded
+        back = PdfBackEnd(writer: writer, rasterDpi: options.rasterDpi, images: images, fonts: embedded)
     }
 
     /// A page of the size begun: the drawing canvas points at a fresh
@@ -258,6 +264,7 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
 
     fn finish() throws {
         let writer = back!.writer
+        try embedded!.finish()
         let parent = try parent()
         var kids = CosArray()
         for page in pages {

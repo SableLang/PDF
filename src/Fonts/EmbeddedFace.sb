@@ -1,0 +1,206 @@
+module Pdf.Fonts
+
+import Pdf.Content
+import Pdf.Cos
+import Sable.Crypto
+import Sable.Drawing
+import Sable.IO
+
+/// A face in one document: the glyphs drawn in it so far and the text each
+/// was first drawn for, and the font dictionaries that will show them.
+///
+/// `FontEmbedder` makes one for each face and writes it when the document
+/// ends. A face whose licence forbids embedding (`OS/2.fsType`: restricted,
+/// or bitmaps only, or no subset of a variable font, whose one design is a
+/// subset) is drawn as Type 3 fonts of its outlines instead, as
+/// QuestPDF does (#3, row 44).
+///
+/// ```sable
+/// let embedder = FontEmbedder()
+/// let face = embedder.face(try! Font.load("tests/fonts/SableTestSans.ttf"))
+/// assert(!face.isType3 && face.glyphCount == 0)
+/// ```
+public final class EmbeddedFace {
+    /// The font.
+    public let font: Font
+
+    /// Whether it is drawn as Type 3 fonts, its program not embedded.
+    public let isType3: Bool
+
+    // What it is known by (`FontEmbedder.identity(of:)`).
+    let digest: Digest
+
+    // The glyphs drawn, in the order they first were, and where each is in
+    // that order.
+    var uses: GlyphUse[]
+    var places: [U16: Int]
+
+    // The Type0 font, or the Type 3 fonts, one for each 256 glyphs.
+    var references: ObjectReference[]
+
+    init(_ font: Font, digest: Digest) {
+        self.font = font
+        self.digest = digest
+        let os2 = font.os2
+        self.isType3 = os2 != none && (!os2!.mayEmbed || os2!.embedsBitmapsOnly || (font.isVariable && !os2!.maySubset))
+        self.uses = []
+        self.places = [:]
+        self.references = []
+    }
+
+    /// How many glyphs of it have been drawn.
+    public var glyphCount: Int => uses.count
+
+    // The glyph noted as drawn for the text, and how it is shown.
+    fn show<W: Writer>(_ glyph: GlyphID, text: String, into writer: CosWriter<W>) throws(CosError) -> EmbeddedGlyph {
+        let mappable = ToUnicodeCMap.canMap(text)
+        var place = 0
+        if let known = places[glyph.value] {
+            place = known
+            if uses[place].text == none && mappable {
+                uses[place].text = text
+            }
+        } else {
+            place = uses.count
+            let font = isType3 ? place / 256 : 0
+            if font == references.count {
+                references.append(try writer.reserve())
+            }
+
+            let code = isType3 ? place % 256 : self.font.cid(of: glyph) ?? Int(glyph.value)
+            let width = GlyphWidths.scaled(self.font.advance(of: glyph), unitsPerEm: self.font.header.unitsPerEm)
+            uses.append(GlyphUse(glyph: glyph, code: U16(code), width: width, text: mappable ? text : none))
+            places[glyph.value] = place
+        }
+
+        let use = uses[place]
+        return EmbeddedGlyph(
+            font: references[isType3 ? place / 256 : 0],
+            code: use.code,
+            codeLength: isType3 ? 1 : 2,
+            width: F32(use.width),
+            needsActualText: use.text != text
+        )
+    }
+
+    // ---- Writing ------------------------------------------------------------
+
+    fn write<W: Writer>(into writer: CosWriter<W>) throws(FontEmbedError) {
+        if uses.isEmpty {
+            return
+        }
+
+        // A glyph drawn for no text is given a code point for private use,
+        // so that every code has one (ISO 19005-2 6.2.11.7.2); its
+        // `/ActualText` says it is nothing.
+        var next: U32 = 0xE000
+        for index in 0..<uses.count {
+            if uses[index].text == none && next <= 0xF8FF {
+                uses[index].text = "\(next as Char)"
+                next += 1
+            }
+        }
+
+        if isType3 {
+            try Type3Font.write(self, into: writer)
+        } else {
+            try writeType0(into: writer)
+        }
+    }
+
+    fn writeType0<W: Writer>(into writer: CosWriter<W>) throws(FontEmbedError) {
+        let sorted = uses.sorted { $0.code < $1.code }
+        var glyphs = uses.map { $0.glyph }
+        glyphs.sort { $0.value < $1.value }
+
+        let subsets = font.os2?.maySubset ?? true
+        var data: U8[] = []
+        var format = FontProgramFormat.TrueType
+        if subsets {
+            var options = FontSubsetOptions()
+            options.minimalNames = true
+            do {
+                let subset = try font.subset(glyphs, options: options)
+                data = subset.data
+                format = subset.format
+            } catch {
+                throw .Font(error)
+            }
+        } else {
+            data = font.sfntData
+            format = font.outlineFormat == .TrueType ? .TrueType : .OpenTypeCff
+        }
+
+        let plain = FontDescriptor.postScriptName(of: font)
+        let name = subsets ? "\(SubsetTag.of(digest, glyphs: glyphs))+\(plain)" : plain
+        do {
+            let program = try writer.reserve()
+            let descriptor = try writer.reserve()
+            let descendant = try writer.reserve()
+            let unicode = try writer.reserve()
+
+            var stream = CosDictionary()
+            var key = "FontFile3"
+            match format {
+                case .TrueType => {
+                    key = "FontFile2"
+                    stream.set(CosName("Length1"), .Integer(data.count as I64))
+                }
+                case .Cff         => stream.set(.Subtype, .name("CIDFontType0C"))
+                case .OpenTypeCff => stream.set(.Subtype, .name("OpenType"))
+            }
+
+            try writer.writeStream(CosStream(dictionary: stream, data: data), as: program)
+
+            var description = FontDescriptor(font, name: name).dictionary
+            description.set(CosName(key), .Reference(program))
+            try writer.write(.Dictionary(description), as: descriptor)
+
+            let widths = GlyphWidths(sorted.map { (cid: Int($0.code), width: $0.width) })
+            let system = font.cidSystemInfo ?? CidSystemInfo(registry: "Adobe", ordering: "Identity", supplement: 0)
+            var info = CosDictionary()
+            info.set(CosName("Registry"), .text(system.registry))
+            info.set(CosName("Ordering"), .text(system.ordering))
+            info.set(CosName("Supplement"), .Integer(system.supplement as I64))
+            var cid = CosDictionary()
+            cid.set(.Type, .name("Font"))
+            cid.set(.Subtype, .name(format == .TrueType ? "CIDFontType2" : "CIDFontType0"))
+            cid.set(CosName("BaseFont"), .name(name))
+            cid.set(CosName("CIDSystemInfo"), .Dictionary(info))
+            cid.set(CosName("FontDescriptor"), .Reference(descriptor))
+            cid.set(CosName("DW"), .Integer(widths.defaultWidth as I64))
+            if !widths.array.isEmpty {
+                cid.set(CosName("W"), .Array(widths.array))
+            }
+
+            if format == .TrueType {
+                cid.set(CosName("CIDToGIDMap"), .name("Identity"))
+            }
+
+            try writer.write(.Dictionary(cid), as: descendant)
+            let map = ToUnicodeCMap(sorted.filter { $0.text != none }.map { (code: $0.code, text: $0.text!) })
+            try writer.writeStream(CosStream(data: map.data), as: unicode)
+
+            var type0 = CosDictionary()
+            type0.set(.Type, .name("Font"))
+            type0.set(.Subtype, .name("Type0"))
+            // A CIDFontType0's name has its encoding's after it (9.7.6.2).
+            type0.set(CosName("BaseFont"), .name(format == .TrueType ? name : "\(name)-Identity-H"))
+            type0.set(CosName("Encoding"), .name("Identity-H"))
+            type0.set(CosName("DescendantFonts"), .Array(CosArray([.Reference(descendant)])))
+            type0.set(CosName("ToUnicode"), .Reference(unicode))
+            try writer.write(.Dictionary(type0), as: references[0])
+        } catch {
+            throw .Cos(error)
+        }
+    }
+}
+
+// A glyph drawn: its code in the font that shows it, its width in
+// thousandths of an em, and the text it was first drawn for.
+struct GlyphUse: Sendable {
+    var glyph: GlyphID
+    var code: U16
+    var width: Int
+    var text: String?
+}

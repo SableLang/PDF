@@ -1,0 +1,31 @@
+module SubsetTagTests
+
+// SubsetTag: six uppercase letters (ISO 32000-2 9.9.2), the same for the same
+// face and glyphs, another for any other.
+
+import Sable.Testing
+import Sable.Crypto
+import Sable.Drawing
+import Pdf.Fonts
+
+@test
+fn aTagIsSixUppercaseLetters() {
+    for seed in 0..<40 {
+        let tag = SubsetTag.of(Sha256.hash([U8(seed)]), glyphs: [GlyphID(0), GlyphID(U16(seed * 300))])
+        expect(tag.utf8.count == 6)
+        for byte in tag.utf8 {
+            expect(byte >= 0x41 && byte <= 0x5A, tag)
+        }
+    }
+}
+
+@test
+fn aTagIsOfTheFaceAndItsGlyphsAlone() {
+    let face = Sha256.hash([1])
+    let glyphs = [GlyphID(0), GlyphID(3), GlyphID(700)]
+    let tag = SubsetTag.of(face, glyphs: glyphs)
+    expect(tag == SubsetTag.of(Sha256.hash([1]), glyphs: glyphs))
+    expect(tag != SubsetTag.of(Sha256.hash([2]), glyphs: glyphs))
+    expect(tag != SubsetTag.of(face, glyphs: [GlyphID(0), GlyphID(3)]))
+    expect(tag != SubsetTag.of(face, glyphs: [GlyphID(0), GlyphID(3), GlyphID(701)]))
+}

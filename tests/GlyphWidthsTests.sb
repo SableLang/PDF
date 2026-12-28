@@ -1,0 +1,74 @@
+module GlyphWidthsTests
+
+// GlyphWidths: rounding, the commonest width as /DW, and the two forms of /W
+// (ISO 32000-2 9.7.4.3).
+
+import Sable.Testing
+import Pdf.Cos
+import Pdf.Fonts
+
+// The array as text: `[10 [500 600] 20 25 700]`.
+fn shown(_ object: CosObject) -> String {
+    return match object {
+        case .Integer(let value) => "\(value)"
+        case .Array(let array)   => "[" + array.elements.map { shown($0) }.joined(separator: " ") + "]"
+        case _                   => "?"
+    }
+}
+
+fn shown(_ widths: GlyphWidths) -> String => shown(.Array(widths.array))
+
+// The runs one after another, then seven of the default's width, far away.
+fn widths(_ runs: (cid: Int, width: Int)[]...) -> GlyphWidths {
+    var glyphs: (cid: Int, width: Int)[] = []
+    for each in runs {
+        for glyph in each {
+            glyphs.append(glyph)
+        }
+    }
+
+    for glyph in run(900, [0, 0, 0, 0, 0, 0, 0]) {
+        glyphs.append(glyph)
+    }
+
+    return GlyphWidths(glyphs)
+}
+
+fn run(_ first: Int, _ widths: Int[]) -> (cid: Int, width: Int)[] {
+    var glyphs: (cid: Int, width: Int)[] = []
+    for index in 0..<widths.count {
+        glyphs.append((cid: first + index, width: widths[index]))
+    }
+
+    return glyphs
+}
+
+@test
+fn aWidthIsRoundedHalfAwayFromZero() {
+    expect(GlyphWidths.scaled(1, unitsPerEm: 2000) == 1)
+    expect(GlyphWidths.scaled(-1, unitsPerEm: 2000) == -1)
+    expect(GlyphWidths.scaled(1139, unitsPerEm: 2048) == 556)
+    expect(GlyphWidths.scaled(500, unitsPerEm: 1000) == 500)
+    expect(GlyphWidths.scaled(500, unitsPerEm: 0) == 0)
+}
+
+@test
+fn theDefaultIsTheCommonestAndTheSmallerOfTwo() {
+    expect(GlyphWidths(run(1, [500, 600, 600])).defaultWidth == 600)
+    expect(GlyphWidths(run(1, [700, 600, 700, 600])).defaultWidth == 600)
+    let nothing = GlyphWidths([])
+    expect(nothing.defaultWidth == 1000 && nothing.array.isEmpty)
+    expect(GlyphWidths(run(1, [500, 500])).array.isEmpty)
+}
+
+@test
+fn consecutiveGlyphsAreAListOrARange() {
+    expect(shown(widths(run(10, [500, 600]))) == "[10 [500 600]]")
+    expect(shown(widths(run(10, [500, 500]))) == "[10 11 500]")
+    expect(shown(widths(run(10, [500]))) == "[10 [500]]")
+    expect(shown(widths(run(10, [1, 2, 2, 3]))) == "[10 [1 2 2 3]]")
+    expect(shown(widths(run(10, [1, 2, 2, 2, 2, 3]))) == "[10 [1] 11 14 2 15 [3]]")
+    expect(shown(widths(run(10, [1]), run(12, [2]))) == "[10 [1] 12 [2]]")
+    // One of the default's width splits a run.
+    expect(shown(widths(run(10, [1, 0, 2]))) == "[10 [1] 12 [2]]")
+}
