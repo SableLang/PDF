@@ -10,6 +10,7 @@ import Pdf
 import Pdf.Layout
 import Pdf.Text
 import Pdf.Testing
+import ConformanceDocuments
 
 @test
 fn readsTheGeneratedPages() throws {
@@ -67,4 +68,67 @@ fn readsThePagesText() throws {
     }.generatePdf()
 
     expect(PdfInspector(bytes: bytes).page(0).text == "Invoice #1042: office, €12.50\nSecond\n")
+}
+
+// ---- What a file has beside its pages ----------------------------------------
+
+fn everything() throws -> PdfInspector {
+    let settings = DocumentSettings()
+    settings.pdfUaConformance = .PdfUa1
+    return PdfInspector(bytes: try everyElement(settings).generatePdf())
+}
+
+@test
+fn readsFontsAndImages() throws {
+    let file = try everything()
+    let fonts = file.fonts
+    require(!fonts.isEmpty)
+    expect(fonts.map { $0.name }.contains("Lato-Regular") && fonts.map { $0.name }.contains("Lato-Bold"), "\(fonts.map { $0.baseFont })")
+    for font in fonts {
+        expect(font.subsetTag != none && font.isEmbedded && font.subtype == "CIDFontType2" && !font.widths.isEmpty)
+    }
+
+    require(file.images.count == 1)
+    expect(file.images[0].width == 64 && file.images[0].height == 32 && file.images[0].hasSoftMask, "\(file.images)")
+}
+
+@test
+fn readsWhereTheGlyphsAre() throws {
+    let bytes = try Document.create { container in
+        container.page { page in
+            page.size(200, 100)
+            page.margin(10)
+            page.content().text("Total").fontSize(20)
+        }
+    }.generatePdf()
+
+    let runs = PdfInspector(bytes: bytes).page(0).glyphRuns
+    require(runs.count == 1)
+    // Its baseline is an ascent below the top margin.
+    expect(runs[0].text == "Total" && runs[0].size == 20 && runs[0].x == 10 && runs[0].y > 60 && runs[0].y < 90, "\(runs)")
+}
+
+@test
+fn readsLinksOutlineAndStructure() throws {
+    let file = try everything()
+    let links = file.page(0).links
+    expect(links.map { $0.uri } == ["https://example.com"], "\(links)")
+    expect(file.page(1).links.first?.destination != none)
+    expect(file.outline.map { $0.1 } == ["Styles", "Pictures"], "\(file.outline)")
+    let tree = file.structureTree
+    require(tree != none)
+    expect(tree!.type == "Document" && tree!.all("H1").count == 2 && tree!.all("LI").count == 2, tree!.outline)
+    expect(tree!.all("Figure").contains(where: { $0.alt == "A gradient" }), tree!.outline)
+    expect(tree!.all("TH").allSatisfy { $0.attributes.contains(where: { $0.1 == "Scope" }) }, tree!.outline)
+}
+
+@test
+fn readsTheXmpAndHowTheFileIsWritten() throws {
+    let file = try everything()
+    expect(file.xmp?.contains("One of everything") == true && file.attachments.isEmpty)
+    expect(file.hasObjectStreams && file.hasCrossReferenceStream)
+    let settings = DocumentSettings()
+    settings.compressDocument = false
+    let plain = PdfInspector(bytes: try everyElement(settings).generatePdf())
+    expect(!plain.hasObjectStreams && !plain.hasCrossReferenceStream && plain.structureTree == none)
 }

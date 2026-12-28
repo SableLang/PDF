@@ -5,6 +5,8 @@ import Pdf
 import Pdf.Cos
 import Pdf.Content
 import Sable.Text
+import Sable.Drawing.{ PointF }
+import Sable.Math.Geometry.{ Matrix3x2 }
 
 /// A written PDF file read back through the parser (#14) and the content
 /// parser, for assertions in tests: its pages with their boxes, resources
@@ -27,6 +29,9 @@ public final class PdfInspector {
     /// The file parsed, if it parsed.
     public let document: CosDocument?
 
+    // The file as it was given.
+    let bytes: U8[]
+
     /// The pages, in order.
     public let pages: InspectedPage[]
 
@@ -39,6 +44,7 @@ public final class PdfInspector {
             expect(false, "The file does not parse: \(error.description())", file: file, line: line)
         }
 
+        self.bytes = bytes
         document = parsed
         var all: InspectedPage[] = []
         if let read = parsed {
@@ -81,11 +87,16 @@ public final class PdfInspector {
 
         var fonts: String[] = []
         var maps: [String: TextMap] = [:]
+        var widths: [String: [Int: F64]] = [:]
         var images: String[] = []
         if let resources = view.resources {
             if let entries = resources.dictionary(.Font, resolver: document) {
                 for key in entries.keys {
                     fonts.append(key.text)
+                    if let within = entries.dictionary(key, resolver: document)?.array(CosName("DescendantFonts"), resolver: document)?.elements.first?.resolved(document).dictionaryValue {
+                        widths[key.text] = PdfInspector.widths(within, document)
+                    }
+
                     if let stream = entries.dictionary(key, resolver: document)?.resolved(CosName("ToUnicode"), resolver: document)?.streamValue {
                         if let data = try? stream.decodedData(resolver: document) {
                             maps[key.text] = TextMap(.fromUtf8Lossy(data))
@@ -131,54 +142,124 @@ public final class PdfInspector {
             expect(false, "A page's content does not parse: \(error.description())", file: file, line: line)
         }
 
-        return InspectedPage(mediaBox: box, fontNames: fonts, imageNames: images, operations: operations, text: PdfInspector.text(of: operations, fonts: maps))
+        let (text, runs) = PdfInspector.text(of: operations, fonts: maps, widths: widths)
+        return InspectedPage(mediaBox: box, fontNames: fonts, imageNames: images, operations: operations, text: text, glyphRuns: runs, links: PdfInspector.links(view, document))
+    }
+
+    static fn links(_ view: PageView, _ document: CosDocument) -> InspectedLink[] {
+        var links: InspectedLink[] = []
+        for element in view.dictionary.array(CosName("Annots"), resolver: document)?.elements ?? [] {
+            guard let annotation = element.resolved(document).dictionaryValue, annotation.name(.Subtype, resolver: document)?.text == "Link" else {
+                continue
+            }
+
+            let rect = (annotation.array(CosName("Rect"), resolver: document)?.elements ?? []).map { $0.resolved(document).numberValue ?? 0 }
+            let action = annotation.dictionary(CosName("A"), resolver: document)
+            var uri: String? = none
+            if let address = action?.string(CosName("URI"), resolver: document) {
+                uri = .fromUtf8Lossy(address.bytes)
+            }
+
+            let goal = annotation.resolved(CosName("Dest"), resolver: document) ?? action?.resolved(CosName("D"), resolver: document)
+            links.append(InspectedLink(rect: rect, uri: uri, destination: goal?.stringValue?.textValue ?? goal?.nameValue?.text))
+        }
+
+        return links
     }
 
     // What the operations show: a string's codes by the font set, and a
-    // span's `/ActualText` in place of what is within it (14.9.4).
-    static fn text(of operations: ContentOperation[], fonts: [String: TextMap]) -> String {
+    // span's `/ActualText` in place of what is within it (14.9.4). Where a
+    // run follows another with no matrix of its own, it starts where that one
+    // ends by its font's `/W`.
+    static fn text(of operations: ContentOperation[], fonts: [String: TextMap], widths: [String: [Int: F64]]) -> (String, InspectedGlyphRun[]) {
         var text = ""
-        var map: TextMap? = none
-        // For each marked content open, whether what is in it is replaced.
-        var replaced: Bool[] = []
+        var runs: InspectedGlyphRun[] = []
+        var font = ""
+        var size: F64 = 0
+        var page = Matrix3x2.identity
+        var saved: Matrix3x2[] = []
+        var line = Matrix3x2.identity
+        // For each marked content open, what stands for what is in it.
+        var actual: String?[] = []
         for operation in operations {
+            let numbers = operation.operands.map { F32($0.numberValue ?? 0) }
             switch operation.operatorName {
+                case "q":
+                    saved.append(page)
+                case "Q":
+                    page = saved.popLast() ?? .identity
+                case "cm":
+                    if numbers.count == 6 {
+                        page = Matrix3x2(numbers[0], numbers[1], numbers[2], numbers[3], numbers[4], numbers[5]) * page
+                    }
+                case "BT":
+                    line = .identity
+                case "Tm":
+                    if numbers.count == 6 {
+                        line = Matrix3x2(numbers[0], numbers[1], numbers[2], numbers[3], numbers[4], numbers[5])
+                    }
+                case "Td", "TD":
+                    if numbers.count == 2 {
+                        line = Matrix3x2(1, 0, 0, 1, numbers[0], numbers[1]) * line
+                    }
                 case "ET":
                     if !text.isEmpty && !text.hasSuffix("\n") {
                         text += "\n"
                     }
                 case "Tf":
-                    map = none
-                    if let name = operation.operands.first?.nameValue {
-                        map = fonts[name.text]
-                    }
+                    font = operation.operands.first?.nameValue?.text ?? ""
+                    size = operation.operands.last?.numberValue ?? 0
                 case "BMC":
-                    replaced.append(replaced.last ?? false)
+                    actual.append(actual.last ?? none)
                 case "BDC":
-                    let isWithin = replaced.last ?? false
-                    let actual = operation.operands.last?.dictionaryValue?.string(CosName("ActualText"))
-                    if let instead = actual, !isWithin {
-                        text += instead.textValue
+                    let outer = actual.last ?? none
+                    let own = operation.operands.last?.dictionaryValue?.string(CosName("ActualText"))?.textValue
+                    if let instead = own, outer == none {
+                        text += instead
                     }
 
-                    replaced.append(isWithin || actual != none)
+                    actual.append(outer ?? own)
                 case "EMC":
-                    replaced.popLast()
+                    actual.popLast()
                 case "Tj", "TJ":
-                    if let font = map, !(replaced.last ?? false) {
-                        for operand in operation.operands {
-                            for part in operand.arrayValue?.elements ?? [operand] {
-                                if let shown = part.stringValue {
-                                    text += font.text(of: shown.bytes)
-                                }
+                    var shown = ""
+                    var advance: F64 = 0
+                    for operand in operation.operands {
+                        for part in operand.arrayValue?.elements ?? [operand] {
+                            if let codes = part.stringValue {
+                                shown += fonts[font]?.text(of: codes.bytes) ?? ""
+                                advance += PdfInspector.advance(codes.bytes, widths[font] ?? [:])
+                            } else {
+                                advance -= part.numberValue ?? 0
                             }
                         }
                     }
+
+                    let instead = actual.last ?? none
+                    if instead == none {
+                        text += shown
+                    }
+
+                    let at = (line * page).transform(PointF(x: 0, y: 0))
+                    runs.append(InspectedGlyphRun(fontName: font, size: size, x: F64(at.x), y: F64(at.y), text: instead ?? shown))
+                    line = Matrix3x2(1, 0, 0, 1, F32(advance * size / 1000), 0) * line
                 default:
                     break
             }
         }
 
-        return text
+        return (text, runs)
+    }
+
+    // The advance of codes of two bytes, in thousandths of an em.
+    static fn advance(_ codes: U8[], _ widths: [Int: F64]) -> F64 {
+        var sum: F64 = 0
+        var at = 0
+        while at + 1 < codes.count {
+            sum += widths[Int(codes[at]) << 8 | Int(codes[at + 1])] ?? 0
+            at += 2
+        }
+
+        return sum
     }
 }

@@ -1,0 +1,26 @@
+module Pdf.Testing
+
+/// A link annotation of a page read back by `PdfInspector` (ISO 32000-2
+/// 12.5.6.5).
+///
+/// ```sable
+/// let link = InspectedLink(rect: [10, 10, 50, 20], uri: "https://example.com", destination: none)
+/// assert(link.uri == "https://example.com" && link.destination == none)
+/// ```
+public struct InspectedLink: Sendable {
+    /// `/Rect`, in points from the page's lower left corner.
+    public let rect: F64[]
+
+    /// The address it opens, if it opens one (12.6.4.8).
+    public let uri: String?
+
+    /// The named destination it goes to, if it goes to one (12.3.2.4).
+    public let destination: String?
+
+    /// A link of these parts.
+    public init(rect: F64[], uri: String?, destination: String?) {
+        self.rect = rect
+        self.uri = uri
+        self.destination = destination
+    }
+}

@@ -1,0 +1,35 @@
+module Pdf.Testing
+
+/// What one text-showing operator of a page shows (ISO 32000-2 9.4.3), read
+/// back by `PdfInspector` (QuestPDF's glyph-run tests).
+///
+/// ```sable
+/// let run = InspectedGlyphRun(fontName: "F0", size: 12, x: 20, y: 700, text: "Total")
+/// assert(run.text == "Total" && run.size == 12)
+/// ```
+public struct InspectedGlyphRun: Sendable {
+    /// The name the page's resources give the font.
+    public let fontName: String
+
+    /// The font's size, as `Tf` sets it.
+    public let size: F64
+
+    /// Where the run starts, in points from the page's lower left corner.
+    public let x: F64
+
+    /// Where the run's baseline is, in points from the page's bottom.
+    public let y: F64
+
+    /// The text it stands for, by the font's `/ToUnicode` or the span's
+    /// `/ActualText`.
+    public let text: String
+
+    /// A run of these parts.
+    public init(fontName: String, size: F64, x: F64, y: F64, text: String) {
+        self.fontName = fontName
+        self.size = size
+        self.x = x
+        self.y = y
+        self.text = text
+    }
+}

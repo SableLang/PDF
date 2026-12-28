@@ -1,0 +1,48 @@
+module Pdf.Testing
+
+/// A font of a file read back by `PdfInspector` (ISO 32000-2 9.6, 9.7).
+///
+/// ```sable
+/// let font = InspectedFont(baseFont: "ABCDEF+Lato-Regular", subtype: "CIDFontType2", isEmbedded: true, widths: [36: 500])
+/// assert(font.subsetTag == "ABCDEF" && font.name == "Lato-Regular")
+/// assert(InspectedFont(baseFont: "Helvetica", subtype: "Type1", isEmbedded: false).subsetTag == none)
+/// ```
+public struct InspectedFont: Sendable {
+    /// `/BaseFont` as it is written, or empty for a Type 3 font, which has
+    /// none.
+    public let baseFont: String
+
+    /// The font's kind: of a composite font, its descendant's
+    /// (`CIDFontType0`, `CIDFontType2`); else its own (`Type3`).
+    public let subtype: String
+
+    /// Whether the file has the font's program (9.9).
+    public let isEmbedded: Bool
+
+    /// The width `/W` gives each CID (9.7.4.3), in thousandths of an em.
+    public let widths: [Int: F64]
+
+    /// A font of these parts.
+    public init(baseFont: String, subtype: String, isEmbedded: Bool, widths: [Int: F64] = [:]) {
+        self.baseFont = baseFont
+        self.subtype = subtype
+        self.isEmbedded = isEmbedded
+        self.widths = widths
+    }
+
+    /// The six capitals before the `+` of a subset's name (9.9.2), if it has
+    /// them.
+    public var subsetTag: String? {
+        get {
+            let parts = baseFont.split("+")
+            if parts.count != 2 || parts[0].count != 6 {
+                return none
+            }
+
+            return "\(parts[0])"
+        }
+    }
+
+    /// The font's name without a subset's tag.
+    public var name: String => subsetTag == none ? baseFont : "\(baseFont.split("+")[1])"
+}

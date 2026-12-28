@@ -1,0 +1,329 @@
+module Pdf.Testing
+
+import Pdf.Cos
+import Pdf.Interactive
+import Sable.Collections
+import Sable.Text
+
+// What the file has beside its pages: fonts, images, the structure tree, the
+// outline, the XMP packet, attached files, and how it is written.
+extension PdfInspector {
+    /// The fonts, in the order of their numbers in the file; a composite
+    /// font and its descendant are one.
+    ///
+    /// ```sable
+    /// import Pdf
+    /// import Pdf.Text
+    ///
+    /// let file = PdfInspector(bytes: try! Document.create { container in
+    ///     container.page { page in page.content().text("Total") }
+    /// }.generatePdf())
+    /// assert(file.fonts.count == 1 && file.fonts[0].name == "Lato-Regular" && file.fonts[0].isEmbedded)
+    /// ```
+    public var fonts: InspectedFont[] {
+        get {
+            guard let read = document else {
+                return []
+            }
+
+            var found: InspectedFont[] = []
+            for object in ordered(read) {
+                guard let font = object.dictionaryValue, let kind = font.name(.Subtype, resolver: read)?.text else {
+                    continue
+                }
+
+                // A descendant is told of by its font.
+                if font.name(.Type, resolver: read) != .Font || kind.hasPrefix("CIDFont") {
+                    continue
+                }
+
+                found.append(PdfInspector.font(font, kind, read))
+            }
+
+            return found
+        }
+    }
+
+    static fn font(_ font: CosDictionary, _ kind: String, _ read: CosDocument) -> InspectedFont {
+        let base = font.name(CosName("BaseFont"), resolver: read)?.text ?? ""
+        guard let within = font.array(CosName("DescendantFonts"), resolver: read)?.elements.first?.resolved(read).dictionaryValue else {
+            return InspectedFont(baseFont: base, subtype: kind, isEmbedded: kind == "Type3" || hasProgram(font, read))
+        }
+
+        return InspectedFont(baseFont: base, subtype: within.name(.Subtype, resolver: read)?.text ?? "", isEmbedded: hasProgram(within, read), widths: widths(within, read))
+    }
+
+    static fn hasProgram(_ font: CosDictionary, _ read: CosDocument) -> Bool {
+        guard let descriptor = font.dictionary(CosName("FontDescriptor"), resolver: read) else {
+            return false
+        }
+
+        return ["FontFile", "FontFile2", "FontFile3"].contains(where: { descriptor.contains(CosName($0)) })
+    }
+
+    // `/W`: `c [w w …]`, or `first last w` (9.7.4.3).
+    static fn widths(_ font: CosDictionary, _ read: CosDocument) -> [Int: F64] {
+        var widths: [Int: F64] = [:]
+        let parts = (font.array(CosName("W"), resolver: read)?.elements ?? []).map { $0.resolved(read) }
+        var at = 0
+        while at + 1 < parts.count {
+            guard let first = parts[at].intValue else {
+                return widths
+            }
+
+            if let each = parts[at + 1].arrayValue {
+                for (offset, width) in each.elements.enumerated() {
+                    widths[first + offset] = width.resolved(read).numberValue ?? 0
+                }
+
+                at += 2
+                continue
+            }
+
+            guard at + 2 < parts.count, let last = parts[at + 1].intValue, let width = parts[at + 2].numberValue, last >= first && last <= 0xFFFF else {
+                return widths
+            }
+
+            for cid in first...last {
+                widths[cid] = width
+            }
+
+            at += 3
+        }
+
+        return widths
+    }
+
+    /// The images, in the order of their numbers in the file, soft masks
+    /// left out.
+    public var images: InspectedImage[] {
+        get {
+            guard let read = document else {
+                return []
+            }
+
+            var masks = Set<ObjectReference>()
+            let objects = ordered(read)
+            for object in objects {
+                if let mask = object.streamValue?.dictionary.get(CosName("SMask"))?.referenceValue {
+                    masks.insert(mask)
+                }
+            }
+
+            var found: InspectedImage[] = []
+            for reference in references(read) {
+                guard let image = read.objects[reference]?.streamValue?.dictionary, !masks.contains(reference) else {
+                    continue
+                }
+
+                if image.name(.Subtype, resolver: read)?.text != "Image" {
+                    continue
+                }
+
+                let space = image.resolved(.ColorSpace, resolver: read)
+                found.append(InspectedImage(
+                    width: image.int(CosName("Width"), resolver: read) ?? 0,
+                    height: image.int(CosName("Height"), resolver: read) ?? 0,
+                    colorSpace: space?.nameValue?.text ?? space?.arrayValue?.elements.first?.resolved(read).nameValue?.text ?? "",
+                    filters: names(image.resolved(.Filter, resolver: read), read),
+                    hasSoftMask: image.contains(CosName("SMask"))
+                ))
+            }
+
+            return found
+        }
+    }
+
+    /// The structure tree's top element, or none in a file not tagged; where
+    /// the root has several, they are within one of the type `StructTreeRoot`.
+    public var structureTree: InspectedStructure? {
+        get {
+            guard let read = document, let root = read.catalog?.dictionary(CosName("StructTreeRoot"), resolver: read) else {
+                return none
+            }
+
+            let (children, _) = structures(root, read, depth: 0)
+            return children.count == 1 ? children[0] : InspectedStructure(type: "StructTreeRoot", children: children)
+        }
+    }
+
+    // The elements among `/K`, and how many of it are content.
+    fn structures(_ parent: CosDictionary, _ read: CosDocument, depth: Int) -> (InspectedStructure[], Int) {
+        var children: InspectedStructure[] = []
+        var content = 0
+        guard let kids = parent.resolved(CosName("K"), resolver: read), depth < 200 else {
+            return ([], 0)
+        }
+
+        for kid in kids.arrayValue?.elements ?? [kids] {
+            guard let element = kid.resolved(read).dictionaryValue, let type = element.name(CosName("S"), resolver: read)?.text else {
+                // An MCID, an MCR or an OBJR.
+                content += 1
+                continue
+            }
+
+            let (within, own) = structures(element, read, depth: depth + 1)
+            let text: (String) -> String? = { element.string(CosName($0), resolver: read)?.textValue }
+            children.append(InspectedStructure(type: type, id: text("ID"), title: text("T"), alt: text("Alt"), actualText: text("ActualText"), language: text("Lang"), attributes: PdfInspector.attributes(element, read), contentCount: own, children: within))
+        }
+
+        return (children, content)
+    }
+
+    static fn attributes(_ element: CosDictionary, _ read: CosDocument) -> (String, String, String)[] {
+        guard let attribute = element.resolved(CosName("A"), resolver: read) else {
+            return []
+        }
+
+        var found: (String, String, String)[] = []
+        for one in attribute.arrayValue?.elements ?? [attribute] {
+            guard let set = one.resolved(read).dictionaryValue else {
+                continue
+            }
+
+            let owner = set.name(CosName("O"), resolver: read)?.text ?? ""
+            for key in set.keys {
+                if key.text != "O" {
+                    found.append((owner, key.text, written(set.resolved(key, resolver: read) ?? .Null, read)))
+                }
+            }
+        }
+
+        return found.sorted(by: { "\($0.0).\($0.1)" < "\($1.0).\($1.1)" })
+    }
+
+    // A value in few words: a name without its slash, a text, a number, and
+    // an array of them.
+    static fn written(_ value: CosObject, _ read: CosDocument) -> String {
+        if let name = value.nameValue {
+            return name.text
+        }
+
+        if let text = value.stringValue {
+            return text.textValue
+        }
+
+        if let whole = value.intValue {
+            return "\(whole)"
+        }
+
+        if let number = value.numberValue {
+            return "\(number)"
+        }
+
+        if let flag = value.boolValue {
+            return "\(flag)"
+        }
+
+        if let array = value.arrayValue {
+            return "[\(array.elements.map { $0.resolved(read).arrayValue == none ? written($0.resolved(read), read) : "[]" }.joined(separator: " "))]"
+        }
+
+        return ""
+    }
+
+    /// The outline's items (12.3.3), each with how deep it is, from 0.
+    public var outline: (Int, String)[] {
+        get {
+            guard let read = document, let root = read.catalog?.dictionary(CosName("Outlines"), resolver: read) else {
+                return []
+            }
+
+            var items: (Int, String)[] = []
+            // What is still to be gone through: an item, and its depth.
+            var waiting: (CosObject, Int)[] = []
+            if let first = root.get(CosName("First")) {
+                waiting.append((first, 0))
+            }
+
+            while let (next, depth) = waiting.popLast(), items.count < 100_000 {
+                guard let item = next.resolved(read).dictionaryValue else {
+                    continue
+                }
+
+                items.append((depth, item.string(.Title, resolver: read)?.textValue ?? ""))
+                if let after = item.get(CosName("Next")) {
+                    waiting.append((after, depth))
+                }
+
+                if let first = item.get(CosName("First")) {
+                    waiting.append((first, depth + 1))
+                }
+            }
+
+            return items
+        }
+    }
+
+    /// The XMP packet of the document (14.3.2), if it has one.
+    public var xmp: String? {
+        get {
+            guard let read = document, let stream = read.catalog?.stream(.Metadata, resolver: read) else {
+                return none
+            }
+
+            guard let data = try? stream.decodedData(resolver: read) else {
+                return none
+            }
+
+            return .fromUtf8Lossy(data)
+        }
+    }
+
+    /// The attached files (7.11.4).
+    public var attachments: EmbeddedFile[] {
+        get {
+            guard let read = document else {
+                return []
+            }
+
+            return (try? EmbeddedFiles.read(from: read)) ?? []
+        }
+    }
+
+    /// Whether some of its objects are in object streams (7.5.7).
+    public var hasObjectStreams: Bool => bytes.contains(sequence: "/ObjStm")
+
+    /// Whether a cross-reference stream (7.5.8) tells where its objects are,
+    /// and not a table.
+    public var hasCrossReferenceStream: Bool => bytes.contains(sequence: "/XRef")
+
+    // ---- What they are read by ------------------------------------------------
+
+    fn references(_ read: CosDocument) -> ObjectReference[] => read.objects.keys.toArray().sorted(by: { $0.number < $1.number })
+
+    fn ordered(_ read: CosDocument) -> CosObject[] => references(read).map { read.objects[$0]! }
+
+    fn names(_ value: CosObject?, _ read: CosDocument) -> String[] {
+        guard let found = value else {
+            return []
+        }
+
+        return (found.arrayValue?.elements ?? [found]).map { $0.resolved(read).nameValue?.text ?? "" }
+    }
+}
+
+extension U8[] {
+    fn contains(sequence text: String) -> Bool {
+        let wanted = text.utf8.toArray()
+        if count < wanted.count {
+            return false
+        }
+
+        for start in 0...count - wanted.count {
+            var isHere = true
+            for (offset, byte) in wanted.enumerated() {
+                if self[start + offset] != byte {
+                    isHere = false
+                    break
+                }
+            }
+
+            if isHere {
+                return true
+            }
+        }
+
+        return false
+    }
+}

@@ -1,0 +1,96 @@
+module Pdf.Testing
+
+/// An element of a tagged file's structure tree read back by `PdfInspector`
+/// (ISO 32000-2 14.7.2).
+///
+/// ```sable
+/// let cell = InspectedStructure(type: "TD", language: "en", attributes: [("Table", "ColSpan", "2")])
+/// let row = InspectedStructure(type: "TR", children: [cell])
+/// assert(row.outline == "TR\n  TD lang=en Table.ColSpan=2\n")
+/// assert(row.all("TD").count == 1)
+/// ```
+public struct InspectedStructure: Sendable {
+    /// `/S`: `H1`, `Table`.
+    public let type: String
+
+    /// `/ID`, if it has one.
+    public let id: String?
+
+    /// `/T`, its title.
+    public let title: String?
+
+    /// `/Alt`, what stands for it where it cannot be seen (14.9.3).
+    public let alt: String?
+
+    /// `/ActualText` (14.9.4).
+    public let actualText: String?
+
+    /// `/Lang` (14.9.2).
+    public let language: String?
+
+    /// Its attributes (14.7.6), each an owner, a name and a value as the
+    /// file writes it, sorted.
+    public let attributes: (String, String, String)[]
+
+    /// How many pieces of a page's content are its own.
+    public let contentCount: Int
+
+    /// The elements within it.
+    public let children: InspectedStructure[]
+
+    /// An element of these parts.
+    public init(type: String, id: String? = none, title: String? = none, alt: String? = none, actualText: String? = none, language: String? = none, attributes: (String, String, String)[] = [], contentCount: Int = 0, children: InspectedStructure[] = []) {
+        self.type = type
+        self.id = id
+        self.title = title
+        self.alt = alt
+        self.actualText = actualText
+        self.language = language
+        self.attributes = attributes
+        self.contentCount = contentCount
+        self.children = children
+    }
+
+    /// The tree as text, for one comparison of all of it: a line for each
+    /// element, two spaces in for each level, with its alternative text, its
+    /// language and its attributes.
+    public var outline: String => lines(indent: "")
+
+    fn lines(indent: String) -> String {
+        var line = "\(indent)\(type)"
+        if let text = alt {
+            line += " alt=\"\(text)\""
+        }
+
+        if let text = actualText {
+            line += " actual=\"\(text)\""
+        }
+
+        if let text = language {
+            line += " lang=\(text)"
+        }
+
+        for (owner, name, value) in attributes {
+            line += " \(owner).\(name)=\(value)"
+        }
+
+        line += "\n"
+        for child in children {
+            line += child.lines(indent: "\(indent)  ")
+        }
+
+        return line
+    }
+
+    /// The elements of a type, itself among them, in the document's order.
+    public fn all(_ type: String) -> InspectedStructure[] {
+        var found = self.type == type ? [self] : []
+        for child in children {
+            for one in child.all(type) {
+                found.append(one)
+            }
+        }
+
+        return found
+    }
+}
