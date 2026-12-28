@@ -7,12 +7,17 @@ module EmbeddedFontsTests
 import Sable.Testing
 import Sable.Concurrency
 import Sable.Drawing
+import Sable.Drawing.{ Image as Picture }
 import Sable.IO
 import Sable.Text
 import Anbu.Draw.{ FontHandle, PositionedGlyph }
+import Pdf
 import Pdf.Cos
 import Pdf.Canvas
 import Pdf.Conformance
+import Pdf.Layout
+import Pdf.Testing
+import Pdf.Text
 
 // The text set in the font at a size, each glyph after the last.
 fn run(_ text: String, _ font: Font, _ handle: FontHandle, at origin: PointF, size: F32 = 20) -> CanvasGlyphRun {
@@ -102,7 +107,7 @@ fn theRasterBackEndDrawsFromTheTable() {
     canvas.drawingCanvas.drawGlyphRun(run("Hill", sans, handle, at: PointF(x: 5, y: 30), size: 30))
     try! canvas.endPage()
     try! canvas.endDocument()
-    let image: Image<Rgba8> = try! Png.decode(canvas.images[0])
+    let image: Picture<Rgba8> = try! Png.decode(canvas.images[0])
     var dark = 0
     for y in 0..<image.height {
         for x in 0..<image.width {
@@ -129,4 +134,68 @@ fn aMissingGlyphIsNotShownInPdfA() {
         try! pdf.endDocument()
         expect(String.fromUtf8Lossy(pdf.sink.bytes).contains("TJ") == !profile.isPdfA)
     }
+}
+
+// ---- Lato in documents (#18) --------------------------------------------------
+
+// A document of a line of text, written uncompressed.
+fn line(_ text: String, _ style: @escaping (TextStyle) -> TextStyle = { $0 }) throws -> U8[] {
+    let settings = DocumentSettings()
+    settings.compressDocument = false
+    return try Document.create { container in
+        container.page { page in
+            page.size(1200, 60)
+            page.defaultTextStyle { style($0.fontSize(10)) }
+            page.content().text(text)
+        }
+    }.withSettings(settings).withMetadata(.fixed).generatePdf()
+}
+
+// The one ToUnicode CMap of the file.
+fn map(_ bytes: U8[]) throws -> String {
+    let file = try CosDocument.parse(bytes)
+    var found: String[] = []
+    for (_, object) in file.objects {
+        if let reference = object.dictionaryValue?.get(CosName("ToUnicode"))?.referenceValue, let stream = file.resolve(reference)?.streamValue {
+            found.append(.fromUtf8Lossy(stream.data))
+        }
+    }
+
+    require(found.count == 1)
+    return found[0]
+}
+
+@test
+fn ligaturesAreShownWithTheirTextAndWithoutThemInOnePiece() throws {
+    // They are off until turned on, as QuestPDF has them.
+    let apart = PdfInspector(try line("fly and fight")).page(0)
+    expect(apart.operators.filter { $0 == "TJ" }.count == 1 && !apart.operators.contains("BDC"), "\(apart.operators)")
+    expect(apart.text == "fly and fight\n", apart.text)
+    // fl, "y and ", fi and "ght".
+    let joined = PdfInspector(try line("fly and fight") { $0.enableFontFeature(FontFeatures.standardLigatures) }).page(0)
+    expect(joined.operators.filter { $0 == "TJ" }.count == 4 && joined.operators.filter { $0 == "BDC" }.count == 2, "\(joined.operators)")
+    expect(joined.text == "fly and fight\n", joined.text)
+}
+
+// Every printable character of ASCII.
+let printable: String = .fromUtf8Lossy((0x21..<0x7F).map { U8($0) })
+
+@test
+fn latosCharactersAreMappedAlikeInRegularAndBold() throws {
+    let regular = try map(try line(printable))
+    expect(try map(try line(printable) { $0.bold() }) == regular)
+    assertSnapshot(regular)
+}
+
+// Lato's italics number their glyphs otherwise than its upright faces.
+@test
+fn latosItalicHasAMapOfItsOwn() throws {
+    assertSnapshot(try map(try line(printable) { $0.italic() }))
+}
+
+@test
+fn aThousandDocumentsAtOnceAreTheSameBytes() throws {
+    let expected = try line("fly and fight, Ωμέγα")
+    let same = (0..<1000).parallel.withDegree(16).map { _ in (try? line("fly and fight, Ωμέγα")) == expected }
+    expect(!same.contains(false))
 }
