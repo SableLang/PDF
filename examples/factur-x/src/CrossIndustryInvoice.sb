@@ -13,6 +13,11 @@ public enum CrossIndustryInvoice {
     static let rsm = "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100"
     static let udt = "urn:un:unece:uncefact:data:standard:UnqualifiedDataType:100"
 
+    /// What the buyer knows the seller by (BT-29), made up. The seller must
+    /// have this, a registration or a VAT number (EN 16931's BR-CO-26); a tax
+    /// number is none of them.
+    static let sellerIdentifier = "SUPPLIER-1042"
+
     /// The seller's tax number, made up as the rest is.
     static let taxNumber = "12/345/67890"
 
@@ -50,8 +55,8 @@ public enum CrossIndustryInvoice {
         }
 
         try xml.startElement("ram:ApplicableHeaderTradeAgreement")
-        try party(xml, "ram:SellerTradeParty", invoice.sellerAddress, taxNumber: taxNumber)
-        try party(xml, "ram:BuyerTradeParty", invoice.customerAddress, taxNumber: none)
+        try party(xml, "ram:SellerTradeParty", invoice.sellerAddress, identifier: sellerIdentifier, taxNumber: taxNumber)
+        try party(xml, "ram:BuyerTradeParty", invoice.customerAddress, identifier: none, taxNumber: none)
         try xml.endElement()
 
         try xml.startElement("ram:ApplicableHeaderTradeDelivery")
@@ -113,8 +118,12 @@ public enum CrossIndustryInvoice {
         try xml.endElement()
     }
 
-    static fn party(_ xml: XmlWriter, _ name: String, _ address: Address, taxNumber: String?) throws(XmlError) {
+    static fn party(_ xml: XmlWriter, _ name: String, _ address: Address, identifier: String?, taxNumber: String?) throws(XmlError) {
         try xml.startElement(name)
+        if let identifier = identifier {
+            try element(xml, "ram:ID", identifier)
+        }
+
         try element(xml, "ram:Name", address.companyName)
         try xml.startElement("ram:PostalTradeAddress")
         try element(xml, "ram:PostcodeCode", address.postcode)
