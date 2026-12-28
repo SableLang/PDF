@@ -426,7 +426,7 @@ fn aSnapshotKeepsItsMarksThroughAReplay() {
     let replayed = target.snapshot()
     expect(replayed.marks.count == 3)
     expect(replayed.marks[0] == CanvasMark.Section(name: "before", position: PointF.zero))
-    expect(replayed.marks[2] == CanvasMark.Hyperlink(area: RectF(x: 0, y: 0, width: 10, height: 10), url: "https://example.com", description: "Example"))
+    expect(replayed.marks[2] == CanvasMark.Hyperlink(area: RectF(x: 0, y: 0, width: 10, height: 10), corners: [], url: "https://example.com", description: "Example"))
     expect(markers(replayed.list) == [CanvasMark.markerId, CanvasMark.markerId, CanvasMark.markerId])
 }
 
@@ -573,7 +573,7 @@ fn linksAndDestinationsAreMarksInThePagesCoordinates() {
     let page = canvas.snapshot()
     let marks = page.layers[0].marks
     require(marks.count == 2)
-    if case .SectionLink(let area, let name, let description) = marks[0] {
+    if case .SectionLink(let area, _, let name, let description) = marks[0] {
         expect((area.x - 5).abs() < 0.0001 && (area.y - 20).abs() < 0.0001)
         expect((area.width - 5).abs() < 0.0001 && (area.height - 30).abs() < 0.0001)
         expect(name == "chapter" && description == none)

@@ -1,0 +1,24 @@
+module Pdf.Canvas
+
+import Pdf.Tagging.{ MarkedContentOwner }
+
+// Whose drawing is, set for as long as it lasts (QuestPDF `SemanticScope`).
+
+extension DrawingCanvas {
+    /// Draws what belongs to the owner; what is drawn after it belongs to
+    /// whom it did before.
+    ///
+    /// ```sable
+    /// let canvas = RecordingCanvas(width: 10, height: 10)
+    /// canvas.zIndex = 0
+    /// canvas.withSemanticOwner(.Node(3)) { assert(canvas.semanticNodeId == 3) }
+    /// assert(canvas.semanticNodeId == 0)
+    /// ```
+    public fn withSemanticOwner(_ owner: MarkedContentOwner, _ draw: () -> Void) {
+        var target = self as any DrawingCanvas
+        let before = target.semanticNodeId
+        target.semanticNodeId = owner.id
+        draw()
+        target.semanticNodeId = before
+    }
+}

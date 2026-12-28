@@ -6,11 +6,20 @@ import Sable.Drawing.{ PointF, SizeF }
 /// that can be clicked is the content's own size, at the right in
 /// right-to-left content; QuestPDF's is all the space there is.
 ///
+/// In a tagged document it is a `Link` of the structure tree, described by
+/// its text where nothing else describes it, and in an artifact, as a footer
+/// is after its first page, it is no link (`SemanticNodeHolder.drawLink`).
+///
 /// ```sable
 /// let link = Hyperlink("https://example.com")
 /// assert(link.companionHint()! == "https://example.com")
 /// ```
-package final class Hyperlink: Container, ContentDirectionAware {
+package final class Hyperlink: Container, ContentDirectionAware, PageContextAware {
+    /// The page context of the document being generated.
+    package var pageContext = PageContext()
+
+    let holder = SemanticNodeHolder(.Link)
+
     package var contentDirection: ContentDirection = .LeftToRight
 
     /// The address.
@@ -32,11 +41,12 @@ package final class Hyperlink: Container, ContentDirectionAware {
 
         let target = canvas!
         let left = contentDirection == .RightToLeft ? available.width - plan.width : 0
-        target.save()
-        target.translate(PointF(x: left, y: 0))
-        target.drawHyperlink(size: SizeF(width: plan.width, height: plan.height), url: url, description: linkDescription)
-        target.restore()
-        child.draw(available)
+        holder.drawLink(to: url, describedBy: linkDescription, over: child, in: pageContext, on: target, { description in
+            target.save()
+            target.translate(PointF(x: left, y: 0))
+            target.drawHyperlink(size: SizeF(width: plan.width, height: plan.height), url: url, description: description)
+            target.restore()
+        }, { child.draw(available) })
     }
 
     package override fn companionHint() -> String? => url

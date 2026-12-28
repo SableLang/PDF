@@ -1,0 +1,143 @@
+module Pdf.Tagging
+
+/// What a piece of a document is: the standard structure types a tagged
+/// document is made of (ISO 32000-1 14.8.4), named as they are written. All
+/// are standard, so a file needs no role map.
+///
+/// ```sable
+/// assert(StructureType.BlockQuote.name == "BlockQuote")
+/// assert(StructureType.H3.headingLevel == 3 && StructureType.H.headingLevel == none)
+/// assert(StructureType.H.isHeading && !StructureType.P.isHeading)
+/// ```
+@derive(Equatable, Hashable, Debug)
+public enum StructureType {
+    /// The whole document: the root.
+    Document
+
+    /// A large division of a document: one of several page sets.
+    Part
+
+    /// A self-contained body of text.
+    Art
+
+    /// A section, usually begun by a heading.
+    Sect
+
+    /// A generic block.
+    Div
+
+    /// A group with no meaning of its own, as one that sets a language.
+    NonStruct
+
+    /// A paragraph.
+    P
+
+    /// A heading of no level.
+    H
+
+    /// A heading of the first level.
+    H1
+
+    /// A heading of the second level.
+    H2
+
+    /// A heading of the third level.
+    H3
+
+    /// A heading of the fourth level.
+    H4
+
+    /// A heading of the fifth level.
+    H5
+
+    /// A heading of the sixth level.
+    H6
+
+    /// One or more paragraphs quoted from elsewhere.
+    BlockQuote
+
+    /// What describes a table, a figure or a list.
+    Caption
+
+    /// A table of contents.
+    TOC
+
+    /// An item of a table of contents.
+    TOCI
+
+    /// An index.
+    Index
+
+    /// A list.
+    L
+
+    /// An item of a list.
+    LI
+
+    /// What marks an item of a list: its bullet or number.
+    Lbl
+
+    /// The content of an item of a list.
+    LBody
+
+    /// A table.
+    Table
+
+    /// The header rows of a table.
+    THead
+
+    /// The body rows of a table.
+    TBody
+
+    /// The footer rows of a table.
+    TFoot
+
+    /// A row of a table.
+    TR
+
+    /// A header cell of a table.
+    TH
+
+    /// A cell of a table.
+    TD
+
+    /// A piece of text with something of its own.
+    Span
+
+    /// A quotation within a line.
+    Quote
+
+    /// Computer code.
+    Code
+
+    /// A link and what it is made of.
+    Link
+
+    /// An image or a drawing.
+    Figure
+
+    /// A mathematical formula.
+    Formula
+
+    /// The type's name in a file.
+    public var name: String => "\(self)"
+
+    /// The level of a numbered heading, from 1 to 6; none for any other
+    /// type.
+    public var headingLevel: Int? {
+        get {
+            return match self {
+                case .H1 => 1
+                case .H2 => 2
+                case .H3 => 3
+                case .H4 => 4
+                case .H5 => 5
+                case .H6 => 6
+                default  => none
+            }
+        }
+    }
+
+    /// Whether it is a heading, numbered or not.
+    public var isHeading: Bool => self == .H || headingLevel != none
+}

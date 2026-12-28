@@ -1,0 +1,143 @@
+module Pdf.Canvas
+
+import Sable.Drawing.{ RectF }
+import Pdf.Content.{ ContentWriter }
+import Pdf.Cos
+import Pdf.Interactive.{ LinkAnnotation, Outline, OutlineItem }
+import Pdf.Tagging
+
+/// What a document's structure tree asks of its pages as they are written
+/// (`PdfBackEnd.replay`): in a tagged document each piece of drawing marked
+/// as an element's or as an artifact (ISO 32000-1 14.6, 14.8.2.2); in any,
+/// where each heading is, for the outline.
+///
+/// ```sable
+/// import Sable.Text
+///
+/// let root = SemanticTreeNode(1, .Document)
+/// root.addChild(SemanticTreeNode(2, .H1, alt: "Totals"))
+/// let marking = ContentMarking(root, isTagged: true)
+/// marking.beginPage(ObjectReference(number: 5), height: 100)
+/// let content = ContentWriter()
+/// try! marking.begin(2, covering: RectF(x: 10, y: 20, width: 30, height: 8), in: content)
+/// try! marking.end(in: content)
+/// assert(String.fromUtf8Lossy(try! content.finish()) == "/H1<</MCID 0>>BDC EMC\n")
+/// assert(marking.outline.items[0].title == "Totals" && marking.outline.items[0].top == 80)
+/// ```
+public final class ContentMarking {
+    /// The tree content is given to; none in a document that is not tagged.
+    public let tree: StructureTree?
+
+    /// For each mark of the list last played, in order, the element or
+    /// artifact it was made under and its place in the order of drawing.
+    public private(set) var marks: (owner: Int, order: Int)[] = []
+
+    // The numbered headings, in order, and where each was first drawn; and
+    // the heading an element is, or is in.
+    var headings: SemanticTreeNode[] = []
+    var places: OutlineItem?[] = []
+    var headingOf: [Int: Int] = [:]
+
+    var page: ObjectReference? = none
+    var height: F32 = 0
+
+    /// What the tree below the root asks for.
+    public init(_ root: SemanticTreeNode, isTagged: Bool) {
+        tree = isTagged ? StructureTree(root) : none
+        var waiting = [(node: root, heading: -1)]
+        while !waiting.isEmpty {
+            let next = waiting.removeLast()
+            var heading = next.heading
+            if next.node.type.headingLevel != none && heading < 0 {
+                heading = headings.count
+                headings.append(next.node)
+            }
+
+            if heading >= 0 {
+                headingOf[next.node.nodeId] = heading
+            }
+
+            var index = next.node.children.count
+            while index > 0 {
+                index -= 1
+                waiting.append((node: next.node.children[index], heading: heading))
+            }
+        }
+
+        places = OutlineItem?[](repeating: none, count: headings.count)
+    }
+
+    /// Whether there is anything to mark or to find.
+    public var isNeeded: Bool => tree != none || !headings.isEmpty
+
+    /// What is drawn from now on is on the page.
+    public fn beginPage(_ reference: ObjectReference, height: F32) {
+        page = reference
+        self.height = height
+        tree?.beginPage(reference)
+    }
+
+    // A list is played from its start.
+    fn beginList() {
+        marks = []
+    }
+
+    // A mark was made under the owner.
+    fn mark(_ owner: Int) {
+        marks.append((owner: owner, order: tree?.nextOrder() ?? 0))
+    }
+
+    /// Drawing of the owner begins, which covers the area of the page.
+    public fn begin(_ owner: Int, covering area: RectF, in content: ContentWriter) throws {
+        if let heading = headingOf[owner], places[heading] == none {
+            let node = headings[heading]
+            places[heading] = OutlineItem(level: node.type.headingLevel ?? 1, title: node.alt ?? "", page: page!, left: area.minX, top: height - area.minY)
+        }
+
+        guard let elements = tree else {
+            return
+        }
+
+        if case .Artifact(let kind) = MarkedContentOwner.from(id: owner) {
+            var properties = kind.properties
+            if kind == .Background {
+                // Table 330 requires it.
+                properties?.set(CosName("BBox"), .Array(CosArray([
+                    LinkAnnotation.number(area.minX),
+                    LinkAnnotation.number(height - area.maxY),
+                    LinkAnnotation.number(area.maxX),
+                    LinkAnnotation.number(height - area.minY),
+                ])))
+            }
+
+            try content.beginMarkedContent(CosName("Artifact"), properties: properties)
+            return
+        }
+
+        let given = elements.addContent(owner: owner)
+        var properties = CosDictionary()
+        properties.set(CosName("MCID"), .Integer(given.mcid as I64))
+        try content.beginMarkedContent(CosName(given.type.name), properties: properties)
+    }
+
+    /// The drawing last begun ends.
+    public fn end(in content: ContentWriter) throws {
+        if tree != none {
+            try content.endMarkedContent()
+        }
+    }
+
+    /// The headings drawn so far that have a title.
+    public var outline: Outline {
+        get {
+            var made = Outline()
+            for place in places {
+                if let item = place, !item.title.isEmpty {
+                    made.add(item)
+                }
+            }
+
+            return made
+        }
+    }
+}

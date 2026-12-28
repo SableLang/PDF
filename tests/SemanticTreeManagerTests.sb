@@ -1,0 +1,92 @@
+module SemanticTreeManagerTests
+
+// SemanticTreeManager, SemanticTreeState and SemanticTreeSnapshots: ids, the
+// stack, nested artifacts, and the same ids for content composed again.
+
+import Sable.Testing
+import Pdf.Tagging
+
+fn add(_ manager: SemanticTreeManager, _ type: StructureType) -> SemanticTreeNode {
+    let node = SemanticTreeNode(manager.nextNodeId(), type)
+    manager.addNode(node)
+    return node
+}
+
+@test
+fn elementsGoIntoTheOneBeingDrawn() {
+    let manager = SemanticTreeManager()
+    expect(manager.peek()?.nodeId == 1 && manager.peek()?.type == .Document)
+    let section = add(manager, .Sect)
+    manager.push(section)
+    let paragraph = add(manager, .P)
+    manager.pop()
+    _ = add(manager, .Div)
+    expect(paragraph.nodeId == 3 && manager.semanticTree?.outline == "Document [Sect [P], Div]")
+}
+
+@test
+fn aCompleteTreeIsOnlyEntered() {
+    let manager = SemanticTreeManager()
+    let section = add(manager, .Sect)
+    expect(manager.complete()?.outline == "Document [Sect]" && manager.isComplete)
+    manager.push(section)
+    _ = add(manager, .P)
+    expect(manager.peek()?.type == .Sect && manager.semanticTree?.outline == "Document [Sect]")
+}
+
+@test
+fn artifactsNest() {
+    let manager = SemanticTreeManager()
+    manager.beginArtifactContent()
+    manager.beginArtifactContent()
+    manager.endArtifactContent()
+    expect(manager.isCurrentContentArtifact)
+    manager.endArtifactContent()
+    expect(!manager.isCurrentContentArtifact)
+}
+
+@test
+fn resetForgetsEverything() {
+    let manager = SemanticTreeManager()
+    _ = add(manager, .P)
+    manager.beginArtifactContent()
+    manager.complete()
+    manager.reset()
+    expect(manager.semanticTree == none && manager.peek() == none && !manager.isCurrentContentArtifact && !manager.isComplete)
+    expect(manager.nextNodeId() == 1)
+    // With no root, the first element is it, and with an empty stack one is
+    // dropped.
+    _ = add(manager, .Document)
+    manager.pop()
+    _ = add(manager, .P)
+    expect(manager.semanticTree?.outline == "Document")
+}
+
+@test
+fn contentComposedAgainGetsItsIdsAgain() {
+    let manager = SemanticTreeManager()
+    let snapshots = SemanticTreeSnapshots()
+    var ids: Int[][] = []
+    fn compose(_ count: Int) {
+        var given: Int[] = []
+        for _ in 0..<count {
+            given.append(manager.nextNodeId())
+        }
+
+        ids.append(given)
+    }
+
+    snapshots.draw(0, manager) { compose(2) }
+    snapshots.draw(1, manager) { compose(1) }
+    expect(manager.nextNodeId() == 5)
+    // Drawn again in the first pass, it takes none of the ids given since.
+    snapshots.draw(0, manager) { compose(2) }
+    expect(manager.nextNodeId() == 6)
+    manager.complete()
+    snapshots.draw(0, manager) { compose(2) }
+    snapshots.draw(1, manager) { compose(1) }
+    expect(ids == [[2, 3], [4], [2, 3], [2, 3], [4]])
+    var isDrawn = false
+    snapshots.draw(0, none) { isDrawn = true }
+    expect(isDrawn)
+}

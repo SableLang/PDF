@@ -172,6 +172,13 @@ public final class TableDescriptor {
             part.prepareRows()
         }
 
+        // Simple tables name their headers by where they are, others one by
+        // one (ISO 32000-1 14.8.5.7).
+        let hasSpans = headerPart.hasSpans || body.hasSpans
+        headerPart.semantics = TableSemantics(.THead, hasSpans: hasSpans, headers: [])
+        body.semantics = TableSemantics(.TBody, hasSpans: hasSpans, headers: headerPart.cells)
+        footerPart.semantics = TableSemantics(.TFoot, hasSpans: hasSpans, headers: [])
+
         return true
     }
 }

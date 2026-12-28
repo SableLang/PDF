@@ -37,6 +37,10 @@ public final class DocumentContainer {
     /// The page sets, in order.
     package private(set) var pages: Page[] = []
 
+    /// Whether the document is tagged: each of several page sets of a
+    /// document is then a `Part` of it.
+    package var isTagged = false
+
     // The index of the first page set of each part of a merged document.
     var partStarts: Int[] = []
 
@@ -93,7 +97,13 @@ public final class DocumentContainer {
     fn elements(_ start: Int, _ end: Int) -> Element[] {
         var found: Element[] = []
         for index in start..<end {
-            found.append(pages[index])
+            if isTagged && end - start > 1 {
+                let part = SemanticTag(.Part)
+                part.child = pages[index]
+                found.append(part)
+            } else {
+                found.append(pages[index])
+            }
         }
 
         return found

@@ -1,0 +1,79 @@
+module Pdf.Tagging
+
+/// An element of a document's logical structure: QuestPDF's
+/// `SemanticTreeNode`. Its children are in the order they were drawn, which
+/// is the order they are read in.
+///
+/// ```sable
+/// let section = SemanticTreeNode(1, .Sect)
+/// section.addChild(SemanticTreeNode(2, .H1, alt: "Totals"))
+/// section.addChild(SemanticTreeNode(3, .P))
+/// assert(section.children.count == 2 && section.children[0].alt == "Totals")
+/// assert(section.outline == "Sect [H1 (Totals), P]")
+/// ```
+public final class SemanticTreeNode {
+    /// What the content drawn for it names it by: from 1, one of its own in
+    /// the document.
+    public let nodeId: Int
+
+    /// What it is.
+    public let type: StructureType
+
+    /// What is read instead of it, where there is anything.
+    public let alt: String?
+
+    /// The language of its text (BCP 47), where it is not the document's.
+    public let lang: String?
+
+    /// What it holds.
+    public private(set) var children: SemanticTreeNode[] = []
+
+    /// Its attributes.
+    public private(set) var attributes: SemanticAttribute[] = []
+
+    /// An element that holds nothing yet.
+    public init(_ nodeId: Int, _ type: StructureType, alt: String? = none, lang: String? = none) {
+        self.nodeId = nodeId
+        self.type = type
+        self.alt = alt
+        self.lang = lang
+    }
+
+    /// A child added after the others.
+    public fn addChild(_ child: SemanticTreeNode) {
+        children.append(child)
+    }
+
+    /// An attribute added after the others.
+    public fn addAttribute(_ attribute: SemanticAttribute) {
+        attributes.append(attribute)
+    }
+
+    /// The attribute of the owner with the name, where it has one.
+    public fn attribute(_ owner: AttributeOwner, _ name: String) -> AttributeValue? {
+        for attribute in attributes {
+            if attribute.owner == owner && attribute.name == name {
+                return attribute.value
+            }
+        }
+
+        return none
+    }
+
+    /// The types of the tree from here down, on one line, with what is read
+    /// instead of an element in round brackets: for tests and messages.
+    public var outline: String {
+        get {
+            var text = type.name
+            if let known = alt {
+                text += " (\(known))"
+            }
+
+            if !children.isEmpty {
+                text += " [\(children.map { $0.outline }.joined(separator: ", "))]"
+            }
+
+            return text
+        }
+    }
+}

@@ -100,7 +100,7 @@ public final class MultiColumnDescriptor {
     /// ```sable
     /// let root = Container.detached()
     /// root.multiColumn { columns in
-    ///     assert(columns.spacer() is RepeatContent)
+    ///     _ = columns.spacer().height(10)
     ///     _ = columns.spacer()
     /// }
     ///
@@ -111,12 +111,10 @@ public final class MultiColumnDescriptor {
             return rejected("The 'MultiColumn.Spacer' layer has already been defined. Please call this method only once.")
         }
 
-        // QuestPDF also marks the spacer a layout artifact; that mark is
-        // #52's.
         hasSpacer = true
         let spacer = made(RepeatContent(), file: file, line: line, function: function)
         multiColumn.spacer = spacer
-        return spacer
+        return spacer.artifact(.Layout, file: file, line: line, function: function)
     }
 
     fn made(_ container: Container, file: String, line: Int, function: String) -> Container {

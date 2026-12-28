@@ -6,6 +6,10 @@ import Sable.Drawing.{ PointF, SizeF }
 /// `SectionLink`). The area that can be clicked is the content's own size, at
 /// the right in right-to-left content.
 ///
+/// A link to a section the document does not have leads nowhere, and is left
+/// out of the file (#3, row 26); with `Settings.enableDetailedLayoutErrors`
+/// it is an error. In a tagged document it is tagged as a `Hyperlink` is.
+///
 /// ```sable
 /// let link = SectionLink("totals")
 /// assert(link.companionHint()! == "totals")
@@ -21,6 +25,8 @@ package final class SectionLink: Container, ContentDirectionAware, PageContextAw
     /// What a reader that speaks says of it, where there is one.
     package var linkDescription: String? = none
 
+    let holder = SemanticNodeHolder(.Link)
+
     package init(_ name: String) {
         sectionName = name
         super.init()
@@ -34,11 +40,14 @@ package final class SectionLink: Container, ContentDirectionAware, PageContextAw
 
         let target = canvas!
         let left = contentDirection == .RightToLeft ? available.width - plan.width : 0
-        target.save()
-        target.translate(PointF(x: left, y: 0))
-        target.drawSectionLink(size: SizeF(width: plan.width, height: plan.height), name: pageContext.documentLocationName(sectionName), description: linkDescription)
-        target.restore()
-        child.draw(available)
+        holder.drawLink(to: sectionName, describedBy: linkDescription, over: child, in: pageContext, on: target, { description in
+            target.save()
+            target.translate(PointF(x: left, y: 0))
+            target.drawSectionLink(size: SizeF(width: plan.width, height: plan.height), name: pageContext.documentLocationName(sectionName), description: description)
+            target.restore()
+        }, { child.draw(available) })
+
+        pageContext.linkSection(sectionName)
     }
 
     package override fn companionHint() -> String? => sectionName

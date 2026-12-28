@@ -1,0 +1,119 @@
+module Pdf.Interactive
+
+import Sable.Drawing.{ PointF, RectF }
+import Pdf.Cos
+
+/// An area of a page that is a link (ISO 32000-1 12.5.6.5), in the page's
+/// own coordinates, y down from its top left.
+///
+/// It has no border, and is printed (`/F 4`), as PDF/A asks of every
+/// annotation (ISO 19005-2 6.3.2).
+///
+/// ```sable
+/// let link = LinkAnnotation(area: RectF(x: 10, y: 20, width: 30, height: 5), target: .Uri("https://example.com/é"), contents: "Example")
+/// let dictionary = link.dictionary(on: ObjectReference(number: 1), height: 100)
+/// assert(dictionary.array(CosName("Rect")) == CosArray.numbers([10.0, 75, 40, 80]))
+/// assert(LinkAnnotation.uri("https://example.com/é") == "https://example.com/%C3%A9")
+/// ```
+@derive(Equatable, Debug)
+public struct LinkAnnotation: Sendable {
+    /// The smallest upright rectangle around it.
+    public let area: RectF
+
+    /// Its corners, from the bottom left counterclockwise as its content
+    /// sees them, where it is not upright; none where it is.
+    public let corners: PointF[]
+
+    /// Where it leads.
+    public let target: LinkTarget
+
+    /// What it is described by, for a reader that speaks.
+    public let contents: String?
+
+    /// A link over the area.
+    public init(area: RectF, corners: PointF[] = [], target: LinkTarget, contents: String? = none) {
+        self.area = area
+        self.corners = corners
+        self.target = target
+        self.contents = contents
+    }
+
+    /// The annotation, on a page of the height; with the key of its element
+    /// in the parent tree, in a tagged document (14.7.4.4).
+    public fn dictionary(on page: ObjectReference, height: F32, structParent: Int? = none) -> CosDictionary {
+        var dictionary = CosDictionary()
+        dictionary.set(.Type, .name("Annot"))
+        dictionary.set(.Subtype, .name("Link"))
+        dictionary.set(CosName("Rect"), .Array(CosArray([
+            LinkAnnotation.number(area.minX),
+            LinkAnnotation.number(height - area.maxY),
+            LinkAnnotation.number(area.maxX),
+            LinkAnnotation.number(height - area.minY),
+        ])))
+        if !corners.isEmpty {
+            var points = CosArray()
+            for corner in corners {
+                points.append(LinkAnnotation.number(corner.x))
+                points.append(LinkAnnotation.number(height - corner.y))
+            }
+
+            dictionary.set(CosName("QuadPoints"), .Array(points))
+        }
+
+        match target {
+            case .Uri(let address) => {
+                var action = CosDictionary()
+                action.set(.Type, .name("Action"))
+                action.set(CosName("S"), .name("URI"))
+                action.set(CosName("URI"), .String(CosString(bytes: LinkAnnotation.uri(address).utf8.toArray())))
+                dictionary.set(CosName("A"), .Dictionary(action))
+            }
+            case .Destination(let name) => dictionary.set(CosName("Dest"), .text(name))
+        }
+
+        if let text = contents {
+            dictionary.set(.Contents, .text(text))
+        }
+
+        dictionary.set(CosName("P"), .Reference(page))
+        dictionary.set(CosName("Border"), .Array(CosArray([.Integer(0), .Integer(0), .Integer(0)])))
+        dictionary.set(.F, .Integer(4))
+        if let key = structParent {
+            dictionary.set(CosName("StructParent"), .Integer(key as I64))
+        }
+
+        return dictionary
+    }
+
+    /// The address as a file has it, in ASCII (12.6.4.7): the UTF-8 bytes of
+    /// any other character percent-encoded, and the rest as it is given.
+    public static fn uri(_ address: String) -> String {
+        var text = ""
+        for character in address {
+            if character.codePoint < 0x80 {
+                text += "\(character)"
+                continue
+            }
+
+            for byte in "\(character)".utf8.toArray() {
+                text += "%\(byte:02X)"
+            }
+        }
+
+        return text
+    }
+
+    /// A number as an object: an integer where it is whole, and otherwise
+    /// the real of its shortest digits.
+    public static fn number(_ value: F32) -> CosObject {
+        if value == value.rounded(.TowardZero) && value >= -2147483648.0 && value <= 2147483647.0 {
+            return .Integer(value as I64)
+        }
+
+        if let parsed = try? F64.parse("\(value)") {
+            return .Real(parsed)
+        }
+
+        return .Real(F64(value))
+    }
+}

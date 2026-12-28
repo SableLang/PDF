@@ -13,7 +13,8 @@ import Pdf.Content.{ BoxShadow }
 /// layout cache measures with and layout tests draw to, `.Semantic` is the
 /// first pass's canvas. Every drawing call is ignored, `draw(snapshot:)` too;
 /// `snapshot()` gives an empty page, where QuestPDF's gives one whose layer
-/// list is null; the semantic node id is always 0, whatever is set.
+/// list is null. The semantic node id is kept, so that what is drawn for
+/// whom can be asked in any pass.
 ///
 /// ```sable
 /// let canvas = TrackingCanvas(kind: .Discard)
@@ -21,7 +22,7 @@ import Pdf.Content.{ BoxShadow }
 /// canvas.drawRectangle(at: PointF.zero, size: SizeF(width: 1, height: 1), paint: CanvasPaint(color: Color.red))
 /// canvas.semanticNodeId = 4
 /// assert(canvas.matrix == Matrix3x2(translation: Vector2(5, 0)))
-/// assert(canvas.semanticNodeId == 0 && canvas.snapshot().layers.isEmpty)
+/// assert(canvas.semanticNodeId == 4 && canvas.snapshot().layers.isEmpty)
 /// ```
 public final class TrackingCanvas: DrawingCanvas {
     /// `.Semantic` or `.Discard`.
@@ -30,6 +31,7 @@ public final class TrackingCanvas: DrawingCanvas {
     var current: Matrix3x2
     var saved: Matrix3x2[]
     var z: Int
+    var node: Int
 
     /// A canvas of the kind, which is not `.Recording`.
     public init(kind: CanvasKind) {
@@ -38,6 +40,7 @@ public final class TrackingCanvas: DrawingCanvas {
         current = .identity
         saved = []
         z = 0
+        node = 0
     }
 
     public fn snapshot() -> PageSnapshot => .empty
@@ -112,7 +115,9 @@ public final class TrackingCanvas: DrawingCanvas {
     public fn drawSection(_ name: String) { }
 
     public var semanticNodeId: Int {
-        get => 0
-        set { }
+        get => node
+        set {
+            node = newValue
+        }
     }
 }

@@ -24,6 +24,9 @@ package final class ContentPreparation {
     /// What images follow.
     package var imageDefaults = ImageDefaults()
 
+    /// Which of the content's paragraphs are tagged by themselves.
+    package var paragraphs: SemanticParagraphs = .None
+
     /// The document's page context.
     package var pageContext = PageContext()
 
@@ -35,6 +38,7 @@ package final class ContentPreparation {
         applyTextStyle?(root)
         DocumentGenerator.applyContentDirection(root, contentDirection)
         imageDefaults.apply(to: root)
+        paragraphs.apply(to: root)
         if let target = canvas {
             DocumentGenerator.injectDependencies(root, canvas: target, context: pageContext)
         }

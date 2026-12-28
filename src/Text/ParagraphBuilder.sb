@@ -33,18 +33,18 @@ package struct ParagraphBuilder {
 
     /// Adds text in a resolved style. Lines end at its line feeds. No text
     /// adds nothing.
-    package mutating fn addText(_ text: String, style: TextStyle) {
+    package mutating fn addText(_ text: String, style: TextStyle, tag: Int = 0) {
         if text.isEmpty {
             return
         }
 
         length += text.utf8Count
-        if case .Some(.Text(let before, let known)) = items.last, known == style {
-            items[items.count - 1] = .Text(before + text, style)
+        if case .Some(.Text(let before, let known, let marked)) = items.last, known == style && marked == tag {
+            items[items.count - 1] = .Text(before + text, style, tag: tag)
             return
         }
 
-        items.append(.Text(text, style))
+        items.append(.Text(text, style, tag: tag))
     }
 
     /// Adds a box.
@@ -57,8 +57,8 @@ package struct ParagraphBuilder {
     package fn build() throws(FontRegistrationError) -> Paragraph {
         var given = items
         // A line break at the end starts a line, which is empty.
-        if case .Some(.Text(let text, let style)) = items.last, text.hasSuffix("\n") {
-            given.append(.Text("\u{200B}", style))
+        if case .Some(.Text(let text, let style, let tag)) = items.last, text.hasSuffix("\n") {
+            given.append(.Text("\u{200B}", style, tag: tag))
         }
 
         let rightToLeft = options.direction == .RightToLeft
@@ -68,9 +68,9 @@ package struct ParagraphBuilder {
         var boxes = 0
         for item in given {
             match item {
-                case .Text(let words, let style) => {
+                case .Text(let words, let style, let tag) => {
                     let found = try fonts.fonts(for: style, drawing: words)
-                    let span = ParagraphSpan(words, start: text.utf8Count, style: style, fonts: found, rightToLeft: rightToLeft)
+                    let span = ParagraphSpan(words, start: text.utf8Count, style: style, fonts: found, rightToLeft: rightToLeft, tag: tag)
                     if case .Some(.Span(let before)) = parts.last {
                         before.breaksAfter = Paragraph.breaks(between: before, and: span)
                         span.followsText = true
@@ -94,6 +94,6 @@ package struct ParagraphBuilder {
 
 // What is added to a paragraph.
 union ParagraphItem {
-    Text(String, TextStyle)
+    Text(String, TextStyle, tag: Int)
     Box(width: F32, height: F32, alignment: TextInjectedElementAlignment)
 }

@@ -1,0 +1,58 @@
+module Pdf.Layout
+
+import Pdf.Canvas
+import Pdf.Tagging
+
+/// Says that its content is no part of what the document says (QuestPDF
+/// `ArtifactTag`): decoration, or what repeats. Nothing in it is an element
+/// of the structure tree, and no link in it leads anywhere in a tagged
+/// document, since an annotation must be in the tree.
+///
+/// ```sable
+/// let root = Container.detached()
+/// _ = root.semanticIgnore()
+/// assert((root.child as? ArtifactTag)?.kind == ArtifactKind.Other)
+/// ```
+package final class ArtifactTag: Container, PageContextAware {
+    /// The page context of the document being generated.
+    package var pageContext = PageContext()
+
+    /// What kind of artifact it is.
+    package let kind: ArtifactKind
+
+    /// A tag of the kind.
+    package init(_ kind: ArtifactKind) {
+        self.kind = kind
+        super.init()
+    }
+
+    package override fn draw(_ available: Size) {
+        ArtifactTag.draw(kind, in: pageContext, on: canvas!) { child.draw(available) }
+    }
+
+    /// Draws content that is an artifact, in a tagged document; in any
+    /// other, the content.
+    package static fn draw(_ kind: ArtifactKind, in context: PageContext, on canvas: any DrawingCanvas, _ content: () -> Void) {
+        guard let tree = context.semantics, tree.isTagged else {
+            content()
+            return
+        }
+
+        tree.beginArtifactContent()
+        canvas.withSemanticOwner(.Artifact(kind), content)
+        tree.endArtifactContent()
+    }
+
+    /// Draws a mark of an element's own that is an artifact, as a border is,
+    /// in a tagged document; in any other, the mark.
+    package static fn paint(_ kind: ArtifactKind, in context: PageContext, on canvas: any DrawingCanvas, _ mark: () -> Void) {
+        guard let tree = context.semantics, tree.isTagged else {
+            mark()
+            return
+        }
+
+        canvas.withSemanticOwner(.Artifact(kind), mark)
+    }
+
+    package override fn companionHint() -> String? => "\(kind)"
+}

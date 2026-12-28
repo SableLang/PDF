@@ -1,0 +1,257 @@
+module SemanticTagTests
+
+// The semantic API (#52): each method's tag, the text a heading and a link
+// are given, the boxes of figures, the paragraphs tagged by themselves, the
+// artifacts, and content composed late.
+
+import Sable.Drawing
+import Sable.Testing
+import Pdf
+import Pdf.Canvas
+import Pdf.Layout
+import Pdf.Tagging
+import Pdf.Testing
+import Pdf.Text
+
+fn tree(_ compose: @escaping (Container) -> Void) -> SemanticTreeNode {
+    let document = Document.create { container in
+        container.page { page in
+            page.size(200, 100)
+            compose(page.content())
+        }
+    }
+
+    return try! SemanticTreeRecorder.tree(of: document)
+}
+
+fn tag(_ make: @escaping (Container) -> Container) -> String {
+    let root = tree { content in _ = make(content).width(10).height(10).background(Colors.Red.medium) }
+    let node = root.children[0]
+    return node.type.name + (node.alt.map { " (\($0))" } ?? "") + (node.lang.map { " \($0)" } ?? "")
+}
+
+@test
+fn everyMethodHasItsTag() {
+    expect(tag { $0.semanticArticle() } == "Art")
+    expect(tag { $0.semanticSection() } == "Sect")
+    expect(tag { $0.semanticDivision() } == "Div")
+    expect(tag { $0.semanticBlockQuotation() } == "BlockQuote")
+    expect(tag { $0.semanticCaption() } == "Caption")
+    expect(tag { $0.semanticIndex() } == "Index")
+    expect(tag { $0.semanticLanguage("de-DE") } == "NonStruct de-DE")
+    expect(tag { $0.semanticTableOfContents() } == "TOC")
+    expect(tag { $0.semanticTableOfContentsItem() } == "TOCI")
+    expect(tag { $0.semanticHeading1() } == "H1")
+    expect(tag { $0.semanticHeading2() } == "H2")
+    expect(tag { $0.semanticHeading3() } == "H3")
+    expect(tag { $0.semanticHeading4() } == "H4")
+    expect(tag { $0.semanticHeading5() } == "H5")
+    expect(tag { $0.semanticHeading6() } == "H6")
+    expect(tag { $0.semanticParagraph() } == "P")
+    expect(tag { $0.semanticList() } == "L")
+    expect(tag { $0.semanticListItem() } == "LI")
+    expect(tag { $0.semanticListLabel() } == "Lbl")
+    expect(tag { $0.semanticListItemBody() } == "LBody")
+    expect(tag { $0.semanticTable() } == "Table")
+    expect(tag { $0.semanticSpan() } == "Span" && tag { $0.semanticSpan("for example") } == "Span (for example)")
+    expect(tag { $0.semanticQuote() } == "Quote")
+    expect(tag { $0.semanticCode() } == "Code")
+    expect(tag { $0.semanticLink("Home") } == "Link (Home)")
+    expect(tag { $0.semanticFigure("A chart") } == "Figure (A chart)")
+    expect(tag { $0.semanticImage("A photo") } == "Figure (A photo)")
+    expect(tag { $0.semanticFormula("x squared") } == "Formula (x squared)")
+    expect(tree { $0.semanticIgnore().text("Decoration") }.outline == "Document")
+}
+
+@test
+fn aHeadingIsCalledByItsText() {
+    let root = tree { content in
+        content.column { column in
+            column.item().semanticHeading1().row { row in
+                row.autoItem().text("1.")
+                row.flexItem().text("Totals")
+            }
+
+            column.item().text("Words")
+        }
+    }
+
+    expect(root.outline == "Document [H1 (1. Totals), P]")
+}
+
+@test
+fn aLinkIsDescribedByItsTagOrItsText() {
+    fn description(_ compose: @escaping (Container) -> Void) -> String {
+        let canvas = OperationRecordingCanvas()
+        let container = Container.detached()
+        compose(container)
+        let context = PageContext()
+        context.semantics = SemanticTreeManager()
+        DocumentGenerator.injectDependencies(container, canvas: canvas, context: context)
+        container.draw(Pdf.Layout.Size(width: 100, height: 100))
+        for operation in canvas.operations {
+            if case .DrawHyperlink(_, _, let words) = operation {
+                return words ?? "none"
+            }
+        }
+
+        return "no link"
+    }
+
+    expect(description { $0.semanticLink("Home page").padding(1).hyperlink("https://example.com").width(5).height(5).solidBlock() } == "Home page")
+    expect(description { $0.hyperlink("https://example.com").width(5).height(5).solidBlock() } == "https://example.com")
+    // Beyond an element of several children nothing is given it.
+    expect(description { content in
+        content.semanticLink("Home page").column { column in
+            column.item().hyperlink("https://example.com").width(5).height(5).solidBlock()
+            column.item().height(5).solidBlock()
+        }
+    } == "https://example.com")
+}
+
+@test
+fn linksAreElements() {
+    expect(tree { $0.hyperlink("https://example.com").text("Home") }.outline == "Document [Link [P]]")
+    expect(tree { $0.semanticLink("Home").hyperlink("https://example.com").text("Home") }.outline == "Document [Link (Home) [P]]")
+    expect(tree { content in
+        content.text { text in
+            text.span("See ")
+            text.hyperlink("this", "https://example.com")
+            text.span(" and ")
+            text.sectionLink("that", "that")
+        }
+    }.outline == "Document [P [Link, Link]]")
+}
+
+@test
+fn aFigureHasTheBoxItWasDrawnIn() {
+    let root = tree { content in
+        content.paddingLeft(10.5).paddingTop(20).column { column in
+            _ = column.item().semanticFigure("A chart").width(30).height(15.5).background(Colors.Red.medium)
+            _ = column.item().semanticFormula("A formula").width(30).height(10).background(Colors.Red.medium)
+        }
+    }
+
+    // As wide as the column, which is all there is.
+    expect(root.children[0].attribute(.Layout, "BBox") == .Numbers([10, 64, 200, 80]))
+    expect(root.children[1].attribute(.Layout, "BBox") == .Numbers([10, 54, 200, 65]))
+}
+
+@test
+fn aFigureOverTwoPagesHasNoBox() {
+    let root = tree { content in
+        content.semanticFigure("A long one").column { column in
+            for _ in 0..<3 {
+                _ = column.item().height(60).background(Colors.Red.medium)
+            }
+        }
+    }
+
+    expect(root.children[0].type == .Figure && root.children[0].attributes.isEmpty)
+}
+
+@test
+fn textIsAParagraphUnlessItIsPartOfOne() {
+    let root = tree { content in
+        content.column { column in
+            column.item().text("One")
+            column.item().semanticParagraph().text("Two")
+            column.item().semanticListItem().row { row in
+                row.autoItem().semanticListLabel().text("1.")
+                row.flexItem().semanticListItemBody().text("Three")
+            }
+
+            column.item().semanticIgnore().text("Nothing")
+            column.item().semanticFigure("A chart").semanticCaption().text("Four")
+        }
+    }
+
+    expect(root.outline == "Document [P, P, LI [Lbl, LBody [P]], Figure (A chart) [Caption [P]]]")
+}
+
+@test
+fn severalPageSetsAreParts() {
+    let document = Document.create { container in
+        for name in ["One", "Two"] {
+            container.page { page in page.content().text(name) }
+        }
+    }
+
+    expect(try! SemanticTreeRecorder.tree(of: document).outline == "Document [Part [P], Part [P]]")
+}
+
+@test
+fn whatRepeatsIsSaidOnce() {
+    let document = Document.create { container in
+        container.page { page in
+            page.size(200, 100)
+            page.background().text("Behind")
+            page.foreground().text("Before")
+            page.header().text("Header")
+            page.content().column { column in
+                for index in 0..<8 {
+                    column.item().height(20).text("\(index)")
+                }
+            }
+
+            page.footer().column { column in
+                column.item().text("Footer")
+                column.item().text { text in _ = text.currentPageNumber() }
+            }
+        }
+    }
+
+    // The header, eight texts and the footer; no page number.
+    let root = try! SemanticTreeRecorder.tree(of: document)
+    expect(root.children.count == 10 && root.children.allSatisfy { $0.type == .P })
+}
+
+@test
+fn aSpacerIsAnArtifact() {
+    let root = tree { content in
+        content.multiColumn { columns in
+            columns.spacer().text("|")
+            columns.content().column { column in
+                for index in 0..<6 {
+                    column.item().height(30).text("\(index)")
+                }
+            }
+        }
+    }
+
+    expect(root.children.count == 6)
+}
+
+@test
+fn lateContentIsTheSameInBothPasses() {
+    let root = tree { content in
+        content.column { column in
+            column.item().`lazy` { late in late.semanticSection().text("Late") }
+            column.item().text("After")
+        }
+    }
+
+    expect(root.outline == "Document [Sect [P], P]" && root.children[1].nodeId == 4)
+}
+
+@test
+fn onlyHeadingsAreGatheredWhereNothingIsTagged() throws {
+    let document = Document.create { container in
+        container.page { page in
+            page.content().semanticSection().column { column in
+                column.item().semanticHeading1().text("Totals")
+                column.item().hyperlink("https://example.com").text("Words")
+            }
+        }
+    }
+
+    let recorder = SemanticTreeRecorder()
+    try document.render(to: recorder, settings: document.settings, container: DocumentContainer())
+    expect(recorder.tree?.outline == "Document [H1 (Totals)]" && !recorder.isTagged)
+}
+
+@test
+fn aTagTellsWhatItIs() {
+    expect(SemanticTag(.Figure, alternativeText: "A chart").companionHint() == "Figure (A chart)" && SemanticTag(.P, alternativeText: " ").companionHint() == "P")
+    expect(SemanticTag(.P).companionSearchableContent() == "P" && ArtifactTag(.Layout).companionHint() == "Layout")
+}

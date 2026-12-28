@@ -1,0 +1,51 @@
+module LinkAnnotationTests
+
+// LinkAnnotation and LinkTarget: the entries of ISO 32000-1 12.5.6.5, turned
+// areas, and addresses in ASCII.
+
+import Sable.Drawing
+import Sable.Math.Geometry
+import Sable.Testing
+import Pdf.Canvas
+import Pdf.Cos
+import Pdf.Interactive
+
+let page = ObjectReference(number: 7)
+
+@test
+fn aLinkIsPrintedAndHasNoBorder() {
+    let link = LinkAnnotation(area: RectF(x: 1.5, y: 2, width: 3, height: 4), target: .Destination("totals"))
+    let dictionary = link.dictionary(on: page, height: 100, structParent: 9)
+    expect(dictionary.int(.F) == 4 && dictionary.int(CosName("StructParent")) == 9)
+    expect(dictionary.string(CosName("Dest"))?.textValue == "totals" && !dictionary.contains(CosName("A")) && !dictionary.contains(.Contents))
+    expect(dictionary.array(CosName("Rect")) == CosArray.numbers([1.5, 94, 4.5, 98]) && !dictionary.contains(CosName("QuadPoints")))
+    expect(!link.dictionary(on: page, height: 100).contains(CosName("StructParent")))
+}
+
+@test
+fn anAddressIsAscii() {
+    expect(LinkAnnotation.uri("https://example.com/a b?(c)\\") == "https://example.com/a b?(c)\\")
+    expect(LinkAnnotation.uri("https://příklad.cz/😀") == "https://p%C5%99%C3%ADklad.cz/%F0%9F%98%80")
+}
+
+@test
+fn aTurnedLinkHasItsCorners() {
+    let canvas = RecordingCanvas(width: 100, height: 100)
+    canvas.zIndex = 0
+    canvas.translate(PointF(x: 50, y: 50))
+    canvas.rotate(degrees: 45)
+    canvas.drawHyperlink(size: SizeF(width: 10, height: 10), url: "https://example.com", description: none)
+    let link = canvas.snapshot().marks[0].link!
+    let points = link.dictionary(on: page, height: 100).array(CosName("QuadPoints"))!
+    require(points.count == 8)
+    // The bottom left corner is to the left, the top left where it turns.
+    expect((points[0].numberValue! - 42.929).abs() < 0.01 && (points[1].numberValue! - 42.929).abs() < 0.01)
+    expect((points[6].numberValue! - 50).abs() < 0.01 && (points[7].numberValue! - 50).abs() < 0.01)
+}
+
+@test
+fn anUprightLinkHasNone() {
+    for matrix in [Matrix3x2.identity, Matrix3x2(0, 1, -1, 0, 0, 0), Matrix3x2(scale: Vector2(-1, -1))] {
+        expect(matrix.turnedCorners(of: SizeF(width: 1, height: 1)).isEmpty)
+    }
+}

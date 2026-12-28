@@ -1,0 +1,69 @@
+module Pdf.Layout
+
+import Pdf.Tagging
+
+/// Which paragraphs of a tree are tagged by themselves in a tagged document
+/// (QuestPDF `ApplySemanticParagraphs`): every text that is the content of
+/// a container is a `P`, but for
+///
+/// - the text of a heading, of a paragraph and of a list item's label, which
+///   those are the tags of;
+/// - the text of an artifact;
+/// - a text with a page number in a page's footer, which is an artifact.
+///
+/// ```sable
+/// let root = Container.detached()
+/// _ = root.attach(Words())
+/// SemanticParagraphs.All.apply(to: root)
+/// assert((root.child as? SemanticTag)?.companionHint() == "P")
+///
+/// final class Words: Element, ParagraphContent {
+///     let paragraphText = "Totals"
+///     let hasPageNumber = false
+///     override fn measure(_ available: Size) -> SpacePlan => .empty()
+///     override fn draw(_ available: Size) { }
+/// }
+/// ```
+@derive(Equatable, Hashable, Debug)
+package enum SemanticParagraphs {
+    /// None: the document is not tagged, or the content is not to be.
+    None
+
+    /// All of them.
+    All
+
+    /// Those of a page's footer.
+    Footer
+
+    /// Tags the paragraphs from the element down, and tells content composed
+    /// later which of its own to tag.
+    package fn apply(to element: Element) {
+        if self == .None || element is ArtifactTag {
+            return
+        }
+
+        if let tag = element as? SemanticTag, tag.type.isHeading || tag.type == .P || tag.type == .Lbl {
+            return
+        }
+
+        if let late = element as? any LateContent {
+            late.preparation.paragraphs = self
+        }
+
+        var inside = self
+        if let pointer = element as? DebugPointer, pointer.type == .DocumentStructure && pointer.label == "Footer" {
+            inside = .Footer
+        }
+
+        if let container = element as? Container, let paragraph = container.child as? any ParagraphContent {
+            let tag: Container = inside == .Footer && paragraph.hasPageNumber ? ArtifactTag(.Pagination) : SemanticTag(.P)
+            tag.child = container.child
+            container.child = tag
+            return
+        }
+
+        for child in element.children() {
+            inside.apply(to: child)
+        }
+    }
+}

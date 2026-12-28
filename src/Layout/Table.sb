@@ -82,6 +82,12 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
     var largestRowSpan = 1
     var byLastRow: TableCellContainer[] = []
 
+    /// How its cells are tagged; none of a table in no `table(_:)`.
+    package var semantics: TableSemantics? = none
+
+    /// Whether a cell spans rows or columns.
+    package var hasSpans: Bool => cells.contains { $0.spannedRows > 1 || $0.spannedColumns > 1 }
+
     /// The first two cells found placed over one another, as the message
     /// detailed layout errors give; `none` if no cells overlap.
     package private(set) var overlap: String? = none
@@ -400,6 +406,10 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
             return
         }
 
+        if let target = canvas {
+            semantics?.register(cells, in: pageContext, on: target)
+        }
+
         let widths = TableColumnDefinition.widths(of: columns, in: available.width)
         let tableWidth = Table.sum(widths)
         var planned = plan(available, widths)
@@ -568,10 +578,15 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
     }
 
     // Draws `cell` in `size`, its top left at `offset`.
-    fn drawCell(_ cell: Element, at offset: PointF, size: Size) {
+    fn drawCell(_ cell: TableCellContainer, at offset: PointF, size: Size) {
         if var target = canvas {
             target.translate(offset)
-            cell.draw(size)
+            if let holder = cell.holder {
+                holder.draw(in: pageContext, on: target) { cell.draw(size) }
+            } else {
+                cell.draw(size)
+            }
+
             target.translate(PointF(x: -offset.x, y: -offset.y))
         } else {
             cell.draw(size)

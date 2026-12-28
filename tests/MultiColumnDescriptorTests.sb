@@ -25,7 +25,7 @@ fn settings() {
     let spacer = descriptor.spacer()
     let multiColumn = descriptor.multiColumn
     expect(multiColumn.columnCount == 4 && multiColumn.spacing == 12 && multiColumn.balanceHeight)
-    expect(multiColumn.content === content && multiColumn.spacer === spacer && content.codeLocation != none)
+    expect(multiColumn.content === content && multiColumn.spacer.children()[0] === spacer && content.codeLocation != none)
     descriptor.columns()
     descriptor.balanceHeight(false)
     expect(multiColumn.columnCount == 2 && !multiColumn.balanceHeight && errors.messages.isEmpty)
@@ -56,7 +56,7 @@ fn contentAndSpacerOnlyOnce() {
     let spacer = descriptor.spacer()
     let secondContent = descriptor.content()
     let secondSpacer = descriptor.spacer()
-    expect(descriptor.multiColumn.content === content && descriptor.multiColumn.spacer === spacer)
+    expect(descriptor.multiColumn.content === content && descriptor.multiColumn.spacer.children()[0] === spacer)
     expect(secondContent !== content && secondSpacer !== spacer)
     expect(errors.messages == [
         "The 'MultiColumn.Content' layer has already been defined. Please call this method only once.",

@@ -1,0 +1,153 @@
+module TableSemanticsTests
+
+// TableSemantics: QuestPDF's seven table cases as trees, with the headers of
+// each cell.
+
+import Sable.Testing
+import Pdf
+import Pdf.Canvas
+import Pdf.Layout
+import Pdf.Tagging
+import Pdf.Testing
+import Pdf.Text
+
+fn tree(_ build: @escaping (TableDescriptor) -> Void) -> SemanticTreeNode {
+    return tree(over: { $0.semanticTable() }, build)
+}
+
+fn tree(over wrap: @escaping (Container) -> Container, _ build: @escaping (TableDescriptor) -> Void) -> SemanticTreeNode {
+    let document = Document.create { container in
+        container.page { page in
+            wrap(page.content()).table { table in
+                table.columns { columns in
+                    columns.flex()
+                    columns.flex()
+                }
+
+                build(table)
+            }
+        }
+    }
+
+    return try! SemanticTreeRecorder.tree(of: document)
+}
+
+// A cell's attributes on one line.
+fn facts(_ node: SemanticTreeNode) -> String {
+    var words = [node.type.name]
+    for attribute in node.attributes {
+        words.append("\(attribute.name) " + match attribute.value {
+            case .Integer(let value) => "\(value)"
+            case .Name(let value)    => value
+            case .NodeIds(let ids)   => "\(ids)"
+            default                  => "?"
+        })
+    }
+
+    return words.joined(separator: " ")
+}
+
+fn cells(_ table: SemanticTreeNode) -> String[] {
+    var found: String[] = []
+    for part in table.children {
+        for row in part.children {
+            for cell in row.children {
+                found.append(facts(cell))
+            }
+        }
+    }
+
+    return found
+}
+
+@test
+fn aTableWithoutHeaders() {
+    let root = tree { table in
+        for index in 0..<4 {
+            table.cell().text("\(index)")
+        }
+    }
+
+    expect(root.outline == "Document [Table [TBody [TR [TD [P], TD [P]], TR [TD [P], TD [P]]]]]")
+}
+
+@test
+fn headersOfColumnsAndRowsHaveScopes() {
+    let root = tree { table in
+        table.header { header in
+            header.cell().semanticHorizontalHeader().text("A")
+            header.cell().text("B")
+        }
+
+        table.cell().semanticHorizontalHeader().text("1")
+        table.cell().text("2")
+        table.footer { footer in
+            footer.cell().columnSpan(2).text("Sum")
+        }
+    }
+
+    expect(root.outline == "Document [Table [THead [TR [TH [P], TH [P]]], TBody [TR [TH [P], TD [P]]], TFoot [TR [TD [P]]]]]")
+    expect(cells(root.children[0]) == ["TH Scope Both", "TH Scope Column", "TH Scope Row", "TD", "TD ColSpan 2"])
+}
+
+@test
+fn headersThatSpanAreListed() {
+    let root = tree { table in
+        table.header { header in
+            header.cell().columnSpan(2).text("Both")
+            header.cell().text("A")
+            header.cell().text("B")
+        }
+
+        table.cell().rowSpan(2).semanticHorizontalHeader().text("Row")
+        table.cell().text("1")
+        table.cell().text("2")
+    }
+
+    // Document 1, Table 2, THead 3, TR 4, Both 5, TR 6 or later, …
+    let table = root.children[0]
+    let head = table.children[0]
+    let both = head.children[0].children[0].nodeId
+    let a = head.children[1].children[0].nodeId
+    let b = head.children[1].children[1].nodeId
+    let row = table.children[1].children[0].children[0].nodeId
+    expect(cells(table) == [
+        "TH ColSpan 2",
+        "TH Headers [\(both)]",
+        "TH Headers [\(both)]",
+        "TH RowSpan 2 Headers [\(both), \(a)]",
+        "TD Headers [\(both), \(b), \(row)]",
+        "TD Headers [\(both), \(b), \(row)]",
+    ])
+}
+
+@test
+fn aCaptionIsTheTablesFirst() {
+    let root = tree(over: { content in
+        content.semanticTable().repeatingHeader { header in header.semanticCaption().text("Sales") }
+    }) { table in
+        table.cell().text("1")
+    }
+
+    expect(root.outline == "Document [Table [Caption [P], TBody [TR [TD [P]]]]]")
+}
+
+@test
+fn aTableThatOnlyPlacesContentIsNone() {
+    let root = tree(over: { $0.semanticSection() }) { table in table.cell().text("1") }
+    expect(root.outline == "Document [Sect [P]]")
+}
+
+@test
+fn aTableOverPagesIsTaggedOnce() {
+    let root = tree { table in
+        table.header { header in header.cell().columnSpan(2).height(300).text("A") }
+        for index in 0..<6 {
+            table.cell().height(300).text("\(index)")
+        }
+    }
+
+    let table = root.children[0]
+    expect(table.children.count == 2 && table.children[0].children.count == 1 && table.children[1].children.count == 3)
+    expect(table.children[0].outline == "THead [TR [TH [P]]]")
+}

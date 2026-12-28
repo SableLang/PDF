@@ -1,0 +1,164 @@
+module StructureTreeTests
+
+// StructureTree: elements, content on several pages, annotations, the parent
+// tree, attributes and identifiers, and what is left out, read back from the
+// file.
+
+import Sable.IO
+import Sable.Testing
+import Pdf.Cos
+import Pdf.Tagging
+
+final class Written {
+    let file: CosDocument
+    let root: CosDictionary
+
+    init(_ file: CosDocument, _ root: CosDictionary) {
+        self.file = file
+        self.root = root
+    }
+
+    // The elements that are kids of one, in order.
+    fn elements(_ parent: CosDictionary) -> CosDictionary[] {
+        return kids(parent).filter { $0.dictionaryValue?.name(.Type) == CosName("StructElem") }.map { $0.dictionaryValue! }
+    }
+
+    fn kids(_ parent: CosDictionary) -> CosObject[] {
+        guard let given = parent.resolved(CosName("K"), resolver: file) else {
+            return []
+        }
+
+        return (given.arrayValue?.elements ?? [given]).map { $0.resolved(file) }
+    }
+}
+
+// The tree with what `draw` gives it, on three pages, written and read.
+fn written(_ root: SemanticTreeNode, _ draw: (StructureTree, ObjectReference[], CosWriter<MemoryStream>) -> Void) -> Written {
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+    let pages = [try! writer.reserve(), try! writer.reserve(), try! writer.reserve()]
+    let tree = StructureTree(root)
+    draw(tree, pages, writer)
+    let reference = try! tree.write(to: writer)
+    for page in pages {
+        try! writer.write(.Dictionary(CosDictionary()), as: page)
+    }
+
+    var catalog = CosDictionary()
+    catalog.set(.Type, .name("Catalog"))
+    catalog.set(CosName("StructTreeRoot"), .Reference(reference))
+    let top = try! writer.reserve()
+    try! writer.write(.Dictionary(catalog), as: top)
+    try! writer.finish(root: top, info: none)
+    let file = try! CosDocument.parse(writer.sink.bytes)
+    return Written(file, file.catalog!.dictionary(CosName("StructTreeRoot"), resolver: file)!)
+}
+
+@test
+fn contentOnThreePagesIsReferredToOnEach() {
+    let root = SemanticTreeNode(1, .Document)
+    root.addChild(SemanticTreeNode(2, .P, alt: "Words", lang: "de"))
+    var pages: ObjectReference[] = []
+    let result = written(root) { tree, given, _ in
+        pages = given
+        for index in 0..<3 {
+            tree.beginPage(given[index])
+            // Something of nobody's first, which is the root's.
+            _ = tree.addContent(owner: 0)
+            expect(tree.addContent(owner: 2) == (type: StructureType.P, mcid: 1))
+            expect(tree.endPage() == index)
+        }
+    }
+
+    let document = result.elements(result.root)[0]
+    let paragraph = result.elements(document)[0]
+    expect(paragraph.string(CosName("Alt"))?.textValue == "Words" && paragraph.string(CosName("Lang"))?.textValue == "de")
+    expect(paragraph.get(CosName("Pg")) == .Reference(pages[0]))
+    let kids = result.kids(paragraph)
+    require(kids.count == 3)
+    expect(kids[0] == .Integer(1))
+    for index in 1..<3 {
+        let part = kids[index].dictionaryValue!
+        expect(part.name(.Type) == CosName("MCR") && part.get(CosName("Pg")) == .Reference(pages[index]) && part.int(CosName("MCID")) == 1)
+    }
+
+    // Every sequence is found again from its page and number.
+    let numbers = result.root.dictionary(CosName("ParentTree"), resolver: result.file)!.array(CosName("Nums"))!
+    expect(numbers.count == 6 && result.root.int(CosName("ParentTreeNextKey")) == 3)
+    for index in 0..<3 {
+        let owners = numbers[index * 2 + 1].resolved(result.file).arrayValue!
+        expect(owners.count == 2 && owners[1].resolved(result.file).dictionaryValue == paragraph)
+    }
+}
+
+@test
+fn contentAndElementsAreInTheOrderTheyWereDrawn() {
+    // "See" a link "for more", the link's area made after its text.
+    let root = SemanticTreeNode(1, .Document)
+    let paragraph = SemanticTreeNode(2, .P)
+    paragraph.addChild(SemanticTreeNode(3, .Link))
+    root.addChild(paragraph)
+    let result = written(root) { tree, pages, writer in
+        tree.beginPage(pages[0])
+        _ = tree.addContent(owner: 2)
+        _ = tree.addContent(owner: 3)
+        let order = tree.nextOrder()
+        _ = tree.addContent(owner: 2)
+        expect(tree.endPage() == 0)
+        let link = try! writer.reserve()
+        try! writer.write(.Dictionary(CosDictionary()), as: link)
+        expect(tree.addAnnotation(link, on: pages[0], owner: 3, order: order) == 1)
+    }
+
+    let read = result.elements(result.elements(result.root)[0])[0]
+    let kids = result.kids(read)
+    require(kids.count == 3)
+    expect(kids[0] == .Integer(0) && kids[2] == .Integer(2))
+    let link = result.kids(kids[1].dictionaryValue!)
+    expect(link[0] == .Integer(1) && link[1].dictionaryValue?.name(.Type) == CosName("OBJR"))
+}
+
+@test
+fn whatHoldsNothingIsLeftOutButForCells() {
+    let root = SemanticTreeNode(1, .Document)
+    root.addChild(SemanticTreeNode(2, .Sect))
+    let table = SemanticTreeNode(3, .Table)
+    let row = SemanticTreeNode(4, .TR)
+    row.addChild(SemanticTreeNode(5, .TD))
+    row.addChild(SemanticTreeNode(6, .TD))
+    table.addChild(row)
+    root.addChild(table)
+    let result = written(root) { tree, pages, _ in
+        tree.beginPage(pages[0])
+        _ = tree.addContent(owner: 6)
+        _ = tree.endPage()
+    }
+
+    let inside = result.elements(result.elements(result.root)[0])
+    expect(inside.count == 1 && inside[0].name(CosName("S")) == CosName("Table"))
+    expect(result.elements(result.elements(inside[0])[0]).count == 2)
+}
+
+@test
+fn attributesOfOneOwnerAreTogetherAndHeadersAreIdentified() {
+    let root = SemanticTreeNode(1, .Document)
+    let header = SemanticTreeNode(2, .TH)
+    header.addAttribute(SemanticAttribute(.Table, "ColSpan", .Integer(2)))
+    header.addAttribute(SemanticAttribute(.Table, "Scope", .Name("Column")))
+    let cell = SemanticTreeNode(3, .TD)
+    cell.addAttribute(SemanticAttribute(.Table, "Headers", .NodeIds([2])))
+    cell.addAttribute(SemanticAttribute(.Layout, "BBox", .Numbers([0, 1.5, 2, 3])))
+    cell.addAttribute(SemanticAttribute(.Layout, "SpaceBefore", .Number(4)))
+    root.addChild(header)
+    root.addChild(cell)
+    let result = written(root) { _, _, _ in }
+    let cells = result.elements(result.elements(result.root)[0])
+    let spans = cells[0].dictionary(CosName("A"))!
+    expect(spans.name(CosName("O")) == CosName("Table") && spans.int(CosName("ColSpan")) == 2 && spans.name(CosName("Scope")) == CosName("Column"))
+    let lists = cells[1].array(CosName("A"))!
+    expect(lists.count == 2)
+    expect(lists[0].dictionaryValue?.array(CosName("BBox")) == CosArray.numbers([0.0, 1.5, 2, 3]) && lists[0].dictionaryValue?.int(CosName("SpaceBefore")) == 4)
+    let id = cells[0].string(.ID)!
+    expect(lists[1].dictionaryValue?.array(CosName("Headers"))?[0].stringValue == id && !cells[1].contains(.ID))
+    let names = result.root.dictionary(CosName("IDTree"))!.array(CosName("Names"))!
+    expect(names.count == 2 && names[0].stringValue == id && names[1].resolved(result.file).dictionaryValue == cells[0])
+}

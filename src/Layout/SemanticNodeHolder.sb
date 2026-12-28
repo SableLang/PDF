@@ -1,0 +1,122 @@
+module Pdf.Layout
+
+import Pdf.Canvas
+import Pdf.Tagging
+
+/// An element's place in the structure tree: added to the tree when the
+/// element is first drawn, and the same from then on, on every page and in
+/// both passes over the document.
+///
+/// ```sable
+/// let context = PageContext()
+/// context.semantics = SemanticTreeManager()
+/// let canvas = RecordingCanvas(width: 10, height: 10)
+/// canvas.zIndex = 0
+/// let quote = SemanticNodeHolder(.Quote)
+/// quote.draw(in: context, on: canvas) { assert(canvas.semanticNodeId == 2) }
+/// quote.draw(in: context, on: canvas) { }
+/// assert(context.semantics?.semanticTree?.outline == "Document [Quote]")
+/// ```
+package final class SemanticNodeHolder {
+    /// What it is.
+    package let type: StructureType
+
+    /// What is read instead of it.
+    package var alt: String?
+
+    /// The language of its text.
+    package let lang: String?
+
+    /// Its node, once it is in the tree.
+    package private(set) var node: SemanticTreeNode? = none
+
+    /// An element that is not in a tree yet.
+    package init(_ type: StructureType, alt: String? = none, lang: String? = none) {
+        self.type = type
+        self.alt = alt
+        self.lang = lang
+    }
+
+    /// The document's tree, where the element is to be in it: not where the
+    /// document has none, while content is only measured, in an artifact, or
+    /// where only headings are gathered and it is none.
+    package fn manager(in context: PageContext, on canvas: any DrawingCanvas) -> SemanticTreeManager? {
+        guard let tree = context.semantics else {
+            return none
+        }
+
+        if canvas.kind == .Discard || tree.isCurrentContentArtifact || !(tree.isTagged || type.isHeading) {
+            return none
+        }
+
+        return tree
+    }
+
+    /// Its node, added to the tree the first time.
+    @discardable
+    package fn register(in tree: SemanticTreeManager) -> SemanticTreeNode {
+        if let known = node {
+            return known
+        }
+
+        let made = SemanticTreeNode(tree.nextNodeId(), type, alt: alt, lang: lang)
+        tree.addNode(made)
+        node = made
+        return made
+    }
+
+    /// Draws the content as the element's, or as it is where the element is
+    /// not to be in the tree.
+    package fn draw(in context: PageContext, on canvas: any DrawingCanvas, _ content: () -> Void) {
+        guard let tree = manager(in: context, on: canvas) else {
+            content()
+            return
+        }
+
+        let known = register(in: tree)
+        tree.push(known)
+        canvas.withSemanticOwner(.Node(known.nodeId), content)
+        tree.pop()
+    }
+
+    /// Draws a link: the area to click, given what the link is described by,
+    /// and then its content. In a tagged document (ISO 14289-1 7.18):
+    ///
+    /// - the link is in a `Link`, this element unless it is drawn in one;
+    /// - one with no description is described by the text of its content, or
+    ///   by where it leads (#3, row 25);
+    /// - one in an artifact is its content only: what may be clicked must be
+    ///   in the tree, where an artifact is not.
+    package fn drawLink(to target: String, describedBy description: String?, over element: Element, in context: PageContext, on canvas: any DrawingCanvas, _ area: (String?) -> Void, _ content: () -> Void) {
+        guard let tree = context.semantics, tree.isTagged && canvas.kind != .Discard else {
+            area(description)
+            content()
+            return
+        }
+
+        if tree.isCurrentContentArtifact {
+            content()
+            return
+        }
+
+        var words = description ?? ""
+        if words.trimmed().isEmpty {
+            words = SemanticTag.text(of: element)
+        }
+
+        if words.trimmed().isEmpty {
+            words = target
+        }
+
+        if tree.peek()?.type == .Link {
+            area(words)
+            content()
+            return
+        }
+
+        draw(in: context, on: canvas) {
+            area(words)
+            content()
+        }
+    }
+}

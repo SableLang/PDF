@@ -1,0 +1,15 @@
+module MarkedContentOwnerTests
+
+// MarkedContentOwner: to a canvas's number and back.
+
+import Sable.Testing
+import Pdf.Tagging
+
+@test
+fn anOwnerIsANumberAndBack() {
+    for owner in [MarkedContentOwner.None, .Node(1), .Node(900), .Artifact(.Other), .Artifact(.Background)] {
+        expect(MarkedContentOwner.from(id: owner.id) == owner)
+    }
+
+    expect(MarkedContentOwner.from(id: -40) == .Artifact(.Other))
+}

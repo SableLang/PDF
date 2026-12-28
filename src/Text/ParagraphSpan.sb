@@ -25,6 +25,9 @@ package final class ParagraphSpan {
     /// Where it starts in the paragraph's text, in UTF-8 bytes.
     package let start: Int
 
+    /// What `ParagraphBuilder.addText(_:style:tag:)` was given with it.
+    package let tag: Int
+
     /// Its resolved style.
     package let style: TextStyle
 
@@ -50,13 +53,14 @@ package final class ParagraphSpan {
     // baseline.
     let extents: (above: F32, below: F32)[]
 
-    package init(_ text: String, start: Int, style: TextStyle, fonts: TextFonts, rightToLeft: Bool) {
+    package init(_ text: String, start: Int, style: TextStyle, fonts: TextFonts, rightToLeft: Bool, tag: Int = 0) {
         let position = style.fontPosition ?? .Normal
         let full = style.size ?? 12
         let size = full * position.scale
         let shift = full * position.shift
         self.text = text
         self.start = start
+        self.tag = tag
         self.style = style
         self.fonts = fonts
         self.size = size

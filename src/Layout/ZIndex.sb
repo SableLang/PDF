@@ -14,7 +14,10 @@ import Pdf.Canvas
 /// let layer = root.zIndex(3) as! ZIndex
 /// assert(layer.depth == 3 && layer.companionHint() == "3 layer")
 /// ```
-package final class ZIndex: Container {
+package final class ZIndex: Container, PageContextAware {
+    /// The page context of the document being generated.
+    package var pageContext = PageContext()
+
     /// The layer the child is drawn on.
     package var depth: Int
 
@@ -30,6 +33,12 @@ package final class ZIndex: Container {
         var target = canvas!
         let previous = target.zIndex
         target.zIndex = depth
+        if pageContext.semantics?.isTagged == true {
+            // A layer starts as nobody's (#3, row 34); in a tagged document
+            // what is raised is still a part of the element it is in.
+            target.semanticNodeId = target.semanticNodeId
+        }
+
         child.draw(available)
         target.zIndex = previous
     }

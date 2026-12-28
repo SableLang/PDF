@@ -3,6 +3,7 @@ module Pdf.Layout
 import Sable.Drawing
 import Sable.IO
 import Pdf.Canvas
+import Pdf.Tagging.{ SemanticTreeManager }
 
 /// What turns a composed element tree into pages (QuestPDF
 /// `DocumentGenerator`): it prepares the tree, then lays it out and draws
@@ -146,9 +147,13 @@ package struct DocumentGenerator {
     package static fn renderDocument(_ content: Element, to canvas: any DocumentCanvas, options: GenerationOptions = GenerationOptions()) throws(DocumentError) -> PageContext {
         let root = configureContent(content, options: options)
         let context = PageContext()
+        let tree = semanticTree(options)
+        context.semantics = tree
         do {
             try renderPass(root, to: SemanticDocumentCanvas(), context: context, options: options)
+            try checkLinks([context], options: options)
             context.proceedToNextRenderingPhase()
+            try hand(tree, to: canvas)
             canvas.beginDocument()
             try renderPass(root, to: canvas, context: context, options: options)
             try endDocument(canvas)
@@ -187,6 +192,11 @@ package struct DocumentGenerator {
             contexts.append(continuousPageNumbers ? shared : PageContext())
         }
 
+        let tree = semanticTree(options)
+        for context in contexts {
+            context.semantics = tree
+        }
+
         var released = 0
         do {
             for index in 0..<roots.count {
@@ -200,6 +210,8 @@ package struct DocumentGenerator {
                 }
             }
 
+            try checkLinks(contexts, options: options)
+            try hand(tree, to: canvas)
             canvas.beginDocument()
             for index in 0..<roots.count {
                 contexts[index].setDocumentId(index)
@@ -281,6 +293,45 @@ package struct DocumentGenerator {
             if plan.type == .FullRender {
                 return
             }
+        }
+    }
+
+    // The tree the document's structure is gathered in, where it is to be.
+    static fn semanticTree(_ options: GenerationOptions) -> SemanticTreeManager? {
+        return options.semantics == .None ? none : SemanticTreeManager(isTagged: options.semantics == .Everything)
+    }
+
+    // The tree, whole after the first pass, given to the canvas.
+    static fn hand(_ tree: SemanticTreeManager?, to canvas: any DocumentCanvas) throws(DocumentError) {
+        guard let known = tree, let root = known.complete() else {
+            return
+        }
+
+        do {
+            try canvas.setSemanticTree(root, isTagged: known.isTagged)
+        } catch {
+            throw drawingError(error)
+        }
+    }
+
+    // With detailed layout errors, a link to no section is one (#3, row 26).
+    static fn checkLinks(_ contexts: PageContext[], options: GenerationOptions) throws(DocumentError) {
+        if !options.enableDetailedLayoutErrors {
+            return
+        }
+
+        var missing: String[] = []
+        for context in contexts {
+            for name in context.missingSections {
+                if !missing.contains(name) {
+                    missing.append(name)
+                }
+            }
+        }
+
+        if !missing.isEmpty {
+            let names = missing.map { "'\($0)'" }.joined(separator: ", ")
+            throw .Layout(message: "The document links to sections it does not have: \(names). Without the \(DocumentGenerator.detailedLayoutErrorsSetting) flag such links are left out of the document.")
         }
     }
 

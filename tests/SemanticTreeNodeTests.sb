@@ -1,0 +1,19 @@
+module SemanticTreeNodeTests
+
+// SemanticTreeNode, SemanticAttribute, AttributeOwner and AttributeValue.
+
+import Sable.Testing
+import Pdf.Tagging
+
+@test
+fn aNodeKeepsItsChildrenAndAttributesInOrder() {
+    let table = SemanticTreeNode(4, .Table, lang: "de")
+    table.addChild(SemanticTreeNode(5, .TR))
+    table.addChild(SemanticTreeNode(6, .TR))
+    table.addAttribute(SemanticAttribute(.Table, "ColSpan", .Integer(2)))
+    table.addAttribute(SemanticAttribute(.Layout, "BBox", .Numbers([0, 1, 2, 3])))
+    expect(table.children.map { $0.nodeId } == [5, 6] && table.lang == "de" && table.alt == none)
+    expect(table.attribute(.Table, "ColSpan") == .Integer(2) && table.attribute(.Layout, "ColSpan") == none)
+    expect(table.attributes[1].owner.name == "Layout")
+    expect(AttributeValue.Number(1) != .Integer(1))
+}

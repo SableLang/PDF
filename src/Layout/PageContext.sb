@@ -1,5 +1,7 @@
 module Pdf.Layout
 
+import Pdf.Tagging.{ SemanticTreeManager }
+
 /// What elements know of the document while it is generated: the page being
 /// laid out, how many pages there are, where each named section is, the
 /// positions content was captured at, and the first failure an element
@@ -48,8 +50,14 @@ package final class PageContext {
     /// 11).
     package var detailedLayoutErrors = false
 
+    /// The structure tree the document's content is added to and drawn as,
+    /// where it has one; the parts of a merged document share theirs.
+    package var semantics: SemanticTreeManager? = none
+
     var locations: [String: DocumentLocation] = [:]
     var positions: PageElementLocation[] = []
+    var linkedSections: String[] = []
+    var isLinked: [String: Bool] = [:]
 
     /// A context for a document, on no page yet, in its first pass.
     package init() { }
@@ -70,6 +78,28 @@ package final class PageContext {
             documentLength = currentPage
         }
     }
+
+    /// Notes a link to the section, for `missingSections`.
+    package fn linkSection(_ name: String) {
+        let key = documentLocationName(name)
+        if isInitialRenderingPhase && isLinked[key] == none {
+            isLinked[key] = true
+            linkedSections.append(key)
+        }
+    }
+
+    /// The sections that are linked to and that the document does not have,
+    /// once its first pass is over: a merged document's by the names
+    /// `documentLocationName(_:)` gives them.
+    ///
+    /// ```sable
+    /// let context = PageContext()
+    /// context.linkSection("intro")
+    /// context.linkSection("totals")
+    /// context.setSectionPage("intro")
+    /// assert(context.missingSections == ["totals"])
+    /// ```
+    package var missingSections: String[] => linkedSections.filter { locations[$0] == none }
 
     /// Goes back a page: the page begun was not used.
     package fn decrementPageNumber() {

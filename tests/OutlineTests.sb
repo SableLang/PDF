@@ -1,0 +1,51 @@
+module OutlineTests
+
+// Outline and OutlineItem: which heading is in which, and the links between
+// the items, read back from the file (ISO 32000-1 12.3.3).
+
+import Sable.IO
+import Sable.Testing
+import Pdf.Cos
+import Pdf.Interactive
+
+fn item(_ level: Int, _ title: String) -> OutlineItem {
+    return OutlineItem(level: level, title: title, page: ObjectReference(number: 1), left: 10, top: 90.5)
+}
+
+@test
+fn aHeadingIsInTheLastOfALowerLevel() {
+    var outline = Outline()
+    expect(outline.isEmpty)
+    for level in [3, 1, 2, 4, 3, 2, 1] {
+        outline.add(item(level, "h\(level)"))
+    }
+
+    expect(outline.parents == [-1, -1, 1, 2, 2, 1, -1])
+}
+
+@test
+fn theItemsLeadToOneAnother() {
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+    let page = try! writer.reserve()
+    var outline = Outline()
+    for (level, title) in [(1, "One"), (2, "One, one"), (2, "One, two"), (1, "Zwei Größen")] {
+        outline.add(item(level, title))
+    }
+
+    let reference = try! outline.write(to: writer)
+    var catalog = CosDictionary()
+    catalog.set(.Type, .name("Catalog"))
+    catalog.set(CosName("Outlines"), .Reference(reference))
+    try! writer.write(.Dictionary(catalog), as: page)
+    try! writer.finish(root: page, info: none)
+    let file = try! CosDocument.parse(writer.sink.bytes)
+    let root = file.catalog!.dictionary(CosName("Outlines"), resolver: file)!
+    expect(root.int(.Count) == 4)
+    let first = root.dictionary(CosName("First"), resolver: file)!
+    let last = root.dictionary(CosName("Last"), resolver: file)!
+    expect(first.string(.Title)?.textValue == "One" && first.int(.Count) == 2 && !first.contains(.Prev))
+    expect(first.dictionary(CosName("Next"), resolver: file) == last && last.string(.Title)?.textValue == "Zwei Größen" && !last.contains(CosName("First")))
+    let inside = first.dictionary(CosName("First"), resolver: file)!
+    expect(inside.dictionary(.Parent, resolver: file) == first && inside.dictionary(CosName("Next"), resolver: file)?.dictionary(.Prev, resolver: file) == inside)
+    expect(inside.array(CosName("Dest")) == CosArray([.Reference(page), .name("XYZ"), .Integer(10), .Real(90.5), .Null]))
+}

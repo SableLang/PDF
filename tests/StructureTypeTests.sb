@@ -1,0 +1,19 @@
+module StructureTypeTests
+
+// StructureType: the names of ISO 32000-1 14.8.4 and the headings' levels.
+
+import Sable.Testing
+import Pdf.Tagging
+
+@test
+fn aTypeIsWrittenAsItIsNamed() {
+    let types: StructureType[] = [.Document, .Part, .Art, .Sect, .Div, .NonStruct, .P, .H, .BlockQuote, .Caption, .TOC, .TOCI, .Index, .L, .LI, .Lbl, .LBody, .Table, .THead, .TBody, .TFoot, .TR, .TH, .TD, .Span, .Quote, .Code, .Link, .Figure, .Formula]
+    expect(types.map { $0.name }.joined(separator: " ") == "Document Part Art Sect Div NonStruct P H BlockQuote Caption TOC TOCI Index L LI Lbl LBody Table THead TBody TFoot TR TH TD Span Quote Code Link Figure Formula")
+}
+
+@test
+fn headingsHaveLevels() {
+    let headings: StructureType[] = [.H1, .H2, .H3, .H4, .H5, .H6]
+    expect(headings.map { $0.headingLevel ?? 0 } == [1, 2, 3, 4, 5, 6] && headings.allSatisfy { $0.isHeading })
+    expect(StructureType.H.isHeading && StructureType.H.headingLevel == none && !StructureType.Caption.isHeading)
+}

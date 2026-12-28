@@ -1,0 +1,26 @@
+module Pdf.Tagging
+
+/// The value of an attribute of a structure element.
+///
+/// ```sable
+/// assert(AttributeValue.Name("Row") != AttributeValue.Name("Column"))
+/// assert(AttributeValue.NodeIds([3, 4]) == AttributeValue.NodeIds([3, 4]))
+/// ```
+@derive(Equatable, Debug)
+public union AttributeValue: Sendable {
+    /// A whole number, as a span is.
+    Integer(Int)
+
+    /// A number.
+    Number(F32)
+
+    /// A name, as a scope is.
+    Name(String)
+
+    /// Numbers, as a bounding box is.
+    Numbers(F32[])
+
+    /// Other elements of the tree, by their node ids: written as the
+    /// identifiers those elements are given.
+    NodeIds(Int[])
+}

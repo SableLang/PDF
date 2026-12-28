@@ -1,5 +1,7 @@
 module Pdf.Layout
 
+import Pdf.Tagging.{ SemanticTreeSnapshots }
+
 /// Places a dynamic component: composes it for each page, once to measure it
 /// and once to draw it, its state moving on only when it is drawn (QuestPDF
 /// `DynamicHost`).
@@ -23,6 +25,7 @@ package final class DynamicHost: Element, Stateful, PageContextAware, ContentDir
 
     package let preparation = ContentPreparation()
 
+    let snapshots = SemanticTreeSnapshots()
     var renderCount = 0
     var isRendered = false
 
@@ -88,7 +91,7 @@ package final class DynamicHost: Element, Stateful, PageContextAware, ContentDir
         let context = DynamicContext(preparation: preparation, canvas: canvas, availableSize: available)
         let result = compose(context)
         ready(result.content, context)
-        result.content.draw(available)
+        snapshots.draw(renderCount, pageContext.semantics) { result.content.draw(available) }
         context.release()
         renderCount += 1
         if !result.hasMoreContent {

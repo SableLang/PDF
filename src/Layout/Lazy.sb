@@ -1,5 +1,7 @@
 module Pdf.Layout
 
+import Pdf.Tagging.{ SemanticTreeSnapshots }
+
 /// Content built when it is first measured, and let go once it is drawn in
 /// full, so that a long document is never in memory as a whole (QuestPDF
 /// `Lazy`).
@@ -27,6 +29,7 @@ package final class Lazy: Container, Stateful, PageContextAware, ContentDirectio
 
     package let preparation = ContentPreparation()
 
+    let snapshots = SemanticTreeSnapshots()
     var renderCount = 0
     var isRendered = false
 
@@ -68,7 +71,7 @@ package final class Lazy: Container, Stateful, PageContextAware, ContentDirectio
 
         prepareContent()
         let isLast = child.measure(available).type == .FullRender
-        child.draw(available)
+        snapshots.draw(renderCount, pageContext.semantics) { child.draw(available) }
         renderCount += 1
         if isLast && clearCacheAfterFullRender {
             isRendered = true

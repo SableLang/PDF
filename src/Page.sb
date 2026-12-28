@@ -50,10 +50,8 @@ import Pdf.Canvas.{ CanvasPaint, Colors }
 /// content is empty: an empty page of minimum size 0 × 0 is 3 × 3 points.
 /// A size of zero is rejected by `PageDescriptor` (#3, row 37).
 ///
-/// Waiting: the page colour is filled by a small element of this file
-/// until StyledBox's `background(_:)` lands (#48); the debug pointers
-/// (#53) and the artifacts of the background and foreground (#52) join the
-/// composition with them.
+/// In a tagged document the background and the foreground are artifacts:
+/// nothing in them is read aloud (#52).
 ///
 /// ```sable
 /// let page = Page(composeErrors: ComposeErrors())
@@ -189,8 +187,8 @@ package final class Page: Element, Component {
     package fn compose(_ container: Container) {
         let limits = bounds
         container.debugPointer(.DocumentStructure, "Page").defaultTextStyle(defaultTextStyle).layers { layers in
-            _ = layers.layer().zIndex(.min).attach(PageColorFill(pageColor))
-            _ = layers.layer().debugPointer(.DocumentStructure, "Background").attach(background)
+            _ = layers.layer().zIndex(.min).background(pageColor)
+            _ = layers.layer().debugPointer(.DocumentStructure, "Background").artifact(.Background).attach(background)
             let margins = layers.primaryLayer()
                 .minWidth(limits.min.width)
                 .minHeight(limits.min.height)
@@ -219,7 +217,7 @@ package final class Page: Element, Component {
             }
 
             _ = filled.debugPointer(.DocumentStructure, "Content").attach(content)
-            _ = layers.layer().debugPointer(.DocumentStructure, "Foreground").attach(foreground)
+            _ = layers.layer().debugPointer(.DocumentStructure, "Foreground").artifact(.PaginationWatermark).attach(foreground)
         }
     }
 
@@ -248,29 +246,5 @@ package final class Page: Element, Component {
     /// Draws the composed page.
     package override fn draw(_ available: Size) {
         child.draw(available)
-    }
-}
-
-// The page colour, filling the space it is drawn in, nothing when
-// transparent: stands in for `background(_:)` until StyledBox lands (#48).
-final class PageColorFill: Element {
-    let color: Color
-
-    init(_ color: Color) {
-        self.color = color
-        super.init()
-    }
-
-    override fn measure(_ available: Size) -> SpacePlan {
-        return .empty()
-    }
-
-    override fn draw(_ available: Size) {
-        if color.a <= 0 {
-            return
-        }
-
-        let target = canvas!
-        target.drawRectangle(at: .zero, size: SizeF(width: available.width, height: available.height), paint: CanvasPaint(color: color))
     }
 }

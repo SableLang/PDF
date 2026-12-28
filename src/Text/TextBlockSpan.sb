@@ -1,6 +1,6 @@
 module Pdf.Text
 
-import Pdf.Layout.{ PageContext }
+import Pdf.Layout.{ PageContext, SemanticNodeHolder }
 import Sable.Text
 
 /// A span of a text element: words in one style, which may be a page number
@@ -32,9 +32,19 @@ package final class TextBlockSpan {
     /// Where it is in its paragraph's text, once that is built.
     package var range: Range<String.Index> = String.Index(utf8Offset: 0)..<String.Index(utf8Offset: 0)
 
+    /// Its place in the structure tree, for a link.
+    package let holder: SemanticNodeHolder?
+
+    /// Whether it leads somewhere.
+    package var isLink: Bool => holder != none
+
     package init(_ text: String, kind: TextBlockSpanKind = .Plain) {
         self.text = text
         self.kind = kind
+        holder = match kind {
+            case .Plain, .PageNumber(_) => none
+            default                     => SemanticNodeHolder(.Link)
+        }
     }
 
     /// Whether its words are a page number.

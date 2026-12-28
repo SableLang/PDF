@@ -1,0 +1,141 @@
+module Pdf.Layout
+
+import Sable.Drawing.{ SizeF }
+import Pdf.Canvas
+import Pdf.Tagging
+
+/// Says what its content is (QuestPDF `SemanticTag`): an element of the
+/// document's structure tree. It changes nothing in the layout, and nothing
+/// at all in a document that is not tagged, but that its headings make the
+/// outline.
+///
+/// - A heading with no alternative text is given its text as one.
+/// - A link's alternative text is given to the hyperlink or section link it
+///   holds, below single-child elements only.
+/// - A figure or formula drawn whole on one page is given its bounding box:
+///   the space it was drawn in.
+///
+/// ```sable
+/// let root = Container.detached()
+/// _ = root.semanticFigure("A chart")
+/// assert(root.child.companionHint() == "Figure (A chart)")
+/// ```
+package final class SemanticTag: Container, PageContextAware {
+    /// The page context of the document being generated.
+    package var pageContext = PageContext()
+
+    /// Its place in the tree.
+    package let holder: SemanticNodeHolder
+
+    /// A tag of the type.
+    package init(_ type: StructureType, alternativeText: String? = none, language: String? = none) {
+        holder = SemanticNodeHolder(type, alt: alternativeText, lang: language)
+        super.init()
+    }
+
+    /// What it says its content is.
+    package var type: StructureType => holder.type
+
+    /// Whether it has a bounding box (14.8.5.4.3).
+    var isIllustration: Bool => type == .Figure || type == .Formula
+
+    package override fn draw(_ available: Size) {
+        let target = canvas!
+        guard let tree = holder.manager(in: pageContext, on: target) else {
+            child.draw(available)
+            return
+        }
+
+        if holder.node == none {
+            describe()
+            let node = holder.register(in: tree)
+            if isIllustration {
+                capture(node, available, target)
+            }
+        }
+
+        holder.draw(in: pageContext, on: target) { child.draw(available) }
+    }
+
+    // The alternative text a heading takes from its content, and the one a
+    // link gives to it.
+    fn describe() {
+        let given = holder.alt?.trimmed().isEmpty == false
+        if type.isHeading && !given {
+            let text = SemanticTag.text(of: child)
+            holder.alt = text.trimmed().isEmpty ? none : text
+        }
+
+        if type != .Link || !given {
+            return
+        }
+
+        var next = child
+        while true {
+            if let link = next as? Hyperlink {
+                link.linkDescription = holder.alt
+                return
+            }
+
+            if let link = next as? SectionLink {
+                link.linkDescription = holder.alt
+                return
+            }
+
+            let inside = next.children()
+            if inside.count != 1 {
+                return
+            }
+
+            next = inside[0]
+        }
+    }
+
+    // The bounding box, in the page's default user space (14.8.5.4.3).
+    fn capture(_ node: SemanticTreeNode, _ available: Size, _ target: any DrawingCanvas) {
+        guard let page = pageContext.currentPageSize else {
+            return
+        }
+
+        if child.measure(available).type != .FullRender {
+            return
+        }
+
+        let area = target.matrix.transformedBounds(of: SizeF(width: available.width, height: available.height))
+        node.addAttribute(SemanticAttribute(.Layout, "BBox", .Numbers([
+            area.minX.floor(),
+            (page.height - area.maxY).floor(),
+            area.maxX.ceiling(),
+            (page.height - area.minY).ceiling(),
+        ])))
+    }
+
+    /// The text of every paragraph in the element, in order, a space between
+    /// two.
+    package static fn text(of element: Element) -> String {
+        var found: String[] = []
+        SemanticTag.gather(element, into: &found)
+        return found.joined(separator: " ")
+    }
+
+    static fn gather(_ element: Element, into found: inout String[]) {
+        if let paragraph = element as? any ParagraphContent {
+            found.append(paragraph.paragraphText)
+            return
+        }
+
+        for child in element.children() {
+            gather(child, into: &found)
+        }
+    }
+
+    package override fn companionHint() -> String? {
+        if let text = holder.alt, !text.trimmed().isEmpty {
+            return "\(type.name) (\(text))"
+        }
+
+        return type.name
+    }
+
+    package override fn companionSearchableContent() -> String? => type.name
+}

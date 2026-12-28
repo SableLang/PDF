@@ -1,0 +1,36 @@
+module Pdf.Interactive
+
+import Pdf.Cos.{ ObjectReference }
+
+/// A heading of a document's `Outline`.
+///
+/// ```sable
+/// let item = OutlineItem(level: 2, title: " Sales\nby month ", page: ObjectReference(number: 3), left: 40, top: 700)
+/// assert(item.title == "Sales by month")
+/// ```
+@derive(Equatable, Debug)
+public struct OutlineItem: Sendable {
+    /// The heading's level, from 1.
+    public let level: Int
+
+    /// What it is called: its text, on one line.
+    public let title: String
+
+    /// The page it is on.
+    public let page: ObjectReference
+
+    /// Where it is on its page, from the left, in default user space.
+    public let left: F32
+
+    /// Its top, from the page's bottom, in default user space.
+    public let top: F32
+
+    /// The heading at the point of the page.
+    public init(level: Int, title: String, page: ObjectReference, left: F32, top: F32) {
+        self.level = level
+        self.title = title.replacing("\r\n", with: " ").replacing("\n", with: " ").replacing("\r", with: " ").trimmed()
+        self.page = page
+        self.left = left
+        self.top = top
+    }
+}

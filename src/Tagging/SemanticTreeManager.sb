@@ -1,0 +1,123 @@
+module Pdf.Tagging
+
+/// Builds a document's structure tree while the document is drawn for the
+/// first time, and says which element is being drawn: QuestPDF's
+/// `SemanticTreeManager`. A document has one.
+///
+/// A document is drawn twice. The first time the elements are added; then
+/// `complete()` hands the tree over, and the second time they are only
+/// entered and left again, so that what looks at the element being drawn
+/// finds the same both times.
+///
+/// ```sable
+/// let manager = SemanticTreeManager()
+/// let heading = SemanticTreeNode(manager.nextNodeId(), .H1, alt: "Totals")
+/// manager.addNode(heading)
+/// manager.push(heading)
+/// assert(manager.peek()?.type == .H1)
+/// manager.pop()
+/// assert(manager.complete()?.outline == "Document [H1 (Totals)]")
+/// ```
+public final class SemanticTreeManager {
+    /// Whether everything is tagged. Where it is not, the tree has the
+    /// document's headings only, for its outline.
+    public let isTagged: Bool
+
+    /// The tree's root, of type `Document`.
+    public private(set) var semanticTree: SemanticTreeNode? = none
+
+    /// Whether the tree is built, and only entered from now on.
+    public private(set) var isComplete = false
+
+    var lastNodeId = 0
+    var stack: SemanticTreeNode[] = []
+    var artifactDepth = 0
+
+    /// A manager of a tree that holds its root only, node 1.
+    public init(isTagged: Bool = true) {
+        self.isTagged = isTagged
+        addNode(SemanticTreeNode(nextNodeId(), .Document))
+    }
+
+    // ---- The tree ------------------------------------------------------------
+
+    /// An id no element has.
+    public fn nextNodeId() -> Int {
+        lastNodeId += 1
+        return lastNodeId
+    }
+
+    /// The first element becomes the root and is entered; every other is
+    /// the last child of the one being drawn, or of nothing where there is
+    /// none. Nothing is added to a tree that is complete.
+    public fn addNode(_ node: SemanticTreeNode) {
+        if isComplete {
+            return
+        }
+
+        if semanticTree == none {
+            semanticTree = node
+            stack.append(node)
+            return
+        }
+
+        stack.last?.addChild(node)
+    }
+
+    /// The element is being drawn from now on.
+    public fn push(_ node: SemanticTreeNode) {
+        stack.append(node)
+    }
+
+    /// The element last entered is left.
+    public fn pop() {
+        precondition(!stack.isEmpty, "no element is being drawn")
+        stack.removeLast()
+    }
+
+    /// The element being drawn.
+    public fn peek() -> SemanticTreeNode? => stack.last
+
+    /// The tree, which gets no more elements.
+    @discardable
+    public fn complete() -> SemanticTreeNode? {
+        isComplete = true
+        return semanticTree
+    }
+
+    /// Everything forgotten, the root as well.
+    public fn reset() {
+        lastNodeId = 0
+        semanticTree = none
+        isComplete = false
+        stack = []
+        artifactDepth = 0
+    }
+
+    // ---- Artifacts -----------------------------------------------------------
+
+    /// What is drawn from now on is an artifact.
+    public fn beginArtifactContent() {
+        artifactDepth += 1
+    }
+
+    /// The artifact last begun is ended.
+    public fn endArtifactContent() {
+        precondition(artifactDepth > 0, "no artifact is being drawn")
+        artifactDepth -= 1
+    }
+
+    /// Whether what is being drawn is an artifact, in which nothing is an
+    /// element.
+    public var isCurrentContentArtifact: Bool => artifactDepth > 0
+
+    // ---- State ---------------------------------------------------------------
+
+    /// How far ids have been given out.
+    public var state: SemanticTreeState => SemanticTreeState(lastNodeId: lastNodeId)
+
+    /// Ids are given out from there on.
+    public fn restore(_ state: SemanticTreeState) {
+        lastNodeId = state.lastNodeId
+    }
+}

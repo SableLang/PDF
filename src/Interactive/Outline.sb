@@ -1,0 +1,119 @@
+module Pdf.Interactive
+
+import Sable.Drawing.{ PointF }
+import Sable.IO
+import Pdf.Cos
+
+/// A document's outline (ISO 32000-1 12.3.3): its headings, in order, each
+/// leading to where it is. A heading is in the last one before it of a lower
+/// level, or at the top where there is none; every item is open.
+///
+/// ```sable
+/// import Sable.Text
+///
+/// let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+/// let page = try! writer.reserve()
+/// var outline = Outline()
+/// outline.add(OutlineItem(level: 1, title: "Totals", page: page, left: 0, top: 800))
+/// outline.add(OutlineItem(level: 3, title: "By month", page: page, left: 0, top: 700))
+/// assert(outline.parents == [-1, 0])
+/// _ = try! outline.write(to: writer)
+/// try! writer.write(.Dictionary(CosDictionary()), as: page)
+/// try! writer.finish(root: page, info: none)
+/// assert(String.fromUtf8Lossy(writer.sink.bytes).contains("/Title(By month)/Parent 3 0 R/Dest[1 0 R/XYZ 0 700 null]>>"))
+/// ```
+public struct Outline {
+    /// The headings, in order.
+    public private(set) var items: OutlineItem[] = []
+
+    /// The item each is in, by its place in `items`; −1 at the top.
+    public private(set) var parents: Int[] = []
+
+    // The items the next may be in, the deepest last.
+    var open: Int[] = []
+
+    /// An outline of nothing.
+    public init() { }
+
+    /// Whether there is nothing in it.
+    public var isEmpty: Bool => items.isEmpty
+
+    /// A heading added after the others.
+    public mutating fn add(_ item: OutlineItem) {
+        while let last = open.last, items[last].level >= item.level {
+            open.removeLast()
+        }
+
+        parents.append(open.last ?? -1)
+        open.append(items.count)
+        items.append(item)
+    }
+
+    /// Writes it, and returns its root, for the catalog's `/Outlines`.
+    public fn write<W: Writer>(to writer: CosWriter<W>) throws(CosError) -> ObjectReference {
+        let root = try writer.reserve()
+        var references: ObjectReference[] = []
+        for _ in items {
+            references.append(try writer.reserve())
+        }
+
+        // What each holds, and the root last; and how many items are below
+        // it, all of them seen.
+        let count = items.count
+        var inside = Int[][](repeating: [], count: count + 1)
+        var below = Int[](repeating: 0, count: count + 1)
+        for index in 0..<count {
+            inside[parents[index] < 0 ? count : parents[index]].append(index)
+        }
+
+        var index = count
+        while index > 0 {
+            index -= 1
+            below[parents[index] < 0 ? count : parents[index]] += below[index] + 1
+        }
+
+        var place = Int[](repeating: 0, count: count)
+        for siblings in inside {
+            for at in 0..<siblings.count {
+                place[siblings[at]] = at
+            }
+        }
+
+        for index in 0..<count {
+            let item = items[index]
+            let parent = parents[index]
+            let siblings = inside[parent < 0 ? count : parent]
+            let at = place[index]
+            var dictionary = CosDictionary()
+            dictionary.set(.Title, .text(item.title))
+            dictionary.set(.Parent, .Reference(parent < 0 ? root : references[parent]))
+            if at > 0 {
+                dictionary.set(.Prev, .Reference(references[siblings[at - 1]]))
+            }
+
+            if at + 1 < siblings.count {
+                dictionary.set(CosName("Next"), .Reference(references[siblings[at + 1]]))
+            }
+
+            Outline.ends(inside[index], below[index], references, into: &dictionary)
+            dictionary.set(CosName("Dest"), .Array(CosArray([.Reference(item.page), .name("XYZ"), LinkAnnotation.number(item.left), LinkAnnotation.number(item.top), .Null])))
+            try writer.write(.Dictionary(dictionary), as: references[index])
+        }
+
+        var dictionary = CosDictionary()
+        dictionary.set(.Type, .name("Outlines"))
+        Outline.ends(inside[count], below[count], references, into: &dictionary)
+        try writer.write(.Dictionary(dictionary), as: root)
+        return root
+    }
+
+    static fn ends(_ inside: Int[], _ below: Int, _ references: ObjectReference[], into dictionary: inout CosDictionary) {
+        if inside.isEmpty {
+            return
+        }
+
+        dictionary.set(CosName("First"), .Reference(references[inside[0]]))
+        dictionary.set(CosName("Last"), .Reference(references[inside[inside.count - 1]]))
+        dictionary.set(.Count, .Integer(below as I64))
+    }
+}

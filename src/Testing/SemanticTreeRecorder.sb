@@ -1,0 +1,56 @@
+module Pdf.Testing
+
+import Sable.Drawing.{ SizeF }
+import Pdf
+import Pdf.Canvas.{ DocumentCanvas, DrawingCanvas, SemanticDocumentCanvas }
+import Pdf.Layout.{ DocumentError }
+import Pdf.Tagging.{ SemanticTreeNode }
+
+/// Keeps the structure tree a document is generated with, and draws
+/// nothing: QuestPDF's `ImplementationHelpers` of its conformance tests.
+///
+/// ```sable
+/// import Pdf.Text
+///
+/// let document = Document.create { container in
+///     container.page { page in page.content().semanticSection().text("Hello") }
+/// }
+/// assert(try! SemanticTreeRecorder.tree(of: document).outline == "Document [Sect [P]]")
+/// ```
+public final class SemanticTreeRecorder: DocumentCanvas {
+    /// The tree, once the document's first pass is over.
+    public private(set) var tree: SemanticTreeNode? = none
+
+    /// Whether the document is tagged.
+    public private(set) var isTagged = false
+
+    let pages = SemanticDocumentCanvas()
+
+    /// A recorder with no tree yet.
+    public init() { }
+
+    /// The structure of the document, tagged as PDF/UA asks whatever its
+    /// settings say.
+    public static fn tree(of document: any DocumentSource) throws(DocumentError) -> SemanticTreeNode {
+        let settings = document.settings.copy()
+        settings.pdfUaConformance = .PdfUa1
+        let recorder = SemanticTreeRecorder()
+        try document.render(to: recorder, settings: settings, container: DocumentContainer())
+        return recorder.tree!
+    }
+
+    public var drawingCanvas: any DrawingCanvas => pages.drawingCanvas
+
+    public fn setSemanticTree(_ root: SemanticTreeNode, isTagged: Bool) throws {
+        tree = root
+        self.isTagged = isTagged
+    }
+
+    public fn beginDocument() { }
+
+    public fn endDocument() throws { }
+
+    public fn beginPage(size: SizeF) { }
+
+    public fn endPage() throws { }
+}

@@ -1,0 +1,23 @@
+module SemanticTreeRecorderTests
+
+// SemanticTreeRecorder: a document's tree, whatever its settings.
+
+import Sable.Testing
+import Pdf
+import Pdf.Canvas
+import Pdf.Layout
+import Pdf.Testing
+import Pdf.Text
+
+@test
+fn itKeepsTheTreeOfADocumentThatIsNotTagged() throws {
+    let document = Document.create { container in
+        container.page { page in page.content().text("Hello") }
+    }
+
+    expect(try SemanticTreeRecorder.tree(of: document).outline == "Document [P]")
+    expect(document.settings.pdfUaConformance == .None)
+    let recorder = SemanticTreeRecorder()
+    try document.render(to: recorder, settings: document.settings, container: DocumentContainer())
+    expect(!recorder.isTagged && recorder.tree?.outline == "Document")
+}

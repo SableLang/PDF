@@ -5,6 +5,8 @@ import Sable.IO
 import Anbu.Draw.{ ImageResolver }
 import Pdf.Cos
 import Pdf.Content.{ ContentWriter, TransparencyGroup }
+import Pdf.Interactive.{ LinkAnnotation }
+import Pdf.Tagging.{ SemanticTreeNode }
 
 /// The document canvas that writes a PDF file (QuestPDF
 /// `PdfDocumentCanvas`): `generatePdf`'s back end (#33, #44).
@@ -25,10 +27,11 @@ import Pdf.Content.{ ContentWriter, TransparencyGroup }
 ///
 /// **Links and destinations** (`CanvasMark`, 12.5.6.5, 12.3.2): a hyperlink
 /// is a `/Link` annotation with a `/URI` action, a section link one whose
-/// `/Dest` is the section's name, each with no border and its description
-/// as `/Contents`; its `/Rect` is the area the canvas gave the mark —
-/// already the bounds of the link under the canvas's matrix, rotation,
-/// scale and mirroring included — flipped to default user space. A section
+/// `/Dest` is the section's name (`LinkAnnotation`); its `/Rect` is the area
+/// the canvas gave the mark — already the bounds of the link under the
+/// canvas's matrix, rotation, scale and mirroring included — flipped to
+/// default user space. A link to a section the document does not have is
+/// left out (#3, row 26). A section
 /// is a named destination `[page /XYZ left top null]` at the point it was
 /// drawn; of two of one name the first is kept.
 ///
@@ -48,8 +51,11 @@ import Pdf.Content.{ ContentWriter, TransparencyGroup }
 /// `endDocument`; one whose handle is not in the table is skipped
 /// (`PdfBackEnd.skippedGlyphRuns`).
 ///
-/// Waiting: the semantic tree, marked content and artifacts on #21; outlines on #22; metadata on #24; PDF/A and PDF/UA on
-/// #25 and #26.
+/// **Structure.** With a tree (`setSemanticTree`), a tagged document's
+/// drawing is marked and its tree written (`ContentMarking`,
+/// `StructureTree`), and the headings of any make its outline (`Outline`).
+///
+/// Waiting: metadata on #24; PDF/A and PDF/UA on #25 and #26.
 ///
 /// ```sable
 /// import Sable.Text
@@ -86,6 +92,8 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
     var pages: ObjectReference[]
     var destinationNames: CosString[]
     var destinations: CosObject[]
+    var marking: ContentMarking?
+    var waiting: (annotations: ObjectReference, links: PageLink[])[]
     var sinkFailure: IoError?
     var closed: Bool
 
@@ -105,6 +113,8 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
         self.pages = []
         self.destinationNames = []
         self.destinations = []
+        self.marking = none
+        self.waiting = []
         self.sinkFailure = none
         self.closed = false
     }
@@ -124,6 +134,11 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
     public var pageCount: Int => pages.count
 
     /// The file's writer made, once: a second call does nothing.
+    public fn setSemanticTree(_ root: SemanticTreeNode, isTagged: Bool) throws {
+        let made = ContentMarking(root, isTagged: isTagged)
+        marking = made.isNeeded ? made : none
+    }
+
     public fn beginDocument() {
         if back != none {
             return
@@ -222,9 +237,14 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
         let parent = try parent()
         let pageReference = try writer.reserve()
         let content = ContentWriter(pageHeight: size.height, limits: writer.options.limits)
+        marking?.beginPage(pageReference, height: size.height)
+        var owners: (owner: Int, order: Int)[] = []
         for layer in snapshot.layers {
-            try back.replay(layer.list, into: content, page: size)
+            try back.replay(layer.list, into: content, page: size, marking: marking)
+            owners.append(contentsOf: marking?.marks ?? [])
         }
+
+        let structParents = marking?.tree?.endPage()
 
         let data = try content.finish()
         try back.writeShared()
@@ -233,25 +253,46 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
         let contents = try writer.reserve()
         try writer.write(.Stream(CosStream(data: data)), as: contents)
 
-        var annotations = CosArray()
         for mark in snapshot.marks {
-            if let annotation = PdfDocumentCanvas.annotation(mark, page: pageReference, height: size.height) {
-                let reference = try writer.reserve()
-                try writer.write(.Dictionary(annotation), as: reference)
-                annotations.append(.Reference(reference))
-            } else if case .Section(let name, let position) = mark {
+            if case .Section(let name, let position) = mark {
                 addDestination(name, PdfDocumentCanvas.destination(page: pageReference, at: position, height: size.height))
+            }
+        }
+
+        var links: PageLink[] = []
+        var isWaiting = false
+        for index in 0..<snapshot.marks.count {
+            if let link = snapshot.marks[index].link {
+                let known = index < owners.count ? owners[index] : (owner: 0, order: 0)
+                links.append(PageLink(link: link, page: pageReference, height: size.height, owner: known.owner, order: known.order))
+                if case .Destination(let name) = link.target {
+                    isWaiting = isWaiting || !hasDestination(name)
+                }
             }
         }
 
         var dictionary = CosDictionary()
         dictionary.set(.Type, .name("Page"))
         dictionary.set(CosName("Parent"), .Reference(parent))
-        dictionary.set(.MediaBox, .Array(CosArray([PdfDocumentCanvas.number(0), PdfDocumentCanvas.number(0), PdfDocumentCanvas.number(size.width), PdfDocumentCanvas.number(size.height)])))
+        dictionary.set(.MediaBox, .Array(CosArray([LinkAnnotation.number(0), LinkAnnotation.number(0), LinkAnnotation.number(size.width), LinkAnnotation.number(size.height)])))
         dictionary.set(.Resources, resources)
         dictionary.set(.Contents, .Reference(contents))
-        if !annotations.isEmpty {
-            dictionary.set(CosName("Annots"), .Array(annotations))
+        if isWaiting {
+            // Whether each leads anywhere is known at the document's end.
+            let reference = try writer.reserve()
+            waiting.append((annotations: reference, links: links))
+            dictionary.set(CosName("Annots"), .Reference(reference))
+        } else if !links.isEmpty {
+            dictionary.set(CosName("Annots"), .Array(try writeAnnotations(links)))
+        }
+
+        if let key = structParents {
+            dictionary.set(CosName("StructParents"), .Integer(key as I64))
+        }
+
+        if marking?.tree != none && !links.isEmpty {
+            // In the order of the structure (ISO 14289-1 7.18.3).
+            dictionary.set(CosName("Tabs"), .name("S"))
         }
 
         if content.usesTransparency {
@@ -262,8 +303,31 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
         return pageReference
     }
 
+    // The annotations, but for the links to a destination the document does
+    // not have so far.
+    fn writeAnnotations(_ links: PageLink[]) throws -> CosArray {
+        let writer = back!.writer
+        var annotations = CosArray()
+        for link in links {
+            if case .Destination(let name) = link.link.target, !hasDestination(name) {
+                continue
+            }
+
+            let reference = try writer.reserve()
+            let key = marking?.tree?.addAnnotation(reference, on: link.page, owner: link.owner, order: link.order)
+            try writer.write(.Dictionary(link.link.dictionary(on: link.page, height: link.height, structParent: key)), as: reference)
+            annotations.append(.Reference(reference))
+        }
+
+        return annotations
+    }
+
     fn finish() throws {
         let writer = back!.writer
+        for page in waiting {
+            try writer.write(.Array(try writeAnnotations(page.links)), as: page.annotations)
+        }
+
         try embedded!.finish()
         let parent = try parent()
         var kids = CosArray()
@@ -284,6 +348,20 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
             var names = CosDictionary()
             names.set(CosName("Dests"), .Dictionary(namedDestinations))
             catalog.set(CosName("Names"), .Dictionary(names))
+        }
+
+        if let marks = marking {
+            let outline = marks.outline
+            if !outline.isEmpty {
+                catalog.set(CosName("Outlines"), .Reference(try outline.write(to: writer)))
+            }
+
+            if let elements = marks.tree {
+                var information = CosDictionary()
+                information.set(CosName("Marked"), .Boolean(true))
+                catalog.set(CosName("MarkInfo"), .Dictionary(information))
+                catalog.set(CosName("StructTreeRoot"), .Reference(try elements.write(to: writer)))
+            }
         }
 
         let root = try writer.reserve()
@@ -334,13 +412,24 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
     // there keeps its first.
     fn addDestination(_ name: String, _ destination: CosObject) {
         let key = CosString.text(name)
+        let (at, isKnown) = find(key)
+        if !isKnown {
+            destinationNames.insert(key, at: at)
+            destinations.insert(destination, at: at)
+        }
+    }
+
+    fn hasDestination(_ name: String) -> Bool => find(.text(name)).isKnown
+
+    // Where the name is, or would be.
+    fn find(_ key: CosString) -> (at: Int, isKnown: Bool) {
         var low = 0
         var high = destinationNames.count
         while low < high {
             let middle = (low + high) / 2
             let order = PdfDocumentCanvas.compare(destinationNames[middle].bytes, key.bytes)
             if order == 0 {
-                return
+                return (at: middle, isKnown: true)
             }
 
             if order < 0 {
@@ -350,8 +439,7 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
             }
         }
 
-        destinationNames.insert(key, at: low)
-        destinations.insert(destination, at: low)
+        return (at: low, isKnown: false)
     }
 
     static fn compare(_ a: U8[:], _ b: U8[:]) -> Int {
@@ -367,47 +455,6 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
         return a.count == b.count ? 0 : (a.count < b.count ? -1 : 1)
     }
 
-    /// The link annotation of a mark (12.5.6.5), or none for a section:
-    /// its rectangle the mark's area flipped to default user space on a
-    /// page of the height, `[left bottom right top]`.
-    ///
-    /// ```sable
-    /// let mark = CanvasMark.Hyperlink(area: RectF(x: 10, y: 20, width: 30, height: 5), url: "https://example.com", description: "Example")
-    /// let link = PdfDocumentCanvas<MemoryStream>.annotation(mark, page: ObjectReference(number: 3), height: 100)!
-    /// assert(link.get(CosName("Rect")) == .Array(CosArray.numbers([10.0, 75, 40, 80])))
-    /// assert(link.get(CosName("Contents")) == .text("Example"))
-    /// ```
-    public static fn annotation(_ mark: CanvasMark, page: ObjectReference, height: F32) -> CosDictionary? {
-        var dictionary = CosDictionary()
-        dictionary.set(.Type, .name("Annot"))
-        dictionary.set(.Subtype, .name("Link"))
-        match mark {
-            case .Hyperlink(let area, let url, let description) => {
-                dictionary.set(CosName("Rect"), .Array(rectangle(area, height: height)))
-                var action = CosDictionary()
-                action.set(.Type, .name("Action"))
-                action.set(CosName("S"), .name("URI"))
-                action.set(CosName("URI"), .String(CosString(bytes: url.utf8.toArray())))
-                dictionary.set(CosName("A"), .Dictionary(action))
-                if let text = description {
-                    dictionary.set(CosName("Contents"), .text(text))
-                }
-            }
-            case .SectionLink(let area, let name, let description) => {
-                dictionary.set(CosName("Rect"), .Array(rectangle(area, height: height)))
-                dictionary.set(CosName("Dest"), .text(name))
-                if let text = description {
-                    dictionary.set(CosName("Contents"), .text(text))
-                }
-            }
-            case .Section(_, _) => return none
-        }
-
-        dictionary.set(CosName("P"), .Reference(page))
-        dictionary.set(CosName("Border"), .Array(CosArray([.Integer(0), .Integer(0), .Integer(0)])))
-        return dictionary
-    }
-
     /// The destination of a section drawn at the point (12.3.2.2):
     /// `[page /XYZ left top null]`, the point flipped to default user
     /// space on a page of the height, the zoom left as it is.
@@ -417,24 +464,15 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
     /// assert(destination == .Array(CosArray([.Reference(ObjectReference(number: 4)), .name("XYZ"), .Integer(15), .Integer(70), .Null])))
     /// ```
     public static fn destination(page: ObjectReference, at point: PointF, height: F32) -> CosObject {
-        return .Array(CosArray([.Reference(page), .name("XYZ"), number(point.x), number(height - point.y), .Null]))
+        return .Array(CosArray([.Reference(page), .name("XYZ"), LinkAnnotation.number(point.x), LinkAnnotation.number(height - point.y), .Null]))
     }
+}
 
-    static fn rectangle(_ area: RectF, height: F32) -> CosArray {
-        return CosArray([number(area.minX), number(height - area.maxY), number(area.maxX), number(height - area.minY)])
-    }
-
-    // A number as an object: an integer where it is whole, otherwise the
-    // real of its shortest F32 digits, never with an exponent (7.3.3).
-    static fn number(_ value: F32) -> CosObject {
-        if value == value.rounded(.TowardZero) && value >= -2147483648.0 && value <= 2147483647.0 {
-            return .Integer(value as I64)
-        }
-
-        if let parsed = try? F64.parse("\(value)") {
-            return .Real(parsed)
-        }
-
-        return .Real(F64(value))
-    }
+// A link of a page, until its annotation is written.
+struct PageLink {
+    let link: LinkAnnotation
+    let page: ObjectReference
+    let height: F32
+    let owner: Int
+    let order: Int
 }

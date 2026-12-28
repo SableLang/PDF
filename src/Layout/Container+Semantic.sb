@@ -1,0 +1,250 @@
+module Pdf.Layout
+
+import Pdf.Tagging.{ ArtifactKind, StructureType }
+
+// What content means (QuestPDF `SemanticExtensions`): the tags of a document
+// that is read by more than eyes. They are written in a tagged document, for
+// PDF/UA and the A levels of PDF/A; in any other they cost nothing but that
+// the headings make its outline.
+
+extension Container {
+    /// Leaves the content out of what the document says: decoration, or what
+    /// is said elsewhere (QuestPDF `SemanticIgnore`).
+    ///
+    /// ```sable
+    /// let page = Container.detached()
+    /// _ = page.semanticIgnore().width(10)
+    /// ```
+    public fn semanticIgnore(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return artifact(.Other, file: file, line: line, function: function)
+    }
+
+    /// A self-contained body of text, as a story or a chapter is (QuestPDF
+    /// `SemanticArticle`). One should not be in another.
+    public fn semanticArticle(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.Art, file: file, line: line, function: function)
+    }
+
+    /// A section of the document, which usually starts with a heading
+    /// (QuestPDF `SemanticSection`).
+    ///
+    /// ```sable
+    /// let page = Container.detached()
+    /// page.semanticSection().column { column in
+    ///     _ = column.item().semanticHeading1()
+    ///     _ = column.item().semanticParagraph()
+    /// }
+    /// ```
+    public fn semanticSection(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.Sect, file: file, line: line, function: function)
+    }
+
+    /// A block with no more to say than that it belongs together (QuestPDF
+    /// `SemanticDivision`).
+    public fn semanticDivision(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.Div, file: file, line: line, function: function)
+    }
+
+    /// One or more paragraphs quoted from someone else (QuestPDF
+    /// `SemanticBlockQuotation`); `semanticQuote()` is for a quotation
+    /// within a line.
+    public fn semanticBlockQuotation(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.BlockQuote, file: file, line: line, function: function)
+    }
+
+    /// What describes a table, a figure or a list, next to it (QuestPDF
+    /// `SemanticCaption`).
+    public fn semanticCaption(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.Caption, file: file, line: line, function: function)
+    }
+
+    /// An index: entries, each with where it is in the document (QuestPDF
+    /// `SemanticIndex`).
+    public fn semanticIndex(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.Index, file: file, line: line, function: function)
+    }
+
+    /// The language of the text in it, where it is not the document's
+    /// (QuestPDF `SemanticLanguage`): a BCP 47 tag, as `"en-US"`.
+    ///
+    /// ```sable
+    /// let page = Container.detached()
+    /// _ = page.semanticLanguage("de-DE").semanticParagraph()
+    /// ```
+    public fn semanticLanguage(_ language: String, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.NonStruct, language: language, file: file, line: line, function: function)
+    }
+
+    // ---- Tables of contents --------------------------------------------------
+
+    /// A table of contents, of `semanticTableOfContentsItem()`s; one may be
+    /// in another (QuestPDF `SemanticTableOfContents`). It is also the tag
+    /// for a list of figures or tables, and for a bibliography.
+    public fn semanticTableOfContents(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.TOC, file: file, line: line, function: function)
+    }
+
+    /// An item of a table of contents (QuestPDF
+    /// `SemanticTableOfContentsItem`).
+    public fn semanticTableOfContentsItem(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.TOCI, file: file, line: line, function: function)
+    }
+
+    // ---- Headings ------------------------------------------------------------
+
+    /// A heading of the first level (QuestPDF `SemanticHeading1`). Headings
+    /// make the document's outline, tagged or not; the text of each is its
+    /// title there.
+    public fn semanticHeading1(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.H1, file: file, line: line, function: function)
+    }
+
+    /// A heading of the second level (QuestPDF `SemanticHeading2`).
+    public fn semanticHeading2(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.H2, file: file, line: line, function: function)
+    }
+
+    /// A heading of the third level (QuestPDF `SemanticHeading3`).
+    public fn semanticHeading3(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.H3, file: file, line: line, function: function)
+    }
+
+    /// A heading of the fourth level (QuestPDF `SemanticHeading4`).
+    public fn semanticHeading4(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.H4, file: file, line: line, function: function)
+    }
+
+    /// A heading of the fifth level (QuestPDF `SemanticHeading5`).
+    public fn semanticHeading5(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.H5, file: file, line: line, function: function)
+    }
+
+    /// A heading of the sixth level (QuestPDF `SemanticHeading6`).
+    public fn semanticHeading6(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.H6, file: file, line: line, function: function)
+    }
+
+    // ---- Paragraphs and lists ------------------------------------------------
+
+    /// A paragraph (QuestPDF `SemanticParagraph`). A text is one by itself.
+    public fn semanticParagraph(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.P, file: file, line: line, function: function)
+    }
+
+    /// A list, of `semanticListItem()`s, a caption before them if it has one
+    /// (QuestPDF `SemanticList`).
+    ///
+    /// ```sable
+    /// let page = Container.detached()
+    /// page.semanticList().column { column in
+    ///     column.item().semanticListItem().row { row in
+    ///         _ = row.fixedItem(10).semanticListLabel()
+    ///         _ = row.flexItem().semanticListItemBody()
+    ///     }
+    /// }
+    /// ```
+    public fn semanticList(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.L, file: file, line: line, function: function)
+    }
+
+    /// An item of a list: a label, a body, or both (QuestPDF
+    /// `SemanticListItem`).
+    public fn semanticListItem(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.LI, file: file, line: line, function: function)
+    }
+
+    /// The bullet or number of a list item (QuestPDF `SemanticListLabel`).
+    public fn semanticListLabel(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.Lbl, file: file, line: line, function: function)
+    }
+
+    /// The content of a list item, which may be a list (QuestPDF
+    /// `SemanticListItemBody`).
+    public fn semanticListItemBody(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.LBody, file: file, line: line, function: function)
+    }
+
+    // ---- Tables --------------------------------------------------------------
+
+    /// A table (QuestPDF `SemanticTable`): the rows, the cells and the
+    /// headers of a `table(_:)` in it are tagged by themselves. A table that
+    /// only places content is left without.
+    ///
+    /// ```sable
+    /// let page = Container.detached()
+    /// page.semanticTable().table { table in
+    ///     table.columns { columns in columns.flex() }
+    ///     table.header { header in _ = header.cell() }
+    ///     _ = table.cell()
+    /// }
+    /// ```
+    public fn semanticTable(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.Table, file: file, line: line, function: function)
+    }
+
+    // ---- Within a line -------------------------------------------------------
+
+    /// A piece of text, with what is read instead of it where that is given:
+    /// what an abbreviation stands for, say (QuestPDF `SemanticSpan`).
+    public fn semanticSpan(_ alternativeText: String? = none, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.Span, alternativeText: alternativeText, file: file, line: line, function: function)
+    }
+
+    /// A quotation within a line (QuestPDF `SemanticQuote`).
+    public fn semanticQuote(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.Quote, file: file, line: line, function: function)
+    }
+
+    /// Computer code (QuestPDF `SemanticCode`).
+    public fn semanticCode(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.Code, file: file, line: line, function: function)
+    }
+
+    /// A link, with what it leads to in words (QuestPDF `SemanticLink`),
+    /// which the `hyperlink(_:)` or `sectionLink(_:)` in it is described by.
+    ///
+    /// ```sable
+    /// let page = Container.detached()
+    /// _ = page.semanticLink("The project's home page").hyperlink("https://example.com")
+    /// ```
+    public fn semanticLink(_ alternativeText: String, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.Link, alternativeText: alternativeText, file: file, line: line, function: function)
+    }
+
+    // ---- Illustrations -------------------------------------------------------
+
+    /// A figure: an image, a chart or a drawing, with what it shows in words
+    /// (QuestPDF `SemanticFigure`).
+    ///
+    /// ```sable
+    /// let page = Container.detached()
+    /// _ = page.semanticFigure("Sales by month, rising from March on")
+    /// ```
+    public fn semanticFigure(_ alternativeText: String, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.Figure, alternativeText: alternativeText, file: file, line: line, function: function)
+    }
+
+    /// An image, with what it shows in words: `semanticFigure(_:)` by
+    /// another name (QuestPDF `SemanticImage`).
+    public fn semanticImage(_ alternativeText: String, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticFigure(alternativeText, file: file, line: line, function: function)
+    }
+
+    /// A formula, with how it is read in words (QuestPDF
+    /// `SemanticFormula`).
+    public fn semanticFormula(_ alternativeText: String, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.Formula, alternativeText: alternativeText, file: file, line: line, function: function)
+    }
+
+    // ---- What they are made of -----------------------------------------------
+
+    /// The content tagged with the type.
+    package fn semanticTag(_ type: StructureType, alternativeText: String? = none, language: String? = none, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return attach(SemanticTag(type, alternativeText: alternativeText, language: language), file: file, line: line, function: function)
+    }
+
+    /// The content made an artifact of the kind.
+    package fn artifact(_ kind: ArtifactKind, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return attach(ArtifactTag(kind), file: file, line: line, function: function)
+    }
+}

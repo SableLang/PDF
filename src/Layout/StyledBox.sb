@@ -29,7 +29,7 @@ import Pdf.Content.{ BoxShadow, CornerRadii, Shading }
 /// makes its `extendedConfiguration` and is drawn the full way.
 ///
 /// When the document is tagged, the background, the shadow and the border
-/// are artifacts, not content: those marks are #52's, still to come.
+/// are artifacts, not content.
 ///
 /// ```sable
 /// let root = Container.detached()
@@ -38,7 +38,10 @@ import Pdf.Content.{ BoxShadow, CornerRadii, Shading }
 /// assert(box.extendedConfiguration == none)
 /// assert(box.companionHint() == "A=1 #000000   Background #EEEEEE")
 /// ```
-package final class StyledBox: Container {
+package final class StyledBox: Container, PageContextAware {
+    /// The page context of the document being generated.
+    package var pageContext = PageContext()
+
     /// The left border's width, in points.
     package var borderLeft: F32 = 0
 
@@ -100,12 +103,16 @@ package final class StyledBox: Container {
     fn drawSimple(_ available: Size, _ target: any DrawingCanvas) {
         let size = SizeF(width: available.width, height: available.height)
         if !StyledBox.isTransparent(backgroundColor) {
-            target.drawRectangle(at: .zero, size: size, paint: CanvasPaint(color: backgroundColor))
+            ArtifactTag.paint(.Background, in: pageContext, on: target) {
+                target.drawRectangle(at: .zero, size: size, paint: CanvasPaint(color: backgroundColor))
+            }
         }
 
         child.draw(available)
         if borderTop > 0 && !StyledBox.isTransparent(borderColor) {
-            target.drawRectangle(at: .zero, size: size, paint: CanvasPaint(color: borderColor, strokeWidth: borderTop))
+            ArtifactTag.paint(.Layout, in: pageContext, on: target) {
+                target.drawRectangle(at: .zero, size: size, paint: CanvasPaint(color: borderColor, strokeWidth: borderTop))
+            }
         }
     }
 
@@ -115,7 +122,9 @@ package final class StyledBox: Container {
         let box = RectF(x: 0, y: 0, width: available.width, height: available.height)
         let content = RoundedRect(box, radii: radii(configuration))
         if let shadow = configuration.shadow {
-            target.drawShadow(BoxShadow(box: box, radii: content.radii, color: shadow.color, offsetX: shadow.offsetX, offsetY: shadow.offsetY, spread: shadow.spread, blur: shadow.blur))
+            ArtifactTag.paint(.Background, in: pageContext, on: target) {
+                target.drawShadow(BoxShadow(box: box, radii: content.radii, color: shadow.color, offsetX: shadow.offsetX, offsetY: shadow.offsetY, spread: shadow.spread, blur: shadow.blur))
+            }
         }
 
         let clipped = configuration.hasRoundedCorners
@@ -125,7 +134,9 @@ package final class StyledBox: Container {
         }
 
         if let paint = StyledBox.paint(backgroundColor, configuration.backgroundGradientColors, configuration.backgroundGradientAngle, box) {
-            target.drawRectangle(at: .zero, size: box.size, paint: CanvasPaint(paint))
+            ArtifactTag.paint(.Background, in: pageContext, on: target) {
+                target.drawRectangle(at: .zero, size: box.size, paint: CanvasPaint(paint))
+            }
         }
 
         child.draw(available)
@@ -141,7 +152,9 @@ package final class StyledBox: Container {
         let outer = expanded(content, by: alignment)
         let inner = expanded(content, by: alignment - 1)
         if let paint = StyledBox.paint(borderColor, configuration.borderGradientColors, configuration.borderGradientAngle, outer.rect) {
-            target.drawComplexBorder(inner: inner, outer: outer, paint: CanvasPaint(paint))
+            ArtifactTag.paint(.Layout, in: pageContext, on: target) {
+                target.drawComplexBorder(inner: inner, outer: outer, paint: CanvasPaint(paint))
+            }
         }
     }
 

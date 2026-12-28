@@ -241,15 +241,22 @@ extension DocumentSource {
     package fn render(to canvas: any DocumentCanvas, settings: DocumentSettings, container: DocumentContainer, rasterOutput: Bool = false) throws(DocumentError) {
         compose(container)
         try container.composeErrors.check()
+        // Only a file has a structure.
+        let isTagged = settings.isTagged && !rasterOutput
+        container.isTagged = isTagged
         let fonts = DocumentFonts(container.fonts)
         let images = ImageDefaults(images: container.images, rasterDpi: settings.imageRasterDpi, quality: settings.imageCompressionQuality, isRasterOutput: rasterOutput)
         for page in container.pages {
             DocumentGenerator.applyContentDirection(page, page.contentDirection ?? settings.contentDirection)
             DefaultTextStyle.apply(to: page, inherited: .default, fonts: fonts)
             images.apply(to: page)
+            if isTagged {
+                SemanticParagraphs.All.apply(to: page)
+            }
         }
 
-        let options = Settings.generationOptions()
+        var options = Settings.generationOptions()
+        options.semantics = rasterOutput ? .None : (isTagged ? .Everything : .Headings)
         if let merged = self as? MergedDocument {
             var parts: Element[] = []
             for part in container.parts {

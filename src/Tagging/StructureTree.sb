@@ -1,0 +1,384 @@
+module Pdf.Tagging
+
+import Sable.IO
+import Pdf.Cos
+
+/// A document's structure tree as it is written into a file (ISO 32000-1
+/// 14.7): what is drawn is given to its elements page by page, and
+/// `write(to:)` writes the elements, each with its content, once the last
+/// page is drawn.
+///
+/// - Content of an element is a marked-content sequence of a page, numbered
+///   from 0 on each. Content of no element is the root's: nothing drawn may
+///   be neither tagged nor an artifact (ISO 14289-1 7.1).
+/// - An element's content and the elements in it are written in the order
+///   they were drawn, the elements among themselves in the tree's.
+/// - An element with nothing in it is left out, but for the cells of a
+///   table: a row keeps its columns.
+///
+/// ```sable
+/// import Sable.Text
+///
+/// let root = SemanticTreeNode(1, .Document)
+/// root.addChild(SemanticTreeNode(2, .P))
+/// let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+/// let page = try! writer.reserve()
+/// let tree = StructureTree(root)
+/// tree.beginPage(page)
+/// assert(tree.addContent(owner: 2) == (type: StructureType.P, mcid: 0))
+/// assert(tree.endPage() == 0)
+/// _ = try! tree.write(to: writer)
+/// try! writer.write(.Dictionary(CosDictionary()), as: page)
+/// try! writer.finish(root: page, info: none)
+/// let file = String.fromUtf8Lossy(writer.sink.bytes)
+/// assert(file.contains("/Type/StructElem/S/P/P 3 0 R/Pg 1 0 R/K 0>>"))
+/// ```
+public final class StructureTree {
+    // The elements, each after the one it is in, and where that is; the root
+    // is in none.
+    let nodes: SemanticTreeNode[]
+    let parents: Int[]
+    let places: [Int: Int]
+
+    // What each element holds beside elements, in the order it was drawn.
+    var content: StructureContent[][]
+
+    // What the parent tree leads to, by its keys from 0 on: the elements of
+    // a page's sequences, or that of an annotation.
+    var entries: StructureParent[] = []
+
+    var page: ObjectReference? = none
+    var sequences: Int[] = []
+    var order = 0
+
+    /// The tree below the root, with nothing drawn yet.
+    public init(_ root: SemanticTreeNode) {
+        var nodes: SemanticTreeNode[] = []
+        var parents: Int[] = []
+        var places: [Int: Int] = [:]
+        var waiting = [(node: root, parent: -1)]
+        while !waiting.isEmpty {
+            let next = waiting.removeLast()
+            let place = nodes.count
+            nodes.append(next.node)
+            parents.append(next.parent)
+            places[next.node.nodeId] = place
+            var index = next.node.children.count
+            while index > 0 {
+                index -= 1
+                waiting.append((node: next.node.children[index], parent: place))
+            }
+        }
+
+        self.nodes = nodes
+        self.parents = parents
+        self.places = places
+        self.content = StructureContent[][](repeating: [], count: nodes.count)
+    }
+
+    // ---- Drawing -------------------------------------------------------------
+
+    /// What is drawn from now on is on the page.
+    public fn beginPage(_ reference: ObjectReference) {
+        page = reference
+        sequences = []
+    }
+
+    /// The next place in the order content is drawn in.
+    public fn nextOrder() -> Int {
+        order += 1
+        return order
+    }
+
+    /// A marked-content sequence of the page given to the element with the
+    /// node id, or to the root where none has it: the type and the number it
+    /// is marked with.
+    public fn addContent(owner id: Int) -> (type: StructureType, mcid: Int) {
+        let place = places[id] ?? 0
+        let mcid = sequences.count
+        sequences.append(place)
+        content[place].append(StructureContent(order: nextOrder(), page: page!, item: .Sequence(mcid)))
+        return (type: nodes[place].type, mcid: mcid)
+    }
+
+    /// The page is drawn: its key in the parent tree (`/StructParents`), or
+    /// none where nothing on it is of an element.
+    public fn endPage() -> Int? {
+        if sequences.isEmpty {
+            return none
+        }
+
+        entries.append(.Page(sequences))
+        sequences = []
+        return entries.count - 1
+    }
+
+    /// An annotation given to the element with the node id, at the place in
+    /// the order: its key in the parent tree (`/StructParent`).
+    public fn addAnnotation(_ annotation: ObjectReference, on page: ObjectReference, owner id: Int, order: Int) -> Int {
+        let place = places[id] ?? 0
+        content[place].append(StructureContent(order: order, page: page, item: .Annotation(annotation)))
+        entries.append(.Element(place))
+        return entries.count - 1
+    }
+
+    // ---- Writing -------------------------------------------------------------
+
+    /// Writes the tree, and returns its root, for the catalog's
+    /// `/StructTreeRoot`.
+    public fn write<W: Writer>(to writer: CosWriter<W>) throws(CosError) -> ObjectReference {
+        for place in 0..<nodes.count {
+            content[place].sort(by: { a, b in a.order < b.order })
+        }
+
+        let first = firstOrders()
+        let root = try writer.reserve()
+        var references: ObjectReference?[] = []
+        for place in 0..<nodes.count {
+            references.append(place == 0 || first[place] != none ? try writer.reserve() : none)
+        }
+
+        // The elements in each, kept apart from `children`, which has those
+        // left out as well.
+        var inside = Int[][](repeating: [], count: nodes.count)
+        for place in 1..<nodes.count {
+            if references[place] != none {
+                inside[parents[place]].append(place)
+            }
+        }
+
+        let named = identified()
+        for place in 0..<nodes.count {
+            if let reference = references[place] {
+                let parent = place == 0 ? root : references[parents[place]]!
+                try writer.write(.Dictionary(element(place, parent, kids: inside[place], first, references, named: named[place])), as: reference)
+            }
+        }
+
+        var dictionary = CosDictionary()
+        dictionary.set(.Type, .name("StructTreeRoot"))
+        dictionary.set(CosName("K"), .Reference(references[0]!))
+        dictionary.set(CosName("ParentTree"), .Reference(try parentTree(references, to: writer)))
+        dictionary.set(CosName("ParentTreeNextKey"), .Integer(entries.count as I64))
+        var names: (id: Int, element: ObjectReference)[] = []
+        for place in 0..<nodes.count {
+            if named[place], let reference = references[place] {
+                names.append((id: nodes[place].nodeId, element: reference))
+            }
+        }
+
+        if !names.isEmpty {
+            // The identifiers are as long as one another, so the order of
+            // the numbers is that of the bytes (7.9.6).
+            names.sort(by: { a, b in a.id < b.id })
+            var pairs = CosArray()
+            for name in names {
+                pairs.append(StructureTree.identifier(name.id))
+                pairs.append(.Reference(name.element))
+            }
+
+            var tree = CosDictionary()
+            tree.set(CosName("Names"), .Array(pairs))
+            dictionary.set(CosName("IDTree"), .Dictionary(tree))
+        }
+
+        try writer.write(.Dictionary(dictionary), as: root)
+        return root
+    }
+
+    // When the first content of each element or of one in it was drawn; none
+    // of an element left out.
+    fn firstOrders() -> Int?[] {
+        var first = Int?[](repeating: none, count: nodes.count)
+        var place = nodes.count
+        while place > 0 {
+            place -= 1
+            if let own = content[place].first {
+                first[place] = first[place] == none ? own.order : own.order.min(other: first[place]!)
+            } else if first[place] == none && (nodes[place].type == .TD || nodes[place].type == .TH) {
+                // Last of what its row holds: it has no place of its own.
+                first[place] = .max
+            }
+
+            if place > 0, let mine = first[place] {
+                let parent = parents[place]
+                first[parent] = first[parent] == none ? mine : mine.min(other: first[parent]!)
+            }
+        }
+
+        return first
+    }
+
+    // Whether each element is named by an attribute of another.
+    fn identified() -> Bool[] {
+        var named = Bool[](repeating: false, count: nodes.count)
+        for node in nodes {
+            for attribute in node.attributes {
+                if case .NodeIds(let ids) = attribute.value {
+                    for id in ids {
+                        if let place = places[id] {
+                            named[place] = true
+                        }
+                    }
+                }
+            }
+        }
+
+        return named
+    }
+
+    fn element(_ place: Int, _ parent: ObjectReference, kids inside: Int[], _ first: Int?[], _ references: ObjectReference?[], named: Bool) -> CosDictionary {
+        let node = nodes[place]
+        var dictionary = CosDictionary()
+        dictionary.set(.Type, .name("StructElem"))
+        dictionary.set(CosName("S"), .name(node.type.name))
+        dictionary.set(CosName("P"), .Reference(parent))
+        if named {
+            dictionary.set(.ID, StructureTree.identifier(node.nodeId))
+        }
+
+        if let text = node.alt {
+            dictionary.set(CosName("Alt"), .text(text))
+        }
+
+        if let language = node.lang {
+            dictionary.set(CosName("Lang"), .text(language))
+        }
+
+        if let attributes = attributes(of: node) {
+            dictionary.set(CosName("A"), attributes)
+        }
+
+        let own = content[place]
+        if let start = own.first {
+            dictionary.set(CosName("Pg"), .Reference(start.page))
+        }
+
+        var kids = CosArray()
+        var next = 0
+        for child in inside {
+            while next < own.count && own[next].order < first[child]! && first[child]! != .max {
+                kids.append(own[next].object(on: own[0].page))
+                next += 1
+            }
+
+            kids.append(.Reference(references[child]!))
+        }
+
+        while next < own.count {
+            kids.append(own[next].object(on: own[0].page))
+            next += 1
+        }
+
+        if kids.count == 1 {
+            dictionary.set(CosName("K"), kids[0])
+        } else if !kids.isEmpty {
+            dictionary.set(CosName("K"), .Array(kids))
+        }
+
+        return dictionary
+    }
+
+    // The attributes, those of one owner together (14.7.5).
+    fn attributes(of node: SemanticTreeNode) -> CosObject? {
+        var lists = CosArray()
+        for owner in [AttributeOwner.Layout, .Table] {
+            var list = CosDictionary()
+            list.set(CosName("O"), .name(owner.name))
+            for attribute in node.attributes {
+                if attribute.owner != owner {
+                    continue
+                }
+
+                match attribute.value {
+                    case .Integer(let value)  => list.set(CosName(attribute.name), .Integer(value as I64))
+                    case .Number(let value)   => list.set(CosName(attribute.name), .number(F64(value)))
+                    case .Name(let value)     => list.set(CosName(attribute.name), .name(value))
+                    case .Numbers(let values) => list.set(CosName(attribute.name), .Array(.numbers(values.map { F64($0) })))
+                    case .NodeIds(let ids)    => list.set(CosName(attribute.name), .Array(CosArray(ids.map { StructureTree.identifier($0) })))
+                }
+            }
+
+            if list.count > 1 {
+                lists.append(.Dictionary(list))
+            }
+        }
+
+        if lists.isEmpty {
+            return none
+        }
+
+        return lists.count == 1 ? lists[0] : .Array(lists)
+    }
+
+    // The number tree from a key to what it leads to (14.7.4.4).
+    fn parentTree<W: Writer>(_ references: ObjectReference?[], to writer: CosWriter<W>) throws(CosError) -> ObjectReference {
+        var numbers = CosArray()
+        for key in 0..<entries.count {
+            numbers.append(.Integer(key as I64))
+            match entries[key] {
+                case .Element(let place) => numbers.append(.Reference(references[place]!))
+                case .Page(let places) => {
+                    let list = try writer.reserve()
+                    try writer.write(.Array(CosArray(places.map { CosObject.Reference(references[$0]!) })), as: list)
+                    numbers.append(.Reference(list))
+                }
+            }
+        }
+
+        var tree = CosDictionary()
+        tree.set(CosName("Nums"), .Array(numbers))
+        let reference = try writer.reserve()
+        try writer.write(.Dictionary(tree), as: reference)
+        return reference
+    }
+
+    // What an element is named by in the file, from its node id.
+    static fn identifier(_ id: Int) -> CosObject {
+        let digits = "\(id)"
+        let text = "node" + "0".repeated(10 - digits.count.min(other: 10)) + digits
+        return .String(CosString(bytes: text.utf8.toArray()))
+    }
+}
+
+// Something an element holds that is no element.
+struct StructureContent {
+    let order: Int
+    let page: ObjectReference
+    let item: StructureItem
+
+    // As a kid of an element whose page is the one given (14.7.4.2, .3).
+    fn object(on known: ObjectReference) -> CosObject {
+        match item {
+            case .Sequence(let mcid) => {
+                if page == known {
+                    return .Integer(mcid as I64)
+                }
+
+                var dictionary = CosDictionary()
+                dictionary.set(.Type, .name("MCR"))
+                dictionary.set(CosName("Pg"), .Reference(page))
+                dictionary.set(CosName("MCID"), .Integer(mcid as I64))
+                return .Dictionary(dictionary)
+            }
+            case .Annotation(let annotation) => {
+                var dictionary = CosDictionary()
+                dictionary.set(.Type, .name("OBJR"))
+                dictionary.set(CosName("Pg"), .Reference(page))
+                dictionary.set(CosName("Obj"), .Reference(annotation))
+                return .Dictionary(dictionary)
+            }
+        }
+    }
+}
+
+union StructureItem {
+    Sequence(Int)
+    Annotation(ObjectReference)
+}
+
+// What a key of the parent tree leads to.
+union StructureParent {
+    Page(Int[])
+    Element(Int)
+}

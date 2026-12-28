@@ -1,6 +1,8 @@
 module Pdf.Text
 
 import Pdf.Layout
+import Pdf.Canvas
+import Pdf.Tagging.{ MarkedContentOwner }
 import Sable.Drawing.{ PointF, RectF, SizeF }
 import Sable.Text
 
@@ -17,7 +19,7 @@ import Sable.Text
 /// let plan = block.measure(Size(width: 200, height: 20))
 /// assert(plan.type == .PartialRender && plan.height > 14 && plan.height < 15)
 /// ```
-package final class TextBlock: Element, Stateful, PageContextAware, ContentDirectionAware, TextStyleAware {
+package final class TextBlock: Element, Stateful, PageContextAware, ContentDirectionAware, TextStyleAware, ParagraphContent {
     static let noLineMessage = "The available space is not sufficient to render even a single line of text."
 
     /// What it is made of.
@@ -100,7 +102,11 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
     // A page number is another on the next page.
     package override fn applyCaching() -> Bool => super.applyCaching() && !hasPageNumber
 
-    var hasPageNumber: Bool => spans.contains { $0.isPageNumber }
+    /// What a heading or a link it is in is called.
+    package var paragraphText: String => text
+
+    /// Whether a page number is in it.
+    package var hasPageNumber: Bool => spans.contains { $0.isPageNumber }
 
     package fn applyTextStyle(_ inherited: TextStyle, fonts: DocumentFonts) {
         self.inherited = inherited
@@ -225,6 +231,9 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
         let elements = self.elements
         let hasContent = !elements.isEmpty || spans.contains { !$0.text.isEmpty }
         var boxes = 0
+        // Links are kept apart from the text beside them, so that each can
+        // be an element of its own.
+        var links = 0
         if hasContent {
             indent(&builder, &boxes)
         }
@@ -243,13 +252,14 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
                     let start = builder.length
                     let style = span.style.resolved(in: inherited)
                     var first = true
+                    links += span.isLink ? 1 : 0
                     for line in TextBlock.lines(of: span.text) {
                         if !first {
                             breakLine(&builder, &boxes, style)
                         }
 
                         first = false
-                        builder.addText(line, style: style)
+                        builder.addText(line, style: style, tag: span.isLink ? links : 0)
                     }
 
                     span.range = String.Index(utf8Offset: start)..<String.Index(utf8Offset: builder.length)
@@ -423,11 +433,26 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
             target.translate(PointF(x: 0, y: -top))
         }
 
-        paragraph.paint(on: target, lines: taken)
+        // In a tagged document each link is a `Link` in the paragraph; in an
+        // artifact there is none.
+        let tree = pageContext.semantics
+        let isTagged = tree?.isTagged == true && target.kind != .Discard
+        let isArtifact = isTagged && tree?.isCurrentContentArtifact == true
+        var owners: MarkedContentOwner[] = []
+        if isTagged && !isArtifact {
+            for span in spans {
+                if let holder = span.holder {
+                    owners.append(.Node(holder.register(in: tree!).nodeId))
+                }
+            }
+        }
+
+        paragraph.paint(on: target, lines: taken, owner: owners.isEmpty ? none : { tag in tag > 0 ? owners[tag - 1] : none })
         if isPart {
             target.clipRectangle(RectF(x: 0, y: top, width: available.width, height: bottom - top))
         }
 
+        var link = 0
         for item in items {
             match item {
                 case .Element(let item) => {
@@ -440,7 +465,19 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
                     item.element.draw(item.size)
                     target.translate(PointF(x: -rect.x, y: -rect.y))
                 }
-                case .Span(let span) => drawLinks(span, paragraph, top, bottom)
+                case .Span(let span) => {
+                    if !span.isLink || isArtifact {
+                        continue
+                    }
+
+                    if owners.isEmpty {
+                        drawLinks(span, paragraph, top, bottom)
+                    } else {
+                        target.withSemanticOwner(owners[link]) { drawLinks(span, paragraph, top, bottom) }
+                    }
+
+                    link += 1
+                }
             }
         }
 
@@ -457,9 +494,8 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
 
     // The areas of a link that are between the two heights.
     fn drawLinks(_ span: TextBlockSpan, _ paragraph: Paragraph, _ top: F32, _ bottom: F32) {
-        match span.kind {
-            case .Plain, .PageNumber(_) => return
-            default                     => { }
+        if case .SectionLink(let name) = span.kind {
+            pageContext.linkSection(name)
         }
 
         let target = canvas!

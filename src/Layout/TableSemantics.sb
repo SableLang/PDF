@@ -1,0 +1,139 @@
+module Pdf.Layout
+
+import Pdf.Canvas
+import Pdf.Tagging
+
+/// How one part of a table is put into the structure tree (QuestPDF
+/// `Table.RegisterSemanticTree`): its rows, its cells, and which cells are
+/// the headers of which. `Container.table(_:)` gives each of its parts one.
+///
+/// A cell of the header, and one of the body marked
+/// `semanticHorizontalHeader()`, is a `TH`; any other a `TD`. In a table
+/// where no cell spans rows or columns each `TH` says which way it heads
+/// (`Scope`); in any other every cell lists its headers (`Headers`): those
+/// above it in its columns, and those before it in its rows.
+///
+/// It is done once, where the table is first drawn, and only straight in a
+/// `semanticTable()`: a table that only places content is none to a reader.
+///
+/// ```sable
+/// let part = TableSemantics(.TBody, hasSpans: false, headers: [])
+/// assert(part.type == .TBody && !part.isRegistered)
+/// ```
+package final class TableSemantics {
+    /// Which part of the table it is: `THead`, `TBody` or `TFoot`.
+    package let type: StructureType
+
+    /// Whether a cell of the table's header or body spans rows or columns.
+    package let hasSpans: Bool
+
+    /// The cells of the table's header, for its body.
+    package let headers: TableCellContainer[]
+
+    /// Whether the cells are in the tree.
+    package private(set) var isRegistered = false
+
+    /// A part that is in no tree yet.
+    package init(_ type: StructureType, hasSpans: Bool, headers: TableCellContainer[]) {
+        self.type = type
+        self.hasSpans = hasSpans
+        var ordered = headers
+        ordered.sort(by: TableSemantics.isBefore)
+        self.headers = ordered
+    }
+
+    /// Puts the cells into the tree, unless they are in it or are not to be.
+    package fn register(_ cells: TableCellContainer[], in context: PageContext, on canvas: any DrawingCanvas) {
+        let part = SemanticNodeHolder(type)
+        guard let tree = part.manager(in: context, on: canvas), !isRegistered && !cells.isEmpty && tree.peek()?.type == .Table else {
+            return
+        }
+
+        isRegistered = true
+        tree.push(part.register(in: tree))
+        var ordered = cells
+        ordered.sort(by: TableSemantics.isBefore)
+        var index = 0
+        while index < ordered.count {
+            let row = ordered[index].rowNumber
+            tree.push(SemanticNodeHolder(.TR).register(in: tree))
+            while index < ordered.count && ordered[index].rowNumber == row {
+                add(ordered[index], to: tree)
+                index += 1
+            }
+
+            tree.pop()
+        }
+
+        tree.pop()
+        if type == .TFoot {
+            return
+        }
+
+        if hasSpans {
+            listHeaders(ordered)
+        } else {
+            nameScopes(ordered)
+        }
+    }
+
+    // Whether one cell is read before another: by its row, then its column.
+    static fn isBefore(_ a: TableCellContainer, _ b: TableCellContainer) -> Bool {
+        return a.rowNumber < b.rowNumber || (a.rowNumber == b.rowNumber && a.columnNumber < b.columnNumber)
+    }
+
+    fn add(_ cell: TableCellContainer, to tree: SemanticTreeManager) {
+        let holder = SemanticNodeHolder(type == .THead || (type == .TBody && cell.isHorizontalHeader) ? .TH : .TD)
+        let node = holder.register(in: tree)
+        if cell.spannedColumns > 1 {
+            node.addAttribute(SemanticAttribute(.Table, "ColSpan", .Integer(cell.spannedColumns)))
+        }
+
+        if cell.spannedRows > 1 {
+            node.addAttribute(SemanticAttribute(.Table, "RowSpan", .Integer(cell.spannedRows)))
+        }
+
+        cell.holder = holder
+    }
+
+    fn nameScopes(_ cells: TableCellContainer[]) {
+        for cell in cells {
+            guard let node = cell.holder?.node, node.type == .TH else {
+                continue
+            }
+
+            let scope = type == .TBody ? "Row" : (cell.isHorizontalHeader ? "Both" : "Column")
+            node.addAttribute(SemanticAttribute(.Table, "Scope", .Name(scope)))
+        }
+    }
+
+    // The headers of each cell. Those of a header cell are the ones above
+    // it, of a body cell the header's in its columns and then the ones
+    // before it in its rows.
+    fn listHeaders(_ cells: TableCellContainer[]) {
+        let above = type == .THead ? cells : headers
+        let beside = type == .TBody ? cells.filter { $0.isHorizontalHeader } : []
+        for cell in cells {
+            var ids: Int[] = []
+            for header in above {
+                if type == .THead && header.rowNumber >= cell.rowNumber {
+                    break
+                }
+
+                if let id = header.holder?.node?.nodeId, header.columnNumber <= cell.lastColumn && cell.columnNumber <= header.lastColumn {
+                    ids.append(id)
+                }
+            }
+
+            for header in beside {
+                if let id = header.holder?.node?.nodeId, header.columnNumber < cell.columnNumber && header.rowNumber <= cell.lastRow && cell.rowNumber <= header.lastRow {
+                    ids.append(id)
+                }
+            }
+
+            if !ids.isEmpty {
+                cell.holder?.node?.addAttribute(SemanticAttribute(.Table, "Headers", .NodeIds(ids)))
+            }
+        }
+    }
+}

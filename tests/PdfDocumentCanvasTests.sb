@@ -177,6 +177,7 @@ fn aLinksRectangleFollowsRotationScaleAndMirroring() {
     canvas.translate(PointF(x: 10, y: 10))
     canvas.scale(x: 2, y: 3)
     canvas.drawSectionLink(size: SizeF(width: 10, height: 5), name: "scaled", description: none)
+    canvas.drawSection("scaled")
     canvas.restore()
     canvas.save()
     // Right to left: the content mirrored about x = 100.
@@ -397,7 +398,7 @@ fn everyCommand(compress: Bool) -> U8[] {
         canvas.drawImage(photo, size: SizeF(width: 32, height: 32))
         canvas.drawSvgPath("M0 40 C10 30 20 50 30 40 Q 40 30 50 40 Z", color: .rgba(0.2, 0.4, 0.6))
         canvas.drawSection("section-\(size.width)")
-        canvas.drawSectionLink(size: SizeF(width: 30, height: 10), name: "section-300", description: none)
+        canvas.drawSectionLink(size: SizeF(width: 30, height: 10), name: "section-\(size.width)", description: none)
         canvas.restore()
         canvas.save()
         canvas.clipOverflowArea(availableSpace: RectF(x: 10, y: 220, width: 50, height: 20), requiredSpace: RectF(x: 10, y: 220, width: 80, height: 40))
@@ -465,8 +466,8 @@ fn theSameDocumentIsTheSameBytesSeriallyAndInParallel() {
 
 @test
 fn aSectionMarkIsNoAnnotation() {
-    expect(PdfDocumentCanvas<MemoryStream>.annotation(.Section(name: "a", position: PointF.zero), page: ObjectReference(number: 1), height: 10) == none)
-    let link = PdfDocumentCanvas<MemoryStream>.annotation(.SectionLink(area: RectF(x: 0, y: 0, width: 1, height: 1), name: "a", description: "to a"), page: ObjectReference(number: 1), height: 10)!
+    expect(CanvasMark.Section(name: "a", position: PointF.zero).link == none)
+    let link = CanvasMark.SectionLink(area: RectF(x: 0, y: 0, width: 1, height: 1), corners: [], name: "a", description: "to a").link!.dictionary(on: ObjectReference(number: 1), height: 10)
     expect(link.get(CosName("Contents"))!.stringValue!.textValue == "to a")
     expect(PdfDocumentCanvas<MemoryStream>.destination(page: ObjectReference(number: 2), at: PointF(x: 0.5, y: 1.25), height: 10) == .Array(CosArray([.Reference(ObjectReference(number: 2)), .name("XYZ"), .Real(0.5), .Real(8.75), .Null])))
 }

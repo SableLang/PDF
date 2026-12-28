@@ -1,0 +1,32 @@
+module ArtifactKindTests
+
+// ArtifactKind: QuestPDF's ids, and the property lists of ISO 32000-1
+// Table 330.
+
+import Sable.Testing
+import Pdf.Cos
+import Pdf.Tagging
+
+@test
+fn theIdsAreQuestPdfs() {
+    expect(ArtifactKind.all.map { $0.ownerId } == [-1, -2, -3, -4, -5, -6, -7, -8])
+    for kind in ArtifactKind.all {
+        expect(ArtifactKind.from(ownerId: kind.ownerId) == kind)
+    }
+
+    expect(ArtifactKind.from(ownerId: 0) == none && ArtifactKind.from(ownerId: 3) == none && ArtifactKind.from(ownerId: -9) == none && ArtifactKind.from(ownerId: .min) == none)
+}
+
+@test
+fn thePropertyListsAreTheStandards() {
+    let written = ArtifactKind.all.map { kind in
+        guard let list = kind.properties else {
+            return "-"
+        }
+
+        let subtype = list.name(.Subtype).map { "/\($0.text)" } ?? ""
+        return "\(list.name(.Type)!.text)\(subtype)"
+    }
+
+    expect(written == ["-", "Pagination", "Pagination/Header", "Pagination/Footer", "Pagination/Watermark", "Layout", "Page", "Background"])
+}

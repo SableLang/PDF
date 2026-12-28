@@ -1,5 +1,7 @@
 module Pdf.Layout
 
+import Pdf.Tagging.{ ArtifactKind }
+
 /// Content drawn again on every page (QuestPDF `RepeatContent`): what
 /// `repeat()` attaches, and what puts a repeating header or footer on every
 /// page.
@@ -13,10 +15,9 @@ module Pdf.Layout
 /// `ensureSpace(_:)` and `keepTogether()` do not postpone again. Its own
 /// flag resets only on a hard reset.
 ///
-/// Waiting on other issues: text and lazy content inside are told to keep
-/// what they built, since they will be drawn again (#41, #51); and with
-/// tagging, copies after the first are drawn as pagination artifacts of
-/// `context`'s kind (#52).
+/// Text and lazy content inside are told to keep what they built, since they
+/// will be drawn again; and in a tagged document, copies after the first are
+/// drawn as pagination artifacts of `context`'s kind.
 ///
 /// ```sable
 /// let element = RepeatContent()
@@ -27,7 +28,10 @@ module Pdf.Layout
 /// element.resetState(hard: true)
 /// assert(!element.isFullyRendered)
 /// ```
-package final class RepeatContent: Container, Stateful {
+package final class RepeatContent: Container, Stateful, PageContextAware {
+    /// The page context of the document being generated.
+    package var pageContext = PageContext()
+
     /// What is repeated.
     package let context: RepeatContextType
 
@@ -66,7 +70,12 @@ package final class RepeatContent: Container, Stateful {
     package override fn draw(_ available: Size) {
         keepContent()
         let plan = child.measure(available)
-        child.draw(available)
+        if isFullyRendered {
+            ArtifactTag.draw(artifactKind, in: pageContext, on: canvas!) { child.draw(available) }
+        } else {
+            child.draw(available)
+        }
+
         if plan.type == .FullRender {
             child.resetStatefulElements(hard: false)
             isFullyRendered = true
@@ -74,6 +83,18 @@ package final class RepeatContent: Container, Stateful {
     }
 
     /// Forgets the content was drawn only on a hard reset.
+    // What it is on the pages after the first it is drawn whole on, in a
+    // tagged document: said once, and an artifact from then on.
+    var artifactKind: ArtifactKind {
+        get {
+            return match context {
+                case .PageHeader => .PaginationHeader
+                case .PageFooter => .PaginationFooter
+                case .Other      => .Pagination
+            }
+        }
+    }
+
     package fn resetState(hard: Bool) {
         if hard {
             isFullyRendered = false

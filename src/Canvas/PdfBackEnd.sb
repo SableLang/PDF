@@ -9,6 +9,7 @@ import Pdf.Cos
 import Pdf.Fonts.{ EmbeddedGlyph }
 import Pdf.Content
 import Pdf.Images.{ EmbeddedImage, ImageEmbedder }
+import Pdf.Tagging.{ ArtifactKind }
 import Sable.Text
 
 /// Plays recorded pages into a PDF file (#33): the PDF back end beside
@@ -28,7 +29,7 @@ import Sable.Text
 /// | `DrawImage` | an image XObject through `Pdf.Images`' `ImageEmbedder`, each image once, placed with `cm` and `Do` (8.9.4) |
 /// | `DrawShadow` | unblurred, its path filled; blurred, an image of its colour whose `/SMask` is its coverage rasterised at `rasterDpi` (11.6.5.3) |
 /// | `DrawGlyphs` | `BT`, `Tf`, `Tm`, `TJ`, `ET` in the font `fonts` gives, with `/ActualText` where a cluster is not one glyph of one character (9.4, 14.9.4) |
-/// | `PushMarker` / `PopMarker` | nothing yet: marked content is #21's |
+/// | `PushMarker` / `PopMarker` | with a `ContentMarking`, `BDC` / `EMC` around what is drawn between them (14.6); nothing without |
 ///
 /// The page is the canvas's, y down from the top left, under the flip the
 /// content stream begins with (8.3.2.3); an image, drawn as the unit square,
@@ -126,18 +127,145 @@ public final class PdfBackEnd<W: Writer> {
 
     /// Every command of the list written into the content stream, in
     /// order, on a page of the size; the list must be balanced. Shared
-    /// objects it needs are held until `writeShared()`.
-    public fn replay(_ list: DrawList, into content: ContentWriter, page: SizeF) throws {
+    /// objects it needs are held until `writeShared()`. With a marking, what
+    /// is drawn is marked as whose it is.
+    public fn replay(_ list: DrawList, into content: ContentWriter, page: SizeF, marking: ContentMarking? = none) throws {
         precondition(list.isBalanced, "a list whose pushes and pops do not pair up cannot be played back")
         writers = [content]
         levels = []
         matrix = .identity
         area = RectF(x: 0, y: 0, width: page.width, height: page.height)
-        for index in 0..<list.count {
-            try play(list.command(at: index), list)
+        if let marks = marking {
+            try playMarked(list, marks)
+        } else {
+            for index in 0..<list.count {
+                try play(list.command(at: index), list)
+            }
         }
 
         writers = []
+    }
+
+    // Every command, what draws in a marked-content sequence. What a marker
+    // encloses is one sequence where no other marker is in it, so that a
+    // paragraph is not cut at each of its glyph runs' matrices. What is
+    // drawn beside markers is in one of its own, up to the next push or pop:
+    // a sequence ends at the `q` depth it began at. Nothing is marked inside
+    // a form XObject; the sequence is around its `Do`.
+    fn playMarked(_ list: DrawList, _ marking: ContentMarking) throws {
+        marking.beginList()
+        let areas = PdfBackEnd.markedAreas(list)
+        var owners = [0]
+        // How many owners there were when the open sequence's marker was
+        // pushed; 0 of a sequence with no marker of its own.
+        var open: Int? = none
+        for index in 0..<list.count {
+            let command = list.command(at: index)
+            match command {
+                case .PushMarker(let id) => {
+                    if id == CanvasMark.markerId {
+                        marking.mark(owners[owners.count - 1])
+                        owners.append(owners[owners.count - 1])
+                        continue
+                    }
+
+                    if open == 0 {
+                        try marking.end(in: content)
+                        open = none
+                    }
+
+                    owners.append(id)
+                    if let area = areas[index], open == none && writers.count == 1 {
+                        try marking.begin(id, covering: area, in: content)
+                        open = owners.count
+                    }
+                }
+                case .PopMarker => {
+                    if open == 0 || open == owners.count {
+                        try marking.end(in: content)
+                        open = none
+                    }
+
+                    owners.removeLast()
+                }
+                case .FillPath(_, _, _), .StrokePath(_, _, _), .DrawGlyphs(_, _, _, _, _), .DrawImage(_, _, _, _, _), .DrawShadow(_) => {
+                    let owner = owners[owners.count - 1]
+                    if open == none && writers.count == 1 {
+                        try marking.begin(owner, covering: list.bounds(at: index), in: content)
+                        open = 0
+                    }
+
+                    try play(command, list)
+                    if open == 0 && owner == ArtifactKind.Background.ownerId {
+                        // It has a bounding box, which is this drawing's.
+                        try marking.end(in: content)
+                        open = none
+                    }
+                }
+                case .PopLayer, .PopMask => {
+                    let isDrawn = open == none && writers.count == 2
+                    if isDrawn {
+                        try marking.begin(owners[owners.count - 1], covering: area, in: writers[0])
+                    }
+
+                    try play(command, list)
+                    if isDrawn {
+                        try marking.end(in: content)
+                    }
+                }
+                default => {
+                    if open == 0 {
+                        try marking.end(in: content)
+                        open = none
+                    }
+
+                    try play(command, list)
+                }
+            }
+        }
+
+        if open != none {
+            try marking.end(in: content)
+        }
+    }
+
+    // For each marker that encloses drawing and no other owner's marker, by
+    // its command's index, the area it draws in.
+    static fn markedAreas(_ list: DrawList) -> [Int: RectF] {
+        var areas: [Int: RectF] = [:]
+        // The markers open, −1 for one of a mark, and whether another is in
+        // each.
+        var markers: (index: Int, isSplit: Bool)[] = []
+        for index in 0..<list.count {
+            match list.command(at: index) {
+                case .PushMarker(let id) => {
+                    if id == CanvasMark.markerId {
+                        markers.append((index: -1, isSplit: false))
+                        continue
+                    }
+
+                    for at in 0..<markers.count {
+                        markers[at].isSplit = true
+                    }
+
+                    markers.append((index: index, isSplit: false))
+                }
+                case .PopMarker => {
+                    let last = markers.removeLast()
+                    if last.isSplit {
+                        areas.remove(last.index)
+                    }
+                }
+                default => {
+                    let area = list.bounds(at: index)
+                    if let last = markers.last, last.index >= 0 && !area.isEmpty {
+                        areas[last.index] = areas[last.index].map { $0.union(area) } ?? area
+                    }
+                }
+            }
+        }
+
+        return areas
     }
 
     // The path appended to the one being built: `re` for each contour that

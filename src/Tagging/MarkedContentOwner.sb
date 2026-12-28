@@ -1,0 +1,42 @@
+module Pdf.Tagging
+
+/// Whose drawing is: an element of the structure tree, an artifact, or
+/// nobody's. A canvas keeps it as a number, its `semanticNodeId`.
+///
+/// ```sable
+/// assert(MarkedContentOwner.from(id: 7) == .Node(7))
+/// assert(MarkedContentOwner.from(id: -6) == .Artifact(.Layout))
+/// assert(MarkedContentOwner.Artifact(.Background).id == -8 && MarkedContentOwner.None.id == 0)
+/// ```
+@derive(Equatable, Debug)
+public union MarkedContentOwner: Sendable {
+    /// Drawn outside every element.
+    None
+
+    /// The element with the node id.
+    Node(Int)
+
+    /// An artifact of the kind.
+    Artifact(ArtifactKind)
+
+    /// The owner a canvas names by the id. An id below zero that names no
+    /// kind of artifact is an artifact all the same.
+    public static fn from(id: Int) -> MarkedContentOwner {
+        if id == 0 {
+            return .None
+        }
+
+        return id > 0 ? .Node(id) : .Artifact(ArtifactKind.from(ownerId: id) ?? .Other)
+    }
+
+    /// What a canvas names it by.
+    public var id: Int {
+        get {
+            return match self {
+                case .None               => 0
+                case .Node(let id)       => id
+                case .Artifact(let kind) => kind.ownerId
+            }
+        }
+    }
+}

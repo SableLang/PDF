@@ -1,0 +1,164 @@
+module ContentMarkingTests
+
+// ContentMarking and tagged files (#21, #22): every piece of drawing in one
+// sequence, headings in the outline, links in the tree, dead links left out;
+// read back from whole files.
+
+import Sable.Drawing
+import Sable.Testing
+import Sable.Text
+import Pdf
+import Pdf.Canvas
+import Pdf.Content.{ ContentParser }
+import Pdf.Cos
+import Pdf.Layout
+import Pdf.Testing
+import Pdf.Text
+
+fn file(isTagged: Bool = true, _ compose: @escaping (Container) -> Void) -> CosDocument {
+    let document = Document.create { container in
+        container.page { page in
+            page.size(200, 100)
+            page.pageColor(Colors.white)
+            compose(page.content())
+        }
+    }
+
+    document.settings.compressDocument = false
+    document.settings.pdfUaConformance = isTagged ? .PdfUa1 : .None
+    document.metadata.title = "Test"
+    document.metadata.language = "en"
+    return try! .parse(try! document.generatePdf())
+}
+
+fn contentOf(_ page: PageView, in file: CosDocument) -> String {
+    let stream = file.resolve(page.dictionary.get(.Contents)!.referenceValue!)!.streamValue!
+    return .fromUtf8Lossy(stream.data)
+}
+
+// How many operators draw outside every sequence, and how deep sequences
+// nest.
+fn marking(_ content: String) -> (loose: Int, depth: Int) {
+    let operators = try! ContentParser.operators(content.utf8.toArray())
+    var depth = 0
+    var deepest = 0
+    var loose = 0
+    for name in operators {
+        match name {
+            case "BDC", "BMC" => {
+                depth += 1
+                deepest = deepest.max(other: depth)
+            }
+            case "EMC"                                  => depth -= 1
+            case "f", "f*", "S", "Do", "sh", "TJ", "Tj" => loose += depth == 0 ? 1 : 0
+            default                                     => { }
+        }
+    }
+
+    return (loose: loose, depth: deepest)
+}
+
+@test
+fn everythingDrawnIsMarkedOnce() {
+    let read = file { content in
+        content.border(1, Colors.black).background(Colors.Grey.lighten3).padding(5).column { column in
+            column.item().semanticHeading1().text("Totals")
+            column.item().text { text in
+                text.span("See ").underline()
+                text.hyperlink("this", "https://example.com")
+                text.span(" for more")
+            }
+
+            _ = column.item().lineHorizontal(1)
+            column.item().zIndex(3).text("Raised")
+            column.item().semanticFigure("Two boxes").row { row in
+                _ = row.fixedItem(10).height(10).background(Colors.Red.medium)
+                _ = row.fixedItem(10).height(10).background(Colors.Red.medium)
+            }
+        }
+    }
+
+    let content = contentOf(read.pages[0], in: read)
+    let found = marking(content)
+    expect(found.loose == 0 && found.depth >= 1, "\(found) \(content)")
+    expect(content.contains("/Artifact<</Type/Background/BBox[") && content.contains("/Artifact<</Type/Layout>>BDC") && content.contains("/H1<</MCID "))
+    let catalog = read.catalog!
+    expect(catalog.dictionary(CosName("MarkInfo"), resolver: read)?.bool(CosName("Marked")) == true && catalog.contains(CosName("StructTreeRoot")))
+    expect(read.pages[0].dictionary.int(CosName("StructParents")) == 0 && read.pages[0].dictionary.name(CosName("Tabs")) == CosName("S"))
+    let links = read.pages[0].dictionary.array(CosName("Annots"), resolver: read)!
+    expect(links.count == 1 && links[0].resolved(read).dictionaryValue?.int(CosName("StructParent")) == 1)
+    expect(links[0].resolved(read).dictionaryValue?.string(.Contents)?.textValue == "this")
+}
+
+@test
+fn headingsMakeAnOutlineTaggedOrNot() {
+    for isTagged in [false, true] {
+        let read = file(isTagged: isTagged) { content in
+            content.paddingTop(10).column { column in
+                column.item().semanticHeading1().text("Totals")
+                column.item().height(80).text("Words")
+                column.item().semanticHeading3().text("By month")
+            }
+        }
+
+        let root = require(read.catalog!.dictionary(CosName("Outlines"), resolver: read))
+        let first = root.dictionary(CosName("First"), resolver: read)!
+        let inside = first.dictionary(CosName("First"), resolver: read)!
+        expect(root.int(.Count) == 2 && first.string(.Title)?.textValue == "Totals" && inside.string(.Title)?.textValue == "By month")
+        expect(first.array(CosName("Dest"))?[0].referenceValue == read.pages[0].reference && inside.array(CosName("Dest"))?[0].referenceValue == read.pages[read.pages.count - 1].reference)
+        expect(read.catalog!.contains(CosName("StructTreeRoot")) == isTagged)
+        expect(contentOf(read.pages[0], in: read).contains("BDC") == isTagged)
+    }
+}
+
+@test
+fn aDocumentWithoutHeadingsHasNoOutline() {
+    let read = file(isTagged: false) { content in content.text("Words") }
+    expect(!read.catalog!.contains(CosName("Outlines")))
+}
+
+@test
+fn aLinkToNoSectionIsLeftOut() {
+    let read = file { content in
+        content.column { column in
+            column.item().sectionLink("later").text("Later")
+            column.item().sectionLink("never").text("Never")
+            column.item().pageBreak()
+            column.item().section("later").text("Here")
+        }
+    }
+
+    let links = read.pages[0].dictionary.array(CosName("Annots"), resolver: read)!
+    require(links.count == 1)
+    expect(links[0].resolved(read).dictionaryValue?.string(CosName("Dest"))?.textValue == "later")
+}
+
+@test
+fn aLinkToNoSectionIsAnErrorWithDetailedErrors() {
+    let content = Container.detached()
+    content.sectionLink("never").width(10).height(10).solidBlock()
+    var options = GenerationOptions()
+    options.enableDetailedLayoutErrors = true
+    do {
+        _ = try DocumentGenerator.renderDocument(content, to: DiscardDocumentCanvas(), options: options)
+        expect(false)
+    } catch {
+        expect(error.description().contains("The document links to sections it does not have: 'never'."), error.description())
+    }
+}
+
+@test
+fn aFooterLinksOnItsFirstPageOnly() {
+    let read = file { content in
+        let page = content.repeatingFooter { footer in footer.hyperlink("https://example.com").text("Home") }
+        page.column { column in
+            for _ in 0..<3 {
+                column.item().height(60).text("Words")
+            }
+        }
+    }
+
+    expect(read.pages.count == 3)
+    expect(read.pages[0].dictionary.contains(CosName("Annots")) && !read.pages[1].dictionary.contains(CosName("Annots")))
+    expect(contentOf(read.pages[1], in: read).contains("/Artifact<</Type/Pagination/Subtype/Footer>>BDC"))
+}

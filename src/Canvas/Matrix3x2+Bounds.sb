@@ -18,4 +18,26 @@ extension Matrix3x2 {
     /// assert((bounds.x - 40).abs() < 0.0001 && (bounds.width - 10).abs() < 0.0001 && (bounds.height - 20).abs() < 0.0001)
     /// ```
     public fn transformedBounds(of size: SizeF) -> RectF => transform(RectF(x: 0, y: 0, width: size.width, height: size.height))
+
+    /// The corners of a rectangle of the size at the origin, from the bottom
+    /// left counterclockwise, where the matrix turns or skews it; none where
+    /// it stays upright, `transformedBounds(of:)` then being all of it.
+    ///
+    /// ```sable
+    /// let size = SizeF(width: 10, height: 10)
+    /// assert(Matrix3x2.identity.turnedCorners(of: size).isEmpty)
+    /// assert(Matrix3x2(rotation: 0.5).turnedCorners(of: size).count == 4)
+    /// ```
+    public fn turnedCorners(of size: SizeF) -> PointF[] {
+        if (m12 == 0 && m21 == 0) || (m11 == 0 && m22 == 0) {
+            return []
+        }
+
+        return [
+            transform(PointF(x: 0, y: size.height)),
+            transform(PointF(x: size.width, y: size.height)),
+            transform(PointF(x: size.width, y: 0)),
+            transform(PointF.zero),
+        ]
+    }
 }
