@@ -1,0 +1,25 @@
+module Pdf.Testing
+
+import Pdf.{ DocumentMetadata }
+import Sable.Time.{ OffsetDateTime }
+
+extension DocumentMetadata {
+    /// Metadata dated 1 January 2026, not now: for a test that compares a
+    /// document's bytes with those of another made like it.
+    ///
+    /// ```sable
+    /// import Pdf
+    ///
+    /// assert(DocumentMetadata.fixed.creationDate == DocumentMetadata.fixed.modifiedDate)
+    /// assert(DocumentMetadata.fixed !== DocumentMetadata.fixed)
+    /// ```
+    public static var fixed: DocumentMetadata {
+        get {
+            let date = OffsetDateTime.of(year: 2026, month: 1, day: 1, offset: .utc)!
+            let metadata = DocumentMetadata()
+            metadata.creationDate = date
+            metadata.modifiedDate = date
+            return metadata
+        }
+    }
+}

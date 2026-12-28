@@ -81,7 +81,7 @@ public struct CosString: Sendable, Equatable, Hashable {
     }
 
     /// A date (7.9.4), `D:YYYYMMDDHHmmSSOHH'mm'`, in the instant's own
-    /// offset; UTC is written `+00'00'`. Seconds are whole: a fraction is
+    /// offset; UTC is written `Z`. Seconds are whole: a fraction is
     /// dropped, and so are the seconds of an offset.
     ///
     /// ```sable
@@ -95,7 +95,8 @@ public struct CosString: Sendable, Equatable, Hashable {
         let hours = magnitude / 3600
         let minutes = magnitude / 60 % 60
         let year = value.year < 0 ? 0 : (value.year > 9999 ? 9999 : value.year)
-        let text = "D:\(year:04)\(value.month:02)\(value.day:02)\(value.hour:02)\(value.minute:02)\(value.second:02)\(sign)\(hours:02)'\(minutes:02)'"
+        let zone = hours == 0 && minutes == 0 ? "Z" : "\(sign)\(hours:02)'\(minutes:02)'"
+        let text = "D:\(year:04)\(value.month:02)\(value.day:02)\(value.hour:02)\(value.minute:02)\(value.second:02)\(zone)"
         return CosString(bytes: text.utf8.toArray())
     }
 

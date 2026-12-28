@@ -1,6 +1,8 @@
 module Pdf
 
+import Pdf.Conformance.{ ConformanceProfile, PdfALevel }
 import Pdf.Images.{ ImageCompressionQuality }
+import Pdf.Interactive.{ EmbeddedFile }
 import Pdf.Layout.{ ContentDirection }
 
 /// How a document is generated (QuestPDF `DocumentSettings`): the
@@ -19,6 +21,11 @@ import Pdf.Layout.{ ContentDirection }
 /// | `imageCompressionQuality` | `.High` (#20) |
 /// | `imageRasterDpi` | 288, `defaultRasterDpi` × 4 |
 /// | `contentDirection` | `.LeftToRight` |
+/// | `attachments`, `xmpExtensions` | none |
+///
+/// The last two are this library's own: QuestPDF attaches files and extends
+/// the XMP metadata only of a finished file (`DocumentOperation`), so an
+/// electronic invoice takes two steps there and one here (#3, row 51).
 ///
 /// QuestPDF's obsolete `PdfA` flag is not kept.
 ///
@@ -54,6 +61,26 @@ public final class DocumentSettings {
     /// to right by default.
     public var contentDirection: ContentDirection = .LeftToRight
 
+    /// Files within the PDF, each with what it is to the document. PDF/A-3
+    /// asks that every file says so: one that does not is `.Unspecified`
+    /// there. PDF/A-2 allows only PDF/A files.
+    ///
+    /// ```sable
+    /// import Pdf.Interactive
+    /// import Sable.Time
+    ///
+    /// let settings = DocumentSettings()
+    /// settings.pdfAConformance = .PdfA3B
+    /// settings.attachments = [EmbeddedFile(fileName: "factur-x.xml", data: "<a/>".utf8.toArray(), modificationDate: UtcDateTime.unixEpoch, mimeType: "text/xml", relationship: .Alternative)]
+    /// ```
+    public var attachments: EmbeddedFile[] = []
+
+    /// What is put in the PDF's XMP metadata besides the document's own:
+    /// `rdf:Description` elements as XML, which may use the prefix `rdf`
+    /// without declaring it. Under PDF/A, properties of a schema the
+    /// standard does not know need its description (`pdfaExtension:schemas`).
+    public var xmpExtensions: String[] = []
+
     /// The settings by default: QuestPDF's `DocumentSettings.Default` (`default` is
     /// a keyword in Sable), a fresh object every time.
     public init() { }
@@ -66,7 +93,24 @@ public final class DocumentSettings {
     /// settings.pdfAConformance = .PdfA2A
     /// assert(settings.isTagged)
     /// ```
-    public var isTagged: Bool => pdfUaConformance != .None || pdfAConformance.isLevelA
+    public var isTagged: Bool => profile.isTagged
+
+    /// The standards the file claims, as the writer takes them.
+    package var profile: ConformanceProfile {
+        get {
+            let (part, level): (Int?, PdfALevel?) = match pdfAConformance {
+                case .None   => (none, none)
+                case .PdfA2A => (2, .A)
+                case .PdfA2B => (2, .B)
+                case .PdfA2U => (2, .U)
+                case .PdfA3A => (3, .A)
+                case .PdfA3B => (3, .B)
+                case .PdfA3U => (3, .U)
+            }
+
+            return ConformanceProfile(pdfAPart: part, pdfALevel: level, isPdfUa: pdfUaConformance != .None)
+        }
+    }
 
     /// A copy, so that a generation may change one setting without
     /// touching the caller's object.
@@ -85,6 +129,8 @@ public final class DocumentSettings {
         copy.imageCompressionQuality = imageCompressionQuality
         copy.imageRasterDpi = imageRasterDpi
         copy.contentDirection = contentDirection
+        copy.attachments = attachments
+        copy.xmpExtensions = xmpExtensions
         return copy
     }
 }

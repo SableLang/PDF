@@ -1,0 +1,106 @@
+module Pdf.Interactive
+
+import Pdf.Cos
+import Sable.Crypto.{ Insecure }
+import Sable.Time.{ OffsetDateTime, UtcDateTime }
+
+/// A file within a document (ISO 32000-1 7.11.4): its bytes, its name, its
+/// dates and type, and what it is to the document. Give it to a document as
+/// it is generated (`DocumentSettings.attachments`); #30's operations add
+/// one to a finished file.
+///
+/// ```sable
+/// import Sable.Time
+///
+/// let day = UtcDateTime.of(year: 2026, month: 12, day: 4, hour: 9, minute: 0, second: 0)!
+/// let file = EmbeddedFile(fileName: "invoice.xml", data: "<a/>".utf8.toArray(), modificationDate: day, relationship: .Source)
+/// assert(file.key == "invoice.xml" && file.mimeType == "application/xml" && file.creationDate == day)
+/// ```
+@derive(Equatable, Debug)
+public struct EmbeddedFile: Sendable {
+    /// What the document calls it: its place in the list of its files. One
+    /// of the same key takes the place of another.
+    public var key: String
+
+    /// Its bytes.
+    public var data: U8[]
+
+    /// Its name, as it would be saved.
+    public var fileName: String
+
+    /// When it was made.
+    public var creationDate: UtcDateTime
+
+    /// When it was last changed.
+    public var modificationDate: UtcDateTime
+
+    /// Its media type.
+    public var mimeType: String
+
+    /// What it is, for a person to read.
+    public var description: String?
+
+    /// What it is to the document. With one, it is among the document's
+    /// associated files, as PDF/A-3 asks of every file.
+    public var relationship: AttachmentRelationship?
+
+    /// A file: its key is its name unless given, its date of making that of
+    /// its change, and its type its name's (`MimeTypes`).
+    public init(fileName: String, data: U8[], modificationDate: UtcDateTime, creationDate: UtcDateTime? = none, key: String? = none, mimeType: String? = none, description: String? = none, relationship: AttachmentRelationship? = none) {
+        self.key = key ?? fileName
+        self.data = data
+        self.fileName = fileName
+        self.creationDate = creationDate ?? modificationDate
+        self.modificationDate = modificationDate
+        self.mimeType = mimeType ?? MimeTypes.type(ofFile: fileName)
+        self.description = description
+        self.relationship = relationship
+    }
+
+    /// The stream of its bytes (7.11.4, tables 45 and 46), compressed as the
+    /// document's are, with their size, dates and MD5.
+    public var stream: CosStream {
+        get {
+            var parameters = CosDictionary()
+            parameters.set(.Size, .Integer(data.count as I64))
+            parameters.set(.CreationDate, .String(EmbeddedFile.date(creationDate)))
+            parameters.set(.ModDate, .String(EmbeddedFile.date(modificationDate)))
+            parameters.set(CosName("CheckSum"), .String(.binary(Insecure.Md5.hash(data).bytes)))
+            var dictionary = CosDictionary()
+            dictionary.set(.Type, .name("EmbeddedFile"))
+            dictionary.set(.Subtype, .name(mimeType))
+            dictionary.set(CosName("Params"), .Dictionary(parameters))
+            return CosStream(dictionary: dictionary, data: data)
+        }
+    }
+
+    /// The file specification (7.11.3, table 44) naming the stream. `/UF` is
+    /// its name; `/F` the same, with `_` for each character PDFDocEncoding
+    /// has none for.
+    public fn specification(stream: ObjectReference) -> CosDictionary {
+        var plain: U8[] = []
+        for character in fileName {
+            plain.append(PdfDocEncoding.code(character) ?? 0x5F)
+        }
+
+        var files = CosDictionary()
+        files.set(.F, .Reference(stream))
+        files.set(CosName("UF"), .Reference(stream))
+        var dictionary = CosDictionary()
+        dictionary.set(.Type, .name("Filespec"))
+        dictionary.set(.F, .String(CosString(bytes: plain)))
+        dictionary.set(CosName("UF"), .text(fileName))
+        if let description = description {
+            dictionary.set(CosName("Desc"), .text(description))
+        }
+
+        if let relationship = relationship {
+            dictionary.set(CosName("AFRelationship"), .name(relationship.name))
+        }
+
+        dictionary.set(CosName("EF"), .Dictionary(files))
+        return dictionary
+    }
+
+    static fn date(_ value: UtcDateTime) -> CosString => .date(value.withOffset(.utc))
+}

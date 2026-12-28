@@ -1,0 +1,51 @@
+module SrgbProfileTests
+
+// SrgbProfile: the structure ICC.1 asks of a version 2 display profile, and
+// the numbers of IEC 61966-2-1 in it.
+
+import Sable.Testing
+import Sable.Text
+import Pdf.Conformance
+
+let bytes: U8[] = SrgbProfile.bytes
+
+fn word(_ at: Int) -> Int => Int(bytes[at]) << 24 | Int(bytes[at + 1]) << 16 | Int(bytes[at + 2]) << 8 | Int(bytes[at + 3])
+fn text(_ at: Int) -> String => .fromUtf8Lossy(bytes[at..<(at + 4)])
+
+@test
+fn theHeaderIsADisplayProfiles() {
+    expect(word(0) == bytes.count && word(8) == 0x0210_0000)
+    expect(text(12) == "mntr" && text(16) == "RGB " && text(20) == "XYZ " && text(36) == "acsp")
+    expect(word(68) == 0xF6D6 && word(72) == 0x10000 && word(76) == 0xD32D)
+}
+
+@test
+fn everyTagIsWithinTheProfile() {
+    expect(word(128) == 9)
+    var names: String[] = []
+    for index in 0..<9 {
+        let at = 132 + index * 12
+        names.append(text(at))
+        expect(word(at + 4) % 4 == 0 && word(at + 4) >= 240 && word(at + 4) + word(at + 8) <= bytes.count)
+    }
+
+    expect(names == ["desc", "cprt", "wtpt", "rXYZ", "gXYZ", "bXYZ", "rTRC", "gTRC", "bTRC"])
+    expect(text(word(136)) == "desc" && word(140) == 12 + 18 + 78)
+}
+
+@test
+fn thePrimariesAddUpToWhite() {
+    for part in 0..<3 {
+        let sum = [3, 4, 5].reduce(0) { $0 + word(word(132 + $1 * 12 + 4) + 8 + part * 4) }
+        expect((sum - [0xF6D6, 0x10000, 0xD32D][part]).abs() < 32)
+    }
+}
+
+@test
+fn theCurveIsSrgbs() {
+    let curve = word(132 + 6 * 12 + 4)
+    fn level(_ index: Int) -> Int => Int(bytes[curve + 12 + index * 2]) << 8 | Int(bytes[curve + 13 + index * 2])
+    expect(text(curve) == "curv" && word(curve + 8) == 1024 && level(0) == 0 && level(1023) == 65535)
+    // sRGB's 50 per cent is about 21.4 per cent of the light.
+    expect((level(512) - 14_050).abs() < 40, "\(level(512))")
+}

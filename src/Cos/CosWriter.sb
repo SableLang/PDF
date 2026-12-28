@@ -126,6 +126,26 @@ public final class CosWriter<W: Writer> {
     /// the sink.
     public var bytesWritten: Int => flushed + pending.count
 
+    /// The MD5 of everything written so far, what is held for an object
+    /// stream included: what ids within the file are made of, so that the
+    /// same file has the same ones (`/ID` is the MD5 of the whole).
+    ///
+    /// ```sable
+    /// import Sable.IO
+    ///
+    /// let writer = CosWriter(sink: MemoryStream())
+    /// let before = writer.contentDigest
+    /// try! writer.write(.Integer(1), as: try! writer.reserve())
+    /// assert(before.count == 16 && writer.contentDigest != before)
+    /// ```
+    public var contentDigest: U8[] {
+        get {
+            var all = digest
+            all.update(packer.data)
+            return all.finalize().bytes.toArray()
+        }
+    }
+
     /// The next object number, for an object written later: numbers are
     /// given in order from 1, all of generation 0.
     public fn reserve() throws(CosError) -> ObjectReference {

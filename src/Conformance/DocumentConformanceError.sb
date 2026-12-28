@@ -1,0 +1,36 @@
+module Pdf.Conformance
+
+/// What a document lacks to be what its settings ask (#25, #26). QuestPDF
+/// writes such a file and leaves it to a validator to say; here nothing is
+/// written (#3, row 31).
+///
+/// ```sable
+/// assert(DocumentConformanceError.MissingTitle.description().contains("DocumentMetadata.title"))
+/// ```
+@derive(Equatable, Debug)
+public union DocumentConformanceError: Error {
+    /// PDF/UA asks for a title (ISO 14289-1 7.1).
+    MissingTitle
+
+    /// PDF/UA and PDF/A at level A ask for a language (ISO 14289-1 7.2; ISO
+    /// 19005-2 6.7.4).
+    MissingLanguage
+
+    /// PDF/UA asks for a text in place of a figure or a formula (ISO 14289-1
+    /// 7.3, 7.7).
+    MissingAlternativeText(element: String)
+
+    /// PDF/A-2 allows only files that are PDF/A themselves (ISO 19005-2
+    /// 6.8).
+    AttachmentNotAllowed(name: String)
+
+    /// What is missing, and where it is given.
+    public fn description() -> String {
+        return match self {
+            case .MissingTitle                        => "The document has no title, which PDF/UA requires. Set DocumentMetadata.title."
+            case .MissingLanguage                     => "The document has no language, which PDF/UA and PDF/A at level A require. Set DocumentMetadata.language, to 'en-US' for example."
+            case .MissingAlternativeText(let element) => "A \(element) has no alternative text, which PDF/UA requires. Give one to semanticFigure, semanticImage or semanticFormula."
+            case .AttachmentNotAllowed(let name)      => "The attachment '\(name)' is not a PDF file, and PDF/A-2 allows only PDF/A files as attachments. Use PDF/A-3."
+        }
+    }
+}

@@ -1,0 +1,30 @@
+module DocumentInformationTests
+
+// DocumentInformation: the Info dictionary in each encoding, and what XML
+// cannot hold left out.
+
+import Sable.Testing
+import Sable.Time
+import Pdf.Cos
+import Pdf.Metadata
+
+@test
+fn everyValueHasItsEntry() {
+    let date = OffsetDateTime.of(year: 2026, month: 12, day: 4, hour: 17, minute: 49, offset: .hours(1))!
+    let written = DocumentInformation(title: "Übersicht", author: "Ann", subject: "請求書", keywords: "a, b", creator: "Shop", producer: "Pdf", language: "de", creationDate: date, modifiedDate: date).dictionary
+    expect(written.count == 8)
+    expect(written.string(.Title)?.bytes == [0xDC, 0x62, 0x65, 0x72, 0x73, 0x69, 0x63, 0x68, 0x74])
+    expect(written.string(.Subject)?.bytes[0..<4].toArray() == [0xFE, 0xFF, 0x8A, 0xCB])
+    expect(written.string(.Author)?.textValue == "Ann" && written.string(.Keywords)?.textValue == "a, b" && written.string(.Creator)?.textValue == "Shop" && written.string(.Producer)?.textValue == "Pdf")
+    expect(written.string(.CreationDate)?.textValue == "D:20261204174900+01'00'" && written.string(.ModDate) == written.string(.CreationDate))
+}
+
+@test
+fn whatIsNoneIsLeftOut() {
+    expect(DocumentInformation(language: "en").dictionary.count == 0)
+}
+
+@test
+fn controlCharactersAreLeftOut() {
+    expect(DocumentInformation(title: "a\u{0}b\u{1F}c\u{FFFE}\td\r\n").title == "abc\td\r\n")
+}

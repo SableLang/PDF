@@ -1,0 +1,98 @@
+module Pdf.Conformance
+
+import Pdf.Interactive.{ EmbeddedFile }
+import Pdf.Tagging.{ SemanticTreeNode }
+
+/// The standards a file claims, and what follows from them: what the writer
+/// adds, what it may not use, and what the document must have.
+///
+/// ```sable
+/// let profile = ConformanceProfile(pdfAPart: 3, pdfALevel: .B)
+/// assert(profile.isPdfA && !profile.isTagged && !profile.isPdfUa)
+/// assert(ConformanceProfile(pdfAPart: 2, pdfALevel: .A).isTagged)
+/// ```
+@derive(Equatable, Debug)
+public struct ConformanceProfile: Sendable {
+    /// The part of ISO 19005, 2 or 3; none for no PDF/A.
+    public let pdfAPart: Int?
+
+    /// The level of PDF/A; none for no PDF/A.
+    public let pdfALevel: PdfALevel?
+
+    /// Whether the file is PDF/UA-1 (ISO 14289-1).
+    public let isPdfUa: Bool
+
+    /// The standards given. A part needs a level, and a level a part.
+    public init(pdfAPart: Int? = none, pdfALevel: PdfALevel? = none, isPdfUa: Bool = false) {
+        self.pdfAPart = pdfALevel == none ? none : pdfAPart
+        self.pdfALevel = pdfAPart == none ? none : pdfALevel
+        self.isPdfUa = isPdfUa
+    }
+
+    /// Whether the file is PDF/A of any part and level: it has an output
+    /// intent (ISO 19005-2 6.2.3), its colours are grey and RGB, and no
+    /// `.notdef` glyph is shown (6.2.11.8).
+    public var isPdfA: Bool => pdfAPart != none
+
+    /// Whether the file has a structure tree.
+    public var isTagged: Bool => isPdfUa || pdfALevel == .A
+
+    /// Throws what a document of the title, the language and the attachments
+    /// lacks.
+    ///
+    /// ```sable
+    /// do {
+    ///     try ConformanceProfile(isPdfUa: true).check(title: "Report", language: " ", attachments: [])
+    /// } catch {
+    ///     assert(error == .MissingLanguage)
+    /// }
+    /// ```
+    public fn check(title: String?, language: String?, attachments: EmbeddedFile[]) throws(DocumentConformanceError) {
+        if isPdfUa && ConformanceProfile.isBlank(title) {
+            throw .MissingTitle
+        }
+
+        if isTagged && ConformanceProfile.isBlank(language) {
+            throw .MissingLanguage
+        }
+
+        if pdfAPart == 2 {
+            for file in attachments {
+                if file.mimeType != "application/pdf" {
+                    throw .AttachmentNotAllowed(name: file.fileName)
+                }
+            }
+        }
+    }
+
+    /// Throws what a document of the structure lacks.
+    ///
+    /// ```sable
+    /// import Pdf.Tagging
+    ///
+    /// let root = SemanticTreeNode(1, .Document)
+    /// root.addChild(SemanticTreeNode(2, .Figure))
+    /// do {
+    ///     try ConformanceProfile(isPdfUa: true).check(root)
+    /// } catch {
+    ///     assert(error == .MissingAlternativeText(element: "Figure"))
+    /// }
+    /// ```
+    public fn check(_ root: SemanticTreeNode) throws(DocumentConformanceError) {
+        if !isPdfUa {
+            return
+        }
+
+        var waiting = [root]
+        while !waiting.isEmpty {
+            let node = waiting.removeLast()
+            if (node.type == .Figure || node.type == .Formula) && ConformanceProfile.isBlank(node.alt) {
+                throw .MissingAlternativeText(element: node.type.name)
+            }
+
+            waiting.append(contentsOf: node.children)
+        }
+    }
+
+    static fn isBlank(_ text: String?) -> Bool => text?.allSatisfy { $0.isWhitespace } ?? true
+}

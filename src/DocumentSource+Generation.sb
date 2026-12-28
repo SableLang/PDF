@@ -2,7 +2,10 @@ module Pdf
 
 import Sable.IO
 import Sable.Drawing.{ Image, ImageError, Jpeg, Png, Rgba8, WebP }
+import Pdf.Conformance.{ ConformanceProfile }
+import Pdf.Interactive.{ EmbeddedFile }
 import Pdf.Layout
+import Pdf.Metadata.{ DocumentInformation, XmpPacket }
 import Pdf.Text.{ DefaultTextStyle, DocumentFonts }
 import Pdf.Canvas.{ DocumentCanvas, ImageDocumentCanvas, PdfDocumentCanvas, PdfDocumentOptions }
 
@@ -17,9 +20,13 @@ import Pdf.Canvas.{ DocumentCanvas, ImageDocumentCanvas, PdfDocumentCanvas, PdfD
 /// The PDF is written by `PdfDocumentCanvas` (#33): streams compressed as
 /// `DocumentSettings.compressDocument` says, effects rasterised at
 /// `imageRasterDpi`, and the file identifier the MD5 of the file. Nothing
-/// depends on the clock, so the same document gives the same bytes on
-/// every run. The metadata and the conformance are written by #24, #25
-/// and #26.
+/// depends on the clock but the dates of a `DocumentMetadata` that sets
+/// none, so the same document gives the same bytes on every run.
+///
+/// A document that lacks what its conformance asks — a title, a language, a
+/// text in place of a figure — is an `Initialization` or a `Drawing` error,
+/// its cause a `DocumentConformanceError`, before anything is written (#3,
+/// row 31).
 ///
 /// The images are drawn by `ImageDocumentCanvas` (#34): `generateImages`.
 /// `generateSvg` is #35's.
@@ -84,7 +91,7 @@ extension DocumentSource {
     public fn generatePdf<W: Writer>(into writer: inout W) throws(DocumentError) {
         let settings = self.settings
         let container = DocumentContainer()
-        let options = PdfDocumentOptions(compress: settings.compressDocument, rasterDpi: F32(settings.imageRasterDpi))
+        let options = try pdfOptions(settings)
         let canvas = PdfDocumentCanvas(sink: writer, options: options, images: container.images, fonts: container.fonts)
         var failure: DocumentError? = none
         do {
@@ -97,6 +104,36 @@ extension DocumentSource {
         if let error = failure {
             throw error
         }
+    }
+
+    // How the file is written, once what can be known before the document
+    // is laid out is found right.
+    private fn pdfOptions(_ settings: DocumentSettings) throws(DocumentError) -> PdfDocumentOptions {
+        let information = metadata.information
+        let profile = settings.profile
+        var attachments = settings.attachments
+        do {
+            try profile.check(title: information.title, language: information.language, attachments: attachments)
+        } catch {
+            throw .Initialization(message: error.description(), cause: error)
+        }
+
+        do {
+            // Whatever is wrong with an extension is wrong in any packet.
+            if !settings.xmpExtensions.isEmpty {
+                _ = try XmpPacket.extend(XmpPacket.write(information, profile: profile, documentId: [], instanceId: []), with: settings.xmpExtensions)
+            }
+        } catch {
+            throw .Initialization(message: error.description(), cause: error)
+        }
+
+        if profile.pdfAPart == 3 {
+            for index in 0..<attachments.count {
+                attachments[index].relationship = attachments[index].relationship ?? .Unspecified
+            }
+        }
+
+        return PdfDocumentOptions(compress: settings.compressDocument, rasterDpi: F32(settings.imageRasterDpi), information: information, profile: profile, attachments: attachments, xmpExtensions: settings.xmpExtensions)
     }
 
     /// The document written to a preview file and opened with the

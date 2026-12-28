@@ -1,0 +1,41 @@
+module PdfDateTests
+
+// PdfDate: every form of ISO 32000-1 7.9.4, what is none of them, and the
+// same second in XMP.
+
+import Sable.Testing
+import Sable.Time
+import Pdf.Cos
+
+@test(arguments: [
+    ("D:2026", "2026-01-01T00:00:00Z"),
+    ("D:202603", "2026-03-01T00:00:00Z"),
+    ("D:20260309", "2026-03-09T00:00:00Z"),
+    ("D:2026030914", "2026-03-09T14:00:00Z"),
+    ("D:202603091405", "2026-03-09T14:05:00Z"),
+    ("D:20260309140507", "2026-03-09T14:05:07Z"),
+    ("20260309140507Z", "2026-03-09T14:05:07Z"),
+    ("D:20260309140507Z00'00'", "2026-03-09T14:05:07Z"),
+    ("D:20260309140507+01", "2026-03-09T14:05:07+01:00"),
+    ("D:20260309140507+01'", "2026-03-09T14:05:07+01:00"),
+    ("D:20260309140507-05'30", "2026-03-09T14:05:07-05:30"),
+    ("D:20260309140507-05'30'", "2026-03-09T14:05:07-05:30"),
+])
+fn everyFormIsRead(_ text: String, _ wanted: String) {
+    expect(PdfDate.parse(text).map { PdfDate.xmp($0) } == wanted)
+}
+
+@test(arguments: ["", "D:", "D:20", "D:20261", "D:20261301", "D:20260230", "D:2026030925", "D:2026Z", "D:20260309140507+", "D:20260309140507+0a", "D:20260309140507+24'00'", "D:20260309140507+01'60'", "D:20260309140507+01'00'x", "D:20260309140507Z01'00'", "D:20260309140507 ", "4 March"])
+fn anythingElseIsNone(_ text: String) {
+    expect(PdfDate.parse(text) == none)
+}
+
+@test
+fn aDateIsReadAsWritten() {
+    for seconds in [0, 3600, -19_800, 20_700, -28_800] {
+        let date = OffsetDateTime.of(year: 1999, month: 12, day: 31, hour: 23, minute: 59, second: 58, offset: UtcOffset.of(seconds: seconds)!)!
+        let read = PdfDate.parse(CosString.date(date).textValue)
+        expect(read == date && read?.offset == date.offset)
+        expect(try! OffsetDateTime.parseRfc3339(PdfDate.xmp(date)) == date)
+    }
+}

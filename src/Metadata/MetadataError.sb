@@ -1,0 +1,27 @@
+module Pdf.Metadata
+
+/// Why an XMP packet cannot be extended (#24).
+///
+/// ```sable
+/// assert(MetadataError.MissingRdf.description() == "The XMP metadata of the document does not contain the rdf:RDF element.")
+/// ```
+@derive(Equatable, Debug)
+public union MetadataError: Error {
+    /// The packet has no `rdf:RDF` to put anything in.
+    MissingRdf
+
+    /// The packet is not well-formed XML.
+    InvalidPacket(String)
+
+    /// What is to be put in the packet is not well-formed XML.
+    InvalidContent(String)
+
+    /// What went wrong.
+    public fn description() -> String {
+        return match self {
+            case .MissingRdf                 => "The XMP metadata of the document does not contain the rdf:RDF element."
+            case .InvalidPacket(let reason)  => "The XMP metadata of the document is not valid XML: \(reason)"
+            case .InvalidContent(let reason) => "The content to extend the XMP metadata with is not valid XML: \(reason)"
+        }
+    }
+}

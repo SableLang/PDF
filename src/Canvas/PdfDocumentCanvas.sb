@@ -5,7 +5,10 @@ import Sable.IO
 import Anbu.Draw.{ ImageResolver }
 import Pdf.Cos
 import Pdf.Content.{ ContentWriter, TransparencyGroup }
-import Pdf.Interactive.{ LinkAnnotation }
+import Pdf.Conformance.{ OutputIntent }
+import Pdf.Images.{ ImageEmbedOptions }
+import Pdf.Interactive.{ EmbeddedFiles, LinkAnnotation, NameTree }
+import Pdf.Metadata.{ XmpPacket }
 import Pdf.Tagging.{ SemanticTreeNode }
 
 /// The document canvas that writes a PDF file (QuestPDF
@@ -55,7 +58,12 @@ import Pdf.Tagging.{ SemanticTreeNode }
 /// drawing is marked and its tree written (`ContentMarking`,
 /// `StructureTree`), and the headings of any make its outline (`Outline`).
 ///
-/// Waiting: metadata on #24; PDF/A and PDF/UA on #25 and #26.
+/// **What it says of itself.** With `options.information` the file has an
+/// Info dictionary and an XMP packet that say the same, the attachments of
+/// the options are within it, and with a profile it has what the standard
+/// asks: sRGB as its output intent under PDF/A, and its title shown under
+/// PDF/UA. A figure without a text in its place is refused before anything
+/// is written.
 ///
 /// ```sable
 /// import Sable.Text
@@ -90,8 +98,7 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
     var size: SizeF
     var pagesReference: ObjectReference?
     var pages: ObjectReference[]
-    var destinationNames: CosString[]
-    var destinations: CosObject[]
+    var destinations: NameTree
     var marking: ContentMarking?
     var waiting: (annotations: ObjectReference, links: PageLink[])[]
     var sinkFailure: IoError?
@@ -111,8 +118,7 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
         self.size = .zero
         self.pagesReference = none
         self.pages = []
-        self.destinationNames = []
-        self.destinations = []
+        self.destinations = NameTree()
         self.marking = none
         self.waiting = []
         self.sinkFailure = none
@@ -135,6 +141,7 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
 
     /// The file's writer made, once: a second call does nothing.
     public fn setSemanticTree(_ root: SemanticTreeNode, isTagged: Bool) throws {
+        try options.profile.check(root)
         let made = ContentMarking(root, isTagged: isTagged)
         marking = made.isNeeded ? made : none
     }
@@ -145,9 +152,11 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
         }
 
         let writer = CosWriter(sink: initial, options: options.writeOptions)
-        let embedded = EmbeddedFonts(fonts, writer: writer)
+        let isPdfA = options.profile.isPdfA
+        let embedded = EmbeddedFonts(fonts, writer: writer, hidesMissingGlyphs: isPdfA)
         self.embedded = embedded
-        back = PdfBackEnd(writer: writer, rasterDpi: options.rasterDpi, images: images, fonts: embedded)
+        let imageOptions = isPdfA ? ImageEmbedOptions(deviceCmyk: false, maximumIccVersion: 4) : ImageEmbedOptions()
+        back = PdfBackEnd(writer: writer, rasterDpi: options.rasterDpi, images: images, fonts: embedded, imageOptions: imageOptions)
     }
 
     /// A page of the size begun: the drawing canvas points at a fresh
@@ -255,7 +264,7 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
 
         for mark in snapshot.marks {
             if case .Section(let name, let position) = mark {
-                addDestination(name, PdfDocumentCanvas.destination(page: pageReference, at: position, height: size.height))
+                destinations.add(name, PdfDocumentCanvas.destination(page: pageReference, at: position, height: size.height))
             }
         }
 
@@ -266,7 +275,7 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
                 let known = index < owners.count ? owners[index] : (owner: 0, order: 0)
                 links.append(PageLink(link: link, page: pageReference, height: size.height, owner: known.owner, order: known.order))
                 if case .Destination(let name) = link.target {
-                    isWaiting = isWaiting || !hasDestination(name)
+                    isWaiting = isWaiting || !destinations.contains(name)
                 }
             }
         }
@@ -309,7 +318,7 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
         let writer = back!.writer
         var annotations = CosArray()
         for link in links {
-            if case .Destination(let name) = link.link.target, !hasDestination(name) {
+            if case .Destination(let name) = link.link.target, !destinations.contains(name) {
                 continue
             }
 
@@ -344,9 +353,21 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
         var catalog = CosDictionary()
         catalog.set(.Type, .name("Catalog"))
         catalog.set(.Pages, .Reference(parent))
-        if !destinationNames.isEmpty {
-            var names = CosDictionary()
+        var names = CosDictionary()
+        if !destinations.isEmpty {
             names.set(CosName("Dests"), .Dictionary(namedDestinations))
+        }
+
+        let files = try EmbeddedFiles.write(options.attachments, to: writer)
+        if !files.tree.isEmpty {
+            names.set(CosName("EmbeddedFiles"), .Dictionary(files.tree.dictionary))
+        }
+
+        if !files.associated.isEmpty {
+            catalog.set(CosName("AF"), .Array(files.associated))
+        }
+
+        if !names.isEmpty {
             catalog.set(CosName("Names"), .Dictionary(names))
         }
 
@@ -364,9 +385,52 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
             }
         }
 
+        if options.profile.isPdfA {
+            catalog.set(CosName("OutputIntents"), .Array(CosArray([.Dictionary(try OutputIntent.write(to: writer))])))
+        }
+
+        let info = try writeInformation(into: &catalog)
         let root = try writer.reserve()
         try writer.write(.Dictionary(catalog), as: root)
-        try writer.finish(root: root, info: none)
+        try writer.finish(root: root, info: info)
+    }
+
+    // The Info dictionary, given back, and the XMP packet that says the same
+    // (14.3): the packet last, so that its ids are of all there is.
+    fn writeInformation(into catalog: inout CosDictionary) throws -> ObjectReference? {
+        guard let information = options.information else {
+            return none
+        }
+
+        let writer = back!.writer
+        if let language = information.language {
+            catalog.set(CosName("Lang"), .text(language))
+        }
+
+        if options.profile.isPdfUa {
+            // The title, not the file's name, in the window (ISO 14289-1 7.1).
+            var preferences = CosDictionary()
+            preferences.set(CosName("DisplayDocTitle"), .Boolean(true))
+            catalog.set(CosName("ViewerPreferences"), .Dictionary(preferences))
+        }
+
+        let info = try writer.reserve()
+        try writer.write(.Dictionary(information.dictionary), as: info)
+        let digest = writer.contentDigest
+        var packet = XmpPacket.write(information, profile: options.profile, documentId: options.fileIdentifier ?? digest, instanceId: digest)
+        if !options.xmpExtensions.isEmpty {
+            packet = try XmpPacket.extend(packet, with: options.xmpExtensions)
+        }
+
+        var dictionary = CosDictionary()
+        dictionary.set(.Type, .name("Metadata"))
+        dictionary.set(.Subtype, .name("XML"))
+        let metadata = try writer.reserve()
+        // Never compressed: a tool that knows nothing of PDF finds it (ISO
+        // 19005-2 6.6.2.1).
+        try writer.write(.Stream(CosStream(dictionary: dictionary, data: packet, compression: .Never)), as: metadata)
+        catalog.set(.Metadata, .Reference(metadata))
+        return info
     }
 
     // An error raised while writing: the sink's, unwrapped and remembered,
@@ -394,66 +458,7 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
 
     /// The named destinations as the root of a name tree (7.9.6), its
     /// names in the order of their bytes.
-    public var namedDestinations: CosDictionary {
-        get {
-            var names = CosArray()
-            for index in 0..<destinationNames.count {
-                names.append(.String(destinationNames[index]))
-                names.append(destinations[index])
-            }
-
-            var tree = CosDictionary()
-            tree.set(CosName("Names"), .Array(names))
-            return tree
-        }
-    }
-
-    // The destination kept under the name, in byte order; a name already
-    // there keeps its first.
-    fn addDestination(_ name: String, _ destination: CosObject) {
-        let key = CosString.text(name)
-        let (at, isKnown) = find(key)
-        if !isKnown {
-            destinationNames.insert(key, at: at)
-            destinations.insert(destination, at: at)
-        }
-    }
-
-    fn hasDestination(_ name: String) -> Bool => find(.text(name)).isKnown
-
-    // Where the name is, or would be.
-    fn find(_ key: CosString) -> (at: Int, isKnown: Bool) {
-        var low = 0
-        var high = destinationNames.count
-        while low < high {
-            let middle = (low + high) / 2
-            let order = PdfDocumentCanvas.compare(destinationNames[middle].bytes, key.bytes)
-            if order == 0 {
-                return (at: middle, isKnown: true)
-            }
-
-            if order < 0 {
-                low = middle + 1
-            } else {
-                high = middle
-            }
-        }
-
-        return (at: low, isKnown: false)
-    }
-
-    static fn compare(_ a: U8[:], _ b: U8[:]) -> Int {
-        var index = 0
-        while index < a.count && index < b.count {
-            if a[index] != b[index] {
-                return a[index] < b[index] ? -1 : 1
-            }
-
-            index += 1
-        }
-
-        return a.count == b.count ? 0 : (a.count < b.count ? -1 : 1)
-    }
+    public var namedDestinations: CosDictionary => destinations.dictionary
 
     /// The destination of a section drawn at the point (12.3.2.2):
     /// `[page /XYZ left top null]`, the point flipped to default user

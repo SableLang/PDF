@@ -8,7 +8,7 @@ import Anbu.Draw as Draw
 import Pdf.Cos
 import Pdf.Fonts.{ EmbeddedGlyph }
 import Pdf.Content
-import Pdf.Images.{ EmbeddedImage, ImageEmbedder }
+import Pdf.Images.{ EmbeddedImage, ImageEmbedder, ImageEmbedOptions }
 import Pdf.Tagging.{ ArtifactKind }
 import Sable.Text
 
@@ -103,7 +103,7 @@ public final class PdfBackEnd<W: Writer> {
     var area: RectF
 
     /// A back end writing to the file, rasterising at the resolution.
-    public init(writer: CosWriter<W>, rasterDpi: F32 = 288, images: (any ImageResolver)? = none, fonts: (any PdfFontResolver)? = none) {
+    public init(writer: CosWriter<W>, rasterDpi: F32 = 288, images: (any ImageResolver)? = none, fonts: (any PdfFontResolver)? = none, imageOptions: ImageEmbedOptions = ImageEmbedOptions()) {
         precondition(rasterDpi > 0 && rasterDpi.isFinite, "a raster resolution of \(rasterDpi) dpi")
         self.writer = writer
         self.rasterDpi = rasterDpi
@@ -111,7 +111,7 @@ public final class PdfBackEnd<W: Writer> {
         self.fonts = fonts
         self.skippedGlyphRuns = 0
         self.skippedImages = 0
-        self.embedder = ImageEmbedder()
+        self.embedder = ImageEmbedder(options: imageOptions)
         self.pool = ResourcePool()
         self.numbers = [:]
         self.scanned = 0
@@ -638,6 +638,10 @@ public final class PdfBackEnd<W: Writer> {
         var shownIn: EmbeddedGlyph? = none
         for offset in 0..<run.count {
             let placed = list.glyph(at: run.first + offset)
+            if placed.id == 0 && resolver.hidesMissingGlyphs {
+                continue
+            }
+
             guard let shown = try resolver.glyph(placed.id, in: font, text: texts.text[offset]) else {
                 skippedGlyphRuns += 1
                 return
@@ -661,7 +665,9 @@ public final class PdfBackEnd<W: Writer> {
             ))
         }
 
-        try show(glyphs, at: origin, in: shownIn!, size: size, paint: paint)
+        if let last = shownIn {
+            try show(glyphs, at: origin, in: last, size: size, paint: paint)
+        }
     }
 
     // Glyphs of one font dictionary, that of `shown`.

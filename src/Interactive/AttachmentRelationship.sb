@@ -1,0 +1,44 @@
+module Pdf.Interactive
+
+/// What an attached file is to the document (QuestPDF
+/// `DocumentAttachmentRelationship`): the file specification's
+/// `/AFRelationship` (ISO 32000-2 14.13; ISO 19005-3 6.8).
+///
+/// ```sable
+/// assert(AttachmentRelationship.Source.name == "Source")
+/// ```
+@derive(Equatable, Hashable, Debug)
+public enum AttachmentRelationship: Sendable {
+    /// Data the document shows, as a table or a chart.
+    Data
+
+    /// What the document was made from: the XML of an invoice.
+    Source
+
+    /// The same content in another form.
+    Alternative
+
+    /// More than the document has.
+    Supplement
+
+    /// None of these, or not known.
+    Unspecified
+
+    /// The name it is written as.
+    public var name: String => "\(self)"
+
+    /// The relationship of a name; none for another.
+    ///
+    /// ```sable
+    /// assert(AttachmentRelationship.named("Data") == .Data && AttachmentRelationship.named("data") == none)
+    /// ```
+    public static fn named(_ name: String) -> AttachmentRelationship? {
+        for relationship in [AttachmentRelationship.Data, .Source, .Alternative, .Supplement, .Unspecified] {
+            if relationship.name == name {
+                return relationship
+            }
+        }
+
+        return none
+    }
+}

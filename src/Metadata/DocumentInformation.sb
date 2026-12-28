@@ -1,0 +1,99 @@
+module Pdf.Metadata
+
+import Pdf.Cos
+import Sable.Time.{ OffsetDateTime }
+
+/// What a file says of its document: the values its Info dictionary (ISO
+/// 32000-1 14.3.3) and its XMP packet (`XmpPacket`) both have, made from
+/// one, since PDF/A asks that they agree (ISO 19005-2 6.6.2.3). The public
+/// face of it is `DocumentMetadata`.
+///
+/// A character XML has no place for, a control character say, is left out
+/// of both.
+///
+/// ```sable
+/// let information = DocumentInformation(title: "Invoice 42", author: "Ann")
+/// assert(information.dictionary.string(.Title)?.textValue == "Invoice 42")
+/// assert(information.dictionary.count == 2)
+/// ```
+@derive(Equatable, Debug)
+public struct DocumentInformation: Sendable {
+    /// The title.
+    public let title: String?
+
+    /// Who wrote it.
+    public let author: String?
+
+    /// What it is about.
+    public let subject: String?
+
+    /// Its keywords.
+    public let keywords: String?
+
+    /// The program it was made with.
+    public let creator: String?
+
+    /// The program that wrote the file.
+    public let producer: String?
+
+    /// Its language, a BCP 47 tag: the catalog's `/Lang` (14.9.2), in
+    /// neither of the two.
+    public let language: String?
+
+    /// When it was made.
+    public let creationDate: OffsetDateTime?
+
+    /// When it was last changed.
+    public let modifiedDate: OffsetDateTime?
+
+    /// The values given.
+    public init(title: String? = none, author: String? = none, subject: String? = none, keywords: String? = none, creator: String? = none, producer: String? = none, language: String? = none, creationDate: OffsetDateTime? = none, modifiedDate: OffsetDateTime? = none) {
+        self.title = DocumentInformation.clean(title)
+        self.author = DocumentInformation.clean(author)
+        self.subject = DocumentInformation.clean(subject)
+        self.keywords = DocumentInformation.clean(keywords)
+        self.creator = DocumentInformation.clean(creator)
+        self.producer = DocumentInformation.clean(producer)
+        self.language = language
+        self.creationDate = creationDate
+        self.modifiedDate = modifiedDate
+    }
+
+    /// The Info dictionary: an entry for each value there is, texts as text
+    /// strings (7.9.2.2) and dates as dates (7.9.4).
+    public var dictionary: CosDictionary {
+        get {
+            var dictionary = CosDictionary()
+            for (key, value) in [(CosName.Title, title), (.Author, author), (.Subject, subject), (.Keywords, keywords), (.Creator, creator), (.Producer, producer)] {
+                if let text = value {
+                    dictionary.set(key, .text(text))
+                }
+            }
+
+            for (key, value) in [(CosName.CreationDate, creationDate), (.ModDate, modifiedDate)] {
+                if let date = value {
+                    dictionary.set(key, .String(.date(date)))
+                }
+            }
+
+            return dictionary
+        }
+    }
+
+    // Without what XML 1.0 has no place for (2.2).
+    static fn clean(_ text: String?) -> String? {
+        guard let text = text else {
+            return none
+        }
+
+        var kept = ""
+        for character in text {
+            let point = character.codePoint
+            if point >= 0x20 && point != 0xFFFE && point != 0xFFFF || point == 0x09 || point == 0x0A || point == 0x0D {
+                kept += "\(character)"
+            }
+        }
+
+        return kept
+    }
+}

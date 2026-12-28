@@ -1,6 +1,9 @@
 module Pdf.Canvas
 
+import Pdf.Conformance.{ ConformanceProfile }
 import Pdf.Cos.{ CosWriteOptions }
+import Pdf.Interactive.{ EmbeddedFile }
+import Pdf.Metadata.{ DocumentInformation }
 
 /// How a `PdfDocumentCanvas` writes its file: what QuestPDF's
 /// `SkPdfDocumentMetadata` gives Skia's PDF back end of the document's
@@ -17,6 +20,11 @@ import Pdf.Cos.{ CosWriteOptions }
 /// - `fileIdentifier`: the first string of the trailer's `/ID` (14.4), or
 ///   none for the MD5 of the file, so that the same document gives the same
 ///   bytes.
+/// - `information`: what the file says of its document, in its Info
+///   dictionary and its XMP packet, or none for neither.
+/// - `profile`: the standards the file claims (`ConformanceProfile`).
+/// - `attachments`, `xmpExtensions`: files within it, and contents its XMP
+///   packet is extended with (`XmpPacket.extend`).
 ///
 /// ```sable
 /// let options = PdfDocumentOptions()
@@ -36,12 +44,28 @@ public struct PdfDocumentOptions: Sendable {
     /// from the file's bytes.
     public var fileIdentifier: U8[]?
 
+    /// What the file says of its document, or none for nothing.
+    public var information: DocumentInformation?
+
+    /// The standards the file claims.
+    public var profile: ConformanceProfile
+
+    /// The files within it.
+    public var attachments: EmbeddedFile[]
+
+    /// What its XMP packet is extended with.
+    public var xmpExtensions: String[]
+
     /// The options, each given or its default. The resolution must be
     /// above 0 and finite: the `PdfBackEnd` made with it traps otherwise.
-    public init(compress: Bool = true, rasterDpi: F32 = 288, fileIdentifier: U8[]? = none) {
+    public init(compress: Bool = true, rasterDpi: F32 = 288, fileIdentifier: U8[]? = none, information: DocumentInformation? = none, profile: ConformanceProfile = ConformanceProfile(), attachments: EmbeddedFile[] = [], xmpExtensions: String[] = []) {
         self.compress = compress
         self.rasterDpi = rasterDpi
         self.fileIdentifier = fileIdentifier
+        self.information = information
+        self.profile = profile
+        self.attachments = attachments
+        self.xmpExtensions = xmpExtensions
     }
 
     /// What the file is written with (`Pdf.Cos`).

@@ -1,0 +1,22 @@
+module OutputIntentTests
+
+// OutputIntent: its entries and the profile, read back.
+
+import Sable.IO
+import Sable.Testing
+import Pdf.Conformance
+import Pdf.Cos
+
+@test
+fn theProfileIsInTheFile() {
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+    let intent = try! OutputIntent.write(to: writer)
+    let root = try! writer.reserve()
+    try! writer.write(.Dictionary(intent), as: root)
+    try! writer.finish(root: root, info: none)
+    let file = try! CosDocument.parse(writer.sink.bytes)
+    let read = file.catalog!
+    expect(read.name(.Type) == CosName("OutputIntent") && read.string(CosName("OutputConditionIdentifier"))?.textValue == "sRGB IEC61966-2.1" && read.string(.Info)?.textValue == "sRGB IEC61966-2.1")
+    let profile = read.stream(CosName("DestOutputProfile"), resolver: file)!
+    expect(profile.dictionary.int(CosName("N")) == 3 && profile.dictionary.name(.Filter) == .FlateDecode && (try! profile.decodedData()) == SrgbProfile.bytes)
+}

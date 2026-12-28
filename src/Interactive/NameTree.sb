@@ -1,0 +1,143 @@
+module Pdf.Interactive
+
+import Pdf.Cos
+import Sable.Collections.{ Set }
+
+/// A name tree (ISO 32000-1 7.9.6): values by name, in the order of the
+/// names' bytes. It is read from any shape and written as one node.
+///
+/// ```sable
+/// var tree = NameTree()
+/// tree.add("b", .Integer(2))
+/// tree.add("a", .Integer(1))
+/// assert(!tree.add("a", .Integer(3)))
+/// assert(tree.dictionary.array(CosName("Names"))![1] == .Integer(1))
+/// ```
+public struct NameTree: Sendable {
+    /// The names, in order.
+    public private(set) var names: CosString[] = []
+
+    /// The value of each.
+    public private(set) var values: CosObject[] = []
+
+    /// A tree with nothing in it.
+    public init() { }
+
+    /// The tree at a node, whatever its shape. A node met twice is read
+    /// once, so a damaged tree ends.
+    public init(_ root: CosDictionary, resolver: any CosResolver) {
+        var seen = Set<ObjectReference>()
+        var waiting = [root]
+        while !waiting.isEmpty {
+            let node = waiting.removeLast()
+            if let pairs = node.array(CosName("Names"), resolver: resolver) {
+                var index = 0
+                while index + 1 < pairs.count {
+                    if let name = pairs[index].resolved(resolver).stringValue {
+                        insert(name, pairs[index + 1])
+                    }
+
+                    index += 2
+                }
+            }
+
+            for kid in node.array(.Kids, resolver: resolver)?.elements ?? [] {
+                if let reference = kid.referenceValue, !seen.insert(reference) {
+                    continue
+                }
+
+                if let child = kid.resolved(resolver).dictionaryValue {
+                    waiting.append(child)
+                }
+            }
+        }
+    }
+
+    /// Whether it has nothing.
+    public var isEmpty: Bool => names.isEmpty
+
+    /// The value of a name.
+    public fn value(of name: String) -> CosObject? {
+        let (at, isKnown) = find(.text(name))
+        return isKnown ? values[at] : none
+    }
+
+    /// Whether there is a value of the name.
+    public fn contains(_ name: String) -> Bool => find(.text(name)).isKnown
+
+    /// A value added; one there already is kept, and the answer false.
+    @discardable
+    public mutating fn add(_ name: String, _ value: CosObject) -> Bool => insert(.text(name), value)
+
+    /// A value taken away, and given back.
+    @discardable
+    public mutating fn remove(_ name: String) -> CosObject? {
+        let (at, isKnown) = find(.text(name))
+        if !isKnown {
+            return none
+        }
+
+        names.remove(at: at)
+        return values.remove(at: at)
+    }
+
+    /// The tree as one node.
+    public var dictionary: CosDictionary {
+        get {
+            var pairs = CosArray()
+            for index in 0..<names.count {
+                pairs.append(.String(names[index]))
+                pairs.append(values[index])
+            }
+
+            var dictionary = CosDictionary()
+            dictionary.set(CosName("Names"), .Array(pairs))
+            return dictionary
+        }
+    }
+
+    @discardable
+    mutating fn insert(_ name: CosString, _ value: CosObject) -> Bool {
+        let (at, isKnown) = find(name)
+        if !isKnown {
+            names.insert(name, at: at)
+            values.insert(value, at: at)
+        }
+
+        return !isKnown
+    }
+
+    // Where the name is, or would be.
+    fn find(_ key: CosString) -> (at: Int, isKnown: Bool) {
+        var low = 0
+        var high = names.count
+        while low < high {
+            let middle = (low + high) / 2
+            let order = NameTree.compare(names[middle].bytes, key.bytes)
+            if order == 0 {
+                return (at: middle, isKnown: true)
+            }
+
+            if order < 0 {
+                low = middle + 1
+            } else {
+                high = middle
+            }
+        }
+
+        return (at: low, isKnown: false)
+    }
+
+    static fn compare(_ a: U8[:], _ b: U8[:]) -> Int {
+        var index = 0
+        while index < a.count && index < b.count {
+            if a[index] != b[index] {
+                return a[index] < b[index] ? -1 : 1
+            }
+
+            index += 1
+        }
+
+        return a.count == b.count ? 0 : (a.count < b.count ? -1 : 1)
+    }
+}

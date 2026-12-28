@@ -1,0 +1,110 @@
+module Pdf.Conformance
+
+import Sable.Math
+
+/// The ICC profile of sRGB (IEC 61966-2-1), as this library writes it: ICC
+/// version 2, a matrix of the primaries, adapted to D50 as ICC asks, and one
+/// curve for the three. Made from the published numbers, so there is no
+/// file with a licence of its own.
+///
+/// ```sable
+/// let profile = SrgbProfile.bytes
+/// assert(profile[16..<20].toArray() == "RGB ".utf8.toArray() && profile[8] == 2)
+/// ```
+public enum SrgbProfile {
+    /// What the profile is called.
+    public static let name = "sRGB IEC61966-2.1"
+
+    /// The profile.
+    public static let bytes: U8[] = made()
+
+    static fn made() -> U8[] {
+        let white = [0xF6D6, 0x10000, 0xD32D]
+        let curve = curve()
+        let tags = [
+            (name: "desc", data: description(name)),
+            (name: "cprt", data: joined("text", [word(0), "No copyright, use freely.\0".utf8.toArray()])),
+            (name: "wtpt", data: xyz(white)),
+            (name: "rXYZ", data: xyz([0x6FA2, 0x38F5, 0x0390])),
+            (name: "gXYZ", data: xyz([0x6299, 0xB785, 0x18DA])),
+            (name: "bXYZ", data: xyz([0x24A0, 0x0F84, 0xB6CF])),
+            (name: "rTRC", data: curve),
+            (name: "gTRC", data: curve),
+            (name: "bTRC", data: curve),
+        ]
+
+        // The tag table, the three curves sharing one piece of data.
+        var table = word(tags.count)
+        var data: U8[] = []
+        let start = 128 + 4 + 12 * tags.count
+        var at = 0
+        for index in 0..<tags.count {
+            let tag = tags[index]
+            if index < 7 {
+                while data.count % 4 != 0 {
+                    data.append(0)
+                }
+
+                at = start + data.count
+                data.append(contentsOf: tag.data)
+            }
+
+            table.append(contentsOf: joined(tag.name, [word(at), word(tag.data.count)]))
+        }
+
+        while data.count % 4 != 0 {
+            data.append(0)
+        }
+
+        var profile = word(start + data.count)
+        profile.append(contentsOf: word(0))
+        profile.append(contentsOf: word(0x0210_0000))
+        profile.append(utf8: "mntrRGB XYZ ")
+        // 1 January 2026: a profile has a date, and this one does not change.
+        profile.append(contentsOf: [0x07, 0xEA, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0])
+        profile.append(utf8: "acsp")
+        profile.append(contentsOf: U8[](repeating: 0, count: 28))
+        for value in white {
+            profile.append(contentsOf: word(value))
+        }
+
+        profile.append(contentsOf: U8[](repeating: 0, count: 128 - profile.count))
+        profile.append(contentsOf: table)
+        profile.append(contentsOf: data)
+        return profile
+    }
+
+    // What sRGB makes of a value, at 1024 points of it.
+    static fn curve() -> U8[] {
+        var data = joined("curv", [word(0), word(1024)])
+        for index in 0..<1024 {
+            let value = F64(index) / 1023
+            let light = value <= 0.04045 ? value / 12.92 : .pow((value + 0.055) / 1.055, 2.4)
+            let level = Int((light * 65535).rounded())
+            data.append(U8(level >> 8))
+            data.append(U8(level & 0xFF))
+        }
+
+        return data
+    }
+
+    static fn xyz(_ values: Int[]) -> U8[] => joined("XYZ ", [word(0), word(values[0]), word(values[1]), word(values[2])])
+
+    // The text three times over: in ASCII, and none in the other two.
+    static fn description(_ text: String) -> U8[] {
+        let ascii = "\(text)\0".utf8.toArray()
+        return joined("desc", [word(0), word(ascii.count), ascii, U8[](repeating: 0, count: 78)])
+    }
+
+    // A signature and what follows it.
+    static fn joined(_ signature: String, _ parts: U8[][]) -> U8[] {
+        var bytes = signature.utf8.toArray()
+        for part in parts {
+            bytes.append(contentsOf: part)
+        }
+
+        return bytes
+    }
+
+    static fn word(_ value: Int) -> U8[] => [U8(value >> 24 & 0xFF), U8(value >> 16 & 0xFF), U8(value >> 8 & 0xFF), U8(value & 0xFF)]
+}

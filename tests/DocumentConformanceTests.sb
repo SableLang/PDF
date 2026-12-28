@@ -1,0 +1,170 @@
+module DocumentConformanceTests
+
+// Metadata, attachments and conformance in whole documents (#23 to #26):
+// what each setting writes, what is refused with nothing written, and the
+// same bytes twice; checked by veraPDF where it is installed.
+
+import Sable.Concurrency
+import Sable.IO
+import Sable.Testing
+import Sable.Text
+import Sable.Time
+import Pdf
+import Pdf.Conformance
+import Pdf.Cos
+import Pdf.Interactive
+import Pdf.Layout
+import Pdf.Metadata
+import Pdf.Text
+
+fn document(_ change: (DocumentSettings, DocumentMetadata) -> Void) -> Document {
+    let settings = DocumentSettings()
+    let metadata = DocumentMetadata()
+    let date = OffsetDateTime.of(year: 2026, month: 12, day: 4, hour: 17, offset: .hours(1))!
+    metadata.title = "Invoice"
+    metadata.language = "en-US"
+    metadata.creationDate = date
+    metadata.modifiedDate = date
+    change(settings, metadata)
+    return Document.create { container in
+        container.page { page in
+            page.size(200, 200)
+            page.content().column { column in
+                column.item().semanticHeading1().text("Invoice")
+                _ = column.item().semanticFigure("A red box").width(20).height(20).background(Colors.Red.medium)
+                column.item().hyperlink("https://example.com").text("Home")
+            }
+        }
+    }.withSettings(settings).withMetadata(metadata)
+}
+
+fn parsed(_ change: (DocumentSettings, DocumentMetadata) -> Void) -> CosDocument {
+    return try! .parse(try! document(change).generatePdf())
+}
+
+fn invoice() -> EmbeddedFile {
+    return EmbeddedFile(fileName: "factur-x.xml", data: "<invoice/>".utf8.toArray(), modificationDate: .fromUnix(1_700_000_000), mimeType: "text/xml", description: "Factur-X Invoice")
+}
+
+@test
+fn everyDocumentSaysWhatItIs() {
+    let file = parsed { _, metadata in metadata.author = "Ann" }
+    expect(file.info?.string(.Title)?.textValue == "Invoice" && file.info?.string(.CreationDate)?.textValue == "D:20261204170000+01'00'")
+    expect(file.catalog?.string(CosName("Lang"))?.textValue == "en-US")
+    let stream = file.catalog!.stream(.Metadata, resolver: file)!
+    expect(stream.dictionary.name(.Type) == CosName("Metadata") && stream.dictionary.name(.Subtype) == CosName("XML") && !stream.dictionary.contains(.Filter))
+    let packet = String.fromUtf8Lossy(XmpPacket.read(from: file)!)
+    expect(packet.contains(">Invoice<") && packet.contains(">Ann<") && packet.contains("<xmp:CreateDate>2026-12-04T17:00:00+01:00<"))
+    expect(!file.catalog!.contains(CosName("OutputIntents")) && !file.catalog!.contains(CosName("ViewerPreferences")) && !file.catalog!.contains(CosName("StructTreeRoot")))
+}
+
+@test(arguments: [(PdfAConformance.PdfA2A, "2", "A"), (.PdfA2B, "2", "B"), (.PdfA2U, "2", "U"), (.PdfA3A, "3", "A"), (.PdfA3B, "3", "B"), (.PdfA3U, "3", "U")])
+fn pdfAHasItsClaimAndItsIntent(_ conformance: PdfAConformance, _ part: String, _ level: String) {
+    let file = parsed { settings, _ in settings.pdfAConformance = conformance }
+    let packet = String.fromUtf8Lossy(XmpPacket.read(from: file)!)
+    expect(packet.contains("<pdfaid:part>\(part)<") && packet.contains("<pdfaid:conformance>\(level)<"))
+    expect(file.catalog!.array(CosName("OutputIntents"), resolver: file)?.count == 1)
+    expect(file.catalog!.contains(CosName("StructTreeRoot")) == (level == "A"))
+}
+
+@test
+fn pdfUaShowsTheTitle() {
+    let file = parsed { settings, _ in settings.pdfUaConformance = .PdfUa1 }
+    expect(file.catalog!.dictionary(CosName("ViewerPreferences"), resolver: file)?.bool(CosName("DisplayDocTitle")) == true)
+    expect(String.fromUtf8Lossy(XmpPacket.read(from: file)!).contains("<pdfuaid:part>1<") && !file.catalog!.contains(CosName("OutputIntents")))
+}
+
+@test
+fn anInvoiceIsMadeInOneStep() {
+    let file = parsed { settings, _ in
+        settings.pdfAConformance = .PdfA3B
+        settings.pdfUaConformance = .PdfUa1
+        settings.attachments = [invoice()]
+        settings.xmpExtensions = ["<rdf:Description rdf:about='' xmlns:fx='urn:fx'><fx:Version>1.0</fx:Version></rdf:Description>"]
+    }
+
+    let files = try! EmbeddedFiles.read(from: file)
+    // PDF/A-3 asks for a relationship, so one not given is said.
+    expect(files.count == 1 && files[0].relationship == .Unspecified && files[0].data == invoice().data && files[0].description == "Factur-X Invoice")
+    expect(file.catalog!.array(CosName("AF"), resolver: file)?.count == 1)
+    expect(String.fromUtf8Lossy(XmpPacket.read(from: file)!).contains("<fx:Version>1.0</fx:Version>"))
+}
+
+@test
+fn whatCannotConformIsNotWritten() {
+    fn failure(_ change: (DocumentSettings, DocumentMetadata) -> Void) -> String {
+        var stream = MemoryStream()
+        do {
+            try document(change).generatePdf(into: &stream)
+            return ""
+        } catch {
+            expect(stream.bytes.isEmpty && error.source != none)
+            return error.description()
+        }
+    }
+
+    expect(failure { settings, metadata in
+        settings.pdfUaConformance = .PdfUa1
+        metadata.title = none
+    } == DocumentConformanceError.MissingTitle.description())
+
+    expect(failure { settings, metadata in
+        settings.pdfAConformance = .PdfA2A
+        metadata.language = none
+    } == DocumentConformanceError.MissingLanguage.description())
+
+    expect(failure { settings, _ in
+        settings.pdfAConformance = .PdfA2B
+        settings.attachments = [invoice()]
+    } == DocumentConformanceError.AttachmentNotAllowed(name: "factur-x.xml").description())
+
+    expect(failure { settings, _ in settings.xmpExtensions = ["<a>"] }.contains("is not valid XML"))
+}
+
+@test
+fn aFigureWithoutATextIsNotWritten() {
+    let bare = Document.create { container in
+        container.page { page in _ = page.content().semanticFigure(" ").height(10).background(Colors.Red.medium) }
+    }
+
+    bare.settings.pdfUaConformance = .PdfUa1
+    bare.metadata.title = "T"
+    bare.metadata.language = "en"
+    var stream = MemoryStream()
+    do {
+        try bare.generatePdf(into: &stream)
+        expect(false)
+    } catch {
+        expect(stream.bytes.isEmpty && error.source as? DocumentConformanceError == .MissingAlternativeText(element: "Figure"), error.description())
+    }
+}
+
+@test
+fn theSameDocumentIsTheSameFile() {
+    fn made() -> U8[] {
+        return try! document { settings, _ in
+            settings.pdfAConformance = .PdfA3A
+            settings.pdfUaConformance = .PdfUa1
+            settings.attachments = [invoice()]
+        }.generatePdf()
+    }
+
+    let first = made()
+    let threads = [0, 1, 2].map { _ in
+        Thread.spawn { made() }
+    }
+
+    for thread in threads {
+        expect(thread.join() == first)
+    }
+}
+
+@test
+fn otherContentHasOtherIds() {
+    fn ids(_ title: String) -> String? {
+        let packet = String.fromUtf8Lossy(XmpPacket.read(from: parsed { _, metadata in metadata.title = title })!)
+        return packet.split(separator: '\n').first(where: { $0.contains("DocumentID") }).map { "\($0)" }
+    }
+
+    expect(ids("a") != none && ids("a") == ids("a") && ids("a") != ids("b"))
+}

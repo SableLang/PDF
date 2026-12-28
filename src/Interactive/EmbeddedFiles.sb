@@ -1,0 +1,129 @@
+module Pdf.Interactive
+
+import Pdf.Cos
+import Sable.IO
+import Sable.Time.{ OffsetDateTime, UtcDateTime }
+
+/// The files within a document: the `/EmbeddedFiles` name tree of its
+/// catalog (ISO 32000-1 7.11.4) and, for those with a relationship to it,
+/// its `/AF` (ISO 32000-2 14.13; ISO 19005-3 6.8).
+public enum EmbeddedFiles {
+    /// The files written: the tree and the associated files for the catalog.
+    /// Of two of a key the later is written.
+    ///
+    /// ```sable
+    /// import Sable.IO
+    /// import Sable.Time
+    ///
+    /// let writer = CosWriter(sink: MemoryStream())
+    /// let file = EmbeddedFile(fileName: "a.txt", data: [0x61], modificationDate: .unixEpoch, relationship: .Data)
+    /// let written = try! EmbeddedFiles.write([file], to: writer)
+    /// assert(written.tree.contains("a.txt") && written.associated.count == 1)
+    /// ```
+    public static fn write<W: Writer>(_ files: EmbeddedFile[], to writer: CosWriter<W>) throws(CosError) -> (tree: NameTree, associated: CosArray) {
+        var tree = NameTree()
+        var associated = CosArray()
+        for index in 0..<files.count {
+            let file = files[index]
+            if files[(index + 1)...].contains(where: { $0.key == file.key }) {
+                continue
+            }
+
+            let stream = try writer.reserve()
+            try writer.write(.Stream(file.stream), as: stream)
+            let specification = try writer.reserve()
+            try writer.write(.Dictionary(file.specification(stream: stream)), as: specification)
+            tree.add(file.key, .Reference(specification))
+            if file.relationship != none {
+                associated.append(.Reference(specification))
+            }
+        }
+
+        return (tree: tree, associated: associated)
+    }
+
+    /// A file put in a document read before. One of the same key is
+    /// replaced, in the tree and among the associated files; or, where
+    /// `replace` is false, nothing is changed and the answer is false.
+    ///
+    /// ```sable
+    /// import Sable.Time
+    ///
+    /// var document = CosDocument()
+    /// document.trailer.set(.Root, .Reference(document.add(.Dictionary(CosDictionary()))))
+    /// let file = EmbeddedFile(fileName: "a.txt", data: [0x61], modificationDate: .unixEpoch)
+    /// assert(EmbeddedFiles.add(file, to: &document) && !EmbeddedFiles.add(file, to: &document, replace: false))
+    /// assert(try! EmbeddedFiles.read(from: document) == [file])
+    /// ```
+    @discardable
+    public static fn add(_ file: EmbeddedFile, to document: inout CosDocument, replace: Bool = true) -> Bool {
+        guard let root = document.trailer.get(.Root)?.referenceValue, var catalog = document.catalog else {
+            return false
+        }
+
+        var names = catalog.dictionary(CosName("Names"), resolver: document) ?? CosDictionary()
+        var tree = names.dictionary(CosName("EmbeddedFiles"), resolver: document).map { NameTree($0, resolver: document) } ?? NameTree()
+        var associated = catalog.array(CosName("AF"), resolver: document)?.elements ?? []
+        if tree.contains(file.key) {
+            if !replace {
+                return false
+            }
+
+            let old = tree.remove(file.key)
+            associated = associated.filter { $0 != old }
+        }
+
+        let stream = document.add(.Stream(file.stream))
+        let specification = CosObject.Reference(document.add(.Dictionary(file.specification(stream: stream))))
+        tree.add(file.key, specification)
+        if file.relationship != none {
+            associated.append(specification)
+        }
+
+        names.set(CosName("EmbeddedFiles"), .Dictionary(tree.dictionary))
+        catalog.set(CosName("Names"), .Dictionary(names))
+        if associated.isEmpty {
+            catalog.remove(CosName("AF"))
+        } else {
+            catalog.set(CosName("AF"), .Array(CosArray(associated)))
+        }
+
+        document.set(.Dictionary(catalog), at: root)
+        return true
+    }
+
+    /// The files of a document, in the order of their keys. An entry that
+    /// names no stream is passed over, and what a file does not say is as
+    /// `EmbeddedFile` has it by default, a date the first of 1970.
+    public static fn read(from document: CosDocument) throws(FilterError) -> EmbeddedFile[] {
+        guard let root = document.catalog?.dictionary(CosName("Names"), resolver: document)?.dictionary(CosName("EmbeddedFiles"), resolver: document) else {
+            return []
+        }
+
+        let tree = NameTree(root, resolver: document)
+        var files: EmbeddedFile[] = []
+        for index in 0..<tree.names.count {
+            guard let specification = tree.values[index].resolved(document).dictionaryValue, let streams = specification.dictionary(CosName("EF"), resolver: document), let stream = streams.stream(CosName("UF"), resolver: document) ?? streams.stream(.F, resolver: document) else {
+                continue
+            }
+
+            let key = tree.names[index].textValue
+            let name = (specification.string(CosName("UF"), resolver: document) ?? specification.string(.F, resolver: document))?.textValue ?? key
+            let parameters = stream.dictionary.dictionary(CosName("Params"), resolver: document)
+            files.append(EmbeddedFile(
+                fileName: name,
+                data: try stream.decodedData(resolver: document),
+                modificationDate: date(parameters?.string(.ModDate, resolver: document)) ?? .unixEpoch,
+                creationDate: date(parameters?.string(.CreationDate, resolver: document)),
+                key: key,
+                mimeType: stream.dictionary.name(.Subtype, resolver: document)?.text,
+                description: specification.string(CosName("Desc"), resolver: document)?.textValue,
+                relationship: specification.name(CosName("AFRelationship"), resolver: document).flatMap { AttachmentRelationship.named($0.text) }
+            ))
+        }
+
+        return files
+    }
+
+    static fn date(_ text: CosString?) -> UtcDateTime? => text.flatMap { PdfDate.parse($0.textValue)?.instant }
+}

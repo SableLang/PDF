@@ -1,0 +1,13 @@
+module AttachmentRelationshipTests
+
+// AttachmentRelationship: the names of ISO 32000-2 14.13.
+
+import Sable.Testing
+import Pdf.Interactive
+
+@test
+fn everyNameIsReadBack() {
+    let all: AttachmentRelationship[] = [.Data, .Source, .Alternative, .Supplement, .Unspecified]
+    expect(all.map { $0.name } == ["Data", "Source", "Alternative", "Supplement", "Unspecified"])
+    expect(all.allSatisfy { AttachmentRelationship.named($0.name) == $0 } && AttachmentRelationship.named("Other") == none)
+}

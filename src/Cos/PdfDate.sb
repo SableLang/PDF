@@ -1,0 +1,120 @@
+module Pdf.Cos
+
+import Sable.Time.{ OffsetDateTime, UtcOffset }
+
+/// A date as PDF and XMP write it (ISO 32000-1 7.9.4; ISO 16684-1 8.2.1.4).
+/// `CosString.date` writes the PDF form; this reads it, and writes XMP's.
+/// Both have whole seconds, so the two agree.
+public enum PdfDate {
+    /// The date of a text in any of the forms 7.9.4 allows: `D:YYYY` and
+    /// each longer one, up to `D:YYYYMMDDHHmmSSOHH'mm'`, with or without the
+    /// last apostrophe, and with or without `D:`. What is left out is the
+    /// first month, the first day, and 0; a date without an offset is taken
+    /// as UTC. None for anything else, a day no calendar has included.
+    ///
+    /// ```sable
+    /// let date = PdfDate.parse("D:20260309140507-05'30'")!
+    /// assert(date.hour == 14 && date.offset.totalSeconds == -19800)
+    /// assert(PdfDate.parse("D:2026")!.month == 1)
+    /// assert(PdfDate.parse("D:20260230") == none)
+    /// ```
+    public static fn parse(_ text: String) -> OffsetDateTime? {
+        let bytes = text.utf8.toArray()
+        var at = text.hasPrefix("D:") ? 2 : 0
+
+        // So many digits as a number; none where they are not there.
+        fn digits(_ count: Int) -> Int? {
+            if at + count > bytes.count {
+                return none
+            }
+
+            var value = 0
+            for index in at..<(at + count) {
+                if bytes[index] < 0x30 || bytes[index] > 0x39 {
+                    return none
+                }
+
+                value = value * 10 + Int(bytes[index] - 0x30)
+            }
+
+            at += count
+            return value
+        }
+
+        guard let year = digits(4) else {
+            return none
+        }
+
+        var parts = [1, 1, 0, 0, 0]
+        var known = 0
+        while known < 5, let value = digits(2) {
+            parts[known] = value
+            known += 1
+        }
+
+        var seconds = 0
+        if at < bytes.count {
+            // An offset follows a time, never a date alone.
+            let sign = bytes[at]
+            at += 1
+            if known < 3 || (sign != 0x5A && sign != 0x2B && sign != 0x2D) {
+                return none
+            }
+
+            if at < bytes.count {
+                guard let hours = digits(2), hours < 24 else {
+                    return none
+                }
+
+                var minutes = 0
+                if at < bytes.count && bytes[at] == 0x27 {
+                    at += 1
+                    if at < bytes.count {
+                        guard let given = digits(2), given < 60 else {
+                            return none
+                        }
+
+                        minutes = given
+                        if at < bytes.count && bytes[at] == 0x27 {
+                            at += 1
+                        }
+                    }
+                }
+
+                seconds = (hours * 60 + minutes) * 60
+                if sign == 0x5A && seconds != 0 || at < bytes.count {
+                    return none
+                }
+
+                if sign == 0x2D {
+                    seconds = -seconds
+                }
+            } else if sign != 0x5A {
+                return none
+            }
+        }
+
+        guard let offset = UtcOffset.of(seconds: seconds) else {
+            return none
+        }
+
+        return .of(year: year, month: parts[0], day: parts[1], hour: parts[2], minute: parts[3], second: parts[4], offset: offset)
+    }
+
+    /// The date as XMP writes it, ISO 8601 with its offset, to the second:
+    /// the one `CosString.date` gives the Info dictionary.
+    ///
+    /// ```sable
+    /// import Sable.Time
+    ///
+    /// let date = OffsetDateTime.of(year: 2026, month: 12, day: 4, hour: 17, minute: 49, offset: .hours(1))!
+    /// assert(PdfDate.xmp(date) == "2026-12-04T17:49:00+01:00")
+    /// ```
+    public static fn xmp(_ value: OffsetDateTime) -> String {
+        let year = value.year < 0 ? 0 : (value.year > 9999 ? 9999 : value.year)
+        let total = value.offset.totalSeconds
+        let minutes = (total < 0 ? -total : total) / 60
+        let zone = minutes == 0 ? "Z" : "\(total < 0 ? "-" : "+")\(minutes / 60:02):\(minutes % 60:02)"
+        return "\(year:04)-\(value.month:02)-\(value.day:02)T\(value.hour:02):\(value.minute:02):\(value.second:02)\(zone)"
+    }
+}

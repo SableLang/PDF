@@ -12,6 +12,7 @@ import Sable.Text
 import Anbu.Draw.{ FontHandle, PositionedGlyph }
 import Pdf.Cos
 import Pdf.Canvas
+import Pdf.Conformance
 
 // The text set in the font at a size, each glyph after the last.
 fn run(_ text: String, _ font: Font, _ handle: FontHandle, at origin: PointF, size: F32 = 20) -> CanvasGlyphRun {
@@ -112,4 +113,20 @@ fn theRasterBackEndDrawsFromTheTable() {
     }
 
     expect(canvas.backEnd.skippedGlyphRuns == 0 && dark > 100, "\(dark) dark pixels")
+}
+
+@test
+fn aMissingGlyphIsNotShownInPdfA() {
+    for profile in [ConformanceProfile(), ConformanceProfile(pdfAPart: 2, pdfALevel: .B)] {
+        let table = FontTable()
+        let sans = try! Font.load("tests/fonts/SableTestSans.ttf")
+        let handle = table.add(sans)
+        let pdf = PdfDocumentCanvas(sink: MemoryStream(), options: PdfDocumentOptions(compress: false, profile: profile), fonts: table)
+        pdf.beginPage(size: SizeF(width: 200, height: 100))
+        let missing = PositionedGlyph(id: 0, at: PointF(x: 10, y: 50))
+        pdf.drawingCanvas.drawGlyphRun(CanvasGlyphRun(font: handle, size: 20, glyphs: [missing], paint: .Solid(.black)))
+        try! pdf.endPage()
+        try! pdf.endDocument()
+        expect(String.fromUtf8Lossy(pdf.sink.bytes).contains("TJ") == !profile.isPdfA)
+    }
 }

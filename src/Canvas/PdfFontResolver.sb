@@ -31,4 +31,12 @@ public protocol PdfFontResolver {
     /// the font's `ToUnicode` map; it is empty for every glyph of a cluster
     /// but its first, and for one of a run with no text.
     fn glyph(_ id: U32, in handle: FontHandle, text: String) throws -> EmbeddedGlyph?
+
+    /// Whether a glyph 0, which stands for a character the font does not
+    /// have, is left out; it is drawn unless a resolver says otherwise.
+    var hidesMissingGlyphs: Bool { get }
+}
+
+extension PdfFontResolver {
+    public var hidesMissingGlyphs: Bool => false
 }

@@ -1,0 +1,311 @@
+module Pdf.Metadata
+
+import Pdf.Conformance.{ ConformanceProfile }
+import Pdf.Cos
+import Sable.Serialize.Xml
+import Sable.Text
+
+/// The XMP packet (ISO 16684-1) in the catalog's `/Metadata` stream (ISO
+/// 32000-1 14.3.2): what the Info dictionary says, again, with the
+/// conformance the file claims. It is written for every document (#3, row
+/// 28), so that a finished file can always be extended.
+///
+/// The document's and the file's ids (`xmpMM`) are made of the bytes given,
+/// never at random, so the same document has the same ones (#3, row 32).
+public enum XmpPacket {
+    static let rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    static let extensions = "http://www.aiim.org/pdfa/ns/extension/"
+
+    /// The packet, in UTF-8: a description for each schema, then white space
+    /// to edit it in place.
+    ///
+    /// ```sable
+    /// import Sable.Text
+    ///
+    /// let packet = String.fromUtf8Lossy(XmpPacket.write(DocumentInformation(title: "R & D"), profile: ConformanceProfile(), documentId: [1, 2], instanceId: [3]))
+    /// assert(packet.contains("<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">R &amp; D</rdf:li></rdf:Alt></dc:title>"))
+    /// assert(packet.contains("<xmpMM:DocumentID>uuid:01020000-0000-0000-0000-000000000000</xmpMM:DocumentID>"))
+    /// ```
+    public static fn write(_ information: DocumentInformation, profile: ConformanceProfile, documentId: U8[], instanceId: U8[]) -> U8[] {
+        var text = "<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n"
+        text += "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n<rdf:RDF xmlns:rdf=\"\(rdf)\">\n"
+
+        var dublin = ["<dc:format>application/pdf</dc:format>"]
+        if let title = information.title {
+            dublin.append("<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">\(escaped(title))</rdf:li></rdf:Alt></dc:title>")
+        }
+
+        if let author = information.author {
+            dublin.append("<dc:creator><rdf:Seq><rdf:li>\(escaped(author))</rdf:li></rdf:Seq></dc:creator>")
+        }
+
+        if let subject = information.subject {
+            dublin.append("<dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">\(escaped(subject))</rdf:li></rdf:Alt></dc:description>")
+        }
+
+        text += description("dc", "http://purl.org/dc/elements/1.1/", dublin)
+        text += description("pdf", "http://ns.adobe.com/pdf/1.3/", properties([("pdf:Keywords", information.keywords), ("pdf:Producer", information.producer)]))
+        let modified = information.modifiedDate.map { PdfDate.xmp($0) }
+        text += description("xmp", "http://ns.adobe.com/xap/1.0/", properties([("xmp:CreatorTool", information.creator), ("xmp:CreateDate", information.creationDate.map { PdfDate.xmp($0) }), ("xmp:ModifyDate", modified), ("xmp:MetadataDate", modified)]))
+        text += description("xmpMM", "http://ns.adobe.com/xap/1.0/mm/", properties([("xmpMM:DocumentID", uuid(documentId)), ("xmpMM:InstanceID", uuid(instanceId))]))
+        if let part = profile.pdfAPart, let level = profile.pdfALevel {
+            text += description("pdfaid", "http://www.aiim.org/pdfa/ns/id/", properties([("pdfaid:part", "\(part)"), ("pdfaid:conformance", level.name)]))
+        }
+
+        if profile.isPdfUa {
+            text += description("pdfuaid", "http://www.aiim.org/pdfua/ns/id/", properties([("pdfuaid:part", "1")]))
+            text += accessibilitySchema
+        }
+
+        text += "</rdf:RDF>\n</x:xmpmeta>\n"
+        // About 2 KB, as ISO 16684-1 7.3.2 recommends.
+        for _ in 0..<20 {
+            text += " ".repeated(99) + "\n"
+        }
+
+        text += "<?xpacket end=\"w\"?>"
+        return text.utf8.toArray()
+    }
+
+    /// The bytes of a document's packet, none where it has none or it cannot
+    /// be decoded.
+    ///
+    /// ```sable
+    /// assert(XmpPacket.read(from: CosDocument()) == none)
+    /// ```
+    public static fn read(from document: CosDocument) -> U8[]? {
+        guard let stream = document.catalog?.stream(.Metadata, resolver: document) else {
+            return none
+        }
+
+        return try? stream.decodedData(resolver: document)
+    }
+
+    /// The packet with contents put in it, each in turn (QuestPDF
+    /// `XmpMetadataExtension.Extend`): `rdf:Description` elements, or
+    /// whatever else `rdf:RDF` may hold, which may use the prefix `rdf`
+    /// without declaring it.
+    ///
+    /// A packet has one list of extension schemas, so the schemas of a
+    /// content go into the packet's where it has one, and an element with
+    /// nothing else to say is left out. One that has properties in its
+    /// attributes is kept, where QuestPDF loses them (#3, row 29).
+    ///
+    /// What is around the root element, the padding among it, stays as it is;
+    /// a line ending within it becomes a line feed, as XML reads it.
+    ///
+    /// ```sable
+    /// import Sable.Text
+    ///
+    /// let packet = XmpPacket.write(DocumentInformation(), profile: ConformanceProfile(), documentId: [], instanceId: [])
+    /// let more = "<rdf:Description rdf:about='' xmlns:a='urn:a'><a:b>1</a:b></rdf:Description>"
+    /// assert(String.fromUtf8Lossy(try! XmpPacket.extend(packet, with: [more])).contains("<a:b>1</a:b>"))
+    /// ```
+    public static fn extend(_ packet: U8[], with contents: String[]) throws(MetadataError) -> U8[] {
+        let options = XmlOptions(allowsDocumentType: false)
+        var document: XmlDocument
+        do {
+            document = try Xml.parse(bytes: packet, options)
+        } catch {
+            throw .InvalidPacket(error.description())
+        }
+
+        let root = document.root
+        let isRdf = root.localName == "RDF" && root.namespace == rdf
+        guard let target = isRdf ? root : root.descendants("RDF", namespace: rdf).first else {
+            throw .MissingRdf
+        }
+
+        for content in contents {
+            var wrapper: XmlElement
+            do {
+                wrapper = try Xml.parse("<rdf:RDF xmlns:rdf=\"\(rdf)\">\(content)</rdf:RDF>", options).root
+            } catch {
+                throw .InvalidContent(error.description())
+            }
+
+            while !wrapper.children.isEmpty {
+                let node = wrapper.remove(at: 0)
+                if let element = node.element, merge(element, into: target) {
+                    continue
+                }
+
+                target.append(node)
+            }
+        }
+
+        var printed: String
+        do {
+            printed = try Xml.print(root)
+        } catch {
+            throw .InvalidContent(error.description())
+        }
+
+        let (head, tail) = surroundings(packet)
+        var bytes = packet[0..<head].toArray()
+        bytes.append(utf8: printed)
+        bytes.append(contentsOf: packet[tail...])
+        return bytes
+    }
+
+    // The element's schemas moved into the packet's list, where both have
+    // one; whether that leaves nothing of the element.
+    static fn merge(_ element: XmlElement, into target: XmlElement) -> Bool {
+        guard let schemas = element.element("schemas", namespace: extensions), let added = schemas.element("Bag", namespace: rdf) else {
+            return false
+        }
+
+        var known: XmlElement? = none
+        for list in target.descendants("schemas", namespace: extensions) {
+            if known == none {
+                known = list.element("Bag", namespace: rdf)
+            }
+        }
+
+        guard let bag = known else {
+            return false
+        }
+
+        while !added.children.isEmpty {
+            bag.append(added.remove(at: 0))
+        }
+
+        _ = schemas.removeFromParent()
+        let hasProperties = element.attributes.contains(where: { !$0.isNamespaceDeclaration && $0.namespace != rdf })
+        return element.elements.isEmpty && !hasProperties
+    }
+
+    // Where the root element starts and where it ends: what is before and
+    // after it is only instructions, comments and white space.
+    static fn surroundings(_ packet: U8[]) -> (head: Int, tail: Int) {
+        var head = 0
+        while head < packet.count {
+            if starts(packet, head, "<?") {
+                head = after(packet, head, "?>")
+            } else if starts(packet, head, "<!--") {
+                head = after(packet, head + 4, "-->")
+            } else if packet[head] == 0x3C {
+                break
+            } else {
+                head += 1
+            }
+        }
+
+        var tail = packet.count
+        while tail > head {
+            if starts(packet, tail - 2, "?>") {
+                tail = before(packet, tail - 2, "<?")
+            } else if starts(packet, tail - 3, "-->") {
+                tail = before(packet, tail - 3, "<!--")
+            } else if packet[tail - 1] == 0x3E {
+                break
+            } else {
+                tail -= 1
+            }
+        }
+
+        return (head: head, tail: tail)
+    }
+
+    static fn starts(_ bytes: U8[], _ at: Int, _ text: String) -> Bool {
+        let wanted = text.utf8.toArray()
+        return at >= 0 && at + wanted.count <= bytes.count && bytes[at..<(at + wanted.count)].toArray() == wanted
+    }
+
+    static fn after(_ bytes: U8[], _ from: Int, _ text: String) -> Int {
+        var at = from
+        while at < bytes.count {
+            if starts(bytes, at, text) {
+                return at + text.utf8.count
+            }
+
+            at += 1
+        }
+
+        return at
+    }
+
+    static fn before(_ bytes: U8[], _ from: Int, _ text: String) -> Int {
+        var at = from - 1
+        while at > 0 && !starts(bytes, at, text) {
+            at -= 1
+        }
+
+        return at < 0 ? 0 : at
+    }
+
+    static fn description(_ name: String, _ namespace: String, _ properties: String[]) -> String {
+        if properties.isEmpty {
+            return ""
+        }
+
+        return "<rdf:Description rdf:about=\"\" xmlns:\(name)=\"\(namespace)\">\n\(properties.joined(separator: "\n"))\n</rdf:Description>\n"
+    }
+
+    // An element for each value there is.
+    static fn properties(_ given: (name: String, value: String?)[]) -> String[] {
+        var written: String[] = []
+        for (name, value) in given {
+            if let text = value {
+                written.append("<\(name)>\(escaped(text))</\(name)>")
+            }
+        }
+
+        return written
+    }
+
+    static fn escaped(_ text: String) -> String {
+        var written = ""
+        for character in text {
+            written += match character {
+                case '&'  => "&amp;"
+                case '<'  => "&lt;"
+                case '>'  => "&gt;"
+                case '\r' => "&#xD;"
+                default   => "\(character)"
+            }
+        }
+
+        return written
+    }
+
+    // The first 16 bytes, as many as there are, as a UUID is written.
+    static fn uuid(_ bytes: U8[]) -> String {
+        let hex = "0123456789abcdef".utf8.toArray()
+        var text = "uuid:".utf8.toArray()
+        for index in 0..<16 {
+            if index == 4 || index == 6 || index == 8 || index == 10 {
+                text.append(0x2D)
+            }
+
+            let byte = index < bytes.count ? bytes[index] : 0
+            text.append(hex[Int(byte >> 4)])
+            text.append(hex[Int(byte & 15)])
+        }
+
+        return .fromUtf8Lossy(text)
+    }
+
+    // PDF/A knows nothing of `pdfuaid`, so a file that claims PDF/UA says
+    // what it is (ISO 19005-2 6.6.2.3.3).
+    static let accessibilitySchema = """
+        <rdf:Description rdf:about="" xmlns:pdfaExtension="http://www.aiim.org/pdfa/ns/extension/" xmlns:pdfaSchema="http://www.aiim.org/pdfa/ns/schema#" xmlns:pdfaProperty="http://www.aiim.org/pdfa/ns/property#">
+        <pdfaExtension:schemas><rdf:Bag>
+        <rdf:li rdf:parseType="Resource">
+        <pdfaSchema:schema>PDF/UA identification schema</pdfaSchema:schema>
+        <pdfaSchema:namespaceURI>http://www.aiim.org/pdfua/ns/id/</pdfaSchema:namespaceURI>
+        <pdfaSchema:prefix>pdfuaid</pdfaSchema:prefix>
+        <pdfaSchema:property><rdf:Seq>
+        <rdf:li rdf:parseType="Resource">
+        <pdfaProperty:name>part</pdfaProperty:name>
+        <pdfaProperty:valueType>Integer</pdfaProperty:valueType>
+        <pdfaProperty:category>internal</pdfaProperty:category>
+        <pdfaProperty:description>The part of ISO 14289 the document conforms to</pdfaProperty:description>
+        </rdf:li>
+        </rdf:Seq></pdfaSchema:property>
+        </rdf:li>
+        </rdf:Bag></pdfaExtension:schemas>
+        </rdf:Description>
+
+        """
+}

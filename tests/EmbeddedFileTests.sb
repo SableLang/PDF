@@ -1,0 +1,33 @@
+module EmbeddedFileTests
+
+// EmbeddedFile: its defaults, its stream's parameters, and its names.
+
+import Sable.Testing
+import Sable.Time
+import Pdf.Cos
+import Pdf.Interactive
+
+let day: UtcDateTime = UtcDateTime.of(year: 2026, month: 12, day: 4, hour: 9, minute: 3, second: 1)!
+
+@test
+fn theStreamSaysWhatItHolds() {
+    let file = EmbeddedFile(fileName: "a.txt", data: "hello".utf8.toArray(), modificationDate: day, creationDate: .unixEpoch, mimeType: "text/x")
+    let dictionary = file.stream.dictionary
+    let parameters = dictionary.dictionary(CosName("Params"))!
+    expect(dictionary.name(.Type) == CosName("EmbeddedFile") && dictionary.name(.Subtype) == CosName("text/x"))
+    expect(parameters.int(.Size) == 5 && parameters.string(.ModDate)?.textValue == "D:20261204090301Z" && parameters.string(.CreationDate)?.textValue == "D:19700101000000Z")
+    // The MD5 of "hello".
+    expect(parameters.string(CosName("CheckSum"))?.bytes[0..<4].toArray() == [0x5D, 0x41, 0x40, 0x2A])
+}
+
+@test
+fn aNameOutsideTheEncodingHasASafeOne() {
+    let file = EmbeddedFile(fileName: "請求-é.xml", data: [], modificationDate: day, key: "k", description: "An invoice", relationship: .Source)
+    let dictionary = file.specification(stream: ObjectReference(number: 4))
+    expect(dictionary.string(.F)?.textValue == "__-é.xml" && dictionary.string(CosName("UF"))?.textValue == "請求-é.xml")
+    expect(dictionary.string(CosName("Desc"))?.textValue == "An invoice" && dictionary.name(CosName("AFRelationship")) == CosName("Source"))
+    let files = dictionary.dictionary(CosName("EF"))!
+    expect(files.get(.F) == .Reference(ObjectReference(number: 4)) && files.get(CosName("UF")) == files.get(.F))
+    let plain = EmbeddedFile(fileName: "a", data: [], modificationDate: day).specification(stream: ObjectReference(number: 4))
+    expect(!plain.contains(CosName("Desc")) && !plain.contains(CosName("AFRelationship")))
+}

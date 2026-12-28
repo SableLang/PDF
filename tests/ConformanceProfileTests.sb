@@ -1,0 +1,53 @@
+module ConformanceProfileTests
+
+// ConformanceProfile: what each standard asks, and what is refused.
+
+import Sable.Testing
+import Sable.Time
+import Pdf.Conformance
+import Pdf.Interactive
+import Pdf.Tagging
+
+fn failure(_ profile: ConformanceProfile, title: String? = "T", language: String? = "en", files: String[] = []) -> DocumentConformanceError? {
+    do {
+        try profile.check(title: title, language: language, attachments: files.map { EmbeddedFile(fileName: $0, data: [], modificationDate: .unixEpoch) })
+        return none
+    } catch {
+        return error
+    }
+}
+
+@test
+fn whatIsMissingIsNamed() {
+    let accessible = ConformanceProfile(isPdfUa: true)
+    expect(failure(accessible) == none && failure(accessible, title: none) == .MissingTitle && failure(accessible, title: " ") == .MissingTitle && failure(accessible, language: "") == .MissingLanguage)
+    let archived = ConformanceProfile(pdfAPart: 2, pdfALevel: .A)
+    expect(failure(archived, title: none) == none && failure(archived, language: none) == .MissingLanguage)
+    expect(failure(archived, files: ["a.pdf"]) == none && failure(archived, files: ["a.pdf", "b.xml"]) == .AttachmentNotAllowed(name: "b.xml"))
+    let basic = ConformanceProfile(pdfAPart: 3, pdfALevel: .B)
+    expect(failure(basic, title: none, language: none, files: ["b.xml"]) == none && failure(ConformanceProfile(), title: none, language: none) == none)
+}
+
+@test
+fn aPartWithoutALevelIsNone() {
+    expect(ConformanceProfile(pdfAPart: 2) == ConformanceProfile() && !ConformanceProfile(pdfALevel: .A).isTagged)
+}
+
+@test
+fn figuresAndFormulasHaveTexts() {
+    let root = SemanticTreeNode(1, .Document)
+    let section = SemanticTreeNode(2, .Sect)
+    root.addChild(section)
+    section.addChild(SemanticTreeNode(3, .Figure, alt: "A chart"))
+    let profile = ConformanceProfile(isPdfUa: true)
+    expect((try? profile.check(root)) != none)
+    section.addChild(SemanticTreeNode(4, .Formula, alt: "  "))
+    do {
+        try profile.check(root)
+        expect(false)
+    } catch {
+        expect(error == .MissingAlternativeText(element: "Formula"))
+    }
+
+    expect((try? ConformanceProfile(pdfAPart: 2, pdfALevel: .A).check(root)) != none)
+}

@@ -1,0 +1,43 @@
+module NameTreeTests
+
+// NameTree: order, the first of a name kept, and trees of any shape read, a
+// ring among them.
+
+import Sable.Testing
+import Pdf.Cos
+import Pdf.Interactive
+
+@test
+fn namesAreInTheOrderOfTheirBytes() {
+    var tree = NameTree()
+    for (index, name) in ["b", "ab", "a", "é", "請"].enumerated() {
+        expect(tree.add(name, .Integer(index as I64)))
+    }
+
+    expect(tree.names.map { $0.textValue } == ["a", "ab", "b", "é", "請"] && !tree.add("b", .Null) && tree.value(of: "b") == .Integer(0))
+    expect(tree.remove("ab") == .Integer(1) && tree.remove("ab") == none && !tree.contains("ab") && tree.value(of: "ab") == none && !tree.isEmpty)
+}
+
+@test
+fn aTreeOfNodesIsRead() {
+    fn leaf(_ names: String[]) -> CosDictionary {
+        var tree = NameTree()
+        for name in names {
+            tree.add(name, .text("value of \(name)"))
+        }
+
+        return tree.dictionary
+    }
+
+    var document = CosDocument()
+    let first = document.add(.Dictionary(leaf(["a", "b"])))
+    let second = document.add(.Dictionary(leaf(["c"])))
+    var middle = CosDictionary()
+    middle.set(.Kids, .Array(CosArray([.Reference(second), .Dictionary(leaf(["d"])), .Integer(1)])))
+    let ring = document.add(.Null)
+    var root = CosDictionary()
+    root.set(.Kids, .Array(CosArray([.Reference(first), .Dictionary(middle), .Reference(ring)])))
+    document.set(.Dictionary(root), at: ring)
+    let tree = NameTree(root, resolver: document)
+    expect(tree.names.map { $0.textValue } == ["a", "b", "c", "d"] && tree.value(of: "c") == .text("value of c"))
+}

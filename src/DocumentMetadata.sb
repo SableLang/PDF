@@ -1,5 +1,6 @@
 module Pdf
 
+import Pdf.Metadata.{ DocumentInformation }
 import Sable.Time.{ OffsetDateTime }
 
 /// What a document says about itself (QuestPDF `DocumentMetadata`): its
@@ -7,10 +8,13 @@ import Sable.Time.{ OffsetDateTime }
 /// that wrote it, its language, and when it was made and last changed.
 ///
 /// Each text is none until it is given. `language` is a BCP 47 tag, such
-/// as "en-US"; PDF/UA needs it (#26). The two dates are the time the
+/// as "en-US"; PDF/UA and PDF/A at level A need it. The two dates are the time the
 /// metadata was made: a document that must give the same bytes on every
-/// run sets them. How each is written, in the Info dictionary and the XMP
-/// packet, is #24's.
+/// run sets them.
+///
+/// All but the language are written twice, in the PDF's Info dictionary and
+/// in its XMP metadata, which every document has, PDF/A or not (#3, row 28).
+/// What is none is left out: nothing is written in its place.
 ///
 /// QuestPDF's obsolete forwarding properties are not kept.
 ///
@@ -61,4 +65,7 @@ public final class DocumentMetadata {
         self.creationDate = now
         self.modifiedDate = now
     }
+
+    /// The metadata as the writer takes it.
+    package var information: DocumentInformation => DocumentInformation(title: title, author: author, subject: subject, keywords: keywords, creator: creator, producer: producer, language: language, creationDate: creationDate, modifiedDate: modifiedDate)
 }

@@ -1,0 +1,121 @@
+module XmpPacketTests
+
+// XmpPacket: every property against the Info dictionary, the claims, the
+// PDF/UA schema, reading, and extending as QuestPDF does.
+
+import Sable.Serialize.Xml
+import Sable.Testing
+import Sable.Text
+import Sable.Time
+import Pdf.Conformance
+import Pdf.Cos
+import Pdf.Metadata
+
+let rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+let factur = """
+    <rdf:Description rdf:about="" xmlns:fx="urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#"><fx:DocumentType>INVOICE</fx:DocumentType></rdf:Description>
+    <rdf:Description rdf:about="" xmlns:pdfaExtension="http://www.aiim.org/pdfa/ns/extension/" xmlns:pdfaSchema="http://www.aiim.org/pdfa/ns/schema#"><pdfaExtension:schemas><rdf:Bag><rdf:li rdf:parseType="Resource"><pdfaSchema:prefix>fx</pdfaSchema:prefix></rdf:li></rdf:Bag></pdfaExtension:schemas></rdf:Description>
+    """
+
+fn information() -> DocumentInformation {
+    let made = OffsetDateTime.of(year: 2026, month: 1, day: 2, hour: 3, minute: 4, second: 5, nanosecond: 900, offset: .hours(-3))!
+    let changed = OffsetDateTime.of(year: 2026, month: 2, day: 3, offset: .utc)!
+    return DocumentInformation(title: "R & D <請求書>", author: "Ann\r", subject: "Größe", keywords: "a, b", creator: "Shop", producer: "Pdf", creationDate: made, modifiedDate: changed)
+}
+
+fn packet(_ profile: ConformanceProfile = ConformanceProfile()) -> U8[] {
+    return XmpPacket.write(information(), profile: profile, documentId: U8[](repeating: 0xAB, count: 16), instanceId: [1])
+}
+
+fn value(_ name: String, in bytes: U8[]) -> String? {
+    return try! Xml.parse(bytes: bytes).root.descendants(name).first?.text
+}
+
+@test
+fn thePacketSaysWhatTheInfoDictionaryDoes() {
+    let bytes = packet()
+    let info = information().dictionary
+    for (name, key) in [("dc:title", CosName.Title), ("dc:creator", .Author), ("dc:description", .Subject), ("pdf:Keywords", .Keywords), ("xmp:CreatorTool", .Creator), ("pdf:Producer", .Producer)] {
+        expect(value(name, in: bytes) == info.string(key)!.textValue, name)
+    }
+
+    expect(value("xmp:CreateDate", in: bytes) == "2026-01-02T03:04:05-03:00" && value("xmp:ModifyDate", in: bytes) == "2026-02-03T00:00:00Z" && value("xmp:MetadataDate", in: bytes) == "2026-02-03T00:00:00Z")
+    expect(value("dc:format", in: bytes) == "application/pdf" && value("xmpMM:DocumentID", in: bytes) == "uuid:abababab-abab-abab-abab-abababababab")
+    let text = String.fromUtf8Lossy(bytes)
+    expect(text.hasPrefix("<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>") && text.hasSuffix(" \n<?xpacket end=\"w\"?>"))
+    expect(!text.contains("pdfaid") && !text.contains("pdfuaid") && !text.contains("bytes="))
+}
+
+@test
+fn whatIsNotGivenIsNotSaid() {
+    let bytes = XmpPacket.write(DocumentInformation(), profile: ConformanceProfile(), documentId: [], instanceId: [])
+    expect(value("dc:title", in: bytes) == none && value("pdf:Producer", in: bytes) == none && value("xmp:CreateDate", in: bytes) == none)
+}
+
+@test
+fn theClaimsAreMade() {
+    let bytes = packet(ConformanceProfile(pdfAPart: 3, pdfALevel: .A, isPdfUa: true))
+    expect(value("pdfaid:part", in: bytes) == "3" && value("pdfaid:conformance", in: bytes) == "A" && value("pdfuaid:part", in: bytes) == "1")
+    expect(value("pdfaSchema:prefix", in: bytes) == "pdfuaid" && value("pdfaProperty:name", in: bytes) == "part")
+}
+
+@test
+fn aSchemaJoinsThePacketsOwn() {
+    let bytes = packet(ConformanceProfile(pdfAPart: 3, pdfALevel: .B, isPdfUa: true))
+    let extended = try! XmpPacket.extend(bytes, with: [factur])
+    let root = try! Xml.parse(bytes: extended).root
+    let lists = root.descendants("Bag", namespace: rdf)
+    expect(lists.count == 1 && lists[0].elements.count == 2)
+    expect(root.descendants("prefix", namespace: "http://www.aiim.org/pdfa/ns/schema#").map { $0.text } == ["pdfuaid", "fx"])
+    // The element that only held the list is gone, the other is there.
+    expect(root.descendants("Description", namespace: rdf).count == (try! Xml.parse(bytes: bytes).root.descendants("Description", namespace: rdf).count) + 1)
+    expect(value("fx:DocumentType", in: extended) == "INVOICE")
+    // The instructions and the padding are as they were.
+    expect(extended[0..<60].toArray() == bytes[0..<60].toArray() && extended[(extended.count - 2000)...].toArray() == bytes[(bytes.count - 2000)...].toArray())
+}
+
+@test
+fn aSchemaIsAppendedWhereThereIsNone() {
+    let extended = try! XmpPacket.extend(packet(), with: [factur, "<rdf:Description rdf:about=''/>"])
+    let root = try! Xml.parse(bytes: extended).root
+    expect(root.descendants("Bag", namespace: rdf).count == 1 && value("pdfaSchema:prefix", in: extended) == "fx")
+}
+
+@test
+fn propertiesInAttributesAreKept() {
+    let content = "<rdf:Description rdf:about='' xmlns:fx='urn:fx' fx:Version='1.0'><e:schemas xmlns:e='http://www.aiim.org/pdfa/ns/extension/'><rdf:Bag/></e:schemas></rdf:Description>"
+    let extended = try! XmpPacket.extend(packet(ConformanceProfile(isPdfUa: true)), with: [content])
+    expect(String.fromUtf8Lossy(extended).contains("fx:Version=\"1.0\""))
+}
+
+@test
+fn whatIsNotXmlIsRefused() {
+    fn failure(_ packet: U8[], _ content: String) -> MetadataError? {
+        do {
+            _ = try XmpPacket.extend(packet, with: [content])
+            return none
+        } catch {
+            return error
+        }
+    }
+
+    expect(failure("<a/>".utf8.toArray(), "") == .MissingRdf)
+    if case .Some(.InvalidPacket(_)) = failure("<a".utf8.toArray(), "") { } else {
+        expect(false)
+    }
+
+    if case .Some(.InvalidPacket(_)) = failure("<!DOCTYPE a><a/>".utf8.toArray(), "") { } else {
+        expect(false)
+    }
+
+    if case .Some(.InvalidContent(_)) = failure(packet(), "<b>") { } else {
+        expect(false)
+    }
+}
+
+@test
+fn commentsAroundTheRootAreKept() {
+    let text = "<!-- <a> -->\n<?p x?>\n<rdf:RDF xmlns:rdf=\"\(rdf)\"></rdf:RDF>\n<!-- </rdf:RDF> -->\n"
+    let extended = String.fromUtf8Lossy(try! XmpPacket.extend(text.utf8.toArray(), with: ["<rdf:a/>"]))
+    expect(extended == "<!-- <a> -->\n<?p x?>\n<rdf:RDF xmlns:rdf=\"\(rdf)\"><rdf:a/></rdf:RDF>\n<!-- </rdf:RDF> -->\n")
+}

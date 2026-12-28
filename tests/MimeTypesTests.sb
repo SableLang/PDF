@@ -1,0 +1,11 @@
+module MimeTypesTests
+
+// MimeTypes: the types #23 names, and what is not known.
+
+import Sable.Testing
+import Pdf.Interactive
+
+@test(arguments: [("a.pdf", "application/pdf"), ("a.b.xml", "application/xml"), ("a.TXT", "text/plain"), ("a.csv", "text/csv"), ("a.json", "application/json"), ("a.png", "image/png"), ("a.jpg", "image/jpeg"), ("a.jpeg", "image/jpeg"), ("a.svg", "image/svg+xml"), ("a.html", "text/html"), ("a.htm", "text/html"), ("a.zip", "application/zip"), ("a.unknown", "application/octet-stream"), ("a", "application/octet-stream"), ("", "application/octet-stream")])
+fn theTypeIsTheExtensions(_ name: String, _ wanted: String) {
+    expect(MimeTypes.type(ofFile: name) == wanted)
+}

@@ -14,7 +14,7 @@ import Sable.Drawing.{ Color, Paint, PointF, RectF, SizeF }
 import Sable.Math.Geometry
 import Anbu.Draw.{ DrawList }
 import Pdf.Canvas
-import Pdf.{ Document, DocumentSettings, PageSizes }
+import Pdf.{ Document, DocumentMetadata, DocumentSettings, PageSizes }
 import Pdf.Content.{ ContentParser, CornerRadii }
 import Pdf.Cos
 import Pdf.Layout
@@ -571,8 +571,8 @@ fn companionHints() {
 // ---- To PDF ----------------------------------------------------------------------
 
 // A card: a shadow, rounded corners, a gradient border and a background,
-// with a dashed line and a gradient one inside it. No date or metadata is
-// written yet (#24), so the bytes are fixed.
+// with a dashed line and a gradient one inside it. Its dates are
+// fixed, so its bytes are.
 fn card() -> U8[] {
     let document = Document.create { container in
         container.page { page in
@@ -594,7 +594,7 @@ fn card() -> U8[] {
 
     let settings = DocumentSettings()
     settings.compressDocument = false
-    return try! document.withSettings(settings).generatePdf()
+    return try! document.withSettings(settings).withMetadata(.fixed).generatePdf()
 }
 
 @test

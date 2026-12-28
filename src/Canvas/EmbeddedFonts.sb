@@ -26,14 +26,19 @@ public final class EmbeddedFonts<W: Writer>: PdfFontResolver {
     let writer: CosWriter<W>
     let embedder: FontEmbedder
 
+    /// Whether glyph 0, what a font draws for a character it does not have,
+    /// is left out: PDF/A allows no text to show it (ISO 19005-2 6.2.11.8).
+    public let hidesMissingGlyphs: Bool
+
     // Each handle's face, once a glyph of it has been shown: finding one
     // hashes the font.
     var faces: [U64: EmbeddedFace]
 
     /// The table's fonts, embedded in the writer's file.
-    public init(_ table: FontTable, writer: CosWriter<W>) {
+    public init(_ table: FontTable, writer: CosWriter<W>, hidesMissingGlyphs: Bool = false) {
         self.table = table
         self.writer = writer
+        self.hidesMissingGlyphs = hidesMissingGlyphs
         self.embedder = FontEmbedder()
         self.faces = [:]
     }

@@ -8,6 +8,7 @@ import Sable.Testing
 import Sable.Text
 import Sable.Time.{ OffsetDateTime, UtcOffset }
 import Pdf
+import Pdf.Testing
 
 final class Count {
     var value = 0
@@ -51,8 +52,8 @@ fn mergeFromAnArrayAndFromArguments() {
         container.page { page in page.size(PageSizes.a6) }
     }
 
-    let fromArray = Document.merge([part, part, part])
-    let fromArguments = Document.merge(part, part, part)
+    let fromArray = Document.merge([part, part, part]).withMetadata(.fixed)
+    let fromArguments = Document.merge(part, part, part).withMetadata(.fixed)
     expect(try! fromArray.generatePdf() == try! fromArguments.generatePdf())
     let settings = DocumentSettings()
     settings.compressDocument = false

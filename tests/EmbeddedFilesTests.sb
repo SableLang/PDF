@@ -1,0 +1,85 @@
+module EmbeddedFilesTests
+
+// EmbeddedFiles: written and read back with each relationship, and put in a
+// document that has some in a tree of two levels.
+
+import Sable.IO
+import Sable.Testing
+import Sable.Time
+import Pdf.Cos
+import Pdf.Interactive
+
+fn file(_ key: String, _ text: String, _ relationship: AttachmentRelationship? = none) -> EmbeddedFile {
+    return EmbeddedFile(fileName: "\(key).txt", data: text.utf8.toArray(), modificationDate: .fromUnix(1_000_000), key: key, relationship: relationship)
+}
+
+fn document(_ files: EmbeddedFile[]) -> CosDocument {
+    let writer = CosWriter(sink: MemoryStream())
+    let written = try! EmbeddedFiles.write(files, to: writer)
+    // As others write them: the tree in kids, the array on its own.
+    var kids = CosArray()
+    for index in 0..<written.tree.names.count {
+        var node = CosDictionary()
+        node.set(CosName("Names"), .Array(CosArray([.String(written.tree.names[index]), written.tree.values[index]])))
+        node.set(CosName("Limits"), .Array(CosArray([.String(written.tree.names[index]), .String(written.tree.names[index])])))
+        let reference = try! writer.reserve()
+        try! writer.write(.Dictionary(node), as: reference)
+        kids.append(.Reference(reference))
+    }
+
+    var tree = CosDictionary()
+    tree.set(.Kids, .Array(kids))
+    var names = CosDictionary()
+    names.set(CosName("EmbeddedFiles"), .Dictionary(tree))
+    let associated = try! writer.reserve()
+    try! writer.write(.Array(written.associated), as: associated)
+    var catalog = CosDictionary()
+    catalog.set(.Type, .name("Catalog"))
+    catalog.set(CosName("Names"), .Dictionary(names))
+    catalog.set(CosName("AF"), .Reference(associated))
+    let root = try! writer.reserve()
+    try! writer.write(.Dictionary(catalog), as: root)
+    try! writer.finish(root: root, info: none)
+    return try! .parse(writer.sink.bytes)
+}
+
+@test
+fn eachIsReadBack() {
+    let files = [file("a", "1", .Data), file("b", "2", .Source), file("c", "3", .Alternative), file("d", "4", .Supplement), file("e", "5", .Unspecified), file("f", "6")]
+    let read = document(files)
+    expect(try! EmbeddedFiles.read(from: read) == files)
+    expect(read.catalog!.array(CosName("AF"), resolver: read)?.count == 5)
+    expect(try! EmbeddedFiles.read(from: CosDocument()).isEmpty)
+}
+
+@test
+fn theLaterOfAKeyIsWritten() {
+    expect(try! EmbeddedFiles.read(from: document([file("a", "1", .Data), file("a", "2", .Data)])) == [file("a", "2", .Data)])
+}
+
+@test
+fn oneIsAddedToOthersOrReplacesOne() {
+    let files = ["a", "b", "c", "d", "e"].map { file($0, $0, .Data) }
+    var read = document(files)
+    expect(EmbeddedFiles.add(file("bb", "new"), to: &read))
+    expect(try! EmbeddedFiles.read(from: read).map { $0.key } == ["a", "b", "bb", "c", "d", "e"])
+    expect(read.catalog!.array(CosName("AF"), resolver: read)?.count == 5)
+
+    expect(!EmbeddedFiles.add(file("b", "other"), to: &read, replace: false))
+    expect(EmbeddedFiles.add(file("b", "other", .Source), to: &read))
+    let after = try! EmbeddedFiles.read(from: read)
+    expect(after.count == 6 && after[1] == file("b", "other", .Source))
+    expect(read.catalog!.array(CosName("AF"), resolver: read)?.count == 5)
+
+    for key in ["a", "b", "c", "d", "e"] {
+        expect(EmbeddedFiles.add(file(key, ""), to: &read))
+    }
+
+    expect(!read.catalog!.contains(CosName("AF")))
+}
+
+@test
+fn aDocumentWithoutACatalogTakesNone() {
+    var empty = CosDocument()
+    expect(!EmbeddedFiles.add(file("a", ""), to: &empty))
+}
