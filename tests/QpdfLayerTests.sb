@@ -1,0 +1,256 @@
+module QpdfLayerTests
+
+// Overlays and underlays beside qpdf's of the same job (#28): which source
+// page is on which page, over or under it, in what order, and where each of
+// its points comes to be, whatever boxes and turns the two pages have. The
+// two files are written differently, so what is compared is what their
+// content does; mutool, where it is, draws both as well.
+
+import Pdf.Content
+import Pdf.Cos
+import Pdf.Operations
+import Pdf.Testing
+import Sable.Drawing.{ Image, Png, Rgba8 }
+import Sable.IO
+import Sable.Math.Geometry
+import Sable.Process
+import Sable.Testing
+import Sable.Text
+
+let suite = "qpdf-layers"
+
+// A file of pages, each with the entries given, that draws a bar and a
+// square whose sizes tell the page: number + index.
+fn file(_ number: Int, _ pages: String[]) -> U8[] {
+    var kids = ""
+    var objects = ""
+    for (index, entries) in pages.enumerated() {
+        let mark = number + index
+        let text = "0.8 0.2 0.\(index + 1) rg \(mark) 3 9 4 re f 0 0 1 rg 5 5 6 14 re f"
+        kids += "\(index * 2 + 10) 0 R "
+        objects += "\(index * 2 + 10) 0 obj\n<</Type/Page/Parent 2 0 R/Resources<<>>/Contents \(index * 2 + 11) 0 R\(entries)>>\nendobj\n"
+        objects += "\(index * 2 + 11) 0 obj\n<</Length \(text.utf8.count)>>stream\n\(text)\nendstream\nendobj\n"
+    }
+
+    let body = "%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[\(kids)]/Count \(pages.count)>>\nendobj\n\(objects)trailer\n<</Root 1 0 R>>\n%%EOF\n"
+    // With cross-references, so that qpdf has nothing to warn of.
+    return try! DocumentOperation.load(data: body.utf8.toArray()).save()
+}
+
+// What a page draws, in order: of each page it is made of, the mark, and
+// where three points of its own space come to be.
+struct Drawn {
+    let mark: Int
+    let points: Vector2[]
+}
+
+fn drawn(_ content: U8[], _ resources: CosDictionary?, _ start: Matrix3x2, in file: CosDocument) throws -> Drawn[] {
+    var parser = ContentParser()
+    var found: Drawn[] = []
+    var matrix = start
+    var saved: Matrix3x2[] = []
+    var isMarked = false
+    for operation in try parser.parse(content) {
+        match operation.operatorName {
+            case "q"  => saved.append(matrix)
+            case "Q"  => matrix = saved.removeLast()
+            case "cm" => matrix = transform(operation.operands) * matrix
+            case "re" => {
+                if !isMarked {
+                    isMarked = true
+                    found.append(Drawn(mark: Int(operation.operands[0].numberValue ?? 0), points: [Vector2(0, 0), Vector2(10, 0), Vector2(0, 10)].map { matrix.transformPosition($0) }))
+                }
+            }
+            case "Do" => {
+                let forms = resources?.dictionary(CosName("XObject"), resolver: file)
+                let form = require(forms?.stream(operation.operands[0].nameValue!, resolver: file))
+                let own = form.dictionary.array(CosName("Matrix"), resolver: file).map { transform($0.elements) } ?? Matrix3x2.identity
+                found.append(contentsOf: try drawn(form.decodedData(resolver: file), form.dictionary.dictionary(CosName("Resources"), resolver: file), own * matrix, in: file))
+            }
+            default => { }
+        }
+    }
+
+    return found
+}
+
+fn transform(_ operands: CosObject[]) -> Matrix3x2 {
+    let n = operands.map { F32($0.numberValue ?? 0) }
+    return Matrix3x2(n[0], n[1], n[2], n[3], n[4], n[5])
+}
+
+fn pages(_ bytes: U8[]) throws -> Drawn[][] {
+    let file = try CosDocument.parse(bytes)
+    return try file.pages.map { page in
+        let content = try FormXObject.fromPage(page, in: file).content
+        return try drawn(content, page.resources, .identity, in: file)
+    }
+}
+
+fn marks(_ bytes: U8[]) throws -> Int[][] => try pages(bytes).map { $0.map { $0.mark } }
+
+// The job by qpdf: its options after the input file, before the output.
+fn byQpdf(_ target: U8[], _ layers: (String, U8[], String[])[], named name: String) throws -> U8[] {
+    let input = try ExternalValidator.file(target, named: "\(name).pdf", suite: suite)
+    var arguments = [input]
+    for (index, (kind, source, options)) in layers.enumerated() {
+        arguments.append("--\(kind)")
+        arguments.append(try ExternalValidator.file(source, named: "\(name)-\(index).pdf", suite: suite))
+        arguments.append(contentsOf: options)
+        arguments.append("--")
+    }
+
+    let output = "\(input)-qpdf.pdf"
+    arguments.append(output)
+    let completed = try ExternalValidator.qpdf.run(arguments)
+    require(completed.succeeded, "qpdf \(arguments.joined(separator: " "))\n\(completed.output)\(completed.errors)")
+    return try File.readBytes(output)
+}
+
+fn expectSame(_ ours: U8[], _ theirs: U8[], _ name: String) throws {
+    let own = try pages(ours)
+    let other = try pages(theirs)
+    require(own.count == other.count, name)
+    for (index, page) in own.enumerated() {
+        let marks = page.map { $0.mark }
+        expect(marks == other[index].map { $0.mark }, "\(name), page \(index + 1): \(marks), and qpdf \(other[index].map { $0.mark })")
+        for place in 0..<page.count.min(other[index].count) {
+            let (one, two) = (page[place], other[index][place])
+            for corner in 0..<3 {
+                let (a, b) = (one.points[corner], two.points[corner])
+                expect((a.x - b.x).abs() < 0.05 && (a.y - b.y).abs() < 0.05, "\(name), page \(index + 1), \(one.mark): \(one.points), and qpdf \(two.points)")
+            }
+        }
+    }
+
+    let path = try ExternalValidator.file(ours, named: "\(name)-ours.pdf", suite: suite)
+    try ExternalValidator.qpdf.validate(path, ["--check"]).expectPassed()
+}
+
+let six: U8[] = file(101, (0..<6).map { _ in "/MediaBox[0 0 200 100]" })
+let three: U8[] = file(151, (0..<3).map { _ in "/MediaBox[0 0 200 100]" })
+
+// The table of the issue, and what is on each page.
+fn selections() -> (String, String?, String?, String?, Int[])[] {
+    return [
+        ("all", none, none, none, [1, 2, 3, 0, 0, 0]),
+        ("repeated", none, "1", "2", [1, 2, 2, 2, 2, 2]),
+        ("one", "2-z", "1", none, [0, 1, 0, 0, 0, 0]),
+        ("cycle", none, "1-2", "3,1", [1, 2, 3, 1, 3, 1]),
+        ("even", "1-z:even", "1", "1", [0, 1, 0, 1, 0, 1]),
+    ]
+}
+
+@test
+fn eachPageGetsItsLayer() throws {
+    for (name, target, source, again, wanted) in selections() {
+        let ours = try DocumentOperation.load(data: six).overlayFile(LayerConfiguration(data: three, targetPages: target, sourcePages: source, repeatSourcePages: again)).save()
+        let expected = wanted.enumerated().map { index, page in page == 0 ? [101 + index] : [101 + index, 150 + page] }
+        expect(try marks(ours) == expected, name)
+    }
+}
+
+@test
+fn eachPageGetsTheLayerQpdfGivesIt() throws {
+    try ExternalValidator.qpdf.require()
+    for (name, target, source, again, _) in selections() {
+        let ours = try DocumentOperation.load(data: six).overlayFile(LayerConfiguration(data: three, targetPages: target, sourcePages: source, repeatSourcePages: again)).save()
+        var options: String[] = []
+        for (option, value) in [("to", target), ("from", source), ("repeat", again)] {
+            if let pages = value {
+                options.append("--\(option)=\(pages)")
+            }
+        }
+
+        try expectSame(ours, byQpdf(six, [("overlay", three, options)], named: "select-\(name)"), "select-\(name)")
+    }
+}
+
+@test
+fn layersAreInQpdfsOrder() throws {
+    let page = "/MediaBox[0 0 200 100]"
+    let sources = [21, 31, 41, 51].map { file($0, [page]) }
+    let target = file(101, [page])
+    let ours = try DocumentOperation.load(data: target)
+        .underlayFile(LayerConfiguration(data: sources[0]))
+        .overlayFile(LayerConfiguration(data: sources[1]))
+        .underlayFile(LayerConfiguration(data: sources[2]))
+        .overlayFile(LayerConfiguration(data: sources[3]))
+        .save()
+    expect(try marks(ours) == [[21, 41, 101, 31, 51]])
+    try ExternalValidator.qpdf.require()
+    let theirs = try byQpdf(target, [("underlay", sources[0], []), ("overlay", sources[1], []), ("underlay", sources[2], []), ("overlay", sources[3], [])], named: "order")
+    try expectSame(ours, theirs, "order")
+}
+
+// The boxes and turns of a page.
+fn shapes(_ width: Int, _ height: Int) -> (String, String)[] {
+    var found: (String, String)[] = []
+    for rotate in [0, 90, 180, 270] {
+        let turn = rotate == 0 ? "" : "/Rotate \(rotate)"
+        found.append(("media-\(rotate)", "/MediaBox[0 0 \(width) \(height)]\(turn)"))
+        found.append(("crop-\(rotate)", "/MediaBox[-10 -20 \(width * 2) \(height * 2)]/CropBox[10 5 \(width + 10) \(height + 5)]\(turn)"))
+        found.append(("trim-\(rotate)", "/MediaBox[0 0 \(width * 2) \(height * 2)]/CropBox[5 5 \(width * 2 - 5) \(height * 2 - 5)]/TrimBox[20 30 \(width + 20) \(height + 30)]\(turn)"))
+    }
+
+    return found
+}
+
+// Every shape of a page under every shape of a layer, smaller and larger.
+fn placements(_ size: Int) throws -> (String, U8[], U8[], U8[])[] {
+    var found: (String, U8[], U8[], U8[])[] = []
+    let targets = shapes(200, 120)
+    let target = file(101, targets.map { $0.1 })
+    let (width, height) = size == 0 ? (80, 60) : (300, 260)
+    for (name, entries) in shapes(width, height) {
+        let source = file(31, [entries])
+        let ours = try DocumentOperation.load(data: target).overlayFile(LayerConfiguration(data: source, sourcePages: "1", repeatSourcePages: "1")).save()
+        found.append(("place-\(size == 0 ? "small" : "large")-\(name)", target, source, ours))
+    }
+
+    return found
+}
+
+@test(arguments: [0, 1])
+fn aLayerIsWhereQpdfPutsIt(_ size: Int) throws {
+    for (name, _, _, ours) in try placements(size) {
+        expect(try marks(ours) == (0..<12).map { [101 + $0, 31] }, name)
+    }
+
+    try ExternalValidator.qpdf.require()
+    for (name, target, source, ours) in try placements(size) {
+        try expectSame(ours, byQpdf(target, [("overlay", source, ["--from=1", "--repeat=1"])], named: name), name)
+    }
+}
+
+fn pictures(_ path: String, _ count: Int) throws -> Image<Rgba8>[] {
+    let completed = try ExternalValidator.mutool.run(["draw", "-q", "-r", "72", "-o", "\(path)-%d.png", path])
+    require(completed.succeeded, "mutool: \(completed.errors)")
+    return try (1...count).map { page in try Png.decode(File.readBytes("\(path)-\(page).png")) as Image<Rgba8> }
+}
+
+@test(arguments: [0, 1])
+fn aLayerLooksAsQpdfs(_ size: Int) throws {
+    try ExternalValidator.qpdf.require()
+    try ExternalValidator.mutool.require()
+    for (name, target, source, bytes) in try placements(size) {
+        let theirs = try byQpdf(target, [("overlay", source, ["--from=1", "--repeat=1"])], named: "look-\(name)")
+        let count = shapes(1, 1).count
+        let own = try pictures(ExternalValidator.file(bytes, named: "look-\(name)-ours.pdf", suite: suite), count)
+        let other = try pictures(ExternalValidator.file(theirs, named: "look-\(name)-theirs.pdf", suite: suite), count)
+        for index in 0..<count {
+            let (one, two) = (own[index], other[index])
+            require(one.width == two.width && one.height == two.height, "\(name), page \(index + 1)")
+            // A point's edge may fall a shade apart.
+            var apart = 0
+            for y in 0..<one.height {
+                for x in 0..<one.width {
+                    let (a, b) = (one[x, y], two[x, y])
+                    apart += (Int(a.r) - Int(b.r)).abs() > 32 || (Int(a.g) - Int(b.g)).abs() > 32 || (Int(a.b) - Int(b.b)).abs() > 32 ? 1 : 0
+                }
+            }
+
+            expect(apart == 0, "\(name), page \(index + 1): \(apart) points differ")
+        }
+    }
+}

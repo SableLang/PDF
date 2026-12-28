@@ -88,6 +88,8 @@ What each validator judges today:
 | qpdf | the parser's hand-made fixtures, qpdf's verdict compared with the parser's warnings: a clean file for qpdf is one the parser reads without a warning, and the other way round | `CosParserTests.qpdfAgreesWithTheWarnings` |
 | qpdf | pages whose content streams Pdf.Content's `ContentWriter` wrote | `QpdfConformanceTests`, `ContentWriterTests` |
 | qpdf | what the operations write, linearised files included (`--check-linearization`), and the examples' files | `DocumentOperationTests`, `LinearizedLayoutTests`, the examples' tests |
+| qpdf | encryption both ways: every choice of permissions of each class, with `--show-encryption`; and files qpdf encrypts at revisions 2 to 6, opened and decrypted here | `QpdfEncryptionTests` |
+| qpdf and mutool | overlays and underlays beside qpdf's of the same job: which page is where, in what order, in every combination of boxes and `/Rotate`; mutool draws both | `QpdfLayerTests` |
 | veraPDF | every document of `tests/ConformanceCase.sb` (QuestPDF's conformance documents, and one of everything) at PDF/A-2a, 2b, 2u, 3a, 3b, 3u, PDF/UA-1, and PDF/A-3a with PDF/UA-1; and the Factur-X example, with PDF/UA-1 too | `VeraPdfConformanceTests`, `examples/factur-x` |
 | Mustang | the Factur-X example, made in one pass, with PDF/UA-1 too, and in steps | `examples/factur-x` |
 | mutool | the same document of everything, each page's picture within a mean of 2 of 255 of our raster back end's | `SecondRendererTests` |

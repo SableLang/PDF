@@ -1,0 +1,204 @@
+module QpdfEncryptionTests
+
+// Encryption, by the two libraries in turn (#15, #29): what is encrypted
+// here is opened by qpdf, which says the same of it, and what qpdf encrypts
+// at each revision is opened, and decrypted, here. Without qpdf the tests
+// skip, saying so.
+
+import Pdf
+import Pdf.Cos
+import Pdf.Operations
+import Pdf.Security
+import Pdf.Testing
+import Pdf.Text
+import Sable.IO
+import Sable.Process
+import Sable.Testing
+import Sable.Text
+
+let suite = "qpdf-encryption"
+
+// One page, with metadata.
+fn plain() throws -> U8[] {
+    let metadata = DocumentMetadata.fixed
+    metadata.title = "A secret"
+    return try Document.create { container in
+        container.page { page in
+            page.size(200, 100)
+            page.content().text("Words")
+        }
+    }.withMetadata(metadata).generatePdf()
+}
+
+fn qpdf(_ arguments: String[]) throws -> Completed {
+    let completed = try ExternalValidator.qpdf.run(arguments)
+    require(completed.succeeded, "qpdf \(arguments.joined(separator: " "))\n\(completed.output)\(completed.errors)")
+    return completed
+}
+
+// Checks what qpdf reads of the file with the password: no error in it, and
+// the revision, the method and every permission.
+fn expectSaid(_ path: String, password: String, isOwner: Bool, revision: Int, method: String?, _ permissions: Permissions) throws {
+    let kind = match revision {
+        case 2  => SecurityRevision.R2
+        case 4  => .R4
+        default => .R6
+    }
+
+    let said = try qpdf(["--password=\(password)", "--check", "--show-encryption", path]).output
+    let allowed = { (isAllowed: Bool) in isAllowed ? "allowed" : "not allowed" }
+    var lines = [
+        "R = \(revision)",
+        "P = \(permissions.value(revision: kind))",
+        "extract for any purpose: \(allowed(permissions.contentExtraction))",
+        "print low resolution: \(allowed(permissions.printing))",
+        "modify annotations: \(allowed(permissions.annotation))",
+        "modify other: \(allowed(permissions.modification))",
+        "Supplied password is \(isOwner ? "owner" : "user") password",
+    ]
+    if let method = method {
+        lines.append("print high resolution: \(allowed(permissions.printing))")
+        lines.append("modify forms: \(allowed(permissions.fillingForms))")
+        lines.append("modify document assembly: \(allowed(permissions.assembly))")
+        lines.append("extract for accessibility: allowed")
+        lines.append("stream encryption method: \(method)")
+        lines.append("string encryption method: \(method)")
+    }
+
+    for line in lines {
+        expect(said.contains("\(line)\n"), "\(path): no '\(line)' in\n\(said)")
+    }
+}
+
+@test
+fn qpdfOpensEveryChoiceOf40Bits() throws {
+    try ExternalValidator.qpdf.require()
+    let bytes = try plain()
+    for choice in 0..<32 {
+        var encryption = Encryption40Bit(userPassword: (choice & 16) == 0 ? none : "user", ownerPassword: "owner")
+        encryption.allowPrinting = (choice & 1) == 0
+        encryption.allowModification = (choice & 2) == 0
+        encryption.allowContentExtraction = (choice & 4) == 0
+        encryption.allowAnnotation = (choice & 8) == 0
+        let path = try ExternalValidator.file(DocumentOperation.load(data: bytes).encrypt(encryption).save(), named: "40-\(choice).pdf", suite: suite)
+        try expectSaid(path, password: "owner", isOwner: true, revision: 2, method: none, encryption.permissions)
+        try expectSaid(path, password: encryption.userPassword ?? "", isOwner: false, revision: 2, method: none, encryption.permissions)
+    }
+}
+
+// The choices of the two classes that have the same ones, as bits.
+fn expectOpened(_ choice: Int, revision: Int, method: String, _ bytes: U8[], _ permissions: Permissions) throws {
+    let path = try ExternalValidator.file(bytes, named: "\(method)-\(choice).pdf", suite: suite)
+    try expectSaid(path, password: "owner", isOwner: true, revision: revision, method: method, permissions)
+    try expectSaid(path, password: (choice & 64) == 0 ? "" : "user", isOwner: false, revision: revision, method: method, permissions)
+}
+
+@test(arguments: [0, 1, 2, 3])
+fn qpdfOpensEveryChoiceOf128And256Bits(_ quarter: Int) throws {
+    try ExternalValidator.qpdf.require()
+    let bytes = try plain()
+    for choice in (quarter * 64)..<(quarter * 64 + 64) {
+        var middle = Encryption128Bit(userPassword: (choice & 64) == 0 ? none : "user", ownerPassword: "owner")
+        middle.allowPrinting = (choice & 1) == 0
+        middle.allowModification = (choice & 2) == 0
+        middle.allowContentExtraction = (choice & 4) == 0
+        middle.allowAnnotation = (choice & 8) == 0
+        middle.allowFillingForms = (choice & 16) == 0
+        middle.allowAssembly = (choice & 32) == 0
+        middle.encryptMetadata = (choice & 128) == 0
+        try expectOpened(choice, revision: 4, method: "AESv2", DocumentOperation.load(data: bytes).encrypt(middle).save(), middle.permissions)
+        var strong = Encryption256Bit(userPassword: middle.userPassword, ownerPassword: "owner")
+        strong.allowPrinting = middle.allowPrinting
+        strong.allowModification = middle.allowModification
+        strong.allowContentExtraction = middle.allowContentExtraction
+        strong.allowAnnotation = middle.allowAnnotation
+        strong.allowFillingForms = middle.allowFillingForms
+        strong.allowAssembly = middle.allowAssembly
+        strong.encryptMetadata = middle.encryptMetadata
+        try expectOpened(choice, revision: 6, method: "AESv3", DocumentOperation.load(data: bytes).encrypt(strong).save(), strong.permissions)
+    }
+}
+
+// The metadata is in clear where it is to be, and nowhere else.
+@test(arguments: [true, false])
+fn theMetadataIsInClearWhereAsked(_ isEncrypted: Bool) throws {
+    var middle = Encryption128Bit(ownerPassword: "owner")
+    middle.encryptMetadata = isEncrypted
+    var strong = Encryption256Bit(ownerPassword: "owner")
+    strong.encryptMetadata = isEncrypted
+    for bytes in [try DocumentOperation.load(data: plain()).encrypt(middle).save(), try DocumentOperation.load(data: plain()).encrypt(strong).save()] {
+        expect(String.fromUtf8Lossy(bytes).contains("A secret") != isEncrypted)
+    }
+}
+
+@test
+fn qpdfRefusesAWrongPassword() throws {
+    try ExternalValidator.qpdf.require()
+    let locked = try DocumentOperation.load(data: plain()).encrypt(Encryption256Bit(userPassword: "user", ownerPassword: "owner")).save()
+    let path = try ExternalValidator.file(locked, named: "refused.pdf", suite: suite)
+    let completed = try ExternalValidator.qpdf.run(["--password=wrong", "--check", path])
+    expect(!completed.succeeded && "\(completed.output)\(completed.errors)".contains("invalid password"), "\(completed.output)\(completed.errors)")
+}
+
+// What qpdf is asked, by a name, with the revision it is to be of.
+fn jobs() -> (String, SecurityRevision, String[])[] {
+    return [
+        ("r2", .R2, ["40"]),
+        ("r2-restricted", .R2, ["40", "--print=n", "--modify=n"]),
+        ("r3", .R3, ["128", "--use-aes=n"]),
+        ("r4-rc4", .R4, ["128", "--use-aes=n", "--force-V4"]),
+        ("r4-aes", .R4, ["128", "--use-aes=y"]),
+        ("r4-clear", .R4, ["128", "--use-aes=y", "--cleartext-metadata"]),
+        ("r5", .R5, ["256", "--force-R5"]),
+        ("r6", .R6, ["256"]),
+        ("r6-clear", .R6, ["256", "--cleartext-metadata"]),
+        ("r6-restricted", .R6, ["256", "--print=none", "--modify-other=n"]),
+    ]
+}
+
+@test
+fn whatQpdfEncryptsIsOpened() throws {
+    try ExternalValidator.qpdf.require()
+    let original = try plain()
+    let input = try ExternalValidator.file(original, named: "plain.pdf", suite: suite)
+    for (user, owner) in [("user", "owner"), ("", "owner")] {
+        for (name, revision, options) in jobs() {
+            let path = "\(input)-\(user.isEmpty ? "open-" : "")\(name).pdf"
+            var arguments = ["--allow-weak-crypto", "--encrypt", user, owner]
+            arguments.append(contentsOf: options)
+            arguments.append(contentsOf: ["--", input, path])
+            _ = try qpdf(arguments)
+            let bytes = try File.readBytes(path)
+            for (password, isOwner) in [(user, false), (owner, true)] {
+                let read = try CosDocument.parse(bytes, password: password)
+                let security = require(read.security as? StandardSecurityHandler, name)
+                expect(security.revision == revision && security.isOwner == isOwner, "\(name): \(security.revision), as \(isOwner ? "owner" : "user")")
+                expect(read.warnings.isEmpty && security.warnings.isEmpty, "\(name): \(read.warnings) \(security.warnings)")
+                expect(security.permissions.printing == !name.hasSuffix("restricted") && security.permissions.modification == !name.hasSuffix("restricted"), name)
+                let output = try DocumentOperation.load(data: bytes, password: password).decrypt().save()
+                let inspector = PdfInspector(bytes: output)
+                expect(!inspector.isEncrypted && inspector.page(0).text.contains("Words") && inspector.info("Title") == "A secret", name)
+                let written = try ExternalValidator.file(output, named: "decrypted-\(isOwner ? "owner" : "user")-\(user.isEmpty ? "open-" : "")\(name).pdf", suite: suite)
+                expect(try qpdf(["--check", written]).output.contains("File is not encrypted"), written)
+            }
+
+            expectThrows(saying: "the password was not accepted as the user or the owner password") {
+                _ = try CosDocument.parse(bytes, password: "wrong")
+            }
+        }
+    }
+}
+
+// Text that RFC 4013 leaves as it is: qpdf does not prepare a password.
+@test
+fn aPasswordOfAnyScriptOpensInBoth() throws {
+    try ExternalValidator.qpdf.require()
+    let password = "pásswörd-пароль"
+    let locked = try DocumentOperation.load(data: plain()).encrypt(Encryption256Bit(userPassword: password, ownerPassword: "owner")).save()
+    let ours = try ExternalValidator.file(locked, named: "script-ours.pdf", suite: suite)
+    _ = try qpdf(["--password=\(password)", "--check", ours])
+    let input = try ExternalValidator.file(plain(), named: "script-plain.pdf", suite: suite)
+    _ = try qpdf(["--encrypt", password, "owner", "256", "--", input, "\(input)-theirs.pdf"])
+    let read = try CosDocument.parse(File.readBytes("\(input)-theirs.pdf"), password: password)
+    expect((read.security as? StandardSecurityHandler)?.isOwner == false && read.pages.count == 1)
+}
