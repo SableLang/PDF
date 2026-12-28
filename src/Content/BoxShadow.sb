@@ -161,7 +161,7 @@ public struct BoxShadow: Sendable {
         canvas.transform = Matrix3x2(translation: Vector2(-e.x, -e.y)) * Matrix3x2(scale: Vector2(scale, scale))
         canvas.fill(path, with: .Solid(.white))
         let drawn = canvas.image
-        let mask = Image<L8>(width: width, height: height) { x, y in L8(value: drawn[x, y].a) }
+        let mask = Image(width: width, height: height) { x, y in L8(value: drawn[x, y].a) }
         let sigma = BoxShadow.shadowSigma(blur: blur) * scale
         if !(sigma > 0) {
             return mask

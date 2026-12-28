@@ -258,7 +258,7 @@ fn photo() -> Image<Rgb8> => Image(width: 16, height: 8) { (x, y) in Rgb8(r: (x 
 
 @test
 fn aGreyJpegIsPassedThroughByteForByte() throws {
-    let jpeg = Jpeg.encode(Image<L8>(width: 16, height: 8) { (x, y) in L8(value: (x * 16 + y) as U8) }, quality: 90)
+    let jpeg = Jpeg.encode(Image(width: 16, height: 8) { (x, y) in L8(value: (x * 16 + y) as U8) }, quality: 90)
     let output = Output()
     let image = output.add(try output.embedder.embed(jpeg: jpeg, into: output.writer))
     let document = try output.document()
@@ -496,7 +496,7 @@ fn anOpaqueColourImageIsRgbSamplesWithNoMask() throws {
 @test
 fn aGreyImageIsOneComponent() throws {
     let output = Output()
-    let source = Image<Rgba8>(width: 4, height: 2) { (x, y) in Rgba8(r: (x * 50 + y) as U8, g: (x * 50 + y) as U8, b: (x * 50 + y) as U8) }
+    let source = Image(width: 4, height: 2) { (x, y) in Rgba8(r: (x * 50 + y) as U8, g: (x * 50 + y) as U8, b: (x * 50 + y) as U8) }
     let image = output.add(try output.embedder.embed(source, into: output.writer))
     let written = stream(try output.document(), image.reference)
     let xobject = try ImageXObject.read(written.dictionary)
@@ -507,7 +507,7 @@ fn aGreyImageIsOneComponent() throws {
 @test
 fn anImageWithAlphaHasASoftMask() throws {
     let output = Output()
-    let source = Image<Rgba8>(width: 3, height: 1) { (x, _) in Rgba8(r: 255, g: 0, b: 0, a: (x * 100) as U8) }
+    let source = Image(width: 3, height: 1) { (x, _) in Rgba8(r: 255, g: 0, b: 0, a: (x * 100) as U8) }
     let image = output.add(try output.embedder.embed(source, into: output.writer))
     let document = try output.document()
     let written = stream(document, image.reference)
@@ -528,7 +528,7 @@ fn anAlphaOfAll255HasNoMask() throws {
 @test
 fn greyWithAlphaIsGreySamplesAndAMask() throws {
     let output = Output()
-    let image = output.add(try output.embedder.embed(Image<La8>(width: 2, height: 1) { (x, _) in La8(value: 70, a: (x * 255) as U8) }, into: output.writer))
+    let image = output.add(try output.embedder.embed(Image(width: 2, height: 1) { (x, _) in La8(value: 70, a: (x * 255) as U8) }, into: output.writer))
     let document = try output.document()
     let written = stream(document, image.reference)
     expect(try ImageXObject.read(written.dictionary).samples(of: written) == [70, 70])
@@ -579,7 +579,7 @@ fn aGreyProfileOnAColourImageIsDropped() throws {
 fn thePredictorIsUsedWhenAskedFor() throws {
     let output = Output(options: ImageEmbedOptions(predictor: true))
     let image = output.add(try output.embedder.embed(photo(), into: output.writer))
-    let grey = output.add(try output.embedder.embed(Image<L8>(width: 5, height: 3) { (x, y) in L8(value: (x + y) as U8) }, into: output.writer))
+    let grey = output.add(try output.embedder.embed(Image(width: 5, height: 3) { (x, y) in L8(value: (x + y) as U8) }, into: output.writer))
     let document = try output.document()
     let written = stream(document, image.reference)
     expect(text(written.dictionary).hasSuffix("/Filter/FlateDecode/DecodeParms<</Predictor 15/Colors 3/Columns 16>>>>"))
@@ -619,7 +619,7 @@ fn anEmptyImageOrOnePastTheLimitsIsRefused() {
 
 @test(arguments: [ImageFormat.Png, .Bmp, .Gif, .WebP, .Tiff, .Ico, .Qoi])
 fn aFileOfEachFormatIsDecodedAndEmbedded(_ format: ImageFormat) throws {
-    let source = Image<Rgba8>(width: 4, height: 3) { (x, y) in Rgba8(r: (x * 60) as U8, g: (y * 80) as U8, b: 10, a: x == 3 ? 0 : 255) }
+    let source = Image(width: 4, height: 3) { (x, y) in Rgba8(r: (x * 60) as U8, g: (y * 80) as U8, b: 10, a: x == 3 ? 0 : 255) }
     let file = source.encoded(as: format)
     let output = Output()
     let image = output.add(try output.embedder.embed(file: file, into: output.writer))
@@ -688,7 +688,7 @@ fn theSameImagesGiveTheSameBytes() throws {
     fn make() throws -> U8[] {
         let output = Output(compress: true)
         _ = output.add(try output.embedder.embed(jpeg: Jpeg.encode(photo(), quality: 75), into: output.writer))
-        _ = output.add(try output.embedder.embed(Image<La8>(width: 3, height: 3) { (x, y) in La8(value: (x * 9) as U8, a: (y * 90) as U8) }, into: output.writer))
+        _ = output.add(try output.embedder.embed(Image(width: 3, height: 3) { (x, y) in La8(value: (x * 9) as U8, a: (y * 90) as U8) }, into: output.writer))
         return try output.file(pages: 2)
     }
 
@@ -704,7 +704,7 @@ fn qpdfFindsNothingWrongWithTheImages() throws {
         let output = Output(compress: compress)
         _ = output.add(try output.embedder.embed(jpeg: Jpeg.encode(photo(), quality: 75), into: output.writer))
         _ = output.add(try output.embedder.embed(jpeg: handMade([30, 60, 90, 120], adobe: 0, extra: exif(6)), into: output.writer))
-        _ = output.add(try output.embedder.embed(Image<Rgba8>(width: 3, height: 3) { (x, y) in Rgba8(r: (x * 80) as U8, g: 0, b: (y * 80) as U8, a: 128) }, iccProfile: profile("RGB "), into: output.writer))
+        _ = output.add(try output.embedder.embed(Image(width: 3, height: 3) { (x, y) in Rgba8(r: (x * 80) as U8, g: 0, b: (y * 80) as U8, a: 128) }, iccProfile: profile("RGB "), into: output.writer))
         let path = try ExternalValidator.file(try output.file(pages: 2), named: "images-\(compress).pdf", suite: "image-embedder")
         try ExternalValidator.qpdf.validate(path, ["--check"]).expectPassed()
     }
