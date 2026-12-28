@@ -1,0 +1,156 @@
+module SvgDocumentCanvasTests
+
+// SvgDocumentCanvas and generateSvg (#35): one well-formed SVG document a
+// page, of its size; what each canvas call writes; and each page, drawn back
+// from its SVG, the image the raster back end makes of it.
+
+import Sable.Testing
+import Sable.Drawing
+import Sable.Math.Geometry
+import Sable.Serialize.Xml
+import Anbu.Draw.{ ImageTable }
+import Pdf
+import Pdf.Canvas
+import Pdf.Content
+import Pdf.Layout.{ Container }
+import Pdf.Svg
+import Pdf.Text
+
+// What one page of 40 by 30 is written as.
+fn written(images: ImageTable = ImageTable(), _ draw: (any DrawingCanvas) -> Void) -> String {
+    let document = SvgDocumentCanvas(images: images)
+    document.beginDocument()
+    document.beginPage(size: SizeF(width: 40, height: 30))
+    draw(document.drawingCanvas)
+    try! document.endPage()
+    try! document.endDocument()
+    expect((try? Xml.parse(document.pages[0])) != none, document.pages[0])
+    return document.pages[0]
+}
+
+let ten: SizeF = SizeF(width: 10, height: 10)
+
+@test
+fn eachPageIsADocumentOfItsSize() {
+    let document = SvgDocumentCanvas()
+    for width in [20.5 as F32, 30] {
+        document.beginPage(size: SizeF(width: width, height: 10))
+        try! document.endPage()
+    }
+
+    expect(document.pages.count == 2)
+    expect(document.pages[0] == "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20.5\" height=\"10\" viewBox=\"0 0 20.5 10\"></svg>")
+    expect(document.pages[1].contains("viewBox=\"0 0 30 10\""))
+}
+
+@test
+fn aLineOfNoWidthIsAHairline() {
+    let page = written { canvas in
+        canvas.drawLine(from: .zero, to: PointF(x: 10, y: 0), paint: CanvasPaint(color: .black, strokeWidth: 0))
+        canvas.drawLine(from: .zero, to: PointF(x: 10, y: 0), paint: CanvasPaint(color: .black, strokeWidth: 2))
+    }
+
+    expect(page.contains("stroke-width=\"1\" vector-effect=\"non-scaling-stroke\""), page)
+    expect(page.contains("stroke-width=\"2\"/>"), page)
+}
+
+@test
+fn anImageKeepsTheFormItCameIn() {
+    let table = ImageTable()
+    let picture = table.add(Image(width: 2, height: 2, fill: Rgba8(r: 0, g: 255, b: 0)))
+    let page = written(images: table) { canvas in canvas.drawImage(picture, size: ten) }
+    expect(page.contains("<image") && page.contains("data:image/png;base64,"))
+    let photograph = Jpeg.encode(Image(width: 16, height: 16, fill: Rgba8(r: 0, g: 0, b: 255)), quality: 90)
+    let document = Document.create { container in
+        container.page { page in
+            page.size(20, 20)
+            page.content().image(photograph)
+        }
+    }
+
+    expect((try! document.generateSvg())[0].contains("data:image/jpeg;base64,"))
+}
+
+@test
+fn linksAndSectionsWriteNothing() {
+    let page = written { canvas in
+        canvas.drawHyperlink(size: ten, url: "https://example.com", description: none)
+        canvas.drawSectionLink(size: ten, name: "here", description: none)
+        canvas.drawSection("here")
+    }
+
+    expect(page.hasSuffix("viewBox=\"0 0 40 30\"></svg>"), page)
+}
+
+@test
+fn theIdsOfTwoPagesDiffer() {
+    let document = Document.create { container in
+        for _ in 0..<2 {
+            container.page { page in
+                page.size(40, 40)
+                _ = page.content().backgroundLinearGradient(0, [.red, .blue])
+            }
+        }
+    }
+
+    let pages = try! document.generateSvg()
+    expect(pages[0].contains("id=\"p1-") && !pages[0].contains("p2-"))
+    expect(pages[1].contains("id=\"p2-") && !pages[1].contains("p1-"))
+    expect(pages == try! document.generateSvg())
+}
+
+// The most any part of a pixel differs by, on average over the image.
+fn difference(_ one: Image<Rgba8>, _ other: Image<Rgba8>) -> F64 {
+    require(one.width == other.width && one.height == other.height)
+    var total = 0
+    for y in 0..<one.height {
+        for x in 0..<one.width {
+            let a = one[x, y]
+            let b = other[x, y]
+            total += (Int(a.r) - Int(b.r)).abs().max(other: (Int(a.g) - Int(b.g)).abs()).max(other: (Int(a.b) - Int(b.b)).abs())
+        }
+    }
+
+    return F64(total) / F64(one.width * one.height)
+}
+
+fn image(_ document: Document) -> Image<Rgba8> {
+    let settings = ImageGenerationSettings()
+    settings.imageFormat = .Png
+    settings.rasterDpi = 144
+    return try! Png.decode(try! document.generateImages(settings: settings)[0])
+}
+
+@test
+fn aPageDrawnBackIsTheImageOfIt() {
+    let contents: (String, (Container) -> Void)[] = [
+        ("text", { $0.padding(5).text("Page of text") }),
+        ("boxes", { container in _ = container.padding(10).border(3, .blue).cornerRadius(8).background(.red).padding(5).background(.green) }),
+        ("gradient", { container in _ = container.padding(10).backgroundLinearGradient(30, [.red, .blue]) }),
+        ("turned", { container in _ = container.padding(20).rotate(20).background(.blue) }),
+        ("svg", { container in _ = container.svg("<svg viewBox='0 0 10 10'><circle cx='5' cy='5' r='4' fill='red' opacity='0.5'/></svg>") }),
+    ]
+    for (name, content) in contents {
+        let original = Document.create { container in
+            container.page { page in
+                page.size(100, 100)
+                page.pageColor(.white)
+                content(page.content())
+            }
+        }
+
+        let text = (try! original.generateSvg())[0]
+        let again = Document.create { container in
+            container.page { page in
+                page.size(100, 100)
+                page.pageColor(.white)
+                page.content().svg(text)
+            }
+        }
+
+        let expected = image(original)
+        expect(expected.pixels.contains { $0 != Rgba8(r: 255, g: 255, b: 255) }, name)
+        let apart = difference(expected, image(again))
+        expect(apart < 1, "\(name): \(apart)")
+    }
+}

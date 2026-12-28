@@ -1,0 +1,94 @@
+module Pdf.Canvas
+
+import Sable.Drawing
+import Anbu.Draw.{ ImageResolver, SvgBackEnd }
+
+/// The document canvas that writes each page as an SVG document (QuestPDF
+/// `SvgDocumentCanvas`): `generateSvg`'s back end (#35, #44).
+///
+/// Anbu's `SvgBackEnd` writes the page's layers, in ascending Z order. A page
+/// is as wide and as high as it is in points, written without a unit: a
+/// browser takes them for its pixels. What nothing covers is transparent.
+///
+/// - Text is its outlines, not `<text>`, so that a page looks the same
+///   wherever it is shown: a reader needs none of its fonts, and cannot
+///   select it (#3).
+/// - An image is in the page, a JPEG as the JPEG it is.
+/// - A line of width 0, which SVG draws nothing for, is one pixel wide at any
+///   size, as in the other back ends.
+/// - Ids begin with `p` and the page's number, so that the pages of a document
+///   may be put in one HTML page.
+/// - Links, sections and semantic nodes write nothing.
+///
+/// ```sable
+/// let document = SvgDocumentCanvas()
+/// document.beginDocument()
+/// document.beginPage(size: SizeF(width: 20, height: 10))
+/// var canvas = document.drawingCanvas
+/// canvas.drawRectangle(at: PointF(x: 0, y: 0), size: SizeF(width: 10, height: 10), paint: CanvasPaint(color: Color.blue))
+/// try! document.endPage()
+/// try! document.endDocument()
+/// assert(document.pages[0].contains("viewBox=\"0 0 20 10\"") && document.pages[0].contains("fill=\"#0000ff\""))
+/// ```
+public final class SvgDocumentCanvas: DocumentCanvas {
+    /// The fonts glyph runs are in.
+    public let fonts: FontTable
+
+    /// Each page drawn so far, in order.
+    public private(set) var pages: String[]
+
+    var backEnd: SvgBackEnd
+    let proxy: ProxyCanvas
+    var recording: RecordingCanvas?
+    var size: SizeF
+
+    /// A canvas that resolves images through the resolver.
+    public init(images: (any ImageResolver)? = none, fonts: FontTable = FontTable()) {
+        self.fonts = fonts
+        self.pages = []
+        self.backEnd = SvgBackEnd()
+        self.proxy = ProxyCanvas(target: TrackingCanvas(kind: .Discard))
+        self.recording = none
+        self.size = .zero
+        backEnd.images = images
+    }
+
+    /// The canvas the elements draw into: one for the whole document,
+    /// pointed at each page's recorder in turn.
+    public var drawingCanvas: any DrawingCanvas => proxy
+
+    public fn beginDocument() { }
+
+    public fn endDocument() throws { }
+
+    /// A page of the size begun: the drawing canvas points at a fresh
+    /// recorder of it, at Z index 0.
+    public fn beginPage(size: SizeF) {
+        self.size = size
+        let page = RecordingCanvas(width: size.width, height: size.height)
+        page.zIndex = 0
+        recording = page
+        proxy.target = page
+    }
+
+    /// The page written and kept.
+    public fn endPage() throws {
+        // Ending a page that was not begun traps.
+        let page = recording!
+        recording = none
+        proxy.target = TrackingCanvas(kind: .Discard)
+        // Fonts are added as pages are laid out.
+        if backEnd.fonts.count != fonts.fonts.count {
+            backEnd.fonts = fonts.fonts
+        }
+
+        backEnd.idPrefix = "p\(pages.count + 1)-"
+        // A quotation mark is escaped in an attribute and there is no text,
+        // so these are always a stroke's width and the place of a link.
+        pages.append(
+            backEnd.render(page.snapshot().list, width: size.width, height: size.height)
+            .replacing(" stroke-width=\"0\"", with: " stroke-width=\"1\" vector-effect=\"non-scaling-stroke\"")
+            .replacing("<g data-marker=\"\(CanvasMark.markerId)\"></g>", with: "")
+        )
+    }
+}

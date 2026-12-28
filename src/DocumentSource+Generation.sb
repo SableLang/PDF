@@ -7,7 +7,7 @@ import Pdf.Interactive.{ EmbeddedFile }
 import Pdf.Layout
 import Pdf.Metadata.{ DocumentInformation, XmpPacket }
 import Pdf.Text.{ DefaultTextStyle, DocumentFonts }
-import Pdf.Canvas.{ DocumentCanvas, ImageDocumentCanvas, PdfDocumentCanvas, PdfDocumentOptions }
+import Pdf.Canvas.{ DocumentCanvas, ImageDocumentCanvas, PdfDocumentCanvas, PdfDocumentOptions, SvgDocumentCanvas }
 
 /// The ways to generate a document (QuestPDF `GenerateExtensions`).
 ///
@@ -29,7 +29,7 @@ import Pdf.Canvas.{ DocumentCanvas, ImageDocumentCanvas, PdfDocumentCanvas, PdfD
 /// row 31).
 ///
 /// The images are drawn by `ImageDocumentCanvas` (#34): `generateImages`.
-/// `generateSvg` is #35's.
+/// SVG is written by `SvgDocumentCanvas` (#35): `generateSvg`.
 ///
 /// ```sable
 /// import Pdf
@@ -220,7 +220,7 @@ extension DocumentSource {
         )
 
         do {
-            try render(to: canvas, settings: documentSettings, container: container, rasterOutput: true)
+            try render(to: canvas, settings: documentSettings, container: container, rasterOutput: true, isPicture: true)
         } catch {
             throw tooLarge(error, page: canvas.images.count, dpi: settings.rasterDpi) ?? error
         }
@@ -259,6 +259,35 @@ extension DocumentSource {
         }
     }
 
+    /// The document as SVG, one document a page, in page order (QuestPDF
+    /// `GenerateSvg`): pictures of the pages, sharp at any size, without
+    /// links, structure or metadata.
+    ///
+    /// Sizes are in points, which a browser shows as so many of its pixels,
+    /// smaller than the page is printed; text is its outlines, so that it
+    /// looks the same without the document's fonts (#3); a page without a
+    /// color is transparent. Images are as in the PDF, of the document's
+    /// own settings.
+    ///
+    /// ```sable
+    /// import Pdf
+    ///
+    /// let document = Document.create { container in
+    ///     container.page { page in
+    ///         page.size(100, 50)
+    ///         page.pageColor(Colors.Red.medium)
+    ///     }
+    /// }
+    /// let pages = try! document.generateSvg()
+    /// assert(pages.count == 1 && pages[0].hasPrefix("<svg ") && pages[0].contains("width=\"100\" height=\"50\""))
+    /// ```
+    public fn generateSvg() throws(DocumentError) -> String[] {
+        let container = DocumentContainer()
+        let canvas = SvgDocumentCanvas(images: container.images, fonts: container.fonts)
+        try render(to: canvas, settings: settings, container: container, isPicture: true)
+        return canvas.pages
+    }
+
     // A page too large to draw, as an error naming the page (counted from
     // 1) and its size in pixels; none for any other error.
     private fn tooLarge(_ error: DocumentError, page index: Int, dpi: Int) -> DocumentError? {
@@ -275,11 +304,11 @@ extension DocumentSource {
     /// Composes the document into `container` and lays it out into the
     /// canvas: the part every way to generate shares. Output that is pixels
     /// draws every image from its original.
-    package fn render(to canvas: any DocumentCanvas, settings: DocumentSettings, container: DocumentContainer, rasterOutput: Bool = false) throws(DocumentError) {
+    package fn render(to canvas: any DocumentCanvas, settings: DocumentSettings, container: DocumentContainer, rasterOutput: Bool = false, isPicture: Bool = false) throws(DocumentError) {
         compose(container)
         try container.composeErrors.check()
         // Only a file has a structure.
-        let isTagged = settings.isTagged && !rasterOutput
+        let isTagged = settings.isTagged && !isPicture
         container.isTagged = isTagged
         let fonts = DocumentFonts(container.fonts)
         let images = ImageDefaults(images: container.images, rasterDpi: settings.imageRasterDpi, quality: settings.imageCompressionQuality, isRasterOutput: rasterOutput)
@@ -293,7 +322,7 @@ extension DocumentSource {
         }
 
         var options = Settings.generationOptions()
-        options.semantics = rasterOutput ? .None : (isTagged ? .Everything : .Headings)
+        options.semantics = isPicture ? .None : (isTagged ? .Everything : .Headings)
         if let merged = self as? MergedDocument {
             var parts: Element[] = []
             for part in container.parts {
