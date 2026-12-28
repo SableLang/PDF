@@ -2,7 +2,7 @@ module Pdf.Canvas
 
 import Sable.Drawing
 import Sable.Math.Geometry
-import Anbu.Draw.{ DrawRecorder, ImageHandle }
+import Anbu.Draw.{ DrawRecorder, ImageHandle, ImageTable }
 import Anbu.Draw as Draw
 import Pdf.Content.{ BoxShadow, CornerRadii }
 
@@ -114,7 +114,7 @@ public final class RecordingCanvas: DrawingCanvas {
         for index in 0..<layers.count {
             if layers[index].live {
                 layers[index].close()
-                taken.append(LayerSnapshot(zIndex: layers[index].zIndex, list: layers[index].recorder.list, marks: layers[index].marks))
+                taken.append(LayerSnapshot(zIndex: layers[index].zIndex, list: layers[index].recorder.list, marks: layers[index].marks, images: layers[index].images))
             }
         }
 
@@ -128,6 +128,10 @@ public final class RecordingCanvas: DrawingCanvas {
             zIndex = taken.zIndex
             let at = layer()
             layers[at].settle(.identity)
+            if let images = taken.images {
+                layers[at].name(images)
+            }
+
             layers[at].recorder.append(taken.list)
             layers[at].marks.append(contentsOf: taken.marks)
         }
@@ -286,6 +290,21 @@ public final class RecordingCanvas: DrawingCanvas {
         } else {
             layers[at].recorder.fill(path, with: paint.fill, rule: .NonZero)
         }
+    }
+
+    /// The document's drawing goes into the layer as the commands it is made
+    /// of, its text in the drawing's fonts and its pixels in the drawing's
+    /// images.
+    public fn drawSvg(_ svg: SvgDrawing, size: SizeF) {
+        if !(size.width > 0) || !(size.height > 0) {
+            return
+        }
+
+        let at = drawing()
+        layers[at].name(svg.images)
+        layers[at].recorder.fonts = svg.fonts.fonts
+        svg.document.render(into: &layers[at].recorder, viewport: RectF(x: 0, y: 0, width: size.width, height: size.height), options: svg.options)
+        svg.fonts.adopt(layers[at].recorder.fonts)
     }
 
     public fn drawSvgPath(_ data: String, color: Color) {
@@ -483,6 +502,9 @@ struct CanvasLayer {
     var live: Bool
     var marks: CanvasMark[]
 
+    // The table the pixels an SVG drew are in, where there was one.
+    var images: ImageTable? = none
+
     // What is in force.
     var matrix: Matrix3x2
     var saves: CanvasSave[]
@@ -507,6 +529,13 @@ struct CanvasLayer {
         marker = none
         applied = []
         transformed = none
+    }
+
+    // Pixels are named by the table from now on, so that what is recorded
+    // here names them as the document does.
+    mutating fn name(_ table: ImageTable) {
+        images = table
+        recorder.images = table
     }
 
     // Empty, for the next page, keeping the room.

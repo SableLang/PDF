@@ -1,0 +1,119 @@
+module Pdf.Svg
+
+import Pdf.Layout
+import Sable.IO.Compression
+import Sable.Drawing.{ SvgDocument, SvgLength, SvgOptions }
+import Sable.IO
+import Sable.Serialize.Xml
+import Sable.Text
+
+/// An SVG picture to put in documents with `Container.svg(_:)` (QuestPDF
+/// `SvgImage`). It is drawn as the paths, gradients and text it is made of,
+/// so that it is sharp at any size, and parsed once however often it is
+/// drawn, in any number of documents and on any thread.
+///
+/// What it refers to is found so: a picture (`<image>`) in a `data:` URL, or
+/// in a file by a relative path, looked for from the current directory and
+/// then from the application's. Nothing is fetched from a network, and an
+/// absolute path, a `file:` URL or a path that leaves the directory is not
+/// followed: the picture is left out. Text is drawn in the fonts registered
+/// with `FontManager`, and in Lato where it names none of them; that it lacks
+/// a font or a glyph is no error.
+///
+/// ```sable
+/// let icon = try! SvgImage.fromText("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 10'><circle cx='10' cy='5' r='5'/></svg>")
+/// assert(icon.aspectRatio == 2)
+/// ```
+@immutable
+public final class SvgImage: Sendable {
+    /// What is said of text that is no SVG.
+    package static let undecodable = "Cannot decode the provided SVG image."
+
+    /// The document parsed.
+    package let document: SvgDocument
+
+    // The text, kept only where the document must be read again for each
+    // space (`document(in:)`).
+    let source: U8[]?
+
+    init(bytes: U8[]) throws(DocumentError) {
+        do {
+            document = try .parse(bytes: bytes)
+        } catch {
+            throw .Compose(message: SvgImage.undecodable)
+        }
+
+        let size = document.size
+        source = size.viewBox == none && (size.width.unit == .Percent || size.height.unit == .Percent) ? bytes : none
+    }
+
+    /// The SVG of a text (QuestPDF `FromText`). One that is no SVG is an
+    /// error, "Cannot decode the provided SVG image."
+    public static fn fromText(_ svg: String) throws(DocumentError) -> SvgImage {
+        return try SvgImage(bytes: svg.utf8Bytes())
+    }
+
+    /// The SVG of a file (QuestPDF `FromFile`), looked for from the current
+    /// directory and then from the application's.
+    public static fn fromFile(_ path: some PathLike) throws(DocumentError) -> SvgImage {
+        return try SvgImage(bytes: try Image.read(try Image.find("\(path.filePath)")))
+    }
+
+    /// Its width over its height, 0 where it has no proportions of its own:
+    /// those of its size, each side brought to the same unit, or, where a side
+    /// is a percentage, of its view box.
+    package var aspectRatio: F32 {
+        get {
+            let size = document.size
+            var ratio: F32 = 0
+            if size.width.unit == .Percent || size.height.unit == .Percent {
+                if let box = size.viewBox {
+                    ratio = box.width / box.height
+                }
+            } else {
+                ratio = size.width.resolved(relativeTo: 0) / size.height.resolved(relativeTo: 0)
+            }
+
+            return ratio.isFinite && ratio > 0 ? ratio : 0
+        }
+    }
+
+    /// The size its own viewport has in a space: a side that is a percentage
+    /// is that of the space, any other what it says. It is then stretched to
+    /// the space, so that it fills it whatever its unit.
+    package fn viewport(in space: Size) -> Size {
+        return Size(width: SvgImage.side(document.size.width, in: space.width), height: SvgImage.side(document.size.height, in: space.height))
+    }
+
+    /// The document to draw at a viewport's size. One without a view box whose
+    /// side is a percentage is read again with the viewport as its size:
+    /// Sable's renderer takes such a side for 100 units, not for the space's.
+    package fn document(in viewport: Size) -> SvgDocument {
+        guard let bytes = source else {
+            return document
+        }
+
+        do {
+            var text = bytes
+            if bytes.count > 2 && bytes[0] == 0x1F && bytes[1] == 0x8B {
+                text = try Gzip.decompress(bytes, limits: DecompressionLimits(maximumLength: SvgOptions().maxDecompressedLength))
+            }
+
+            let xml = try Xml.parse(bytes: text, SvgOptions().xml)
+            xml.root.setAttribute("width", "\(viewport.width)")
+            xml.root.setAttribute("height", "\(viewport.height)")
+            return try .parse(try Xml.print(xml))
+        } catch {
+            return document
+        }
+    }
+
+    static fn side(_ length: SvgLength, in space: F32) -> F32 {
+        if length.unit == .Percent {
+            return space
+        }
+
+        let own = length.resolved(relativeTo: 0)
+        return own.isFinite && own > 0 ? own : space
+    }
+}

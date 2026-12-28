@@ -4,7 +4,7 @@ module MockCanvasTests
 // a command not expected recorded as a plan failure.
 
 import Sable.Testing
-import Sable.Drawing.{ Color, Path2D, PointF, RectF, SizeF }
+import Sable.Drawing.{ Color, Path2D, PointF, RectF, SizeF, SvgDocument }
 import Sable.Math.Geometry.{ Matrix3x2 }
 import Anbu.Draw.{ ImageHandle }
 import Pdf.Canvas
@@ -61,6 +61,7 @@ fn everyOtherCommandIsAFailureNamingIt() {
     canvas.drawComplexBorder(inner: RoundedRect(rect), outer: RoundedRect(rect), paint: paint)
     canvas.drawShadow(BoxShadow(box: rect, color: .black))
     canvas.drawPath(Path2D(), paint: paint)
+    canvas.drawSvg(SvgDrawing(try! SvgDocument.parse("<svg xmlns='http://www.w3.org/2000/svg'/>")), size: .zero)
     canvas.drawSvgPath("M0 0", color: .black)
     canvas.drawOverflowArea(rect)
     canvas.clipOverflowArea(availableSpace: rect, requiredSpace: rect)
@@ -75,6 +76,7 @@ fn everyOtherCommandIsAFailureNamingIt() {
         "The mock canvas does not expect drawComplexBorder.",
         "The mock canvas does not expect drawShadow.",
         "The mock canvas does not expect drawPath.",
+        "The mock canvas does not expect drawSvg.",
         "The mock canvas does not expect drawSvgPath.",
         "The mock canvas does not expect drawOverflowArea.",
         "The mock canvas does not expect clipOverflowArea.",

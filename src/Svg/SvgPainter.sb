@@ -1,0 +1,50 @@
+module Pdf.Svg
+
+import Pdf.Canvas
+import Pdf.Layout
+import Pdf.Text.{ DocumentFonts }
+import Sable.Drawing.{ SizeF, SvgFontQuery, SvgRenderOptions }
+
+/// Draws SVGs for the elements: with the document's fonts and images, and
+/// the resolution what can only be pixels is made at.
+///
+/// ```sable
+/// let painter = SvgPainter()
+/// assert(painter.options.rasterScale == 4)
+/// ```
+package struct SvgPainter {
+    /// The document's fonts.
+    package var fonts = DocumentFonts()
+
+    /// Its images and its resolution.
+    package var defaults = ImageDefaults()
+
+    package init() { }
+
+    /// What the renderer is given.
+    package var options: SvgRenderOptions {
+        get {
+            var options = SvgRenderOptions()
+            let fonts = self.fonts
+            options.resources = { href in SvgResources.read(href) }
+            options.fonts = { query in fonts.font(families: query.families, weight: query.weight, italic: query.italic) }
+            options.fallbackFont = { character, _ in fonts.font(drawing: character) }
+            options.rasterScale = F32(defaults.rasterDpi) / 72
+            options.maxFilterPixels = 1 << 28
+            return options
+        }
+    }
+
+    /// Draws the SVG over the space.
+    package fn draw(_ image: SvgImage, on canvas: any DrawingCanvas, in space: Size) {
+        if !(space.width > 0) || !(space.height > 0) {
+            return
+        }
+
+        let own = image.viewport(in: space)
+        canvas.save()
+        canvas.scale(x: space.width / own.width, y: space.height / own.height)
+        canvas.drawSvg(SvgDrawing(image.document(in: own), options: options, images: defaults.images.table, fonts: fonts.table), size: SizeF(width: own.width, height: own.height))
+        canvas.restore()
+    }
+}

@@ -172,6 +172,34 @@ package final class DocumentFonts {
         return paragraph.size.height
     }
 
+    /// The font an SVG's text is drawn in: the first of the families there
+    /// is, at the weight and slant, or Lato. It is not given a handle: what
+    /// records the text does that. One that is missing is no error.
+    package fn font(families: String[], weight: Int, italic: Bool) -> Font? {
+        guard let collection = try? registered() else {
+            return none
+        }
+
+        let traits = FontTraits(weight: weight, style: italic ? .Italic : .Normal)
+        for family in families {
+            if let face = collection.match(family, traits) ?? systemCollection?.match(family, traits) {
+                return face.font
+            }
+        }
+
+        return collection.match(LatoFonts.family, traits)?.font
+    }
+
+    /// The font an SVG's text falls back to for a character: Lato, or one of
+    /// the system's where those are used.
+    package fn font(drawing character: Char) -> Font? {
+        if let lato = font(families: [], weight: 400, italic: false), lato.glyph(for: character) != none {
+            return lato
+        }
+
+        return systemFace(drawing: character, weight: 400, italic: false)?.font
+    }
+
     fn systemFace(drawing character: Char, weight: Int, italic: Bool) -> FontFace? {
         var best: FontFace? = none
         for face in system {

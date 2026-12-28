@@ -1,0 +1,91 @@
+module Pdf.Svg
+
+import Pdf.Layout
+import Pdf.Text.{ DocumentFonts, TextStyle, TextStyleAware }
+
+/// An SVG made for the space it gets, all there is (QuestPDF
+/// `DynamicSvgImage`). Its source is called once for each size it is drawn at.
+///
+/// ```sable
+/// import Pdf.Layout
+///
+/// let element = DynamicSvgImage { _ in none }
+/// assert(element.measure(Size(width: 100, height: 50)) == .fullRender(width: 100, height: 50))
+/// ```
+package final class DynamicSvgImage: Element, Stateful, PageContextAware, ImageAware, TextStyleAware {
+    let source: (Size) -> String?
+
+    package var pageContext = PageContext()
+
+    var painter = SvgPainter()
+    var isRendered = false
+
+    // What was made for each size; none where the source gave nothing.
+    var made: (size: Size, image: SvgImage?)[] = []
+
+    package init(_ source: @escaping (Size) -> String?) {
+        self.source = source
+        super.init()
+    }
+
+    package fn applyImageDefaults(_ defaults: ImageDefaults) {
+        painter.defaults = defaults
+    }
+
+    package fn applyTextStyle(_ inherited: TextStyle, fonts: DocumentFonts) {
+        painter.fonts = fonts
+    }
+
+    package fn resetState(hard: Bool) {
+        isRendered = false
+    }
+
+    package fn saveState() -> any Any => isRendered
+
+    package fn restoreState(_ state: any Any) {
+        isRendered = state as! Bool
+    }
+
+    package override fn measure(_ available: Size) -> SpacePlan {
+        if isRendered {
+            return .empty()
+        }
+
+        return available.isNegative ? .wrap("The available space is negative.") : .fullRender(available)
+    }
+
+    package override fn draw(_ available: Size) {
+        if isRendered {
+            return
+        }
+
+        isRendered = true
+        if let image = image(for: available) {
+            painter.draw(image, on: canvas!, in: available)
+        }
+    }
+
+    fn image(for available: Size) -> SvgImage? {
+        for known in made {
+            if Size.equal(known.size, available) {
+                return known.image
+            }
+        }
+
+        var image: SvgImage? = none
+        if let text = source(available) {
+            do {
+                image = try .fromText(text)
+            } catch {
+                pageContext.fail(.Drawing(message: SvgImage.undecodable, cause: error))
+            }
+        }
+
+        made.append((size: available, image: image))
+        return image
+    }
+
+    package override fn releaseOwnResources() {
+        made = []
+    }
+}

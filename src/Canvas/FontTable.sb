@@ -32,6 +32,14 @@ public final class FontTable {
     }
 
     /// The handle's font, or none for a handle it did not give.
+    /// Takes the fonts that follow its own in the list, which starts with
+    /// them: what an SVG's text added to a recorder.
+    package fn adopt(_ all: Font[]) {
+        for index in fonts.count..<all.count.max(other: fonts.count) {
+            fonts.append(all[index])
+        }
+    }
+
     public fn font(for handle: FontHandle) -> Font? {
         if handle.id == 0 || handle.id > U64(fonts.count) {
             return none

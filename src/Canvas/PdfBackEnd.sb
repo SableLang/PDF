@@ -192,11 +192,21 @@ public final class PdfBackEnd<W: Writer> {
     fn play(_ command: DrawCommand, _ list: DrawList) throws {
         match command {
             case .FillPath(let path, let paint, let rule) => {
+                if case .Pattern(let pattern) = list.paint(at: paint) {
+                    try fillPattern(pattern, list.geometry.path(path), rule)
+                    return
+                }
+
                 shape(path, list)
                 try content.fill(list.paint(at: paint), rule: rule, pool: &pool)
             }
             case .StrokePath(let path, let paint, let index) => {
                 let stroke = list.stroke(at: index)
+                if case .Pattern(let pattern) = list.paint(at: paint) {
+                    try fillPattern(pattern, list.geometry.path(path).stroked(stroke), .NonZero)
+                    return
+                }
+
                 content.setLineWidth(stroke.width)
                 content.setLineCap(stroke.cap)
                 content.setLineJoin(stroke.join)
@@ -237,16 +247,31 @@ public final class PdfBackEnd<W: Writer> {
                 }
             }
             case .PushLayer(let opacity, let blend) => {
-                guard let mode = PdfBlendMode.from(blend) else {
-                    throw ContentError.Unsupported(what: "a layer blended by \(blend)")
-                }
-
+                // A mode PDF has none of is drawn over what is there.
                 writers.append(ContentWriter(limits: writer.options.limits))
-                levels.append(.Layer(opacity: opacity, blend: mode))
+                levels.append(.Layer(opacity: opacity, blend: PdfBlendMode.from(blend) ?? .Normal))
             }
             case .PopLayer => {
                 if case .Layer(let opacity, let blend) = levels.removeLast() {
                     try endLayer(opacity, blend)
+                }
+            }
+            case .PushMask(let kind) => {
+                writers.append(ContentWriter(limits: writer.options.limits))
+                levels.append(.Mask(kind))
+            }
+            case .BeginMaskedContent => {
+                guard case .Mask(let kind) = levels.removeLast() else {
+                    return
+                }
+
+                let mask = try group(writers.removeLast())
+                writers.append(ContentWriter(limits: writer.options.limits))
+                levels.append(.Masked(mask.map { kind == .Alpha ? .Alpha(group: $0) : SoftMask.Luminosity(group: $0, backdrop: [0, 0, 0]) }))
+            }
+            case .PopMask => {
+                if case .Masked(let mask) = levels.removeLast() {
+                    try endMasked(mask)
                 }
             }
             case .PushMarker(_), .PopMarker => { }
@@ -259,17 +284,61 @@ public final class PdfBackEnd<W: Writer> {
     // (11.3.5, 11.6.4.4). Its bounding box is the page, in the coordinates
     // the layer was pushed in.
     fn endLayer(_ opacity: F32, _ blend: PdfBlendMode) throws {
-        let inner = writers.removeLast()
-        guard let back = matrix.inverted() else {
-            _ = try inner.finish()
+        guard let form = try group(writers.removeLast()) else {
             return
         }
 
-        let bounds = back.transform(area)
-        let form = try FormXObject(content: inner, bounds: bounds, group: TransparencyGroup(isolated: true))
         content.setBlendMode(blend)
-        try content.drawForm(form.reference(in: &pool), alpha: opacity)
+        try content.drawForm(form, alpha: opacity)
         content.setBlendMode(.Normal)
+    }
+
+    // The content as an isolated group, whose colours are RGB so that a mask
+    // may take its luminosity; none where nothing of it is seen.
+    fn group(_ inner: ContentWriter) throws -> ObjectReference? {
+        guard let back = matrix.inverted() else {
+            _ = try inner.finish()
+            return none
+        }
+
+        let form = try FormXObject(content: inner, bounds: back.transform(area), group: TransparencyGroup(colorSpace: CosName("DeviceRGB"), isolated: true))
+        return form.reference(in: &pool)
+    }
+
+    // The masked content drawn through its mask (11.6.5.2), which is placed
+    // by the matrix in effect where its state is set, the one it was drawn
+    // under.
+    fn endMasked(_ mask: SoftMask?) throws {
+        guard let form = try group(writers.removeLast()), let through = mask else {
+            return
+        }
+
+        try content.save()
+        try content.setGraphicsState(content.resourceName(for: .Dictionary(through.graphicsState), as: .ExtGState))
+        try content.drawForm(form)
+        try content.restore()
+    }
+
+    // The path filled with an image repeated over it (8.7.3): a cell that
+    // draws it, tiled where it repeats, and once where it does not.
+    fn fillPattern(_ pattern: ImagePattern, _ path: Path2D, _ rule: FillRule) throws {
+        let pixels = pattern.image
+        let image = try embedder.embed(pixels, into: writer)
+        let whole = RectF(x: 0, y: 0, width: F32(pixels.width), height: F32(pixels.height))
+        if pattern.spreadX == .Pad && pattern.spreadY == .Pad {
+            try content.save()
+            content.path(path)
+            try content.clip(rule)
+            try content.concat(pattern.transform)
+            try image.draw(on: content, named: content.resourceName(for: .Reference(standIn(image.reference)), as: .Image), in: whole)
+            try content.restore()
+            return
+        }
+
+        let cell = ContentWriter(limits: writer.options.limits)
+        try image.draw(on: cell, named: cell.resourceName(for: .Reference(standIn(image.reference)), as: .Image), in: whole)
+        content.path(path)
+        try content.fill(try TilingPattern(cell: cell, bounds: whole, matrix: pattern.transform), rule: rule, pool: &pool)
     }
 
     // ---- Images -------------------------------------------------------------
@@ -434,10 +503,6 @@ public final class PdfBackEnd<W: Writer> {
             return
         }
 
-        guard case .Solid(let colour) = paint else {
-            throw ContentError.Unsupported(what: "a glyph run painted with a gradient")
-        }
-
         let texts = PdfBackEnd.clusterTexts(run, text, list)
         var origin = list.glyph(at: run.first).position
         var glyphs: ContentGlyph[] = []
@@ -452,7 +517,7 @@ public final class PdfBackEnd<W: Writer> {
 
             // A face drawn as Type 3 fonts has several: a run of each.
             if let last = shownIn, last.font != shown.font {
-                try show(glyphs, at: origin, in: last, size: size, colour: colour)
+                try show(glyphs, at: origin, in: last, size: size, paint: paint)
                 glyphs = []
                 origin = placed.position
             }
@@ -468,14 +533,23 @@ public final class PdfBackEnd<W: Writer> {
             ))
         }
 
-        try show(glyphs, at: origin, in: shownIn!, size: size, colour: colour)
+        try show(glyphs, at: origin, in: shownIn!, size: size, paint: paint)
     }
 
     // Glyphs of one font dictionary, that of `shown`.
-    fn show(_ glyphs: ContentGlyph[], at origin: PointF, in shown: EmbeddedGlyph, size: F32, colour: Color) throws {
+    fn show(_ glyphs: ContentGlyph[], at origin: PointF, in shown: EmbeddedGlyph, size: F32, paint: Paint) throws {
         content.setFont(content.resourceName(for: .Reference(standIn(shown.font)), as: .Font), size: size)
-        content.setFillColor(colour)
-        try content.showGlyphs(ContentGlyphRun(origin: origin, glyphs: glyphs, codeLength: shown.codeLength))
+        let run = ContentGlyphRun(origin: origin, glyphs: glyphs, codeLength: shown.codeLength)
+        if case .Solid(let colour) = paint {
+            content.setFillColor(colour)
+            try content.showGlyphs(run)
+            return
+        }
+
+        // What the glyphs may cover: a gradient is made over an area.
+        let last = glyphs[glyphs.count - 1]
+        let area = RectF(x: origin.x - size, y: origin.y - 2 * size, width: last.x + 3 * size, height: 4 * size)
+        try content.showGlyphs(run, with: paint, covering: area, pool: &pool)
     }
 
     /// Each glyph's text: its cluster's, on the cluster's first glyph in the
@@ -604,6 +678,11 @@ union ReplayLevel {
     Clip
     Transform(Matrix3x2)
     Layer(opacity: F32, blend: PdfBlendMode)
+
+    // A mask being drawn, then what is drawn through it: none where the mask
+    // shows nothing.
+    Mask(MaskKind)
+    Masked(SoftMask?)
 }
 
 // Each glyph's text in a run, and whether it is `/ActualText`.

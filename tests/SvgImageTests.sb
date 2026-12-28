@@ -1,0 +1,105 @@
+module SvgImageTests
+
+// SvgImage: its proportions (QuestPDF.UnitTests SvgAspectRatioTests), the
+// size of its viewport in a space, its files and errors; and SvgResources:
+// which addresses are files it may read (#36).
+
+import Sable.Concurrency
+import Sable.IO
+import Sable.Testing
+import Pdf.Layout
+import Pdf.Svg
+
+fn image(_ attributes: String, _ content: String = "") -> SvgImage {
+    return try! .fromText("<svg xmlns='http://www.w3.org/2000/svg' \(attributes)>\(content)</svg>")
+}
+
+fn near(_ a: F32, _ b: F32) -> Bool => (a - b).abs() < 0.001
+
+@test(arguments: [
+    ("width='100%' height='1'", 0), ("width='100%' height='100%' viewBox='0 0 200 100'", 2), ("width='300' height='100'", 3),
+    // QuestPDF divides the numbers whatever their units; here they are lengths.
+    ("width='10cm' height='50mm'", 2), ("width='1in' height='72pt'", 1), ("width='6pc' height='96px'", 1),
+    ("", 0), ("viewBox='0 0 30 10'", 3), ("width='40' viewBox='0 0 30 10'", 3), ("width='0' height='10'", 0), ("width='10' height='0'", 0),
+])
+fn itsProportionsAreItsSizes(_ attributes: String, _ expected: F32) {
+    expect(near(image(attributes).aspectRatio, expected), "\(image(attributes).aspectRatio)")
+}
+
+@test
+fn itsViewportIsItsOwnSizeOrTheSpace() {
+    let space = Size(width: 200, height: 50)
+    expect(image("width='100%' height='30'").viewport(in: space) == Size(width: 200, height: 30))
+    expect(image("width='1in' height='0'").viewport(in: space) == Size(width: 96, height: 50))
+    expect(image("viewBox='0 0 1 1'").viewport(in: space) == space)
+}
+
+@test
+fn aPercentageWithoutAViewBoxIsOfTheSpace() {
+    let space = Size(width: 60, height: 40)
+    let whole = image("width='100%' height='100%'").document(in: space).size
+    expect(whole.pixels.width == 60 && whole.pixels.height == 40)
+    let boxed = image("viewBox='0 0 3 1'")
+    expect(boxed.document(in: space).size == boxed.document.size)
+}
+
+@test
+fn whatIsNoSvgIsAnError() {
+    for text in ["", "hello", "<html/>", "<svg xmlns='http://www.w3.org/2000/svg'>"] {
+        do {
+            _ = try SvgImage.fromText(text)
+            fail("'\(text)' was read")
+        } catch {
+            expect(error.description() == "Cannot decode the provided SVG image.")
+        }
+    }
+}
+
+@test
+fn itIsReadFromAFile() {
+    let directory = try! Temp.directory()
+    let path = directory.path.appending("a.svg")
+    try! File.writeBytes(path, "<svg xmlns='http://www.w3.org/2000/svg' width='30' height='10'/>".utf8.toArray())
+    expect(try! SvgImage.fromFile(path).aspectRatio == 3)
+    try! File.writeBytes(path, [1, 2, 3])
+    expect((try? SvgImage.fromFile(path)) == none)
+    try! directory.remove()
+    do {
+        _ = try SvgImage.fromFile("no-such-file.svg")
+        fail("a file that is not there was read")
+    } catch {
+        expect(error.description().contains("no-such-file.svg"))
+    }
+}
+
+@test
+fn itIsUsedOnManyThreads() {
+    let shared = image("width='30' height='10'")
+    let threads = (0..<8).map { _ in
+        Thread.spawn { shared.viewport(in: Size(width: 60, height: 60)).width * shared.aspectRatio }
+    }
+
+    for thread in threads {
+        expect(thread.join() == 90)
+    }
+}
+
+// ---- Resources ---------------------------------------------------------------
+
+@test(arguments: [("a.png", "a.png"), ("icons/a%20b.png", "icons/a b.png"), ("./a..b/c.png", "./a..b/c.png"), (" a.png ", "a.png")])
+fn aRelativePathIsFollowed(_ href: String, _ path: String) {
+    expect(SvgResources.relativePath(href) == path)
+}
+
+@test(arguments: [
+    "", "/etc/passwd", "../a.png", "a/../../b.png", "%2e%2e/a.png", "%2Fetc/passwd", "http://example.com/a.png", "https://example.com/a.png",
+    "file:///etc/passwd", "file:a.png", "//example.com/a.png", "C:\\a.png", "a\\..\\b.png", "a%00.png", "a%2", "a%zz.png", "%ff.png",
+])
+fn nothingElseIs(_ href: String) {
+    expect(SvgResources.relativePath(href) == none && SvgResources.read(href) == none)
+}
+
+@test
+fn aFileThatIsThereIsRead() {
+    expect(SvgResources.read("package.sb")!.count > 100 && SvgResources.read("no-such-file.png") == none && SvgResources.read("src") == none)
+}

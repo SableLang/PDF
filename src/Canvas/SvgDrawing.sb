@@ -1,0 +1,39 @@
+module Pdf.Canvas
+
+import Anbu.Draw.{ ImageTable }
+import Sable.Drawing.{ SvgDocument, SvgRenderOptions }
+
+/// An SVG document to draw, with what it is drawn with: where the files and
+/// fonts it names come from, and the tables its document's pixels and fonts
+/// are in.
+///
+/// ```sable
+/// import Sable.Drawing
+///
+/// let svg = try! SvgDocument.parse("<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='4' height='4'/></svg>")
+/// let canvas = RecordingCanvas(width: 10, height: 10)
+/// canvas.zIndex = 0
+/// canvas.drawSvg(SvgDrawing(svg), size: SizeF(width: 10, height: 10))
+/// assert(canvas.snapshot().layers[0].list.count == 1)
+/// ```
+public struct SvgDrawing {
+    /// The document.
+    public let document: SvgDocument
+
+    /// What it is rendered with.
+    public let options: SvgRenderOptions
+
+    /// Where its pixels are kept.
+    public let images: ImageTable
+
+    /// Where its text's fonts are kept.
+    public let fonts: FontTable
+
+    /// The document, drawn with these.
+    public init(_ document: SvgDocument, options: SvgRenderOptions = SvgRenderOptions(), images: ImageTable = ImageTable(), fonts: FontTable = FontTable()) {
+        self.document = document
+        self.options = options
+        self.images = images
+        self.fonts = fonts
+    }
+}

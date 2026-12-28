@@ -1,7 +1,7 @@
 module Pdf.Canvas
 
 import Sable.Drawing
-import Anbu.Draw.{ DrawList }
+import Anbu.Draw.{ DrawList, ImageTable }
 
 /// One Z-index layer of a recorded page: its draw list and its marks.
 ///
@@ -28,12 +28,16 @@ public struct LayerSnapshot {
     /// Its links and destinations, in the order they were made.
     public var marks: CanvasMark[]
 
+    /// The table its list names pixels in, where an SVG drew some.
+    public var images: ImageTable?
+
     /// The layer of the list and its marks.
-    public init(zIndex: Int, list: DrawList, marks: CanvasMark[] = []) {
+    public init(zIndex: Int, list: DrawList, marks: CanvasMark[] = [], images: ImageTable? = none) {
         precondition(list.isBalanced, "a layer's list must be balanced")
         self.zIndex = zIndex
         self.list = list
         self.marks = marks
+        self.images = images
     }
 
     /// Whether the two hold the same commands and marks at the same index.

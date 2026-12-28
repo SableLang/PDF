@@ -1,0 +1,36 @@
+module Pdf.Svg
+
+import Pdf.Layout.{ AspectRatio, AspectRatioOption }
+
+/// An SVG to be arranged (QuestPDF `SvgImageDescriptor`): how it fits its
+/// space. It always keeps its proportions.
+///
+/// ```sable
+/// import Pdf.Layout
+///
+/// Container.detached().svg("<svg xmlns='http://www.w3.org/2000/svg' width='20' height='10'/>").fitArea()
+/// ```
+public final class SvgImageDescriptor {
+    let frame: AspectRatio
+
+    package init(in frame: AspectRatio) {
+        self.frame = frame
+    }
+
+    /// Makes it as wide as its space, and as high as that makes it.
+    @discardable
+    public fn fitWidth() -> SvgImageDescriptor => fit(.FitWidth)
+
+    /// Makes it as high as its space, and as wide as that makes it.
+    @discardable
+    public fn fitHeight() -> SvgImageDescriptor => fit(.FitHeight)
+
+    /// Makes it as large as its space allows on both sides.
+    @discardable
+    public fn fitArea() -> SvgImageDescriptor => fit(.FitArea)
+
+    fn fit(_ option: AspectRatioOption) -> SvgImageDescriptor {
+        frame.option = option
+        return self
+    }
+}

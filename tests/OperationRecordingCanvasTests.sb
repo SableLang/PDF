@@ -4,7 +4,7 @@ module OperationRecordingCanvasTests
 // order, with the matrix, z-index and node id kept as a canvas keeps them.
 
 import Sable.Testing
-import Sable.Drawing.{ Color, PointF, RectF, SizeF }
+import Sable.Drawing.{ Color, Path2D, PointF, RectF, SizeF, SvgDocument }
 import Sable.Math.Geometry.{ Matrix3x2 }
 import Anbu.Draw.{ ImageHandle }
 import Pdf.Canvas
@@ -30,6 +30,8 @@ fn recordsEveryCommandInOrder() {
     canvas.drawComplexBorder(inner: RoundedRect(rect), outer: RoundedRect(rect), paint: paint)
     canvas.drawShadow(BoxShadow(box: rect, color: .black))
     canvas.drawImage(ImageHandle(3, width: 1, height: 1), size: SizeF(width: 4, height: 2))
+    canvas.drawPath(.rect(rect), paint: paint)
+    canvas.drawSvg(SvgDrawing(try! SvgDocument.parse("<svg xmlns='http://www.w3.org/2000/svg'/>")), size: SizeF(width: 4, height: 2))
     canvas.drawSvgPath("M0 0", color: .black)
     canvas.drawOverflowArea(rect)
     canvas.clipOverflowArea(availableSpace: rect, requiredSpace: rect)
@@ -55,6 +57,8 @@ fn recordsEveryCommandInOrder() {
         "DrawComplexBorder (0.000, 0.000, 4.000 × 2.000) (0.000, 0.000, 4.000 × 2.000) \(Color.black.description)",
         "DrawShadow",
         "DrawImage 3 4.000 × 2.000",
+        "DrawPath (0.000, 0.000, 4.000 × 2.000) \(Color.black.description)",
+        "DrawSvg 4.000 × 2.000",
         "DrawSvgPath M0 0 \(Color.black.description)",
         "DrawOverflowArea (0.000, 0.000, 4.000 × 2.000)",
         "ClipOverflowArea (0.000, 0.000, 4.000 × 2.000) (0.000, 0.000, 4.000 × 2.000)",
@@ -65,7 +69,7 @@ fn recordsEveryCommandInOrder() {
         "DrawSection s",
         "SetSemanticNodeId 5",
     ])
-    expect(canvas.operations.count == 23)
+    expect(canvas.operations.count == 25)
 }
 
 @test

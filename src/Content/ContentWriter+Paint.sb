@@ -122,6 +122,52 @@ extension ContentWriter {
         }
     }
 
+    /// The glyphs filled with the paint, whose gradient is made over the area
+    /// (8.7.3.3): a shading pattern as `stroke` writes one, so that the text
+    /// stays text. A paint there is no pattern of is an error.
+    ///
+    /// ```sable
+    /// import Sable.Text
+    ///
+    /// let writer = ContentWriter()
+    /// var pool = ResourcePool()
+    /// let gradient = LinearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 10, y: 0),
+    ///     stops: [GradientStop(0, Color.black), GradientStop(1, Color.white)])
+    /// writer.setFont(writer.resourceName(for: .Null, as: .Font), size: 10)
+    /// let run = ContentGlyphRun(origin: PointF(x: 0, y: 10), glyphs: [ContentGlyph(code: 1, x: 0, y: 0, width: 500, text: "a")])
+    /// try! writer.showGlyphs(run, with: .Linear(gradient), covering: RectF(x: 0, y: 0, width: 10, height: 10), pool: &pool)
+    /// assert(String.fromUtf8Lossy(try! writer.finish()).contains("/Pattern cs/P0 scn"))
+    /// ```
+    public fn showGlyphs(_ run: ContentGlyphRun, with source: Paint, covering area: RectF, pool: inout ResourcePool) throws(ContentError) {
+        if case .Solid(let color) = source {
+            setFillColor(color)
+            try showGlyphs(run)
+            return
+        }
+
+        guard let gradient = try gradientParts(source, covering: area) else {
+            return
+        }
+
+        let masked = gradient.alpha == none
+        if masked {
+            endText()
+            try save()
+            try applyGradientAlpha(gradient, stroking: false, covering: area, pool: &pool)
+        }
+
+        let pattern = ShadingPattern(gradient.shading, matrix: gradient.transform * currentTransform)
+        let name = resources.name(for: .Reference(pattern.reference(in: &pool)), as: .Pattern)
+        let before = wanted.fill
+        setFillPattern(name, alpha: gradient.alpha ?? 1)
+        try showGlyphs(run)
+        wanted.fill = before
+        if masked {
+            endText()
+            try restore()
+        }
+    }
+
     /// The path being built, filled with the tiling pattern (8.7.3.2), the
     /// pattern placed under the matrix in effect: the overflow debugger's
     /// stripes (#53), an SVG `<pattern>` (#36).

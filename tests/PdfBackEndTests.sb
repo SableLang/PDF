@@ -283,17 +283,18 @@ fn anOpacityLayerIsAnIsolatedGroupDrawnWithItsAlphaAndBlend() {
 }
 
 @test
-fn aLayerOfABlendPdfHasNotIsUnsupported() {
+fn aLayerOfABlendPdfHasNotIsDrawnOverWhatIsThere() {
     var recorder = DrawRecorder()
-    recorder.pushLayer(opacity: 1, blend: .Xor)
+    recorder.pushLayer(opacity: 0.5, blend: .Xor)
+    recorder.fill(rect: RectF(x: 0, y: 0, width: 5, height: 5), with: .Solid(.red))
     recorder.popLayer()
     let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
     let back = PdfBackEnd(writer: writer)
-    let thrown = expectThrows(ContentError.self) {
-        try back.replay(recorder.list, into: ContentWriter(pageHeight: 100), page: SizeF(width: 10, height: 10))
-    }
-
-    expect(thrown != none)
+    let content = ContentWriter(pageHeight: 100)
+    try! back.replay(recorder.list, into: content, page: SizeF(width: 10, height: 10))
+    let text = String.fromUtf8Lossy(try! content.finish())
+    expect(text.contains("/X0 Do"), text)
+    expect(!"\(content.resources.dictionary)".contains("Xor"))
 }
 
 @test
@@ -582,18 +583,52 @@ fn aRunWithoutTextHasNone() {
 }
 
 @test
-fn aGlyphRunPaintedWithAGradientIsUnsupported() {
-    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
-    let back = PdfBackEnd(writer: writer, fonts: fakeFonts(writer))
-    let page = canvas()
-    let gradient = CanvasPaint.linearGradient(from: .zero, to: PointF(x: 10, y: 0), colors: [Color.red, Color.blue])
-    page.drawGlyphRun(CanvasGlyphRun(font: FontHandle(1), size: 10, glyphs: [PositionedGlyph(id: 1, at: .zero)], paint: gradient))
-    let list = page.snapshot().layers[0].list
-    let thrown = expectThrows(ContentError.self) {
-        try back.replay(list, into: ContentWriter(pageHeight: 100), page: SizeF(width: 200, height: 100))
+fn aGlyphRunPaintedWithAGradientIsStillText() {
+    for end in [Color.blue, Color.blue.withAlpha(0.5)] {
+        let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+        let back = PdfBackEnd(writer: writer, fonts: fakeFonts(writer))
+        let page = canvas()
+        let gradient = CanvasPaint.linearGradient(from: .zero, to: PointF(x: 10, y: 0), colors: [Color.red, end])
+        page.drawGlyphRun(CanvasGlyphRun(font: FontHandle(1), size: 10, glyphs: [PositionedGlyph(id: 1, at: .zero)], paint: gradient))
+        let content = ContentWriter(pageHeight: 100)
+        try! back.replay(page.snapshot().layers[0].list, into: content, page: SizeF(width: 200, height: 100))
+        let text = String.fromUtf8Lossy(try! content.finish())
+        expect(text.contains("/Pattern cs/P0 scn") && text.contains("BT") && text.contains(" gs") == (end != Color.blue), text)
     }
+}
 
-    expect(thrown != none)
+// ---- Masks and patterns -----------------------------------------------------
+
+@test(arguments: [(MaskKind.Luminance, "Luminosity"), (.Alpha, "Alpha")])
+fn aMaskIsASoftMaskOfWhatItMasks(_ kind: MaskKind, _ written: String) {
+    var recorder = DrawRecorder()
+    recorder.pushMask(kind)
+    recorder.fill(rect: RectF(x: 0, y: 0, width: 5, height: 5), with: .Solid(.white))
+    recorder.beginMaskedContent()
+    recorder.fill(rect: RectF(x: 0, y: 0, width: 10, height: 10), with: .Solid(.red))
+    recorder.popMask()
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+    let back = PdfBackEnd(writer: writer)
+    let content = ContentWriter()
+    try! back.replay(recorder.list, into: content, page: SizeF(width: 20, height: 20))
+    let text = String.fromUtf8Lossy(try! content.finish())
+    expect(text.contains("q/G0 gs") && text.contains("/X0 Do\nQ"), text)
+    let state = content.resources.object(named: CosName("G0"), as: .ExtGState)!.dictionaryValue!
+    expect(state.get(CosName("SMask"))!.dictionaryValue!.get(CosName("S")) == .Name(CosName(written)))
+}
+
+@test
+fn anImagePatternIsTiled() {
+    var recorder = DrawRecorder()
+    let dot = Image(width: 2, height: 2) { x, y in x == y ? Rgba8(r: 255, g: 0, b: 0) : Rgba8(r: 0, g: 0, b: 255) }
+    recorder.fill(rect: RectF(x: 0, y: 0, width: 10, height: 10), with: .Pattern(ImagePattern(dot, spreadX: .Repeat, spreadY: .Repeat)))
+    recorder.stroke(rect: RectF(x: 0, y: 0, width: 10, height: 10), Stroke(width: 1), with: .Pattern(ImagePattern(dot)))
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+    let back = PdfBackEnd(writer: writer)
+    let content = ContentWriter()
+    try! back.replay(recorder.list, into: content, page: SizeF(width: 20, height: 20))
+    let text = String.fromUtf8Lossy(try! content.finish())
+    expect(text.contains("/Pattern cs/P0 scn 0 0 m 10 0 l 10 10 l 0 10 l h f") && text.contains(" W n") && text.contains("/I0 Do"), text)
 }
 
 // ---- Shared objects ---------------------------------------------------------

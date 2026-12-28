@@ -1,0 +1,64 @@
+module Pdf.Svg
+
+import Pdf.Layout
+
+// The SVGs of a container (QuestPDF `SvgExtensions`).
+
+extension Container {
+    /// Draws an SVG in its own proportions: as wide as its space, or, in a
+    /// container whose height alone is set, as high, or, where both are, as
+    /// large as fits (`SvgImageDescriptor` changes it). One that has none, its
+    /// size a percentage and no view box, takes the space it is given.
+    ///
+    /// ```sable
+    /// import Pdf.Layout
+    ///
+    /// let icon = try! SvgImage.fromText("<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10'/></svg>")
+    /// Container.detached().width(50).svg(icon)
+    /// ```
+    @discardable
+    public fn svg(_ image: SvgImage, file: String = #file, line: Int = #line, function: String = #function) -> SvgImageDescriptor {
+        let frame = attach(AspectRatio(ratio: image.aspectRatio, option: bestFit), file: file, line: line, function: function)
+        _ = frame.attach(SvgImageElement(image), file: file, line: line, function: function)
+        return SvgImageDescriptor(in: frame)
+    }
+
+    /// Draws the SVG of a text, or, where the text ends in `.svg`, of the file
+    /// it names.
+    ///
+    /// ```sable
+    /// import Pdf.Layout
+    ///
+    /// Container.detached().svg("<svg xmlns='http://www.w3.org/2000/svg' width='20' height='10'/>").fitWidth()
+    /// ```
+    @discardable
+    public fn svg(_ svg: String, file: String = #file, line: Int = #line, function: String = #function) -> SvgImageDescriptor {
+        if svg.isEmpty {
+            composeErrors.record("SVG content cannot be null or empty.")
+            return SvgImageDescriptor(in: AspectRatio(ratio: 0))
+        }
+
+        do {
+            let image = svg.lowercased().hasSuffix(".svg") ? try SvgImage.fromFile(svg) : try .fromText(svg)
+            return self.svg(image, file: file, line: line, function: function)
+        } catch {
+            composeErrors.record(error.description())
+            return SvgImageDescriptor(in: AspectRatio(ratio: 0))
+        }
+    }
+
+    /// Draws an SVG made for the space it gets, all there is: `source` is told
+    /// it, in points, and gives an SVG's text, or none to draw nothing. It is
+    /// called once for each size.
+    ///
+    /// ```sable
+    /// import Pdf.Layout
+    ///
+    /// Container.detached().height(20).svg { size in
+    ///     "<svg xmlns='http://www.w3.org/2000/svg' width='\(size.width)' height='\(size.height)'><rect width='100%' height='100%' rx='4'/></svg>"
+    /// }
+    /// ```
+    public fn svg(file: String = #file, line: Int = #line, function: String = #function, _ source: @escaping (Size) -> String?) {
+        _ = attach(DynamicSvgImage(source), file: file, line: line, function: function)
+    }
+}

@@ -1,0 +1,106 @@
+module SvgImageElementTests
+
+// SvgImageElement, DynamicSvgImage, Container.svg and its descriptor: the
+// space they take, what they draw and how it is scaled, once, and how an SVG
+// fits (#49).
+
+import Sable.Testing
+import Pdf.Canvas
+import Pdf.Layout
+import Pdf.Svg
+import Pdf.Testing
+
+fn svg(_ attributes: String) -> String => "<svg xmlns='http://www.w3.org/2000/svg' \(attributes)><rect width='100%' height='100%'/></svg>"
+
+fn drawn(_ element: Element, _ width: F32, _ height: F32) -> String[] {
+    let canvas = OperationRecordingCanvas()
+    element.canvas = canvas
+    element.draw(Size(width: width, height: height))
+    return canvas.descriptions
+}
+
+@test
+fn itIsStretchedOverItsSpaceOnce() {
+    let element = SvgImageElement(try! SvgImage.fromText(svg("width='50' height='20'")))
+    expect(element.measure(.max) == .fullRender(.zero) && element.measure(Size(width: -1, height: 1)).wrapReason! == "The available space is negative.")
+    expect(drawn(element, 100, 100) == ["Save", "Scale (2.000, 5.000)", "DrawSvg 50.000 × 20.000", "Restore"])
+    expect(element.measure(.max).type == .Empty && drawn(element, 100, 100).isEmpty)
+    let state = element.saveState()
+    element.resetState(hard: false)
+    expect(element.measure(.max).type == .FullRender)
+    element.restoreState(state)
+    expect(element.measure(.max).type == .Empty)
+    element.resetState(hard: true)
+    expect(drawn(element, 0, 10).isEmpty)
+}
+
+@test
+fn aDynamicOneTakesAllTheSpaceAndIsMadeOnceForIt() {
+    var asked: Size[] = []
+    let element = DynamicSvgImage { size in
+        asked.append(size)
+        return svg("width='100%' height='100%'")
+    }
+
+    expect(element.measure(Size(width: 30, height: 40)) == .fullRender(width: 30, height: 40))
+    expect(element.measure(Size(width: -1, height: 1)).wrapReason! == "The available space is negative.")
+    for _ in 0..<2 {
+        expect(drawn(element, 30, 40) == ["Save", "Scale (1.000, 1.000)", "DrawSvg 30.000 × 40.000", "Restore"])
+        expect(element.measure(.max).type == .Empty && drawn(element, 30, 40).isEmpty)
+        element.resetState(hard: false)
+    }
+
+    _ = drawn(element, 31, 40)
+    expect(asked == [Size(width: 30, height: 40), Size(width: 31, height: 40)])
+    let state = element.saveState()
+    element.resetState(hard: false)
+    element.restoreState(state)
+    element.releaseOwnResources()
+    expect(element.measure(.max).type == .Empty)
+}
+
+@test
+fn aDynamicOneMayBeNothingOrWrong() {
+    let nothing = DynamicSvgImage { _ in none }
+    expect(drawn(nothing, 10, 10).isEmpty && nothing.pageContext.failure == none)
+    let wrong = DynamicSvgImage { _ in "no svg" }
+    expect(drawn(wrong, 10, 10).isEmpty && wrong.pageContext.failure!.description() == "Cannot decode the provided SVG image.")
+}
+
+@test
+fn itsFitIsItsContainers() {
+    fn fit(_ container: Container) -> (AspectRatioOption, F32) {
+        container.svg(svg("width='40' height='20'"))
+        let frame = container.child as! AspectRatio
+        return (frame.option, frame.ratio)
+    }
+
+    expect(fit(Container.detached()) == (.FitWidth, 2))
+    expect(fit(Container.detached().width(50)) == (.FitWidth, 2))
+    expect(fit(Container.detached().height(50)) == (.FitHeight, 2))
+    expect(fit(Container.detached().height(50).width(50)) == (.FitArea, 2))
+    let container = Container.detached()
+    let descriptor = container.svg(try! SvgImage.fromText(svg("width='100%'")))
+    let frame = container.child as! AspectRatio
+    expect(frame.ratio == 0)
+    descriptor.fitHeight()
+    expect(frame.option == .FitHeight)
+    descriptor.fitArea()
+    expect(frame.option == .FitArea)
+    descriptor.fitWidth()
+    expect(frame.option == .FitWidth)
+}
+
+@test
+fn whatIsWrongIsRecorded() {
+    fn messages(_ text: String) -> String[] {
+        let container = Container.detached()
+        container.svg(text).fitArea()
+        expect(container.child is Empty)
+        return container.composeErrors.messages
+    }
+
+    expect(messages("") == ["SVG content cannot be null or empty."])
+    expect(messages("no svg") == ["Cannot decode the provided SVG image."])
+    expect(messages("nowhere.SVG")[0].contains("nowhere.SVG"))
+}

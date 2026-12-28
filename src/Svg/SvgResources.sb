@@ -1,0 +1,87 @@
+module Pdf.Svg
+
+import Pdf.Layout.{ ResourcePath }
+import Sable.IO
+import Sable.Text
+
+/// The files an SVG may have a picture from. An SVG often comes from
+/// elsewhere, so what it names is not trusted: a relative path that stays
+/// inside the directory it is looked for from, and nothing else.
+///
+/// ```sable
+/// assert(SvgResources.relativePath("icons/a%20b.png")! == "icons/a b.png")
+/// assert(SvgResources.relativePath("../secret.png") == none)
+/// assert(SvgResources.relativePath("https://example.com/a.png") == none)
+/// ```
+package enum SvgResources {
+    /// The largest file read, in bytes.
+    package static let largestFile: Int = 64 << 20
+
+    /// The bytes of the file, or none where it may not be read, or is not
+    /// there.
+    package static fn read(_ href: String) -> U8[]? {
+        guard let path = relativePath(href), case .Found(let file) = ResourcePath.resolve(path) else {
+            return none
+        }
+
+        guard let metadata = try? File.metadata(file), metadata.size <= largestFile else {
+            return none
+        }
+
+        return try? File.readBytes(file)
+    }
+
+    /// The path the address is, its escapes undone, where it is relative and
+    /// goes up to no directory.
+    package static fn relativePath(_ href: String) -> String? {
+        guard let path = unescaped(href.trimmed().toString()) else {
+            return none
+        }
+
+        if path.isEmpty || path.contains(":") || path.contains("\\") || path.contains("\u{0}") || path.hasPrefix("/") {
+            return none
+        }
+
+        for part in path.split("/") {
+            if part == ".." {
+                return none
+            }
+        }
+
+        return path
+    }
+
+    static fn unescaped(_ text: String) -> String? {
+        if !text.contains("%") {
+            return text
+        }
+
+        let given = text.utf8Bytes()
+        var bytes: U8[] = []
+        var at = 0
+        while at < given.count {
+            if given[at] == 0x25 {
+                guard at + 2 < given.count, let high = digit(given[at + 1]), let low = digit(given[at + 2]) else {
+                    return none
+                }
+
+                bytes.append(high * 16 + low)
+                at += 3
+            } else {
+                bytes.append(given[at])
+                at += 1
+            }
+        }
+
+        return try? .fromUtf8(bytes)
+    }
+
+    static fn digit(_ byte: U8) -> U8? {
+        return match byte {
+            case 0x30...0x39 => byte - 0x30
+            case 0x41...0x46 => byte - 0x37
+            case 0x61...0x66 => byte - 0x57
+            default          => none
+        }
+    }
+}
