@@ -1,0 +1,85 @@
+module Pdf.Images
+
+import Sable.Concurrency.{ Mutex }
+import Sable.Drawing
+
+/// An encoded image and what its header says: an original, or a smaller copy
+/// of one. Its pixels are decoded when they are first asked for, once, and
+/// kept; a JPEG that is embedded as it is never has them.
+///
+/// ```sable
+/// let png = Png.encode(Image<Rgba8>(width: 3, height: 2, fill: Rgba8(r: 9, g: 9, b: 9)))
+/// let version = try! ImageVersion(png)
+/// assert(version.size == ImageSize(width: 3, height: 2))
+/// assert(try! version.pixels().width == 3)
+/// ```
+@immutable
+package final class ImageVersion: Sendable {
+    // The next version's number.
+    static let next: Atomic<U64> = Atomic(1)
+
+    /// A number no other version of the process has.
+    package let id: U64
+
+    /// Its file's bytes: what its size is counted by.
+    package let encoded: U8[]
+
+    /// What the file's header says.
+    package let info: ImageInfo
+
+    /// Its colour profile, or no bytes.
+    package let iccProfile: U8[]
+
+    let decoded: Mutex<Image<Rgba8>?>
+
+    /// The image of the file. A header that cannot be read, and a JPEG of a
+    /// kind Sable does not decode, are refused.
+    package init(_ encoded: U8[]) throws(ImageError) {
+        let info = try ImageInfo.read(encoded)
+        if info.width <= 0 || info.height <= 0 {
+            throw .Corrupt("an image of \(info.width) by \(info.height) pixels")
+        }
+
+        try ImageLimits().check(width: info.width, height: info.height, bytesPerPixel: 4)
+        if let jpeg = info.jpeg, !jpeg.decodable {
+            throw .Unsupported("a JPEG of a kind that is not decoded")
+        }
+
+        id = ImageVersion.next.add(1)
+        self.encoded = encoded
+        self.info = info
+        iccProfile = info.iccProfile
+        decoded = Mutex(none)
+    }
+
+    /// A copy made here: its file, the pixels that were encoded, and the
+    /// profile, which a PNG does not carry.
+    init(_ encoded: U8[], info: ImageInfo, iccProfile: U8[], pixels: Image<Rgba8>?) {
+        id = ImageVersion.next.add(1)
+        self.encoded = encoded
+        self.info = info
+        self.iccProfile = iccProfile
+        decoded = Mutex(pixels)
+    }
+
+    /// Its size as shown, its EXIF orientation applied.
+    package var size: ImageSize {
+        get {
+            let turned = info.orientation.swapsSides
+            return ImageSize(width: turned ? info.height : info.width, height: turned ? info.width : info.height)
+        }
+    }
+
+    /// Its pixels, upright: the first frame's of an animation.
+    package fn pixels() throws(ImageError) -> Image<Rgba8> {
+        return try decoded.withLock { (kept: inout Image<Rgba8>?) throws(ImageError) in
+            if let known = kept {
+                return known
+            }
+
+            let made: Image<Rgba8> = try .decode(encoded, limits: ImageLimits(), applyOrientation: true)
+            kept = made
+            return made
+        }
+    }
+}

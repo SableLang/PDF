@@ -1,0 +1,73 @@
+module Pdf.Layout
+
+import Pdf.Images.{ ImageCompressionQuality }
+
+/// An image to be arranged (QuestPDF `ImageDescriptor`): how it fits its
+/// space, and how it is embedded where it is not as the document says.
+///
+/// ```sable
+/// import Pdf
+///
+/// Container.detached().image(Placeholders.image(40, 30)).fitArea().withRasterDpi(144).withCompressionQuality(.Low)
+/// ```
+public final class ImageDescriptor {
+    let element: ImageElement?
+    let frame: AspectRatio
+    let errors: ComposeErrors
+    let ratio: F32
+
+    package init(_ element: ImageElement?, in frame: AspectRatio, errors: ComposeErrors) {
+        self.element = element
+        self.frame = frame
+        self.errors = errors
+        ratio = frame.ratio
+    }
+
+    /// Embeds the image as it is, neither brought down nor compressed again.
+    @discardable
+    public fn useOriginalImage(_ value: Bool = true) -> ImageDescriptor {
+        element?.configuration.useOriginal = value
+        return self
+    }
+
+    /// Sets how many pixels an inch the image is brought down to. None or
+    /// fewer is an error.
+    @discardable
+    public fn withRasterDpi(_ dpi: Int) -> ImageDescriptor {
+        guard let element = self.element else {
+            return self
+        }
+
+        element.configuration.setRasterDpi(dpi, errors)
+        return self
+    }
+
+    /// Sets how much an opaque image is compressed.
+    @discardable
+    public fn withCompressionQuality(_ quality: ImageCompressionQuality) -> ImageDescriptor {
+        element?.configuration.quality = quality
+        return self
+    }
+
+    /// Makes it as wide as its space, and as high as that makes it.
+    @discardable
+    public fn fitWidth() -> ImageDescriptor => fit(.FitWidth, ratio)
+
+    /// Makes it as high as its space, and as wide as that makes it.
+    @discardable
+    public fn fitHeight() -> ImageDescriptor => fit(.FitHeight, ratio)
+
+    /// Makes it as large as its space allows on both sides.
+    @discardable
+    public fn fitArea() -> ImageDescriptor => fit(.FitArea, ratio)
+
+    /// Stretches it over its space, whatever its shape.
+    @discardable
+    public fn fitUnproportionally() -> ImageDescriptor => fit(frame.option, 0)
+
+    fn fit(_ option: AspectRatioOption, _ ratio: F32) -> ImageDescriptor {
+        frame.option = option
+        frame.ratio = ratio
+        return self
+    }
+}

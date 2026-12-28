@@ -1,0 +1,101 @@
+module ImageTests
+
+// Image: its factories and their errors, the size asked of it for an area
+// and a resolution, the smaller of it and its copy, and its copies made once
+// (#20; QuestPDF.UnitTests ImageTests' ImageObject cases).
+
+import Sable.Concurrency
+import Sable.IO
+import Sable.Testing
+import Sable.Drawing.{ Png, Jpeg, Rgba8 }
+import Sable.Drawing as Drawing
+import Pdf.Images
+import Pdf.Layout
+
+fn noise(_ width: Int, _ height: Int) -> U8[] {
+    var seed: U32 = 7
+    let pixels = Drawing.Image<Rgba8>(width: width, height: height) { _, _ in
+        seed = seed &* 1664525 &+ 1013904223
+        return Rgba8(r: U8(seed >> 24), g: U8((seed >> 16) & 255), b: U8((seed >> 8) & 255))
+    }
+
+    return Png.encode(pixels)
+}
+
+fn message(_ body: () throws(DocumentError) -> Image) -> String {
+    do {
+        _ = try body()
+        return "none"
+    } catch {
+        return error.description()
+    }
+}
+
+@test
+fn anImageThatIsNoneIsAnError() {
+    expect(message { () throws(DocumentError) in try .fromBinaryData([1, 2, 3]) } == "Cannot decode the provided image.")
+    expect(message { () throws(DocumentError) in try .fromStream(MemoryStream([1, 2, 3])) } == "Cannot decode the provided image.")
+}
+
+@test
+fn aFileThatIsNotThereIsNamed() {
+    let missing = message { () throws(DocumentError) in try .fromFile("no-such-file.jpg") }
+    expect(missing.contains("no-such-file.jpg"), missing)
+}
+
+@test
+fn itIsReadFromAFileAndAReader() {
+    let directory = try! Temp.directory()
+    let path = directory.path.appending("a.png")
+    let bytes = noise(30, 20)
+    try! File.writeBytes(path, bytes)
+    expect(try! Image.fromFile(path).size == ImageSize(width: 30, height: 20))
+    expect(try! Image.fromStream(MemoryStream(bytes)).size == ImageSize(width: 30, height: 20))
+    try! directory.remove()
+}
+
+@test(arguments: [
+    (Size(width: 72, height: 36), 72, ImageSize(width: 72, height: 36)), (Size(width: 10.9, height: 10.9), 144, ImageSize(width: 21, height: 21)),
+    (Size(width: 0.4, height: 50), 72, ImageSize(width: 1, height: 1)), (Size(width: 0, height: 0), 288, ImageSize(width: 1, height: 1)),
+])
+fn anAreaIsSoManyPixels(_ area: Size, _ dpi: Int, _ expected: ImageSize) {
+    expect(Image.pixels(of: area, dpi: dpi) == expected)
+}
+
+@test
+fn itIsBroughtDownAndNeverUp() {
+    let image = try! Image.fromBinaryData(noise(200, 100))
+    fn drawn(_ width: F32, _ height: F32, _ dpi: Int) -> ImageSize => try! image.version(filling: Size(width: width, height: height), dpi: dpi, quality: .High).size
+    expect(drawn(100, 50, 72) == ImageSize(width: 100, height: 50))
+    expect(drawn(400, 200, 72) == ImageSize(width: 200, height: 100))
+    // Short of the pixels on one side alone, it keeps its size.
+    expect(drawn(300, 50, 72) == ImageSize(width: 200, height: 100) && drawn(100, 150, 72) == ImageSize(width: 200, height: 100))
+    expect(drawn(0, 0, 72) == ImageSize(width: 1, height: 1))
+    expect(drawn(14400, 14400, Int.max) == ImageSize(width: 200, height: 100))
+}
+
+@test
+fn theSmallerFileIsDrawn() {
+    let image = try! Image.fromBinaryData(noise(80, 60))
+    expect(try! image.smaller(size: image.size, quality: .Low) !== image.original)
+    // A JPEG at the lowest quality is smaller than any copy of it at the best.
+    let small = try! Image.fromBinaryData(Jpeg.encode(try! image.original.pixels(), quality: 10))
+    expect(try! small.smaller(size: small.size, quality: .Best) === small.original)
+}
+
+@test
+fn aCopyIsMadeOnceOnManyThreads() {
+    let image = try! Image.fromBinaryData(noise(120, 80))
+    let threads = (0..<16).map { _ in
+        Thread.spawn { try! image.version(filling: Size(width: 30, height: 20), dpi: 72, quality: .Low).id }
+    }
+
+    var ids: U64[] = []
+    for thread in threads {
+        ids.append(thread.join())
+    }
+
+    expect(ids.allSatisfy { $0 == ids[0] })
+    let other = try! image.version(filling: Size(width: 30, height: 20), dpi: 72, quality: .High)
+    expect(other.id != ids[0])
+}

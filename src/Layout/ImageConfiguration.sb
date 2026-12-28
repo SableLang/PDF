@@ -1,0 +1,45 @@
+module Pdf.Layout
+
+import Pdf.Images.{ ImageCompressionQuality }
+
+/// What an image says of how it is embedded, before the document's defaults.
+///
+/// ```sable
+/// var configuration = ImageConfiguration()
+/// configuration.quality = .Low
+/// assert(configuration.resolvedQuality == .Low && configuration.resolvedDpi == 288)
+/// ```
+package struct ImageConfiguration {
+    /// Whether it is embedded as it is.
+    package var useOriginal = false
+
+    /// Its resolution; none for the document's.
+    package var rasterDpi: Int? = none
+
+    /// Its quality; none for the document's.
+    package var quality: ImageCompressionQuality? = none
+
+    /// The document's.
+    package var defaults = ImageDefaults()
+
+    package init() { }
+
+    /// Its resolution, or the document's.
+    package var resolvedDpi: Int => rasterDpi ?? defaults.rasterDpi
+
+    /// Its quality, or the document's.
+    package var resolvedQuality: ImageCompressionQuality => quality ?? defaults.quality
+
+    /// Whether the original is what is drawn.
+    package var drawsOriginal: Bool => useOriginal || defaults.isRasterOutput
+
+    /// Sets the resolution, unless it is none.
+    package mutating fn setRasterDpi(_ dpi: Int, _ errors: ComposeErrors) {
+        if dpi <= 0 {
+            errors.record("DPI value must be greater than 0.")
+            return
+        }
+
+        rasterDpi = dpi
+    }
+}

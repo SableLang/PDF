@@ -1,11 +1,14 @@
-module Pdf
+module Pdf.Images
+
+import Sable.Drawing.{ JpegSubsampling }
 
 /// How much an opaque image is compressed when it is re-encoded as JPEG
 /// (QuestPDF `ImageCompressionQuality`): the JPEG quality each level
 /// stands for, from `Best` (100) to `VeryLow` (10). `High` (75) by
 /// default in `DocumentSettings` and `ImageGenerationSettings`.
 ///
-/// Re-encoding images is #20's; this is the setting it reads.
+/// `Best` and `VeryHigh` keep the colour at full resolution; the others
+/// halve it (4:2:0).
 ///
 /// ```sable
 /// assert(ImageCompressionQuality.High.jpegQuality == 75)
@@ -41,6 +44,16 @@ public enum ImageCompressionQuality {
                 case .Medium   => 50
                 case .Low      => 25
                 case .VeryLow  => 10
+            }
+        }
+    }
+
+    /// How much of the colour's resolution is kept.
+    package var jpegSubsampling: JpegSubsampling {
+        get {
+            return match self {
+                case .Best, .VeryHigh => .Full
+                default               => .Halved
             }
         }
     }

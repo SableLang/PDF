@@ -1,0 +1,103 @@
+module DynamicImageTests
+
+// DynamicImage: all the space there is, what its source is told, called once
+// for a size, and what it may give (#49; QuestPDF.UnitTests
+// DynamicImageTests).
+
+import Sable.Testing
+import Sable.Drawing.{ Png, Rgba8 }
+import Sable.Drawing as Drawing
+import Pdf.Canvas
+import Pdf.Images
+import Pdf.Layout
+import Pdf.Testing
+
+fn png(_ size: ImageSize) -> U8[] {
+    return Png.encode(Drawing.Image<Rgba8>(width: size.width, height: size.height) { x, y in Rgba8(r: ((x * 97 + y * 57) % 256) as U8, g: ((x * y * 31) % 256) as U8, b: ((x * 13 + y * y) % 251) as U8) })
+}
+
+fn drawn(_ element: DynamicImage, _ width: F32, _ height: F32) -> CanvasOperation[] {
+    let canvas = OperationRecordingCanvas()
+    element.canvas = canvas
+    element.resetState(hard: false)
+    element.draw(Size(width: width, height: height))
+    return canvas.operations
+}
+
+@test
+fn itTakesAllTheSpace() {
+    let element = DynamicImage { _ in none }
+    expect(element.measure(Size(width: 400, height: 300)) == .fullRender(width: 400, height: 300))
+    expect(element.measure(Size(width: 4, height: -3)).wrapReason! == "The available space is negative.")
+    expect(drawn(element, 400, 300).isEmpty && element.measure(.max).type == .Empty)
+    let state = element.saveState()
+    element.resetState(hard: true)
+    element.restoreState(state)
+    expect(element.measure(.max).type == .Empty)
+}
+
+@test
+fn itsSourceIsToldItsSizeAndCalledOnceForIt() {
+    var asked: DynamicImagePayload[] = []
+    let element = DynamicImage { payload in
+        asked.append(payload)
+        return png(payload.imageSize)
+    }
+
+    element.applyImageDefaults(ImageDefaults(rasterDpi: 144))
+    for _ in 0..<3 {
+        guard case .DrawImage(let handle, let size) = drawn(element, 100, 50)[0] else {
+            fail("no image")
+            return
+        }
+
+        expect(size.width == 100 && size.height == 50 && handle.width == 200 && handle.height == 100)
+    }
+
+    _ = drawn(element, 100.005, 50)
+    expect(asked == [DynamicImagePayload(availableSpace: Size(width: 100, height: 50), imageSize: ImageSize(width: 200, height: 100), dpi: 144)])
+    _ = drawn(element, 20, 50)
+    expect(asked.count == 2 && element.companionHint()!.hasSuffix("KB"))
+    element.releaseOwnResources()
+    _ = drawn(element, 20, 50)
+    expect(asked.count == 3)
+}
+
+@test
+fn itIsCompressedButNotResized() {
+    let images = DocumentImages()
+    let element = DynamicImage { _ in png(ImageSize(width: 300, height: 200)) }
+    element.applyImageDefaults(ImageDefaults(images: images, quality: .Low))
+    guard case .DrawImage(let handle, _) = drawn(element, 10, 10)[0] else {
+        fail("no image")
+        return
+    }
+
+    expect(handle.width == 300 && images.version(for: handle)!.info.format == .Jpeg)
+    let original = DynamicImage { _ in png(ImageSize(width: 300, height: 200)) }
+    original.configuration.useOriginal = true
+    original.applyImageDefaults(ImageDefaults(images: images, quality: .Low))
+    guard case .DrawImage(let kept, _) = drawn(original, 10, 10)[0] else {
+        fail("no image")
+        return
+    }
+
+    expect(images.version(for: kept)!.info.format == .Png)
+}
+
+@test
+fn whatIsNoImageFailsTheDocument() {
+    let element = DynamicImage { _ in [1, 2, 3] }
+    expect(drawn(element, 10, 10).isEmpty)
+    expect(element.pageContext.failure?.description() == "The dynamic image source returned data that cannot be decoded.")
+}
+
+@test
+fn theDescriptorSetsIt() {
+    let container = Container.detached()
+    let descriptor = container.image { _ in none }
+    descriptor.withRasterDpi(72).withCompressionQuality(.Best).useOriginalImage().withRasterDpi(-1)
+    let element = container.child as! DynamicImage
+    expect(element.configuration.resolvedDpi == 72 && element.configuration.resolvedQuality == .Best && element.configuration.drawsOriginal)
+    expect(container.composeErrors.messages == ["DPI value must be greater than 0."])
+}

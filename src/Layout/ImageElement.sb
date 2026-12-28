@@ -1,0 +1,88 @@
+module Pdf.Layout
+
+import Pdf.Canvas
+import Pdf.Images.{ ImageVersion }
+import Sable.Drawing.{ ImageError, SizeF }
+
+/// An image, stretched over the space it is given (QuestPDF's `Image`
+/// element). It asks for none itself: the `AspectRatio` around it, which
+/// `Container.image(_:)` adds, or what it is in, gives it its size.
+///
+/// ```sable
+/// import Pdf
+///
+/// let element = ImageElement(try! Image.fromBinaryData(Placeholders.image(40, 30)))
+/// assert(element.measure(Size(width: 100, height: 100)) == .fullRender(.zero))
+/// ```
+package final class ImageElement: Element, Stateful, PageContextAware, ImageAware {
+    /// The image.
+    package let image: Image
+
+    /// How it is embedded.
+    package var configuration = ImageConfiguration()
+
+    package var pageContext = PageContext()
+
+    var isRendered = false
+
+    // The largest file drawn for it.
+    var drawnSize = 0
+
+    package init(_ image: Image) {
+        self.image = image
+        super.init()
+    }
+
+    package fn applyImageDefaults(_ defaults: ImageDefaults) {
+        configuration.defaults = defaults
+    }
+
+    package fn resetState(hard: Bool) {
+        isRendered = false
+    }
+
+    package fn saveState() -> any Any => isRendered
+
+    package fn restoreState(_ state: any Any) {
+        isRendered = state as! Bool
+    }
+
+    package override fn measure(_ available: Size) -> SpacePlan {
+        if isRendered {
+            return .empty()
+        }
+
+        return available.isNegative ? .wrap("The available space is negative.") : .fullRender(.zero)
+    }
+
+    package override fn draw(_ available: Size) {
+        if isRendered {
+            return
+        }
+
+        isRendered = true
+        do {
+            let version = try chosen(for: available)
+            if version.info.format != .Jpeg || configuration.defaults.isRasterOutput {
+                // The back end draws its pixels: what is wrong with them is
+                // to be known here.
+                _ = try version.pixels()
+            }
+
+            drawnSize = drawnSize.max(other: version.encoded.count)
+            canvas!.drawImage(configuration.defaults.images.handle(for: version), size: SizeF(width: available.width, height: available.height))
+        } catch {
+            pageContext.fail(.Drawing(message: Image.undecodable, cause: error))
+        }
+    }
+
+    fn chosen(for available: Size) throws(ImageError) -> ImageVersion {
+        if configuration.drawsOriginal {
+            return image.original
+        }
+
+        return try image.version(filling: available, dpi: configuration.resolvedDpi, quality: configuration.resolvedQuality)
+    }
+
+    package override fn companionHint() -> String? => "\((drawnSize / 1024).max(other: 1))KB"
+}

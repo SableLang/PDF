@@ -1,0 +1,99 @@
+module Pdf.Layout
+
+import Sable.IO
+
+// The images of a container (QuestPDF `ImageExtensions`).
+
+extension Container {
+    /// Draws an image in its own proportions: as wide as its space, or, in a
+    /// container whose height alone is set, as high, or, where both are, as
+    /// large as fits (`ImageDescriptor` changes it). It is brought down to
+    /// the document's `imageRasterDpi` and compressed at its
+    /// `imageCompressionQuality`, unless the file is smaller as it is.
+    ///
+    /// ```sable
+    /// import Pdf
+    ///
+    /// let picture = try! Image.fromBinaryData(Placeholders.image(300, 200))
+    /// Container.detached().width(150).image(picture)
+    /// ```
+    @discardable
+    public fn image(_ image: Image, file: String = #file, line: Int = #line, function: String = #function) -> ImageDescriptor {
+        let element = ImageElement(image)
+        let frame = attach(AspectRatio(ratio: F32(image.size.width) / F32(image.size.height), option: bestFit), file: file, line: line, function: function)
+        _ = frame.attach(element, file: file, line: line, function: function)
+        return ImageDescriptor(element, in: frame, errors: composeErrors)
+    }
+
+    /// Draws the image of a file's bytes. Bytes that are no image are an
+    /// error of the document, "Cannot decode the provided image."
+    ///
+    /// ```sable
+    /// import Pdf
+    ///
+    /// Container.detached().image(Placeholders.image(300, 200)).fitArea()
+    /// ```
+    @discardable
+    public fn image(_ bytes: U8[], file: String = #file, line: Int = #line, function: String = #function) -> ImageDescriptor {
+        return loaded(file, line, function) { () throws(DocumentError) in try .fromBinaryData(bytes) }
+    }
+
+    /// Draws the image of a file, looked for from the current directory and
+    /// then from the application's. A file of up to a megabyte is read once
+    /// in the life of the process.
+    @discardable
+    public fn image(path: some PathLike, file: String = #file, line: Int = #line, function: String = #function) -> ImageDescriptor {
+        let name = "\(path.filePath)"
+        return loaded(file, line, function) { () throws(DocumentError) in
+            let found = try Image.find(name)
+            return try ImageFileCache.shared.image(at: "\(found)") { () throws(DocumentError) in try Image.read(found) }
+        }
+    }
+
+    /// Draws the image of what a reader has left.
+    @discardable
+    public fn image(reader: some Reader, file: String = #file, line: Int = #line, function: String = #function) -> ImageDescriptor {
+        return loaded(file, line, function) { () throws(DocumentError) in try .fromStream(reader) }
+    }
+
+    // The image loaded and drawn; where it cannot be, why is recorded, and
+    // the descriptor describes nothing.
+    fn loaded(_ file: String, _ line: Int, _ function: String, _ load: () throws(DocumentError) -> Image) -> ImageDescriptor {
+        do {
+            return image(try load(), file: file, line: line, function: function)
+        } catch {
+            composeErrors.record(error.description())
+            return ImageDescriptor(none, in: AspectRatio(ratio: 0), errors: composeErrors)
+        }
+    }
+
+    /// Draws an image made for the space it gets, all there is: `source` is
+    /// told how large that is and gives a file's bytes, or none to draw
+    /// nothing. It is called once for each size. QuestPDF's overload that is
+    /// told the size in pixels alone is this one's `payload.imageSize`.
+    ///
+    /// ```sable
+    /// import Pdf
+    ///
+    /// Container.detached().height(100).image { payload in
+    ///     Placeholders.image(payload.imageSize.width, payload.imageSize.height)
+    /// }
+    /// ```
+    @discardable
+    public fn image(file: String = #file, line: Int = #line, function: String = #function, _ source: @escaping (DynamicImagePayload) -> U8[]?) -> DynamicImageDescriptor {
+        let element = attach(DynamicImage(source), file: file, line: line, function: function)
+        return DynamicImageDescriptor(element, errors: composeErrors)
+    }
+
+    /// How a picture put here fits, unless it says (QuestPDF
+    /// `GetBestAspectRatioOptionFromParent`).
+    package var bestFit: AspectRatioOption {
+        get {
+            guard let constrained = self as? Constrained, constrained.hasHeightConstraint else {
+                return .FitWidth
+            }
+
+            return constrained.hasWidthConstraint ? .FitArea : .FitHeight
+        }
+    }
+}

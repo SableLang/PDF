@@ -1,0 +1,41 @@
+module Pdf.Layout
+
+import Pdf.Images.{ ImageCompressionQuality }
+
+/// How an image made for its place is embedded where it is not as the
+/// document says (QuestPDF `DynamicImageDescriptor`).
+///
+/// ```sable
+/// Container.detached().image { payload in none }.withRasterDpi(144).withCompressionQuality(.Best)
+/// ```
+public final class DynamicImageDescriptor {
+    let element: DynamicImage
+    let errors: ComposeErrors
+
+    package init(_ element: DynamicImage, errors: ComposeErrors) {
+        self.element = element
+        self.errors = errors
+    }
+
+    /// Embeds the image as its source gives it.
+    @discardable
+    public fn useOriginalImage(_ value: Bool = true) -> DynamicImageDescriptor {
+        element.configuration.useOriginal = value
+        return self
+    }
+
+    /// Sets how many pixels an inch the source is asked for. None or fewer
+    /// is an error.
+    @discardable
+    public fn withRasterDpi(_ dpi: Int) -> DynamicImageDescriptor {
+        element.configuration.setRasterDpi(dpi, errors)
+        return self
+    }
+
+    /// Sets how much an opaque image is compressed.
+    @discardable
+    public fn withCompressionQuality(_ quality: ImageCompressionQuality) -> DynamicImageDescriptor {
+        element.configuration.quality = quality
+        return self
+    }
+}

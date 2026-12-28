@@ -1,0 +1,56 @@
+module Pdf.Canvas
+
+import Anbu.Draw.{ ImageHandle, ImageResolver, ImageTable }
+import Pdf.Images.{ ImageVersion }
+import Sable.Drawing.{ Image, Rgba8 }
+
+/// The images a document's elements draw, by handle: what its back end
+/// resolves them through. An `ImageVersion` is kept encoded, and decoded only
+/// if its pixels are needed; pixels drawn as they are, an SVG's, are in an
+/// `ImageTable`.
+///
+/// ```sable
+/// import Pdf.Images
+/// import Sable.Drawing
+///
+/// let dot = Image<Rgba8>(width: 2, height: 1, fill: Rgba8(r: 255, g: 0, b: 0))
+/// let images = DocumentImages()
+/// let version = try! ImageVersion(Png.encode(dot))
+/// let handle = images.handle(for: version)
+/// assert(handle.width == 2 && images.handle(for: version) == handle)
+/// assert(images.image(for: handle) == dot)
+/// ```
+package final class DocumentImages: ImageResolver {
+    // Which handles are versions': the table counts its own from 1.
+    static let versionBit: U64 = 1 << 63
+
+    /// Pixels drawn as they are.
+    package let table = ImageTable()
+
+    var versions: [U64: ImageVersion] = [:]
+
+    package init() { }
+
+    /// The handle of pixels, a new one each time.
+    package fn add(_ pixels: Image<Rgba8>) -> ImageHandle => table.add(pixels)
+
+    /// The version's handle, the same whenever it is asked for.
+    package fn handle(for version: ImageVersion) -> ImageHandle {
+        let id = version.id | DocumentImages.versionBit
+        versions[id] = version
+        return ImageHandle(id, width: version.size.width, height: version.size.height)
+    }
+
+    /// The version of the handle; none for pixels.
+    package fn version(for handle: ImageHandle) -> ImageVersion? => versions[handle.id]
+
+    public fn image(for handle: ImageHandle) -> Image<Rgba8>? {
+        if let version = versions[handle.id] {
+            return try? version.pixels()
+        }
+
+        return table.image(for: handle)
+    }
+
+    public fn encoded(for handle: ImageHandle) -> U8[]? => versions[handle.id]?.encoded ?? table.encoded(for: handle)
+}

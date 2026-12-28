@@ -1,0 +1,37 @@
+module DocumentImagesTests
+
+// DocumentImages: versions and pixels each under a handle of their own, and
+// what each resolves to (#20).
+
+import Sable.Testing
+import Sable.Drawing
+import Anbu.Draw.{ ImageHandle }
+import Pdf.Canvas
+import Pdf.Images
+
+let dot: Image<Rgba8> = Image(width: 2, height: 1, fill: Rgba8(r: 5, g: 6, b: 7))
+
+@test
+fn aVersionHasOneHandle() {
+    let images = DocumentImages()
+    let version = try! ImageVersion(Png.encode(dot))
+    let handle = images.handle(for: version)
+    expect(images.handle(for: version) == handle && images.version(for: handle)! === version)
+    expect(images.encoded(for: handle)! == version.encoded && images.image(for: handle)! == dot)
+    expect(images.handle(for: try! ImageVersion(Png.encode(dot))) != handle)
+}
+
+@test
+fn pixelsAreTheTables() {
+    let images = DocumentImages()
+    let handle = images.add(dot)
+    expect(images.version(for: handle) == none && images.encoded(for: handle) == none && images.image(for: handle)! == dot)
+    expect(images.image(for: ImageHandle(99, width: 1, height: 1)) == none)
+}
+
+@test
+fn aVersionThatDoesNotDecodeHasNoPixels() {
+    let images = DocumentImages()
+    let handle = images.handle(for: try! ImageVersion(Qoi.encode(Image(width: 60, height: 60) { x, y in Rgba8(r: x as U8, g: y as U8, b: 0) })[0..<40].toArray()))
+    expect(handle.width == 60 && images.image(for: handle) == none)
+}

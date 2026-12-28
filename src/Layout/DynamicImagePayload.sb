@@ -1,0 +1,31 @@
+module Pdf.Layout
+
+import Pdf.Images.{ ImageSize }
+
+/// What an image made for its place is told of it (QuestPDF
+/// `GenerateDynamicImageDelegatePayload`).
+///
+/// ```sable
+/// import Pdf.Images
+///
+/// let payload = DynamicImagePayload(availableSpace: Size(width: 72, height: 36), imageSize: ImageSize(width: 144, height: 72), dpi: 144)
+/// assert(payload.imageSize.width == 144)
+/// ```
+@derive(Equatable, Debug)
+public struct DynamicImagePayload: Sendable {
+    /// The space it fills, in points.
+    public let availableSpace: Size
+
+    /// That space in pixels, at the resolution.
+    public let imageSize: ImageSize
+
+    /// The resolution, in pixels an inch.
+    public let dpi: Int
+
+    /// The space, and its pixels at the resolution.
+    public init(availableSpace: Size, imageSize: ImageSize, dpi: Int) {
+        self.availableSpace = availableSpace
+        self.imageSize = imageSize
+        self.dpi = dpi
+    }
+}

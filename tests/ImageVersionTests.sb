@@ -1,0 +1,115 @@
+module ImageVersionTests
+
+// ImageVersion: what is read of a file's header, when its pixels are, and
+// what is refused; and ImageRecompressor: the format, size, quality and
+// profile of the copies made of it (#20).
+
+import Sable.Testing
+import Sable.Drawing
+import Pdf.Images
+
+fn picture(_ width: Int, _ height: Int, alpha: U8 = 255) -> Image<Rgba8> {
+    return Image(width: width, height: height) { x, y in Rgba8(r: ((x * 7) % 256) as U8, g: ((y * 11) % 256) as U8, b: ((x * y) % 256) as U8, a: x == 0 ? alpha : 255) }
+}
+
+fn message(_ body: () throws(ImageError) -> ImageVersion) -> String {
+    do {
+        _ = try body()
+        return "none"
+    } catch {
+        return "\(error)"
+    }
+}
+
+@test
+fn everyFormatIsRead() {
+    let image = picture(12, 8)
+    let files = [Png.encode(image), Jpeg.encode(image), Bmp.encode(image), WebP.encode(image), WebP.encode(image, quality: 80), Gif.encode(image), Tiff.encode(image), Qoi.encode(image), Ico.encode([image])]
+    for file in files {
+        let version = try! ImageVersion(file)
+        expect(version.size == ImageSize(width: 12, height: 8), "\(version.info.format)")
+        expect(try! version.pixels().width == 12)
+    }
+}
+
+@test
+fn aTurnedPhotoIsUpright() {
+    let version = try! ImageVersion(Jpeg.encode(picture(16, 8), orientation: .Rotated90))
+    expect(version.size == ImageSize(width: 8, height: 16) && version.info.width == 16)
+    let pixels = try! version.pixels()
+    expect(pixels.width == 8 && pixels.height == 16)
+}
+
+@test
+fn whatIsNoImageIsRefusedAtOnce() {
+    let png = Png.encode(picture(12, 8))
+    for bytes in [[], [1, 2, 3], png[0..<12].toArray()] as U8[][] {
+        expect(message { () throws(ImageError) in try ImageVersion(bytes) } != "none")
+    }
+}
+
+@test
+fn aBrokenBodyIsRefusedWhenItsPixelsAreAsked() {
+    // A QOI file's header, and not all of its pixels.
+    let version = try! ImageVersion(Qoi.encode(picture(60, 60))[0..<40].toArray())
+    do {
+        _ = try version.pixels()
+        fail("a broken body was decoded")
+    } catch {
+        expect(!"\(error)".isEmpty)
+    }
+}
+
+@test
+fn anOpaqueCopyIsAJpeg() {
+    let original = try! ImageVersion(Png.encode(picture(40, 20)))
+    let copy = try! ImageRecompressor.version(of: original, size: ImageSize(width: 10, height: 5), quality: .High)
+    expect(copy.info.format == .Jpeg && copy.size == ImageSize(width: 10, height: 5) && copy.info.jpeg!.components == 3 && copy.id != original.id)
+    // One that says it has alpha, and uses none, is opaque all the same.
+    expect(original.info.hasAlpha)
+}
+
+@test
+fn aCopyWithAlphaIsAPngWhateverTheQuality() {
+    let original = try! ImageVersion(Png.encode(picture(40, 20, alpha: 100)))
+    let low = try! ImageRecompressor.version(of: original, size: original.size, quality: .VeryLow)
+    let best = try! ImageRecompressor.version(of: original, size: original.size, quality: .Best)
+    expect(low.info.format == .Png && low.encoded == best.encoded && try! low.pixels() == try! original.pixels())
+}
+
+@test
+fn aGreyCopyIsGrey() {
+    let grey = Image(width: 16, height: 16) { x, _ in Rgba8(r: (x * 16) as U8, g: (x * 16) as U8, b: (x * 16) as U8) }
+    let copy = try! ImageRecompressor.version(of: try! ImageVersion(Png.encode(grey)), size: ImageSize(width: 16, height: 16), quality: .Best)
+    expect(copy.info.jpeg!.components == 1)
+}
+
+@test
+fn aLowerQualityIsASmallerFile() {
+    let original = try! ImageVersion(Png.encode(picture(120, 90)))
+    var last = Int.max
+    for quality in [ImageCompressionQuality.Best, .VeryHigh, .High, .Medium, .Low, .VeryLow] {
+        let count = try! ImageRecompressor.version(of: original, size: original.size, quality: quality).encoded.count
+        expect(count < last, "\(quality)")
+        last = count
+    }
+}
+
+@test
+fn aProfileGoesWithACopyItFits() {
+    // The header is all that is read: an RGB, then a CMYK profile.
+    fn profile(_ space: String) -> U8[] {
+        var bytes = U8[](repeating: 0, count: 132)
+        bytes[3] = 132
+        bytes[8] = 2
+        bytes.replaceSubrange(16..<20, with: space.utf8.toArray())
+        bytes.replaceSubrange(36..<40, with: "acsp".utf8.toArray())
+        return bytes
+    }
+
+    let rgb = try! ImageVersion(Jpeg.encode(picture(16, 16), iccProfile: profile("RGB ")))
+    expect(rgb.iccProfile.count == 132)
+    expect(try! ImageRecompressor.version(of: rgb, size: rgb.size, quality: .Low).info.iccProfile == rgb.iccProfile)
+    let cmyk = try! ImageVersion(Jpeg.encode(picture(16, 16), iccProfile: profile("CMYK")))
+    expect(try! ImageRecompressor.version(of: cmyk, size: cmyk.size, quality: .Low).iccProfile.isEmpty)
+}

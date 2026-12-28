@@ -1,0 +1,104 @@
+module ImageDocumentTests
+
+// Images in whole documents: how large they make it, one embedded once, one
+// inside a text, pixels in image output, and a broken one's error (#20, #49;
+// QuestPDF.UnitTests ImageTests' document cases).
+
+import Sable.Testing
+import Sable.Drawing.{ Jpeg, Png, Qoi, Rgba8 }
+import Sable.Drawing as Drawing
+import Pdf
+import Pdf.Layout
+import Pdf.Testing
+import Pdf.Text
+
+fn photo(_ width: Int, _ height: Int) -> U8[] {
+    var seed: U32 = 7
+    return Jpeg.encode(Drawing.Image<Rgba8>(width: width, height: height) { x, y in
+        seed = seed &* 1664525 &+ 1013904223
+        let grain = Int(seed >> 27)
+        return Rgba8(r: ((x / 4 + grain) % 256) as U8, g: ((y / 4 + grain) % 256) as U8, b: (100 + grain) as U8)
+    }, quality: 90)
+}
+
+fn bytes(_ build: @escaping (Container) -> Void) -> U8[] {
+    return try! Document.create { container in
+        container.page { page in
+            page.size(PageSizes.a4)
+            build(page.content())
+        }
+    }.generatePdf()
+}
+
+fn size(_ build: @escaping (Container) -> Void) -> Int => bytes(build).count
+
+@test
+fn aSharedImageIsInTheFileOnce() {
+    let image = try! Image.fromBinaryData(photo(300, 200))
+    let one = size { $0.width(100).image(image) }
+    let ten = size { content in
+        content.column { column in
+            for _ in 0..<10 {
+                column.item().width(100).image(image)
+            }
+        }
+    }
+
+    expect(ten < one + 2000, "\(one) and \(ten)")
+}
+
+@test
+fn compressionAndResolutionMakeItSmaller() {
+    let image = try! Image.fromBinaryData(photo(600, 400))
+    let low = size { $0.width(144).image(image).withCompressionQuality(.VeryLow) }
+    let medium = size { $0.width(144).image(image).withCompressionQuality(.Medium) }
+    let best = size { $0.width(144).image(image).withCompressionQuality(.Best) }
+    expect(low < medium && medium < best, "\(low), \(medium), \(best)")
+    let coarse = size { $0.width(144).image(image).withRasterDpi(36) }
+    let fine = size { $0.width(144).image(image).withRasterDpi(144) }
+    let original = size { $0.width(144).image(image).useOriginalImage() }
+    expect(coarse < fine && fine < original / 2, "\(coarse), \(fine), \(original)")
+}
+
+@test
+fn anImageInATextIsTheDocuments() {
+    let picture = photo(200, 200)
+    let file = PdfInspector(bytes: bytes { content in
+        content.text { text in
+            text.span("See ")
+            text.element().width(20).image(picture)
+        }
+    })
+
+    expect(file.page(0).imageNames.count == 1)
+}
+
+@test
+fn imageOutputDrawsTheOriginal() {
+    let red = Png.encode(Drawing.Image<Rgba8>(width: 4, height: 4, fill: Rgba8(r: 200, g: 0, b: 0)))
+    let pages = try! Document.create { container in
+        container.page { page in
+            page.size(40, 40)
+            page.content().image(red)
+        }
+    }.generateImages()
+
+    let page: Drawing.Image<Rgba8> = try! .decode(pages[0])
+    expect(page[page.width / 2, page.height / 2] == Rgba8(r: 200, g: 0, b: 0))
+}
+
+@test
+fn aBrokenImageIsThrown() {
+    // A QOI file's header, and not all of its pixels.
+    let broken = Qoi.encode(Drawing.Image<Rgba8>(width: 60, height: 60) { x, y in Rgba8(r: x as U8, g: y as U8, b: 0) })[0..<40].toArray()
+
+    do {
+        _ = try Document.create { container in
+            container.page { $0.content().image(broken) }
+        }.generatePdf()
+
+        fail("a broken image was drawn")
+    } catch {
+        expect(error.description() == "Cannot decode the provided image.")
+    }
+}

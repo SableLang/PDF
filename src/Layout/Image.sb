@@ -1,0 +1,139 @@
+module Pdf.Layout
+
+import Pdf.Images.{ ImageCompressionQuality, ImageRecompressor, ImageSize, ImageVersion }
+import Sable.Concurrency.{ Mutex }
+import Sable.Drawing.{ ImageError }
+import Sable.IO
+
+/// A picture to put in documents with `Container.image(_:)` (QuestPDF
+/// `Image`): a JPEG, PNG, BMP, WebP, GIF, TIFF, ICO, CUR or QOI file, of
+/// which an animation shows its first frame, a TIFF its first page and an
+/// icon its largest entry. Its EXIF orientation is applied.
+///
+/// One may be drawn any number of times, in any number of documents, on any
+/// thread: it is embedded in a file once, and the smaller copies made of it
+/// for the sizes it is drawn at are kept as long as it is.
+///
+/// A file that is no such image is an error, "Cannot decode the provided
+/// image.": where the image is made, if its header is wrong, and where it is
+/// drawn, if what follows is.
+///
+/// ```sable
+/// import Pdf
+///
+/// let logo = try! Image.fromBinaryData(Placeholders.image(300, 200))
+/// let document = Document.create { container in
+///     container.page { page in
+///         page.header().width(100).image(logo)
+///         page.footer().width(50).image(logo)
+///     }
+/// }
+/// assert(try! document.generatePdf().count > 0)
+/// ```
+@immutable
+public final class Image: Sendable {
+    /// What is said of bytes that are no image.
+    package static let undecodable = "Cannot decode the provided image."
+
+    /// The file as given.
+    package let original: ImageVersion
+
+    // The copies made of it.
+    let copies: Mutex<ImageCopy[]> = Mutex([])
+
+    init(_ original: ImageVersion) {
+        self.original = original
+    }
+
+    /// The image of a file's bytes (QuestPDF `FromBinaryData`).
+    public static fn fromBinaryData(_ bytes: U8[]) throws(DocumentError) -> Image {
+        do {
+            return Image(try ImageVersion(bytes))
+        } catch {
+            throw .Compose(message: Image.undecodable)
+        }
+    }
+
+    /// The image of a file (QuestPDF `FromFile`), looked for from the current
+    /// directory and then from the application's. It is read each time:
+    /// `Container.image(path:)` keeps small ones.
+    public static fn fromFile(_ path: some PathLike) throws(DocumentError) -> Image {
+        return try fromBinaryData(try read(try find("\(path.filePath)")))
+    }
+
+    /// The image of what a reader has left (QuestPDF `FromStream`).
+    public static fn fromStream(_ reader: some Reader) throws(DocumentError) -> Image {
+        var source = reader
+        var bytes: U8[] = []
+        do {
+            bytes = try source.readToEnd()
+        } catch {
+            throw .Io(error)
+        }
+
+        return try fromBinaryData(bytes)
+    }
+
+    // The file of the path.
+    package static fn find(_ path: String) throws(DocumentError) -> FilePath {
+        return match ResourcePath.resolve(path) {
+            case .Found(let file)      => file
+            case .Missing(let message) => throw .Compose(message: message)
+        }
+    }
+
+    package static fn read(_ file: FilePath) throws(DocumentError) -> U8[] {
+        do {
+            return try File.readBytes(file)
+        } catch {
+            throw .Io(error)
+        }
+    }
+
+    /// Its size in pixels, as it is shown.
+    public var size: ImageSize => original.size
+
+    /// How many pixels an area of so many points is at a resolution, each
+    /// side cut to a whole number; one by one where a side has none.
+    package static fn pixels(of area: Size, dpi: Int) -> ImageSize {
+        let scale = F64(dpi) / 72
+        let width = Int((F64(area.width) * scale).minimum(1e9))
+        let height = Int((F64(area.height) * scale).minimum(1e9))
+        return width <= 0 || height <= 0 ? ImageSize(width: 1, height: 1) : ImageSize(width: width, height: height)
+    }
+
+    /// What to embed for an area of so many points: a copy with no more
+    /// pixels than the resolution calls for, or the original where that is
+    /// the smaller file. An image short of those pixels on either side keeps
+    /// its size.
+    package fn version(filling area: Size, dpi: Int, quality: ImageCompressionQuality) throws(ImageError) -> ImageVersion {
+        let target = Image.pixels(of: area, dpi: dpi)
+        let isShort = size.width < target.width || size.height < target.height
+        return try smaller(size: isShort ? size : target, quality: quality)
+    }
+
+    /// The copy of the size and the quality, made once, or the original where
+    /// that is the smaller file.
+    package fn smaller(size: ImageSize, quality: ImageCompressionQuality) throws(ImageError) -> ImageVersion {
+        let copy = try copies.withLock { (known: inout ImageCopy[]) throws(ImageError) in
+            for copy in known {
+                if copy.size == size && copy.quality == quality {
+                    return copy.version
+                }
+            }
+
+            let made = try ImageRecompressor.version(of: original, size: size, quality: quality)
+            known.append(ImageCopy(size: size, quality: quality, version: made))
+            return made
+        }
+
+        return original.encoded.count < copy.encoded.count ? original : copy
+    }
+}
+
+// A copy of an image, and what it was made for.
+struct ImageCopy: Sendable {
+    let size: ImageSize
+    let quality: ImageCompressionQuality
+    let version: ImageVersion
+}

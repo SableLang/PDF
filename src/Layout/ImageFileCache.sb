@@ -1,0 +1,75 @@
+module Pdf.Layout
+
+import Sable.Concurrency.{ Mutex }
+
+/// The images `Container.image(path:)` has read, by file, so that a logo on
+/// every page of every document is read and decoded once (QuestPDF
+/// `StaticImageCache`).
+///
+/// A file over a megabyte is not kept; and once what is kept comes to 25
+/// megabytes nothing more is, since a program that draws so much is not
+/// drawing a few pictures again and again.
+///
+/// ```sable
+/// import Pdf
+///
+/// let cache = ImageFileCache()
+/// let logo = Placeholders.image(30, 20)
+/// let first = try! cache.image(at: "/logo.png") { logo }
+/// let again = try! cache.image(at: "/logo.png") { [] }
+/// assert(first === again)
+/// ```
+@immutable
+package final class ImageFileCache: Sendable {
+    /// The largest file kept, in bytes.
+    package static let largestFile = 1_000_000
+
+    /// How much is kept before nothing more is, in bytes.
+    package static let capacity = 25_000_000
+
+    /// The process's.
+    package static let shared = ImageFileCache()
+
+    let state: Mutex<ImageFileCacheState> = Mutex(ImageFileCacheState())
+
+    package init() { }
+
+    /// How many images are kept.
+    package var count: Int => state.withLock { $0.images.count }
+
+    /// The image at the path, which is the file's own; `read` gives its bytes
+    /// where it is not kept.
+    package fn image(at path: String, _ read: () throws(DocumentError) -> U8[]) throws(DocumentError) -> Image {
+        if let known = state.withLock({ $0.images[path] }) {
+            return known
+        }
+
+        let bytes = try read()
+        let made = try Image.fromBinaryData(bytes)
+        if bytes.count > ImageFileCache.largestFile {
+            return made
+        }
+
+        return state.withLock { state in
+            // Another thread may have read it meanwhile.
+            if let known = state.images[path] {
+                return known
+            }
+
+            if state.total < ImageFileCache.capacity {
+                state.images[path] = made
+                state.total += bytes.count
+            }
+
+            return made
+        }
+    }
+}
+
+// The images kept, and the size of their files.
+struct ImageFileCacheState: Sendable {
+    var images: [String: Image] = [:]
+    var total = 0
+
+    init() { }
+}

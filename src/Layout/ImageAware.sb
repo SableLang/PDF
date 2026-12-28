@@ -1,0 +1,21 @@
+module Pdf.Layout
+
+/// An element that draws images, or that composes content later which may: it
+/// is given the document's `ImageDefaults` before layout.
+///
+/// ```sable
+/// final class Kept: ImageAware {
+///     var dpi = 0
+///
+///     fn applyImageDefaults(_ defaults: ImageDefaults) {
+///         dpi = defaults.rasterDpi
+///     }
+/// }
+/// let kept = Kept()
+/// kept.applyImageDefaults(ImageDefaults(rasterDpi: 72))
+/// assert(kept.dpi == 72)
+/// ```
+package protocol ImageAware {
+    /// Takes what the document says of its images.
+    fn applyImageDefaults(_ defaults: ImageDefaults)
+}

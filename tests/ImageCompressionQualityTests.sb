@@ -3,9 +3,20 @@ module ImageCompressionQualityTests
 // ImageCompressionQuality: QuestPDF's JPEG quality for each level.
 
 import Sable.Testing
-import Pdf
+import Pdf.Images
 
 @test(arguments: [(ImageCompressionQuality.Best, 100), (.VeryHigh, 90), (.High, 75), (.Medium, 50), (.Low, 25), (.VeryLow, 10)])
 fn eachLevelIsItsJpegQuality(_ quality: ImageCompressionQuality, _ jpeg: Int) {
     expect(quality.jpegQuality == jpeg)
+}
+
+@test
+fn onlyTheHighestKeepAllTheColour() {
+    for quality in [ImageCompressionQuality.Best, .VeryHigh] {
+        expect(quality.jpegSubsampling == .Full)
+    }
+
+    for quality in [ImageCompressionQuality.High, .Medium, .Low, .VeryLow] {
+        expect(quality.jpegSubsampling == .Halved)
+    }
 }

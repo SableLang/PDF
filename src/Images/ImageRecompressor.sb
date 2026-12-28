@@ -1,0 +1,53 @@
+module Pdf.Images
+
+import Sable.Drawing
+
+/// Makes the smaller copies of an image that documents embed (QuestPDF
+/// `ResizeAndCompressImage` and `CompressImage`).
+///
+/// The pixels are resized with Mitchell's filter in sRGB. An image whose
+/// every pixel is opaque is then a JPEG, whatever its file says of alpha
+/// (#3, row 42), grey where it is grey; any other is a PNG, which the
+/// quality does not touch. The colour profile goes with it where it fits.
+///
+/// ```sable
+/// let photo = try! ImageVersion(Png.encode(Image<Rgba8>(width: 40, height: 20) { x, y in Rgba8(r: (x * 6) as U8, g: 90, b: 20) }))
+/// let small = try! ImageRecompressor.version(of: photo, size: ImageSize(width: 10, height: 5), quality: .High)
+/// assert(small.info.format == .Jpeg && small.size == ImageSize(width: 10, height: 5))
+/// ```
+package enum ImageRecompressor {
+    /// The image at the size, which is no larger than its own, encoded at the
+    /// quality.
+    package static fn version(of original: ImageVersion, size: ImageSize, quality: ImageCompressionQuality) throws(ImageError) -> ImageVersion {
+        var pixels = try original.pixels().unpremultiplied()
+        if size != original.size {
+            pixels = pixels.resized(to: Size(width: size.width, height: size.height), filter: .Mitchell, space: .Srgb)
+        }
+
+        var grey = true
+        var opaque = true
+        for y in 0..<pixels.height {
+            for pixel in pixels.row(y) {
+                grey = grey && pixel.r == pixel.g && pixel.g == pixel.b
+                opaque = opaque && pixel.a == 255
+            }
+        }
+
+        // A profile of another space than the copy's is of no use to it.
+        let components = IccProfileHeader.read(original.iccProfile)?.components
+        let profile = components == 3 || (components == 1 && grey) ? original.iccProfile : []
+        if !opaque {
+            let png = Png.encode(pixels)
+            return ImageVersion(png, info: try ImageInfo.read(png), iccProfile: profile, pixels: pixels)
+        }
+
+        var jpeg: U8[] = []
+        if grey && components != 3 {
+            jpeg = Jpeg.encode(pixels.converted(to: L8.self), quality: quality.jpegQuality, subsampling: quality.jpegSubsampling, iccProfile: profile)
+        } else {
+            jpeg = Jpeg.encode(pixels.converted(to: Rgb8.self), quality: quality.jpegQuality, subsampling: quality.jpegSubsampling, iccProfile: profile)
+        }
+
+        return ImageVersion(jpeg, info: try ImageInfo.read(jpeg), iccProfile: profile, pixels: none)
+    }
+}

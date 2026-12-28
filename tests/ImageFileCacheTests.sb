@@ -1,0 +1,67 @@
+module ImageFileCacheTests
+
+// ImageFileCache: a file read once, one too large not kept, and nothing more
+// kept past its capacity. The files are made up here, not on the disk (#20).
+
+import Sable.Testing
+import Sable.Drawing.{ Png, Rgba8 }
+import Sable.Drawing as Drawing
+import Pdf.Layout
+
+// A PNG of so many bytes: what follows its end is not read.
+fn file(_ count: Int) -> U8[] {
+    var bytes = Png.encode(Drawing.Image<Rgba8>(width: 2, height: 2, fill: Rgba8(r: 1, g: 2, b: 3)))
+    bytes.append(contentsOf: U8[](repeating: 0, count: count - bytes.count))
+    return bytes
+}
+
+@test
+fn aFileIsReadOnce() {
+    let cache = ImageFileCache()
+    var reads = 0
+    for _ in 0..<3 {
+        _ = try! cache.image(at: "/a") {
+            reads += 1
+            return file(1000)
+        }
+    }
+
+    _ = try! cache.image(at: "/b") { file(1000) }
+    expect(reads == 1 && cache.count == 2)
+}
+
+@test
+fn aLargeFileIsNotKept() {
+    let cache = ImageFileCache()
+    let first = try! cache.image(at: "/a") { file(1_000_001) }
+    let again = try! cache.image(at: "/a") { file(1_000_001) }
+    expect(first !== again && cache.count == 0)
+    _ = try! cache.image(at: "/b") { file(1_000_000) }
+    expect(cache.count == 1)
+}
+
+@test
+fn nothingIsKeptPastItsCapacity() {
+    let cache = ImageFileCache()
+    let large = file(1_000_000)
+    for index in 0..<30 {
+        _ = try! cache.image(at: "/\(index)") { large }
+    }
+
+    expect(cache.count == 25)
+    // What is kept is still given.
+    _ = try! cache.image(at: "/3") { () throws(DocumentError) in
+        throw .Compose(message: "read again")
+    }
+}
+
+@test
+fn whatCannotBeReadIsNotKept() {
+    let cache = ImageFileCache()
+    do {
+        _ = try cache.image(at: "/a") { [1, 2] }
+        fail("no image was kept")
+    } catch {
+        expect(error.description() == "Cannot decode the provided image." && cache.count == 0)
+    }
+}

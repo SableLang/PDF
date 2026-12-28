@@ -1,0 +1,43 @@
+module Pdf.Layout
+
+import Pdf.Canvas.{ DocumentImages }
+import Pdf.Images.{ ImageCompressionQuality }
+
+/// What a document gives the images in it that say nothing themselves: its
+/// resolution and quality, and the table its back end draws them from
+/// (QuestPDF `ApplyDefaultImageConfiguration`).
+///
+/// ```sable
+/// let defaults = ImageDefaults()
+/// assert(defaults.rasterDpi == 288 && !defaults.isRasterOutput)
+/// ```
+package struct ImageDefaults {
+    /// The document's images.
+    package let images: DocumentImages
+
+    /// How many pixels an inch an image is brought down to.
+    package let rasterDpi: Int
+
+    /// How an opaque one is compressed.
+    package let quality: ImageCompressionQuality
+
+    /// Whether the document is drawn as pixels: then every image is drawn
+    /// from its original, and compressed with the page.
+    package let isRasterOutput: Bool
+
+    package init(images: DocumentImages = DocumentImages(), rasterDpi: Int = 288, quality: ImageCompressionQuality = .High, isRasterOutput: Bool = false) {
+        self.images = images
+        self.rasterDpi = rasterDpi
+        self.quality = quality
+        self.isRasterOutput = isRasterOutput
+    }
+
+    /// Gives them to every `ImageAware` element of the tree.
+    package fn apply(to root: Element) {
+        root.visitChildren { element in
+            if let aware = element as? any ImageAware {
+                aware.applyImageDefaults(self)
+            }
+        }
+    }
+}

@@ -1,0 +1,146 @@
+module ImageElementTests
+
+// ImageElement, Container.image and ImageDescriptor: no size of its own,
+// drawn once over its space, what is embedded, and how it fits (#49;
+// QuestPDF.UnitTests ImageTests).
+
+import Sable.Testing
+import Sable.Drawing.{ Png, Qoi, Rgba8 }
+import Sable.Drawing as Drawing
+import Pdf.Canvas
+import Pdf.Images
+import Pdf.Layout
+import Pdf.Testing
+
+fn png(_ width: Int = 40, _ height: Int = 30) -> U8[] {
+    return Png.encode(Drawing.Image<Rgba8>(width: width, height: height) { x, y in Rgba8(r: ((x * 97 + y * 57) % 256) as U8, g: ((x * y * 31) % 256) as U8, b: ((x * 13 + y * y) % 251) as U8) })
+}
+
+fn element(_ bytes: U8[] = png()) -> ImageElement {
+    let element = ImageElement(try! Image.fromBinaryData(bytes))
+    let canvas = OperationRecordingCanvas()
+    DocumentGenerator.injectDependencies(element, canvas: canvas, context: PageContext())
+    return element
+}
+
+// The sizes of the images drawn, and the pixels of each.
+fn drawn(_ element: ImageElement, _ width: F32, _ height: F32) -> (F32, F32, Int, Int)[] {
+    let canvas = OperationRecordingCanvas()
+    element.canvas = canvas
+    element.draw(Size(width: width, height: height))
+    var found: (F32, F32, Int, Int)[] = []
+    for operation in canvas.operations {
+        if case .DrawImage(let handle, let size) = operation {
+            found.append((size.width, size.height, handle.width, handle.height))
+        }
+    }
+
+    return found
+}
+
+@test
+fn itTakesNoSpaceOfItsOwn() {
+    let image = element()
+    expect(image.measure(.max) == .fullRender(.zero) && image.measure(.zero) == .fullRender(.zero))
+    expect(image.measure(Size(width: -1, height: 3)).wrapReason! == "The available space is negative.")
+}
+
+@test
+fn itIsStretchedOverItsSpaceOnce() {
+    let image = element()
+    let first = drawn(image, 72, 18)
+    expect(first.count == 1 && first[0].0 == 72 && first[0].1 == 18)
+    expect(image.measure(.max).type == .Empty && drawn(image, 72, 18).isEmpty)
+    let state = image.saveState()
+    image.resetState(hard: false)
+    expect(drawn(image, 10, 10).count == 1)
+    image.restoreState(state)
+    expect(image.measure(.max).type == .Empty)
+}
+
+@test
+fn itIsEmbeddedAtItsResolution() {
+    let image = element(png(400, 300))
+    image.applyImageDefaults(ImageDefaults(rasterDpi: 72, quality: .Low))
+    let small = drawn(image, 40, 30)
+    expect(small[0].2 == 40 && small[0].3 == 30)
+    image.resetState(hard: true)
+    image.configuration.rasterDpi = 144
+    expect(drawn(image, 40, 30)[0].2 == 80)
+    image.resetState(hard: true)
+    image.applyImageDefaults(ImageDefaults(rasterDpi: 72, isRasterOutput: true))
+    expect(drawn(image, 40, 30)[0].2 == 400)
+    expect(image.companionHint()!.hasSuffix("KB") && element().companionHint()! == "1KB")
+}
+
+@test
+fn aBrokenBodyFailsWhereItIsDrawn() {
+    // A QOI file's header, and not all of its pixels.
+    let bytes = Qoi.encode(try! Drawing.Image<Rgba8>.decode(png(60, 60)))[0..<40].toArray()
+
+    for original in [true, false] {
+        let image = element(bytes)
+        image.configuration.useOriginal = original
+        expect(drawn(image, 10, 10).isEmpty)
+        expect(image.pageContext.failure?.description() == "Cannot decode the provided image.")
+    }
+}
+
+@test
+fn itsFitIsItsContainers() {
+    fn fit(_ container: Container) -> (AspectRatioOption, F32) {
+        container.image(png(40, 20))
+        let frame = container.child as! AspectRatio
+        return (frame.option, frame.ratio)
+    }
+
+    expect(fit(Container.detached()) == (.FitWidth, 2))
+    expect(fit(Container.detached().width(50)) == (.FitWidth, 2))
+    expect(fit(Container.detached().height(50)) == (.FitHeight, 2))
+    expect(fit(Container.detached().height(50).width(50)) == (.FitArea, 2))
+    expect(fit(Container.detached().padding(5)) == (.FitWidth, 2))
+}
+
+@test
+fn theDescriptorChangesIt() {
+    let container = Container.detached()
+    let descriptor = container.image(png(40, 20)).fitHeight().withRasterDpi(100).withCompressionQuality(.Best).useOriginalImage()
+    let frame = container.child as! AspectRatio
+    let configuration = (frame.child as! ImageElement).configuration
+    expect(frame.option == .FitHeight && configuration.resolvedDpi == 100 && configuration.resolvedQuality == .Best && configuration.useOriginal)
+    descriptor.fitUnproportionally()
+    expect(frame.ratio == 0 && frame.measure(.max) == .fullRender(.zero))
+    descriptor.fitArea()
+    expect(frame.ratio == 2 && frame.option == .FitArea)
+    descriptor.fitWidth().withRasterDpi(0)
+    expect(frame.option == .FitWidth && container.composeErrors.messages == ["DPI value must be greater than 0."] && configuration.rasterDpi == 100)
+}
+
+@test
+fn whatCannotBeLoadedIsRecorded() {
+    let container = Container.detached()
+    container.image([1, 2, 3]).fitArea().withRasterDpi(0).withCompressionQuality(.Low).useOriginalImage()
+    expect(container.composeErrors.messages == ["Cannot decode the provided image."] && container.child is Empty)
+    let missing = Container.detached()
+    missing.image(path: "nowhere.png")
+    expect(missing.composeErrors.messages.count == 1 && missing.composeErrors.messages[0].contains("nowhere.png"))
+}
+
+@test
+fn anImageInALineOfAColumnKeepsItsProportions() {
+    let test = LayoutTest.havingSpace(width: 200, height: 400)
+    test.forContent { content in
+        content.column { column in
+            column.item().mock("a").image(png(40, 20))
+            column.item().height(50).mock("b").image(png(40, 20)).fitHeight()
+        }
+    }
+
+    test.expectDrawResult { document in
+        document.page { page in
+            page.requiredArea(width: 200, height: 150)
+            page.mock("a").position(x: 0, y: 0).size(width: 200, height: 100)
+            page.mock("b").position(x: 0, y: 100).size(width: 200, height: 50)
+        }
+    }
+}

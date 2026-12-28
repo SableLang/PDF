@@ -3,7 +3,7 @@ module Pdf.Canvas
 import Sable.Drawing
 import Sable.IO
 import Sable.Math.Geometry
-import Anbu.Draw.{ DrawCommand, DrawGeometry, DrawList, DrawPath, DrawSlice, FontHandle, ImageHandle, ImageResolver, ImageTable }
+import Anbu.Draw.{ DrawCommand, DrawGeometry, DrawList, DrawPath, DrawSlice, FontHandle, ImageHandle, ImageResolver }
 import Anbu.Draw as Draw
 import Pdf.Cos
 import Pdf.Fonts.{ EmbeddedGlyph }
@@ -308,7 +308,7 @@ public final class PdfBackEnd<W: Writer> {
     }
 
     // The image of the handle, embedded the first time it is drawn: an
-    // `ImageTable`'s encoded bytes as they are, other pixels as samples;
+    // resolver's encoded bytes as they are, other pixels as samples;
     // none for a handle that resolves to nothing.
     fn embed(_ handle: ImageHandle) throws -> EmbeddedImage? {
         if let done = embedded[handle.id] {
@@ -320,7 +320,13 @@ public final class PdfBackEnd<W: Writer> {
         }
 
         var image: EmbeddedImage? = none
-        if let table = resolver as? ImageTable, let bytes = table.encoded(for: handle) {
+        if let table = resolver as? DocumentImages, let version = table.version(for: handle) {
+            if version.info.format == .Jpeg {
+                image = try embedder.embed(jpeg: version.encoded, into: writer)
+            } else {
+                image = try embedder.embed(try version.pixels(), iccProfile: version.iccProfile, into: writer)
+            }
+        } else if let bytes = resolver.encoded(for: handle) {
             image = try embedder.embed(file: bytes, into: writer)
         } else if let pixels = resolver.image(for: handle) {
             image = try embedder.embed(pixels, into: writer)

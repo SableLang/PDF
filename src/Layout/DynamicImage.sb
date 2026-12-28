@@ -1,0 +1,109 @@
+module Pdf.Layout
+
+import Pdf.Canvas
+import Pdf.Images.{ ImageVersion }
+import Sable.Drawing.{ SizeF }
+
+/// An image made for the space it gets, all there is (QuestPDF
+/// `DynamicImage`). Its source is called once for each size it is drawn at.
+///
+/// ```sable
+/// let element = DynamicImage { _ in none }
+/// assert(element.measure(Size(width: 100, height: 50)) == .fullRender(width: 100, height: 50))
+/// ```
+package final class DynamicImage: Element, Stateful, PageContextAware, ImageAware {
+    /// What is said of a source whose bytes are no image.
+    package static let undecodable = "The dynamic image source returned data that cannot be decoded."
+
+    let source: (DynamicImagePayload) -> U8[]?
+
+    /// How it is embedded.
+    package var configuration = ImageConfiguration()
+
+    package var pageContext = PageContext()
+
+    var isRendered = false
+
+    // What was made for each size; none where the source gave nothing.
+    var made: (size: Size, version: ImageVersion?)[] = []
+
+    package init(_ source: @escaping (DynamicImagePayload) -> U8[]?) {
+        self.source = source
+        super.init()
+    }
+
+    package fn applyImageDefaults(_ defaults: ImageDefaults) {
+        configuration.defaults = defaults
+    }
+
+    package fn resetState(hard: Bool) {
+        isRendered = false
+    }
+
+    package fn saveState() -> any Any => isRendered
+
+    package fn restoreState(_ state: any Any) {
+        isRendered = state as! Bool
+    }
+
+    package override fn measure(_ available: Size) -> SpacePlan {
+        if isRendered {
+            return .empty()
+        }
+
+        return available.isNegative ? .wrap("The available space is negative.") : .fullRender(available)
+    }
+
+    package override fn draw(_ available: Size) {
+        if isRendered {
+            return
+        }
+
+        isRendered = true
+        if let version = version(for: available) {
+            canvas!.drawImage(configuration.defaults.images.handle(for: version), size: SizeF(width: available.width, height: available.height))
+        }
+    }
+
+    fn version(for available: Size) -> ImageVersion? {
+        for known in made {
+            if Size.equal(known.size, available) {
+                return known.version
+            }
+        }
+
+        let version = make(available)
+        made.append((size: available, version: version))
+        return version
+    }
+
+    fn make(_ available: Size) -> ImageVersion? {
+        let dpi = configuration.resolvedDpi
+        let payload = DynamicImagePayload(availableSpace: available, imageSize: Image.pixels(of: available, dpi: dpi), dpi: dpi)
+        guard let bytes = source(payload) else {
+            return none
+        }
+
+        do {
+            let image = Image(try ImageVersion(bytes))
+            _ = try image.original.pixels()
+            return configuration.drawsOriginal ? image.original : try image.smaller(size: image.size, quality: configuration.resolvedQuality)
+        } catch {
+            pageContext.fail(.Drawing(message: DynamicImage.undecodable, cause: error))
+            return none
+        }
+    }
+
+    package override fn releaseOwnResources() {
+        made = []
+    }
+
+    package override fn companionHint() -> String? {
+        var largest = 0
+        for known in made {
+            largest = largest.max(other: known.version?.encoded.count ?? 0)
+        }
+
+        return "\((largest / 1024).max(other: 1))KB"
+    }
+}
