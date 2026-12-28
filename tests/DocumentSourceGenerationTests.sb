@@ -369,18 +369,21 @@ fn eachFormatIsWritten() {
     expect(decoded.width == 100 && decoded.height == 50)
     let red = decoded[5, 5]
     expect(red.r > 230 && red.g < 30 && red.b < 30, "\(red)")
-    // WebP is lossless (#8): the same pixels as PNG.
-    expect(try! webp(webpBytes) == try! png(pngBytes))
+    let lossy = try! webp(webpBytes)
+    expect(lossy.width == 100 && lossy.height == 50)
+    expect(lossy[5, 5].r > 230 && lossy[5, 5].g < 30 && lossy[5, 5].b < 30, "\(lossy[5, 5])")
 }
 
 @test
-fn theQualityChangesJpegOnly() {
+fn theQualityChangesJpegAndWebpOnly() {
     let document = artwork(settings(compress: true))
-    let best = imageSettings(.Jpeg)
-    best.imageCompressionQuality = .Best
-    let low = imageSettings(.Jpeg)
-    low.imageCompressionQuality = .VeryLow
-    expect(try! document.generateImages(settings: low)[0].count < try! document.generateImages(settings: best)[0].count)
+    for format in [Pdf.ImageFormat.Jpeg, .Webp] {
+        let best = imageSettings(format)
+        best.imageCompressionQuality = .Best
+        let low = imageSettings(format)
+        low.imageCompressionQuality = .VeryLow
+        expect(try! document.generateImages(settings: low)[0].count < try! document.generateImages(settings: best)[0].count, "\(format)")
+    }
 
     let pngBest = imageSettings(.Png)
     pngBest.imageCompressionQuality = .Best

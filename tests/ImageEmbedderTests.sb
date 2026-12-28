@@ -11,6 +11,8 @@ module ImageEmbedderTests
 import Sable.Testing
 import Sable.Drawing
 import Sable.IO
+import Sable.IO.Compression.{ Zlib }
+import Sable.IO.Hashing.{ Crc32 }
 import Pdf.Cos
 import Pdf.Content
 import Pdf.Images
@@ -156,6 +158,23 @@ fn iccSegment(_ data: U8[:]) -> U8[] {
     body.append(contentsOf: [0, 1, 1])
     body.append(contentsOf: data)
     return segment(0xE2, body)
+}
+
+// The PNG with the profile in an iCCP chunk after its IHDR, which ends at
+// byte 33.
+fn withProfile(_ png: U8[:], _ data: U8[:]) -> U8[] {
+    var body = bytes("iCCPtest")
+    body.append(contentsOf: [0, 0])
+    body.append(contentsOf: Zlib.compress(data))
+    let crc = Crc32.hash(body)
+    var file = png[0..<33].toArray()
+    file.append(contentsOf: [0, 0])
+    file.append(contentsOf: big(body.count - 4))
+    file.append(contentsOf: body)
+    file.append(contentsOf: big((crc >> 16) as Int))
+    file.append(contentsOf: big((crc & 0xFFFF) as Int))
+    file.append(contentsOf: png[33..<png.count])
+    return file
 }
 
 // What was written, finished as a file with a page drawing each image, and
@@ -442,10 +461,10 @@ fn jpegsSableCannotDecodeAreRefused(_ frame: U8, _ precision: U8, _ message: Str
 fn malformedJpegsAreRefused() {
     let output = Output()
     let cases: (U8[], String)[] = [
-        ([0xFF, 0xD8, 0xFF, 0xD9], "a JPEG with no frame header"),
-        ([0x00, 0x01, 0x02, 0x03], "a JPEG with no frame header"),
-        ([0xFF, 0xD8, 0x00, 0x00, 0x00, 0x00], "a JPEG with no frame header"),
-        ([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x40, 0x00, 0x00], "a JPEG with no frame header"),
+        ([0xFF, 0xD8, 0xFF, 0xD9], "the image is corrupt: no frame header"),
+        ([0x00, 0x01, 0x02, 0x03], "the bytes are of no image format known"),
+        ([0xFF, 0xD8, 0x00, 0x00, 0x00, 0x00], "the bytes are of no image format known"),
+        ([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x40, 0x00, 0x00], "the image ends before its data does"),
         (handMade([1, 2]), "a JPEG of 2 components"),
         (handMade([1], height: 0), "a JPEG of 8 by 0 pixels"),
     ]
@@ -631,6 +650,17 @@ fn aFileOfEachFormatIsDecodedAndEmbedded(_ format: ImageFormat) throws {
     expect(image.softMask != none, "\(format:?) keeps its alpha")
     let mask = stream(document, image.softMask!)
     expect(try ImageXObject.read(mask.dictionary).samples(of: mask)[3] == decoded[3, 0].a)
+}
+
+@test
+fn aPngFileKeepsItsProfile() throws {
+    let icc = profile("RGB ")
+    let output = Output()
+    let image = output.add(try output.embedder.embed(file: withProfile(Png.encode(photo()), icc), into: output.writer))
+    let document = try output.document()
+    require(image.profile != none)
+    expect(try stream(document, image.profile!).decodedData() == icc)
+    expect(output.embedder.warnings.isEmpty)
 }
 
 @test

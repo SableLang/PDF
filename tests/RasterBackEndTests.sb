@@ -361,6 +361,19 @@ fn anUnblurredShadowIsCrisp() {
 }
 
 @test
+fn aShadowShowsUnderItsBox() {
+    let image = rendered(40, 40) { canvas in
+        canvas.drawShadow(BoxShadow(box: RectF(x: 10, y: 10, width: 20, height: 20), color: .black, offsetX: 2, offsetY: 2))
+        canvas.drawRectangle(at: PointF(x: 10, y: 10), size: SizeF(width: 10, height: 20), paint: CanvasPaint(color: .white))
+    }
+
+    // The box is painted over its left half only: the right half lets the
+    // shadow through.
+    expectPixel(image, 30, 40, white)
+    expectPixel(image, 50, 40, black)
+}
+
+@test
 fn aBlurredShadowFadesOutward() {
     let image = rendered(60, 60) { canvas in
         canvas.drawShadow(BoxShadow(box: RectF(x: 10, y: 10, width: 20, height: 20), color: .black, offsetX: 10, offsetY: 10, blur: 6))

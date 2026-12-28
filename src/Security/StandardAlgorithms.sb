@@ -86,15 +86,23 @@ package struct StandardAlgorithms {
         return digest[0..<n].toArray()
     }
 
+    // The bytes encrypted, or decrypted, with RC4 from the start of the
+    // key's stream (7.6.3.2, `/V2` crypt filters). Every key here is 5 to
+    // 16 bytes, which RC4 always takes.
+    static fn rc4(key: U8[:], _ bytes: U8[:]) -> U8[] {
+        var cipher = try! Insecure.Rc4(key: key)
+        return cipher.process(bytes)
+    }
+
     // Algorithm 3 (7.6.4.4.2): `/O`, the padded user password encrypted
     // with RC4 under the owner key; for revisions 3 and 4, 19 times more,
     // the key's every byte XORed with the pass's number.
     package static fn ownerValue(ownerPassword: U8[:], userPassword: U8[:], revision: SecurityRevision, length: Int) -> U8[] {
         let key = StandardAlgorithms.ownerKey(password: ownerPassword.isEmpty ? userPassword : ownerPassword, revision: revision, length: length)
-        var value = Rc4.apply(key: key, StandardAlgorithms.padded(userPassword))
+        var value = StandardAlgorithms.rc4(key: key, StandardAlgorithms.padded(userPassword))
         if revision >= .R3 {
             for pass in 1..<20 {
-                value = Rc4.apply(key: StandardAlgorithms.xor(key, pass), value)
+                value = StandardAlgorithms.rc4(key: StandardAlgorithms.xor(key, pass), value)
             }
         }
 
@@ -107,15 +115,15 @@ package struct StandardAlgorithms {
     // Algorithm 3, then 16 bytes of the padding, which are arbitrary.
     package static fn userValue(fileKey: U8[:], revision: SecurityRevision, fileIdentifier: U8[:]) -> U8[] {
         if revision == .R2 {
-            return Rc4.apply(key: fileKey, StandardAlgorithms.padding)
+            return StandardAlgorithms.rc4(key: fileKey, StandardAlgorithms.padding)
         }
 
         var md5 = Insecure.Md5()
         md5.update(StandardAlgorithms.padding)
         md5.update(fileIdentifier)
-        var value = Rc4.apply(key: fileKey, md5.finalize().bytes)
+        var value = StandardAlgorithms.rc4(key: fileKey, md5.finalize().bytes)
         for pass in 1..<20 {
-            value = Rc4.apply(key: StandardAlgorithms.xor(fileKey, pass), value)
+            value = StandardAlgorithms.rc4(key: StandardAlgorithms.xor(fileKey, pass), value)
         }
 
         value.append(contentsOf: StandardAlgorithms.padding[0..<16])
@@ -144,12 +152,12 @@ package struct StandardAlgorithms {
         let key = StandardAlgorithms.ownerKey(password: password, revision: revision, length: length)
         var value = owner[0..<(owner.count < 32 ? owner.count : 32)].toArray()
         if revision == .R2 {
-            return Rc4.apply(key: key, value)
+            return StandardAlgorithms.rc4(key: key, value)
         }
 
         var pass = 19
         while pass >= 0 {
-            value = Rc4.apply(key: StandardAlgorithms.xor(key, pass), value)
+            value = StandardAlgorithms.rc4(key: StandardAlgorithms.xor(key, pass), value)
             pass -= 1
         }
 

@@ -130,9 +130,9 @@ extension DocumentSource {
     ///   toward zero, as QuestPDF casts;
     /// - what nothing covers is white, unless `useTransparentBackground` is
     ///   set and the format is PNG or WebP (JPEG has no alpha);
-    /// - JPEG is baseline at `imageCompressionQuality`'s quality; PNG is 8
-    ///   bits a channel, RGBA; **WebP is lossless** and the quality ignored
-    ///   until Sable can encode lossy WebP (#8);
+    /// - JPEG is baseline and WebP lossy, its alpha kept exactly, both at
+    ///   `imageCompressionQuality`'s quality; PNG is lossless, 8 bits a
+    ///   channel, RGBA;
     /// - the document's `imageRasterDpi` is the settings' `rasterDpi` for
     ///   this run, on a copy of its settings, never on the document's own.
     ///
@@ -175,8 +175,7 @@ extension DocumentSource {
                 return match format {
                     case .Jpeg => Jpeg.encode(pixels, quality: quality)
                     case .Png  => Png.encode(pixels)
-                    // Lossless until #8: the quality is not used.
-                    case .Webp => WebP.encode(pixels)
+                    case .Webp => WebP.encode(pixels, quality: quality)
                 }
             }
         )

@@ -251,7 +251,9 @@ public final class RecordingCanvas: DrawingCanvas {
     /// The shadow as Anbu records one: the same box, corners, offset and
     /// spread, and the blur Anbu draws with a sigma of half of it given as
     /// twice the sigma #3's row 35 proposes (`BoxShadow.shadowSigma`), so
-    /// that every back end blurs it by that one rule.
+    /// that every back end blurs it by that one rule. It is not cut out
+    /// under its box, as CSS's is: QuestPDF's shows through a box with no
+    /// background or a translucent one.
     static fn recorded(_ shadow: BoxShadow) -> Draw.BoxShadow {
         let r = shadow.radii
         let radii = Draw.CornerRadii(topLeft: r.topLeft, topRight: r.topRight, bottomRight: r.bottomRight, bottomLeft: r.bottomLeft)
@@ -262,7 +264,8 @@ public final class RecordingCanvas: DrawingCanvas {
             offsetY: shadow.offsetY,
             spread: shadow.spread,
             blur: 2 * BoxShadow.shadowSigma(blur: shadow.blur),
-            color: shadow.color
+            color: shadow.color,
+            cutOut: false
         )
     }
 

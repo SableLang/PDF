@@ -125,17 +125,23 @@ public final class ImageEmbedder {
     /// assert(file.contains("/ColorSpace/DeviceGray/BitsPerComponent 8/Filter/DCTDecode/Length \(jpeg.count)"))
     /// ```
     public fn embed<W: Writer>(jpeg bytes: U8[:], into writer: CosWriter<W>) throws(ImageXObjectError) -> EmbeddedImage {
-        let header = JpegHeader.read(bytes)
-        if header.frame == 0 {
-            throw .Invalid(what: "a JPEG with no frame header")
+        var info = ImageInfo(width: 0, height: 0, format: .Jpeg, bitDepth: 8, hasAlpha: false)
+        do {
+            info = try .read(bytes)
+        } catch {
+            throw .Image(error)
         }
 
-        if !header.isHuffman {
-            throw .Unsupported(what: "\(header.process) JPEG, which Sable cannot decode, is not embedded (#8)")
+        guard let header = info.jpeg else {
+            throw .Invalid(what: "what is given as a JPEG and is none")
         }
 
-        if header.precision != 8 {
-            throw .Unsupported(what: "a JPEG of \(header.precision) bits a sample, which Sable cannot decode, is not embedded (#8)")
+        if let process = ImageEmbedder.undecodable(header) {
+            throw .Unsupported(what: "\(process) JPEG, which Sable cannot decode, is not embedded (#8)")
+        }
+
+        if info.bitDepth != 8 {
+            throw .Unsupported(what: "a JPEG of \(info.bitDepth) bits a sample, which Sable cannot decode, is not embedded (#8)")
         }
 
         let components = header.components
@@ -143,11 +149,11 @@ public final class ImageEmbedder {
             throw .Unsupported(what: "a JPEG of \(components) components")
         }
 
-        if header.width <= 0 || header.height <= 0 {
-            throw .Invalid(what: "a JPEG of \(header.width) by \(header.height) pixels")
+        if info.width <= 0 || info.height <= 0 {
+            throw .Invalid(what: "a JPEG of \(info.width) by \(info.height) pixels")
         }
 
-        try check(width: header.width, height: header.height, bytesPerPixel: components)
+        try check(width: info.width, height: info.height, bytesPerPixel: components)
 
         var key = Sha256()
         key.update([0x4A])
@@ -155,13 +161,6 @@ public final class ImageEmbedder {
         let digest = key.finalize()
         if let known = images[digest] {
             return known
-        }
-
-        var info = ImageInfo(width: 0, height: 0, format: .Jpeg, bitDepth: 8, hasAlpha: false)
-        do {
-            info = try .read(bytes)
-        } catch {
-            throw .Image(error)
         }
 
         let profile = usableProfile(info.iccProfile, components: components)
@@ -189,7 +188,7 @@ public final class ImageEmbedder {
             space = .IccBased(reference, components: components)
         }
 
-        var image = ImageXObject(width: header.width, height: header.height, colorSpace: space)
+        var image = ImageXObject(width: info.width, height: info.height, colorSpace: space)
         if components == 4 && header.adobeTransform != none {
             image.decode = [1, 0, 1, 0, 1, 0, 1, 0]
         }
@@ -197,7 +196,7 @@ public final class ImageEmbedder {
         var dictionary = CosDictionary()
         image.write(to: &dictionary)
         dictionary.set(.Filter, .Name(.DCTDecode))
-        if components == 3 && header.adobeTransform == none && !header.jfif && header.rgbIdentifiers {
+        if components == 3 && header.adobeTransform == none && header.color == .Rgb {
             var parameters = CosDictionary()
             parameters.set(CosName("ColorTransform"), .Integer(0))
             dictionary.set(.DecodeParms, .Dictionary(parameters))
@@ -210,7 +209,7 @@ public final class ImageEmbedder {
             throw .Cos(error)
         }
 
-        let embedded = EmbeddedImage(reference: reference, profile: profileReference, width: header.width, height: header.height, orientation: info.orientation, isJpeg: true)
+        let embedded = EmbeddedImage(reference: reference, profile: profileReference, width: info.width, height: info.height, orientation: info.orientation, isJpeg: true)
         imageCount += 1
         images[digest] = embedded
         return embedded
@@ -388,6 +387,16 @@ public final class ImageEmbedder {
             return try writer.reserve()
         } catch {
             throw .Cos(error)
+        }
+    }
+
+    // What a JPEG's coding is called where Sable's decoder and PDF readers
+    // do not take it; none for a Huffman-coded sequential or progressive one.
+    static fn undecodable(_ jpeg: JpegInfo) -> String? {
+        return match jpeg.process {
+            case .Lossless     => "a lossless"
+            case .Hierarchical => "a hierarchical"
+            case _             => jpeg.arithmetic ? "an arithmetic-coded" : none
         }
     }
 

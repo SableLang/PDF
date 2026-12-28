@@ -23,7 +23,7 @@ struct ObjectCipher: SecurityHandler {
     fn decrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[] {
         return match try method(cryptFilter) {
             case .None  => data.toArray()
-            case .Rc4   => Rc4.apply(key: StandardAlgorithms.objectKey(fileKey: fileKey, object: object, aes: false), data)
+            case .Rc4   => StandardAlgorithms.rc4(key: StandardAlgorithms.objectKey(fileKey: fileKey, object: object, aes: false), data)
             case .AesV2 => try ObjectCipher.aesDecrypt(data, key: StandardAlgorithms.objectKey(fileKey: fileKey, object: object, aes: true))
             case .AesV3 => try ObjectCipher.aesDecrypt(data, key: fileKey)
         }
@@ -32,7 +32,7 @@ struct ObjectCipher: SecurityHandler {
     fn encrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[] {
         return match try method(cryptFilter) {
             case .None  => data.toArray()
-            case .Rc4   => Rc4.apply(key: StandardAlgorithms.objectKey(fileKey: fileKey, object: object, aes: false), data)
+            case .Rc4   => StandardAlgorithms.rc4(key: StandardAlgorithms.objectKey(fileKey: fileKey, object: object, aes: false), data)
             case .AesV2 => aesEncrypt(data, key: StandardAlgorithms.objectKey(fileKey: fileKey, object: object, aes: true))
             case .AesV3 => aesEncrypt(data, key: fileKey)
         }
