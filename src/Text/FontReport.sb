@@ -1,0 +1,137 @@
+module Pdf.Text
+
+import Sable.Text
+
+/// What an error says of fonts that are missing (QuestPDF's
+/// `CheckFontFamilies` and `CheckUnresolvedGlyphs`): what the text is, what
+/// it lacks, which fonts there are and where they were looked for, and what
+/// to do about it.
+///
+/// ```sable
+/// let report = FontReport(text: "Hi", families: ["Nope", "Lato"], registered: ["Lato"], options: FontOptions())
+/// assert(report.missingFamilies(["Nope"]).hasPrefix("The text \"Hi\" uses font families that are not available: 'Nope'."))
+/// ```
+package struct FontReport {
+    /// The most characters of the text shown.
+    package static let longestText = 100
+
+    /// The most characters listed.
+    package static let mostGlyphs = 50
+
+    let text: String
+    let families: String[]
+    let registered: String[]
+    let options: FontOptions
+
+    /// A report on a text, in the families, with those registered.
+    package init(text: String, families: String[], registered: String[], options: FontOptions) {
+        var shown = ""
+        var count = 0
+        for character in text {
+            if count == FontReport.longestText {
+                shown += "..."
+                break
+            }
+
+            shown += "\(character)"
+            count += 1
+        }
+
+        self.text = shown
+        self.families = families
+        self.registered = registered
+        self.options = options
+    }
+
+    /// The report on families there are none of.
+    package fn missingFamilies(_ missing: String[]) -> String {
+        return """
+            The text "\(text)" uses font families that are not available: \(FontReport.quoted(missing)).
+
+            By default the library uses only registered fonts, not those installed on the system, and a missing font family stops the generation, so that a document looks the same wherever it is made.
+
+            \(configuration)
+
+            To fix it:
+            1) Deploy the font files with the application (recommended): its directory is scanned for fonts automatically.
+            2) Register the fonts with FontManager.registerFontFromFile or one of its other methods, and select them by family name with fontFamily.
+            3) Inspect FontManager.registeredFonts() and FontManager.systemFonts(): names are matched ignoring case.
+            4) Enable Settings.useSystemFonts (not recommended: the output then depends on the machine).
+
+            To generate documents anyway, set Settings.throwOnMissingFontFamilies to false: the text then uses the first available font.
+            """
+    }
+
+    /// The report on characters no font draws, by their code points.
+    package fn missingGlyphs(_ points: Int[]) -> String {
+        var sorted: Int[] = []
+        for point in points.sorted() {
+            if sorted.last != point {
+                sorted.append(point)
+            }
+        }
+
+        var listed: String[] = []
+        for point in sorted.prefix(FontReport.mostGlyphs) {
+            listed.append(FontReport.named(point))
+        }
+
+        if sorted.count > FontReport.mostGlyphs {
+            listed.append("...")
+        }
+
+        return """
+            The text "\(text)" contains \(sorted.count) glyph(s) that are not available in the configured fonts or their fallbacks.
+            Missing glyphs: \(listed.joined(separator: ", "))
+
+            Every text is checked, and by default the fonts installed on the system are not used as fallbacks, so that a document looks the same wherever it is made.
+
+            \(configuration)
+
+            To fix it:
+            1) Deploy fonts that have these glyphs with the application (recommended): its directory is scanned for fonts automatically.
+            2) Add them as fallbacks, by passing several names to fontFamily.
+            3) Inspect FontManager.registeredFonts() and FontManager.systemFonts() for the fonts there are.
+            4) Enable Settings.useSystemFonts (not recommended: the output then depends on the machine).
+
+            To generate documents anyway, set Settings.throwOnMissingTextGlyphs to false: a missing glyph is then drawn as the font draws one it has not.
+            """
+    }
+
+    var configuration: String {
+        get {
+            return """
+                Font configuration:
+                - Families of the text: \(FontReport.quoted(families))
+                - Registered families: \(FontReport.quoted(registered))
+                - Font discovery path: \(options.discoveryPath ?? "none")
+                - Lato, the default family: embedded in the library
+                - System fonts: \(options.useSystemFonts ? "enabled" : "disabled")
+                """
+        }
+    }
+
+    static fn quoted(_ names: String[]) -> String {
+        return names.isEmpty ? "none" : names.map { "'\($0)'" }.joined(separator: ", ")
+    }
+
+    // U+0041 'A', and a character that shows nothing by its number alone.
+    static fn named(_ point: Int) -> String {
+        var digits = ""
+        var shift = 20
+        while shift >= 0 {
+            let digit = (point >> shift) & 0xF
+            if digit != 0 || !digits.isEmpty || shift < 16 {
+                digits += "\("0123456789ABCDEF".utf8.toArray()[digit] as Char)"
+            }
+
+            shift -= 4
+        }
+
+        guard let character = Char.fromCodePoint(point), point >= 0x20 && !(point >= 0x7F && point < 0xA0) else {
+            return "U+\(digits)"
+        }
+
+        return "U+\(digits) '\(character)'"
+    }
+}

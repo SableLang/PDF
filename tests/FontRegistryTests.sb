@@ -1,0 +1,67 @@
+module FontRegistryTests
+
+// FontRegistry and FontFiles: discovery of a nested directory, bad files
+// passed over, the limit, and nothing done twice (#37).
+
+import Sable.Testing
+import Sable.IO
+import Pdf.Text
+
+fn copied(_ directory: FilePath, _ names: (String, String)[]) {
+    for (from, to) in names {
+        let target = directory.appending(to)
+        try! Directory.create(target.parent!, recursive: true)
+        try! File.writeBytes(target, File.readBytes("tests/fonts/\(from)"))
+    }
+}
+
+@test
+fn everyFontBelowTheDirectoryIsFound() {
+    let temp = try! Temp.directory()
+    copied(temp.path, [("SableTestSans.ttf", "a.ttf"), ("SableTestPair.ttc", "deep/er/B.TTC"), ("SableTestSans.LICENSE", "bad.otf"), ("SableTestCff.otf", "c.bin"), ("SableTestCff.otf", ".hidden.otf")])
+    let files = try! FontFiles.find(in: temp.path, limit: 10)
+    expect(files.map { $0.fileName! } == ["a.ttf", "bad.otf", "B.TTC"], "\(files)")
+    var registry = FontRegistry()
+    try! registry.prepare(discoveryPath: temp.path.string)
+    expect(registry.isPrepared && registry.faces.count == 18 + 3)
+    // Once: what comes later is not looked for again.
+    copied(temp.path, [("SableTestCid.otf", "d.otf")])
+    try! registry.prepare(discoveryPath: temp.path.string)
+    expect(registry.faces.count == 21)
+    registry.register(registry.faces[0])
+    expect(registry.faces.count == 22)
+}
+
+@test
+fn tooManyFilesAreAnError() {
+    let temp = try! Temp.directory()
+    copied(temp.path, [("SableTestSans.ttf", "a.ttf"), ("SableTestSans.LICENSE", "b.txt"), ("SableTestSans.LICENSE", "c/c.txt")])
+    var registry = FontRegistry()
+    do {
+        try registry.prepare(discoveryPath: temp.path.string, limit: 2)
+        fail("three files are within a limit of two")
+    } catch {
+        expect(error.description().hasPrefix("The library has reached the limit of 2 files to scan for font files. Please make sure that the Settings.fontDiscoveryPath"))
+    }
+
+    expect(!registry.isPrepared && registry.faces.isEmpty)
+    try! registry.prepare(discoveryPath: temp.path.string, limit: 3)
+    expect(registry.faces.count == 19)
+}
+
+@test
+fn noDirectoryOrNoneThereIsLatoAlone() {
+    for path in [none, "tests/no-such-directory"] as String?[] {
+        var registry = FontRegistry()
+        try! registry.prepare(discoveryPath: path)
+        expect(registry.faces.count == 18)
+    }
+}
+
+@test
+fn theSystemsFontsAreLookedForOnceUnlessAsked() {
+    var registry = FontRegistry()
+    expect(registry.system == none)
+    expect(registry.findSystemFonts(in: [FilePath("tests/fonts"), FilePath("tests/no-such-directory")]).count == 6)
+    expect(registry.findSystemFonts(in: []).count == 6 && registry.findSystemFonts(in: [], again: true).isEmpty)
+}

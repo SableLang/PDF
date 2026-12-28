@@ -1,0 +1,189 @@
+module Pdf.Text
+
+import Anbu.Draw.{ FontHandle }
+import Anbu.Text.{ FontChain, FontCollection, FontFace, FontTraits }
+import Pdf.Canvas.{ FontTable }
+import Sable.Drawing.{ Font }
+import Sable.Text
+
+/// The fonts as one document sees them: those registered when its first text
+/// asks for one, matched to its styles by CSS Fonts 4 § 5.2, and given
+/// handles in the document's `FontTable` as they are used.
+///
+/// A style's families are its fallback chain, and nothing else is tried for
+/// a character none of them has (#3, row 24) but, where
+/// `Settings.useSystemFonts` is on, the system's fonts. No face is made
+/// bolder or slanted that is not (#3, row 23).
+///
+/// ```sable
+/// let fonts = DocumentFonts()
+/// let bold = try! fonts.fonts(for: TextStyle.default.bold().resolved(in: .default))
+/// assert(bold.chain[0].postScriptName == "Lato-Bold")
+/// ```
+package final class DocumentFonts {
+    /// The fonts used so far, by handle.
+    package let table: FontTable
+
+    /// How fonts are looked for, as it was when the document was begun.
+    package let options: FontOptions
+
+    var collection: FontCollection?
+    var system: FontFace[]
+    var systemCollection: FontCollection?
+
+    // The fonts found for families, a weight and a slant; and a face's
+    // handle.
+    var known: [String: TextFonts]
+    var handles: [String: FontHandle]
+
+    /// The fonts of a document, those used put in the table.
+    package init(_ table: FontTable = FontTable(), options: FontOptions = FontManager.options) {
+        self.table = table
+        self.options = options
+        self.collection = none
+        self.system = []
+        self.systemCollection = none
+        self.known = [:]
+        self.handles = [:]
+    }
+
+    /// The registered fonts, found the first time.
+    fn registered() throws(FontRegistrationError) -> FontCollection {
+        if let found = collection {
+            return found
+        }
+
+        let made = FontCollection()
+        for face in try FontManager.faces() {
+            made.register(face)
+        }
+
+        if options.useSystemFonts {
+            let installed = FontCollection()
+            system = FontManager.systemFaces()
+            for face in system {
+                installed.register(face)
+            }
+
+            systemCollection = installed
+        }
+
+        collection = made
+        return made
+    }
+
+    /// The names of the registered families, sorted.
+    package fn families() throws(FontRegistrationError) -> String[] {
+        var names = try registered().families
+        names.sort()
+        return names
+    }
+
+    /// The fonts of a resolved style. Where there are none of its families
+    /// the first font registered draws it.
+    package fn fonts(for style: TextStyle) throws(FontRegistrationError) -> TextFonts {
+        let families = style.fontFamilies ?? []
+        let weight = style.fontWeight ?? .Normal
+        let italic = style.isItalic ?? false
+        let key = "\(weight.value) \(italic) \(families.joined(separator: "\u{0}"))"
+        if let found = known[key] {
+            return found
+        }
+
+        let traits = FontTraits(weight: weight.value, style: italic ? .Italic : .Normal)
+        let collection = try registered()
+        var fonts: Font[] = []
+        var used: FontHandle[] = []
+        var missing: String[] = []
+        for family in families {
+            guard let face = collection.match(family, traits) ?? systemCollection?.match(family, traits) else {
+                if !missing.contains(family) {
+                    missing.append(family)
+                }
+
+                continue
+            }
+
+            let handle = handle(for: face)
+            if !used.contains(handle) {
+                used.append(handle)
+                fonts.append(face.font)
+            }
+        }
+
+        if fonts.isEmpty {
+            // Lato is always registered.
+            let face = collection.match(LatoFonts.family, traits)!
+            fonts.append(face.font)
+            used.append(handle(for: face))
+        }
+
+        let found = TextFonts(chain: FontChain(fonts), handles: used, missing: missing)
+        known[key] = found
+        return found
+    }
+
+    /// The fonts of a resolved style, for a text: with, where the system's
+    /// fonts are used, those of them that draw what the style's do not, of
+    /// the style's weight and slant first.
+    package fn fonts(for style: TextStyle, drawing text: String) throws(FontRegistrationError) -> TextFonts {
+        var found = try fonts(for: style)
+        if system.isEmpty {
+            return found
+        }
+
+        let weight = (style.fontWeight ?? .Normal).value
+        let italic = style.isItalic ?? false
+        var missing = found.chain.uncovered(text)
+        while !missing.isEmpty {
+            let cluster = text[missing[0]].toString()
+            guard let scalar = cluster.scalars.first, let face = systemFace(drawing: scalar, weight: weight, italic: italic) else {
+                return found
+            }
+
+            let handle = handle(for: face)
+            if found.handles.contains(handle) {
+                // It has the character and not its whole cluster.
+                return found
+            }
+
+            var used = found.handles
+            used.append(handle)
+            found = TextFonts(chain: found.chain.followed(by: FontChain(face.font)), handles: used, missing: found.missing)
+            missing = found.chain.uncovered(text)
+        }
+
+        return found
+    }
+
+    fn systemFace(drawing character: Char, weight: Int, italic: Bool) -> FontFace? {
+        var best: FontFace? = none
+        for face in system {
+            if face.font.glyph(for: character) == none {
+                continue
+            }
+
+            if face.traits.weight == weight && (face.traits.style != .Normal) == italic {
+                return face
+            }
+
+            if best == none {
+                best = face
+            }
+        }
+
+        return best
+    }
+
+    // A face is known by what it says of itself.
+    fn handle(for face: FontFace) -> FontHandle {
+        let key = "\(face.families.joined(separator: "\u{0}"))\u{0}\(face.font.postScriptName ?? "")\u{0}\(face.traits)\u{0}\(face.font.data.count) \(face.font.collectionIndex)"
+        if let handle = handles[key] {
+            return handle
+        }
+
+        let handle = table.add(face.font)
+        handles[key] = handle
+        return handle
+    }
+}

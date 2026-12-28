@@ -1,0 +1,53 @@
+module Pdf.Text
+
+import Anbu.Text.{ FontFace }
+
+/// A face of a font family, as its font describes it (QuestPDF `FontInfo`):
+/// what `FontManager.registeredFonts()` and `systemFonts()` list.
+///
+/// A face with several family names, one in each language or an older one
+/// for programs that know four styles of a family, is listed once for each.
+///
+/// ```sable
+/// let lato = try! FontManager.registeredFonts().filter { $0.familyName == "Lato" }
+/// assert(lato.count == 18 && lato.contains(where: { $0.postScriptName == "Lato-BoldItalic" && $0.weight == 700 && $0.isItalic }))
+/// ```
+@derive(Equatable, Hashable, Debug)
+public struct FontInfo: Sendable {
+    /// The family's name, by which a style asks for it.
+    public let familyName: String
+
+    /// The face's PostScript name; empty for a font without one.
+    public let postScriptName: String
+
+    /// The weight, from 1 to 1000; a variable font's default one.
+    public let weight: Int
+
+    /// Whether it is italic or oblique.
+    public let isItalic: Bool
+
+    /// Whether it is a variable font, which has every weight of a range.
+    public let isVariable: Bool
+
+    /// A face described.
+    public init(familyName: String, postScriptName: String, weight: Int, isItalic: Bool, isVariable: Bool = false) {
+        self.familyName = familyName
+        self.postScriptName = postScriptName
+        self.weight = weight
+        self.isItalic = isItalic
+        self.isVariable = isVariable
+    }
+
+    /// The face under each of its names.
+    package static fn all(of face: FontFace) -> FontInfo[] {
+        return face.families.map { family in
+            FontInfo(
+                familyName: family,
+                postScriptName: face.font.postScriptName ?? "",
+                weight: face.font.weight,
+                isItalic: face.traits.style != .Normal,
+                isVariable: face.font.isVariable
+            )
+        }
+    }
+}

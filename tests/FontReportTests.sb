@@ -1,0 +1,54 @@
+module FontReportTests
+
+// FontReport: what the two errors say, the text cut at 100 characters and
+// the glyphs sorted, once each and at most 50 (#37).
+
+import Sable.Testing
+import Pdf.Text
+
+fn report(_ text: String) -> FontReport {
+    var options = FontOptions()
+    options.discoveryPath = "/app"
+    return FontReport(text: text, families: ["Nope", "Lato"], registered: ["Lato", "Zed"], options: options)
+}
+
+let configuration = """
+    Font configuration:
+    - Families of the text: 'Nope', 'Lato'
+    - Registered families: 'Lato', 'Zed'
+    - Font discovery path: /app
+    - Lato, the default family: embedded in the library
+    - System fonts: disabled
+    """
+
+@test
+fn missingFamiliesAreNamed() {
+    let text = report("Hello").missingFamilies(["Nope", "Other"])
+    expect(text.hasPrefix("The text \"Hello\" uses font families that are not available: 'Nope', 'Other'.\n"), text)
+    expect(text.contains(configuration), text)
+    for part in ["1) Deploy", "FontManager.registerFontFromFile", "FontManager.systemFonts()", "Settings.useSystemFonts", "Settings.throwOnMissingFontFamilies to false"] {
+        expect(text.contains(part), part)
+    }
+}
+
+@test
+fn missingGlyphsAreSortedAndNamed() {
+    let text = report("x").missingGlyphs([0x1F600, 0x41, 0x7, 0x41, 0x5D0])
+    expect(text.hasPrefix("The text \"x\" contains 4 glyph(s) that are not available in the configured fonts or their fallbacks.\nMissing glyphs: U+0007, U+0041 'A', U+05D0 'א', U+1F600 '😀'\n"), text)
+    expect(text.contains(configuration) && text.contains("Settings.throwOnMissingTextGlyphs to false"))
+}
+
+@test
+fn onlyFiftyAreListed() {
+    let text = report("x").missingGlyphs((0x4E00..<0x4E46).map { $0 })
+    expect(text.contains("contains 70 glyph(s)") && text.contains("U+4E31 '丱', ...\n") && !text.contains("U+4E32"), text)
+}
+
+@test
+fn aLongTextIsCut() {
+    let long = "ab".repeated(60)
+    let cut = report(long).missingFamilies(["Nope"])
+    expect(cut.hasPrefix("The text \"" + "ab".repeated(50) + "...\" uses"), cut)
+    let exact = "é".repeated(100)
+    expect(report(exact).missingFamilies(["Nope"]).hasPrefix("The text \"\(exact)\" uses"))
+}

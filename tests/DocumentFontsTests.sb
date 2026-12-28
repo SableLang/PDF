@@ -1,0 +1,91 @@
+module DocumentFontsTests
+
+// DocumentFonts: families matched ignoring case, weights and slants by CSS
+// Fonts 4 § 5.2, chains and what is missing, handles, and the system's
+// fonts where they are asked for (#37).
+
+import Sable.Testing
+import Sable.Drawing
+import Pdf.Canvas
+import Pdf.Text
+
+fn options(system: Bool = false) -> FontOptions {
+    var options = FontOptions()
+    options.useSystemFonts = system
+    return options
+}
+
+fn style(_ make: (TextStyle) -> TextStyle) -> TextStyle => make(.default).resolved(in: .default)
+
+fn name(_ fonts: DocumentFonts, _ make: (TextStyle) -> TextStyle) -> String => (try! fonts.fonts(for: style(make))).chain[0].postScriptName ?? "none"
+
+@test
+fn aStyleIsMatchedToTheNearestFace() {
+    let fonts = DocumentFonts(options: options())
+    expect(name(fonts) { $0 } == "Lato-Regular" && name(fonts) { $0.bold().italic() } == "Lato-BoldItalic")
+    expect(name(fonts) { $0.thin() } == "Lato-Thin" && name(fonts) { $0.extraBlack() } == "Lato-Black")
+    expect(name(fonts) { $0.fontFamily("lATO").medium() } == "Lato-Medium")
+}
+
+@test
+fn aFamilyWithoutTheFaceIsDrawnInTheOneItHas() {
+    try! FontManager.registerFontFromFile("tests/fonts/SableTestSans.ttf")
+    let fonts = DocumentFonts(options: options())
+    let found = try! fonts.fonts(for: style { $0.fontFamily("Sable Test Sans").bold().italic() })
+    expect(found.chain[0].family == "Sable Test Sans" && found.chain.synthesis(at: 0).thickens == false)
+    expect(found.chain.count == 2 && found.chain[1].postScriptName == "Lato-BoldItalic")
+}
+
+@test
+fn aMissingFamilyIsLeftOutAndNamed() {
+    let fonts = DocumentFonts(options: options())
+    let found = try! fonts.fonts(for: style { $0.fontFamily("No Such", "Nor This", "No Such") })
+    expect(found.missing == ["No Such", "Nor This"] && found.chain.count == 1 && found.handles.count == 1)
+    // Lato draws a text of nothing there is.
+    let bare = try! fonts.fonts(for: TextStyle.default.fontFamily("No Such").bold())
+    expect(bare.missing == ["No Such"] && bare.chain[0].postScriptName == "Lato-Bold")
+}
+
+@test
+fn aFaceHasOneHandleInTheTable() {
+    let table = FontTable()
+    let fonts = DocumentFonts(table, options: options())
+    let regular = try! fonts.fonts(for: style { $0 })
+    let again = try! fonts.fonts(for: style { $0.fontSize(30) })
+    let twice = try! fonts.fonts(for: style { $0.fontFamily("Lato", "LATO") })
+    let bold = try! fonts.fonts(for: style { $0.bold() })
+    expect(regular.handles == again.handles && twice.handles == regular.handles && bold.handles != regular.handles)
+    expect(table.fonts.count == 2 && table.font(for: bold.handles[0])!.postScriptName == "Lato-Bold")
+}
+
+@test
+fn aFontRegisteredLaterIsTheNextDocuments() {
+    let before = DocumentFonts(options: options())
+    _ = try! before.families()
+    try! FontManager.registerFontFromFile("tests/fonts/SableTestVar.ttf")
+    let after = DocumentFonts(options: options())
+    expect(try! after.families().contains("Sable Test Var") && after.families().contains("Lato"))
+    expect(try! after.fonts(for: style { $0.fontFamily("sable test var") }).missing.isEmpty)
+}
+
+@test
+fn nothingIsAddedWithoutTheSystemsFonts() {
+    let fonts = DocumentFonts(options: options())
+    let found = try! fonts.fonts(for: .libraryDefault, drawing: "日本")
+    expect(found.chain.count == 1 && found.chain.uncovered("日本").count == 1)
+}
+
+@test
+fn theSystemsFontsDrawWhatTheOthersDoNot() throws {
+    let character = '日'
+    let fonts = DocumentFonts(options: options(system: true))
+    let found = try! fonts.fonts(for: .libraryDefault, drawing: "a\(character)")
+    if found.chain.count == 1 {
+        // This machine has no font for it.
+        expect(found.chain.uncovered("\(character)").count == 1)
+        return
+    }
+
+    expect(found.chain.uncovered("a\(character)").isEmpty && found.chain[0].postScriptName == "Lato-Regular")
+    expect(found.handles.count == found.chain.count)
+}

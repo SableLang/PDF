@@ -1,0 +1,30 @@
+module Pdf.Text
+
+import Anbu.Draw.{ FontHandle }
+import Anbu.Text.{ FontChain }
+
+/// The fonts a style's text is drawn in: the families it names that there
+/// are, one after another, and the handles their glyphs are recorded with.
+/// `DocumentFonts` finds them.
+///
+/// ```sable
+/// let fonts = DocumentFonts()
+/// let found = try! fonts.fonts(for: TextStyle.libraryDefault)
+/// assert(found.chain.count == 1 && found.handles.count == 1 && found.missing.isEmpty)
+/// ```
+package struct TextFonts {
+    /// The fonts, tried in order; at least one.
+    package let chain: FontChain
+
+    /// Each font's handle in the document's `FontTable`.
+    package let handles: FontHandle[]
+
+    /// The families named that there are none of.
+    package let missing: String[]
+
+    package init(chain: FontChain, handles: FontHandle[], missing: String[]) {
+        self.chain = chain
+        self.handles = handles
+        self.missing = missing
+    }
+}

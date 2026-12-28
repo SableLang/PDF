@@ -1,0 +1,101 @@
+module Pdf.Text
+
+import Anbu.Text.{ FontFace }
+import Sable.IO
+
+/// The fonts registered: the faces, in the order they were, after those the
+/// library finds itself the first time fonts are needed, Lato's and those in
+/// the application's directory. `FontManager` keeps the process's one, under
+/// a lock.
+///
+/// ```sable
+/// var registry = FontRegistry()
+/// try! registry.prepare(discoveryPath: "tests/fonts", limit: 100)
+/// assert(registry.isPrepared && registry.faces.count == 18 + 6)
+/// ```
+package struct FontRegistry: Sendable {
+    // Those found, and those registered by the program.
+    var found: FontFace[]
+    var registered: FontFace[]
+
+    /// Whether Lato and the application's own fonts are in.
+    package private(set) var isPrepared: Bool
+
+    /// The system's faces, once they were looked for.
+    package private(set) var system: FontFace[]?
+
+    /// A registry of nothing yet.
+    package init() {
+        found = []
+        registered = []
+        isPrepared = false
+        system = none
+    }
+
+    /// Every face, those found first.
+    package var faces: FontFace[] {
+        get {
+            var all = found
+            for face in registered {
+                all.append(face)
+            }
+
+            return all
+        }
+    }
+
+    /// Registers a face.
+    package mutating fn register(_ face: FontFace) {
+        registered.append(face)
+    }
+
+    /// Registers Lato and every font in the directory, once; a second call
+    /// does nothing. Where the directory has too many files nothing is
+    /// registered, and the next call looks again.
+    package mutating fn prepare(discoveryPath: String?, limit: Int = FontFiles.limit) throws(FontRegistrationError) {
+        if isPrepared {
+            return
+        }
+
+        var faces: FontFace[] = []
+        if let path = discoveryPath {
+            for file in try FontFiles.find(in: FilePath(path), limit: limit) {
+                for face in FontFiles.faces(of: file) {
+                    faces.append(face)
+                }
+            }
+        }
+
+        found = LatoFonts.faces()
+        for face in faces {
+            found.append(face)
+        }
+
+        isPrepared = true
+    }
+
+    /// Looks for the system's fonts, once, unless `again`; the faces found.
+    @discardable
+    package mutating fn findSystemFonts(in directories: FilePath[], again: Bool = false) -> FontFace[] {
+        if let known = system, !again {
+            return known
+        }
+
+        var faces: FontFace[] = []
+        for directory in directories {
+            // There is no limit to how many a system has.
+            guard let files = try? FontFiles.find(in: directory, limit: .max) else {
+                continue
+            }
+
+            for file in files {
+                for face in FontFiles.faces(of: file) {
+                    faces.append(face)
+                }
+            }
+        }
+
+        system = faces
+        return faces
+    }
+}

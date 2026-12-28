@@ -1,0 +1,56 @@
+module Pdf.Layout
+
+import Sable.IO
+
+/// Finds a file a document names, a font or an image (QuestPDF
+/// `PathHelpers.ResolveResourceFilePath`): at the path as it is, which is
+/// from the current directory, and where that has none, from the
+/// application's own, so that a program finds what it was deployed with
+/// wherever it is started from.
+///
+/// ```sable
+/// match ResourcePath.resolve("tests/fonts/SableTestSans.ttf") {
+///     case .Found(let path)      => assert(path.fileName == "SableTestSans.ttf")
+///     case .Missing(let message) => assert(false, message)
+/// }
+/// ```
+package union ResourcePath {
+    /// The file is there.
+    Found(FilePath)
+
+    /// It is nowhere it was looked for, which the message names.
+    Missing(message: String)
+
+    /// The file of the path. `current` and `application` are the
+    /// directories it is looked for from, and `exists` says whether a file
+    /// is there: the disk's by default.
+    package static fn resolve(
+        _ path: String,
+        current: FilePath? = Environment.currentDirectory,
+        application: FilePath? = Environment.executablePath?.parent,
+        exists: (FilePath) -> Bool = { File.exists($0) }
+    ) -> ResourcePath {
+        let given = FilePath(path)
+        if given.isAbsolute {
+            return exists(given) ? .Found(given) : .Missing(message: "Cannot find the file '\(path)'.")
+        }
+
+        var looked: String[] = []
+        for directory in [current, application] {
+            guard let base = directory else {
+                continue
+            }
+
+            let candidate = base.appending(given)
+            if exists(candidate) {
+                return .Found(candidate)
+            }
+
+            if !looked.contains("'\(candidate)'") {
+                looked.append("'\(candidate)'")
+            }
+        }
+
+        return .Missing(message: "Cannot find the file '\(path)'. It was looked for at \(looked.joined(separator: " and ")). Please make sure that it is deployed beside the application's executable.")
+    }
+}

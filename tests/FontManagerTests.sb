@@ -1,0 +1,91 @@
+module FontManagerTests
+
+// FontManager: the process's fonts, registered from bytes, streams, files and
+// directories; what is no font or not there; Lato; many tasks at once (#37).
+
+import Sable.Testing
+import Sable.Concurrency
+import Sable.Drawing
+import Sable.IO
+import Pdf.Text
+
+fn infos(_ family: String) -> FontInfo[] => try! FontManager.registeredFonts().filter { $0.familyName == family }
+
+fn message(_ body: () throws(FontRegistrationError) -> Void) -> String {
+    do {
+        try body()
+        return "nothing was thrown"
+    } catch {
+        return error.description()
+    }
+}
+
+@test
+fn latoHasItsEighteenFaces() {
+    let lato = infos("Lato")
+    require(lato.count == 18)
+    for name in ["Thin", "ExtraLight", "Light", "Regular", "Medium", "SemiBold", "Bold", "ExtraBold", "Black"] {
+        let upright = lato.filter { $0.postScriptName == "Lato-\(name)" }
+        let italic = lato.filter { $0.postScriptName == (name == "Regular" ? "Lato-Italic" : "Lato-\(name)Italic") }
+        expect(upright.count == 1 && !upright[0].isItalic && !upright[0].isVariable, name)
+        expect(italic.count == 1 && italic[0].isItalic && italic[0].weight == upright[0].weight, name)
+    }
+
+    expect(lato.contains(where: { $0.weight == 400 }) && lato.contains(where: { $0.weight == 700 }))
+}
+
+@test
+fn aFontIsRegisteredFromBytesAStreamAFileAndADirectory() {
+    let before = infos("Sable Test Cff").count
+    let bytes = try! File.readBytes("tests/fonts/SableTestCff.otf")
+    try! FontManager.registerFontFromBinaryData(bytes)
+    try! FontManager.registerFontFromStream(MemoryStream(bytes))
+    try! FontManager.registerFontFromFile("tests/fonts/SableTestCff.otf")
+    expect(infos("Sable Test Cff").count == before + 3)
+    let variable = infos("Sable Test Var").count
+    try! FontManager.registerFontsFromDirectory("tests/fonts")
+    let after = infos("Sable Test Var")
+    expect(after.count == variable + 1 && after[0].isVariable && after[0].weight == 400)
+    // Its own file, and the one in the collection.
+    expect(infos("Sable Test Cff").count == before + 5)
+}
+
+@test
+fn everyFaceOfACollectionIsRegistered() {
+    let sans = infos("Sable Test Sans").count
+    let cff = infos("Sable Test Cff").count
+    try! FontManager.registerFontFromFile("tests/fonts/SableTestPair.ttc")
+    expect(infos("Sable Test Sans").count == sans + 1 && infos("Sable Test Cff").count == cff + 1)
+}
+
+@test
+fn whatIsNoFontOrIsNotThereIsAnError() {
+    let invalid = "The library cannot load the provided font data. Please make sure that it is a valid TrueType, OpenType or font collection file."
+    expect(message { () throws(FontRegistrationError) in try FontManager.registerFontFromBinaryData([1, 2, 3]) } == invalid)
+    expect(message { () throws(FontRegistrationError) in try FontManager.registerFontFromFile("tests/fonts/SableTestSans.LICENSE") } == invalid)
+    expect(message { () throws(FontRegistrationError) in try FontManager.registerFontFromFile(" ") } == "The font file path cannot be empty.")
+    expect(message { () throws(FontRegistrationError) in try FontManager.registerFontsFromDirectory("") } == "The font directory path cannot be empty.")
+    expect(message { () throws(FontRegistrationError) in try FontManager.registerFontFromFile("tests/none.ttf") }.hasPrefix("Cannot find the file 'tests/none.ttf'."))
+    expect(message { () throws(FontRegistrationError) in try FontManager.registerFontsFromDirectory("tests/no-fonts") }
+        == "Cannot register fonts from a directory. Please make sure that the directory exists or the path is correct: tests/no-fonts")
+}
+
+@test
+fn manyTasksRegisterAtOnce() {
+    let before = infos("Sable Test Cid").count
+    let threads = (0..<8).map { _ in
+        Thread.spawn {
+            for _ in 0..<5 {
+                try! FontManager.registerFontFromFile("tests/fonts/SableTestCid.otf")
+            }
+
+            return (try! FontManager.registeredFonts().count) > 18
+        }
+    }
+
+    for thread in threads {
+        expect(thread.join())
+    }
+
+    expect(infos("Sable Test Cid").count == before + 40)
+}

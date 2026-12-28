@@ -1,0 +1,98 @@
+module Pdf.Text
+
+import Anbu.Text.{ FontFace }
+import Sable.Drawing.{ Font }
+import Sable.IO
+
+/// Font files on disk: found in a directory and those below it, and read.
+///
+/// ```sable
+/// let files = try! FontFiles.find(in: FilePath("tests/fonts"), limit: 1000)
+/// assert(files.count == 5 && files[0].fileName == "SableTestCff.otf")
+/// assert(FontFiles.faces(of: files[0]).count == 1)
+/// ```
+package struct FontFiles {
+    /// The most files looked at to find fonts.
+    package static let limit = 100_000
+
+    /// The files' extensions. QuestPDF's `.pfb`, Type 1, is not among them
+    /// (#3).
+    package static let extensions = [".ttf", ".otf", ".ttc", ".otc"]
+
+    /// The directory of the running program, or the current one.
+    package static fn applicationDirectory() -> FilePath? => Environment.executablePath?.parent ?? Environment.currentDirectory
+
+    /// The font files in the directory and those below it, in the order of
+    /// their paths. Hidden files, and directories that cannot be read, are
+    /// passed over; more than `limit` files of any kind are an error.
+    package static fn find(in directory: FilePath, limit: Int) throws(FontRegistrationError) -> FilePath[] {
+        var options = WalkOptions()
+        options.sorted = true
+        options.skipUnreadable = true
+        options.skipAttributes = .hidden | .system
+        var found: FilePath[] = []
+        guard let walk = try? Directory.walk(directory, options: options) else {
+            return found
+        }
+
+        var seen = 0
+        var entries = walk.makeIterator()
+        while true {
+            var entry: DirEntry? = none
+            do {
+                entry = try entries.next()
+            } catch {
+                continue
+            }
+
+            guard let file = entry else {
+                return found
+            }
+
+            if file.isDirectory {
+                continue
+            }
+
+            seen += 1
+            if seen > limit {
+                throw .DiscoveryLimit("The library has reached the limit of \(limit) files to scan for font files. Please make sure that the Settings.fontDiscoveryPath setting points to a directory that contains only the necessary files. The reason of this error is to prevent scanning too many files and avoid performance issues.")
+            }
+
+            let name = file.name.lowercased()
+            if extensions.contains(where: { name.hasSuffix($0) }) {
+                found.append(file.path)
+            }
+        }
+    }
+
+    /// The faces of a font file: every one of a collection. The file is
+    /// mapped, so that no more of it is read than is used. None of a file
+    /// that is no font, or cannot be read.
+    package static fn faces(of path: FilePath) -> FontFace[] {
+        guard let mapped = try? MappedFile.open(path) else {
+            return []
+        }
+
+        defer {
+            mapped.close()
+        }
+
+        return faces(in: mapped.bytes)
+    }
+
+    /// The faces in a font's bytes, those of a collection that can be read.
+    package static fn faces(in bytes: U8[]) -> FontFace[] {
+        var faces: FontFace[] = []
+        guard let count = try? Font.collectionCount(bytes) else {
+            return faces
+        }
+
+        for index in 0..<count {
+            if let face = try? FontFace(bytes, index: index) {
+                faces.append(face)
+            }
+        }
+
+        return faces
+    }
+}

@@ -1,6 +1,7 @@
 module Pdf
 
 import Pdf.Layout.{ GenerationOptions }
+import Pdf.Text.{ FontManager }
 import Sable.Concurrency.{ Mutex }
 
 /// The library's global settings (QuestPDF `Settings`): read when a
@@ -16,7 +17,7 @@ import Sable.Concurrency.{ Mutex }
 /// | `throwOnMissingTextGlyphs` | true | text with a glyph no font has fails (#37, #41) |
 /// | `throwOnMissingFontFamilies` | true | a font family that is not registered fails (#37) |
 /// | `useSystemFonts` | false | the system's fonts are looked through (#37) |
-/// | `fontDiscoveryPath` | none: the application's own directory | where fonts are looked for (#37) |
+/// | `fontDiscoveryPath` | the application's own directory | where fonts are looked for (#37) |
 /// | `temporaryStoragePath` | none | where `generatePdfAndShow` writes, before the system's temporary directory |
 ///
 /// QuestPDF's `License` and licence check are not kept, nor its obsolete
@@ -57,34 +58,35 @@ public struct Settings {
 
     /// Whether text with a glyph no font has fails; true by default.
     public static var throwOnMissingTextGlyphs: Bool {
-        get => values.withLock { $0.throwOnMissingTextGlyphs }
+        get => FontManager.options.throwOnMissingTextGlyphs
         set {
-            values.withLock { $0.throwOnMissingTextGlyphs = newValue }
+            FontManager.change { $0.throwOnMissingTextGlyphs = newValue }
         }
     }
 
     /// Whether a font family that is not registered fails; true by default.
     public static var throwOnMissingFontFamilies: Bool {
-        get => values.withLock { $0.throwOnMissingFontFamilies }
+        get => FontManager.options.throwOnMissingFontFamilies
         set {
-            values.withLock { $0.throwOnMissingFontFamilies = newValue }
+            FontManager.change { $0.throwOnMissingFontFamilies = newValue }
         }
     }
 
     /// Whether the system's fonts are looked through; false by default.
     public static var useSystemFonts: Bool {
-        get => values.withLock { $0.useSystemFonts }
+        get => FontManager.options.useSystemFonts
         set {
-            values.withLock { $0.useSystemFonts = newValue }
+            FontManager.change { $0.useSystemFonts = newValue }
         }
     }
 
-    /// Where fonts are looked for; none for the application's own
-    /// directory.
+    /// The directory looked through for fonts, once, before the first text:
+    /// every font file in it and below it is registered. The application's
+    /// own by default; none looks nowhere. Set it before the first document.
     public static var fontDiscoveryPath: String? {
-        get => values.withLock { $0.fontDiscoveryPath }
+        get => FontManager.options.discoveryPath
         set {
-            values.withLock { $0.fontDiscoveryPath = newValue }
+            FontManager.change { $0.discoveryPath = newValue }
         }
     }
 
@@ -121,10 +123,6 @@ struct SettingsValues: Sendable {
     var enableCaching: Bool = true
     var enableDetailedLayoutErrors: Bool = false
     var pageLimit: Int = GenerationOptions.defaultPageLimit
-    var throwOnMissingTextGlyphs: Bool = true
-    var throwOnMissingFontFamilies: Bool = true
-    var useSystemFonts: Bool = false
-    var fontDiscoveryPath: String? = none
     var temporaryStoragePath: String? = none
 
     init() { }

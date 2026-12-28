@@ -1,0 +1,46 @@
+module Pdf.Text
+
+import Sable.IO
+
+/// Why a font could not be registered with `FontManager`.
+///
+/// ```sable
+/// do {
+///     try FontManager.registerFontFromBinaryData([1, 2, 3])
+///     assert(false)
+/// } catch {
+///     assert(error.description().contains("cannot load the provided font data"))
+/// }
+/// ```
+public union FontRegistrationError: Error {
+    /// The data is no font this library reads: TrueType, OpenType, or a
+    /// collection of them.
+    InvalidFontData(String)
+
+    /// There is no file at the path.
+    FileNotFound(String)
+
+    /// There is no directory at the path.
+    DirectoryNotFound(String)
+
+    /// The path is empty.
+    InvalidArgument(String)
+
+    /// The directory fonts are looked for in holds too many files.
+    DiscoveryLimit(String)
+
+    /// The file or stream could not be read.
+    Io(IoError)
+
+    /// What went wrong, in a sentence.
+    public fn description() -> String {
+        return match self {
+            case .InvalidFontData(let message)   => message
+            case .FileNotFound(let message)      => message
+            case .DirectoryNotFound(let message) => message
+            case .InvalidArgument(let message)   => message
+            case .DiscoveryLimit(let message)    => message
+            case .Io(let error)                  => error.description()
+        }
+    }
+}

@@ -1,0 +1,30 @@
+module Pdf.Text
+
+import Anbu.Text.{ FontFace }
+import Sable.Drawing.{ FontError }
+
+/// Lato, the library's default family: its 18 faces, from thin to black,
+/// upright and italic, embedded in the library so that text has a font on
+/// every machine. They are Lato 2's, under the SIL Open Font License
+/// (`Lato/OFL.txt`, `Lato/README.md`).
+///
+/// ```sable
+/// let faces = LatoFonts.faces()
+/// assert(faces.count == 18 && faces[0].families.contains("Lato"))
+/// ```
+package struct LatoFonts {
+    /// The family's name.
+    package static let family = "Lato"
+
+    /// Its faces, read.
+    package static fn faces() -> FontFace[] {
+        let files = #embed(directory: "Lato", matching: "*.ttf", bytes: true)
+        var faces: FontFace[] = []
+        for file in files {
+            // They are this library's own, and tested.
+            faces.append(try! FontFace(file.bytes))
+        }
+
+        return faces
+    }
+}

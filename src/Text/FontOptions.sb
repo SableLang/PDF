@@ -1,0 +1,29 @@
+module Pdf.Text
+
+/// How fonts are looked for, and what a missing one does: what `Settings`
+/// (`Pdf`) keeps of it, where `FontManager` and a document's text read it.
+///
+/// ```sable
+/// let options = FontOptions()
+/// assert(options.throwOnMissingFontFamilies && !options.useSystemFonts)
+/// ```
+@derive(Equatable, Debug)
+package struct FontOptions: Sendable {
+    /// Whether text in a family that is not available fails.
+    package var throwOnMissingFontFamilies: Bool = true
+
+    /// Whether text with a character no font draws fails.
+    package var throwOnMissingTextGlyphs: Bool = true
+
+    /// Whether the system's fonts are used beside the registered ones.
+    package var useSystemFonts: Bool = false
+
+    /// The directory looked through once for fonts to register, before the
+    /// first text; none to look nowhere. By default the application's own.
+    package var discoveryPath: String?
+
+    /// The defaults.
+    package init() {
+        discoveryPath = FontFiles.applicationDirectory()?.string
+    }
+}

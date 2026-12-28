@@ -1,0 +1,25 @@
+module ResourcePathTests
+
+// ResourcePath: absolute, from the current directory, from the application's,
+// and nowhere (#37), over a file system in memory.
+
+import Sable.Testing
+import Sable.IO
+import Pdf.Layout
+
+fn resolved(_ path: String, _ files: InMemoryFileSystem) -> String {
+    return match ResourcePath.resolve(path, current: FilePath("/work"), application: FilePath("/app"), exists: { files.exists($0) }) {
+        case .Found(let file)      => "\(file)"
+        case .Missing(let message) => message
+    }
+}
+
+@test
+fn aFileIsFoundWhereItIs() {
+    let files = InMemoryFileSystem(["/work/a.ttf": "", "/app/a.ttf": "", "/app/fonts/b.ttf": "", "/else/c.ttf": ""])
+    expect(resolved("a.ttf", files) == "/work/a.ttf")
+    expect(resolved("fonts/b.ttf", files) == "/app/fonts/b.ttf")
+    expect(resolved("/else/c.ttf", files) == "/else/c.ttf")
+    expect(resolved("/else/d.ttf", files) == "Cannot find the file '/else/d.ttf'.")
+    expect(resolved("d.ttf", files) == "Cannot find the file 'd.ttf'. It was looked for at '/work/d.ttf' and '/app/d.ttf'. Please make sure that it is deployed beside the application's executable.")
+}

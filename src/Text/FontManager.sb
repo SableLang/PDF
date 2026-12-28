@@ -1,0 +1,181 @@
+module Pdf.Text
+
+import Anbu.Text.{ FontCollection, FontFace }
+import Pdf.Layout.{ ResourcePath }
+import Sable.Concurrency.{ Mutex }
+import Sable.Drawing.{ Font }
+import Sable.IO
+
+/// The fonts documents are written in (QuestPDF `FontManager`).
+///
+/// Lato, the default family, is always there, and every font file in the
+/// application's own directory is found by itself
+/// (`Settings.fontDiscoveryPath`). Any other is registered here, and is
+/// then asked for by its family's name in `TextStyle.fontFamily(_:)`,
+/// whatever its case. The fonts installed on the machine are not used unless
+/// `Settings.useSystemFonts` says so: a document then does not depend on
+/// where it is made.
+///
+/// Fonts are TrueType and OpenType files (`.ttf`, `.otf`) and collections of
+/// them (`.ttc`), of which every face is registered. A program that carries a
+/// font in itself, with `#embed("font.ttf", bytes: true)`, registers its
+/// bytes.
+///
+/// It is the process's, and may be used from any task. A font registered is
+/// there for the documents generated after.
+///
+/// ```sable
+/// try! FontManager.registerFontFromFile("tests/fonts/SableTestSans.ttf")
+/// assert(try! FontManager.registeredFonts().contains(where: { $0.familyName == "Sable Test Sans" }))
+/// ```
+public enum FontManager {
+    static let registry: Mutex<FontRegistry> = Mutex(FontRegistry())
+    static let shared: Mutex<FontOptions> = Mutex(FontOptions())
+
+    /// How fonts are looked for: what `Settings` sets.
+    package static var options: FontOptions => shared.withLock { $0 }
+
+    /// Changes them.
+    package static fn change(_ body: (inout FontOptions) -> Void) {
+        shared.withLock { body(&$0) }
+    }
+
+    /// Registers every face in the font a stream gives, read to its end.
+    ///
+    /// ```sable
+    /// import Sable.IO
+    ///
+    /// let file = MemoryStream(try! File.readBytes("tests/fonts/SableTestPair.ttc"))
+    /// try! FontManager.registerFontFromStream(file)
+    /// ```
+    public static fn registerFontFromStream(_ reader: some Reader) throws(FontRegistrationError) {
+        var source = reader
+        var bytes: U8[] = []
+        do {
+            bytes = try source.readToEnd()
+        } catch {
+            throw .Io(error)
+        }
+
+        try registerFontFromBinaryData(bytes)
+    }
+
+    /// Registers every face in a font's bytes.
+    ///
+    /// ```sable
+    /// import Sable.IO
+    ///
+    /// try! FontManager.registerFontFromBinaryData(File.readBytes("tests/fonts/SableTestCff.otf"))
+    /// ```
+    public static fn registerFontFromBinaryData(_ data: U8[]) throws(FontRegistrationError) {
+        var faces: FontFace[] = []
+        do {
+            for index in 0..<(try Font.collectionCount(data)) {
+                faces.append(try FontFace(data, index: index))
+            }
+        } catch {
+            throw .InvalidFontData("The library cannot load the provided font data. Please make sure that it is a valid TrueType, OpenType or font collection file.")
+        }
+
+        registry.withLock { registry in
+            for face in faces {
+                registry.register(face)
+            }
+        }
+    }
+
+    /// Registers every face in a font file. A path that is not absolute is
+    /// from the current directory, or else from the application's own.
+    ///
+    /// ```sable
+    /// do {
+    ///     try FontManager.registerFontFromFile("no-such-font.ttf")
+    ///     assert(false)
+    /// } catch {
+    ///     assert(error.description().contains("no-such-font.ttf"))
+    /// }
+    /// ```
+    public static fn registerFontFromFile(_ path: some PathLike) throws(FontRegistrationError) {
+        let text = "\(path.filePath)"
+        if text.trimmed().isEmpty {
+            throw .InvalidArgument("The font file path cannot be empty.")
+        }
+
+        match ResourcePath.resolve(text) {
+            case .Missing(let message) => throw .FileNotFound(message)
+            case .Found(let file) => {
+                var bytes: U8[] = []
+                do {
+                    bytes = try File.readBytes(file)
+                } catch {
+                    throw .Io(error)
+                }
+
+                try registerFontFromBinaryData(bytes)
+            }
+        }
+    }
+
+    /// Registers every font file in a directory and those below it, by their
+    /// extensions. A file that is no font is passed over.
+    ///
+    /// ```sable
+    /// try! FontManager.registerFontsFromDirectory("tests/fonts")
+    /// ```
+    public static fn registerFontsFromDirectory(_ path: some PathLike) throws(FontRegistrationError) {
+        let directory = path.filePath
+        if "\(directory)".trimmed().isEmpty {
+            throw .InvalidArgument("The font directory path cannot be empty.")
+        }
+
+        if !Directory.exists(directory) {
+            throw .DirectoryNotFound("Cannot register fonts from a directory. Please make sure that the directory exists or the path is correct: \(directory)")
+        }
+
+        for file in try FontFiles.find(in: directory, limit: .max) {
+            let faces = FontFiles.faces(of: file)
+            registry.withLock { registry in
+                for face in faces {
+                    registry.register(face)
+                }
+            }
+        }
+    }
+
+    /// Every face there is to write in, once for each of its families' names:
+    /// Lato, those found in the application's directory, which is looked
+    /// through now if it was not yet, and those registered.
+    public static fn registeredFonts() throws(FontRegistrationError) -> FontInfo[] {
+        return describe(try faces())
+    }
+
+    /// Every face installed on the machine, once for each of its families'
+    /// names, looked for on each call: what `Settings.useSystemFonts` would
+    /// add.
+    public static fn systemFonts() -> FontInfo[] => describe(systemFaces(again: true))
+
+    /// The faces registered, the library's own first.
+    package static fn faces() throws(FontRegistrationError) -> FontFace[] {
+        let path = options.discoveryPath
+        return try registry.withLock { registry throws(FontRegistrationError) in
+            try registry.prepare(discoveryPath: path)
+            return registry.faces
+        }
+    }
+
+    /// The faces installed on the machine, looked for once unless `again`.
+    package static fn systemFaces(again: Bool = false) -> FontFace[] {
+        return registry.withLock { $0.findSystemFonts(in: FontCollection.systemDirectories(), again: again) }
+    }
+
+    static fn describe(_ faces: FontFace[]) -> FontInfo[] {
+        var all: FontInfo[] = []
+        for face in faces {
+            for info in FontInfo.all(of: face) {
+                all.append(info)
+            }
+        }
+
+        return all
+    }
+}
