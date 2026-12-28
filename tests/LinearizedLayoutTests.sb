@@ -189,6 +189,16 @@ fn aTaggedReportIsLinearisedToo() {
     for (_, bytes) in reports() {
         check(bytes)
     }
+
+    // The second page's link is the page's own, though the structure tree
+    // refers to it as well: the page, its content, a picture, what the
+    // picture is masked by, and the link.
+    let bytes = reports()[0].1
+    let read = try! CosDocument.parse(bytes)
+    let parameters = read.objects.values.compactMap { $0.dictionaryValue }.first { $0.contains(CosName("Linearized")) }!
+    let stream = read.resolve(ObjectReference(number: number(at: parameters.array(CosName("H"))![0].intValue!, bytes)!))!.streamValue!
+    let tables = HintTables.decode(try! stream.decodedData(), sharedAt: stream.dictionary.int(CosName("S"))!, outlineAt: stream.dictionary.int(CosName("O")), pageCount: 2)!
+    expect(tables.pages[1].objectCount == 5)
 }
 
 // Whether the first of one text is before the first of another.
@@ -272,7 +282,8 @@ fn qpdfReadsTheTablesAsWeDo() throws {
     let tables = HintTables.decode(try! stream.decodedData(), sharedAt: stream.dictionary.int(CosName("S"))!, pageCount: 4)!
     let completed = try ExternalValidator.qpdf.run(["--show-linearization", path])
     require(completed.succeeded, completed.errors)
-    expect(shown("nobjects", completed.output) == tables.pages.map { $0.objectCount }, completed.output)
+    // The outline's table, after the pages', has a count of that name too.
+    expect(shown("nobjects", completed.output).prefix(4).toArray() == tables.pages.map { $0.objectCount }, completed.output)
     expect(shown("length", completed.output) == tables.pages.map { $0.length }, completed.output)
     expect(shown("nshared_objects", completed.output) == tables.pages.map { $0.shared.count }, completed.output)
     expect(shown("group length", completed.output) == tables.sharedLengths, completed.output)

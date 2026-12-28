@@ -9,7 +9,9 @@ import Sable.IO
 // - `opening` (part 4): the catalog, and what a reader needs to open the file;
 // - `first` (part 6): the first page, and everything it needs, then the
 //   outline where the file opens with it shown (`/PageMode /UseOutlines`);
-// - `others` (part 7): each other page with what it alone needs;
+// - `others` (part 7): each other page with what no other page needs, though
+//   the catalog may lead to it too, as the structure tree does to an
+//   annotation;
 // - `shared` (part 8): what more than one of those needs;
 // - `rest` (part 9): the page tree, everything else, and the outline.
 //
@@ -93,11 +95,6 @@ struct LinearizedLayout {
         let outlined = LinearizedLayout.reached(from: outlines, document, stops)
         let elsewhere = LinearizedLayout.reached(from: remaining, document, stops)
         let start = LinearizedLayout.reached(from: opened, document, stops)
-        var isElsewhere = Set<ObjectReference>()
-        for reference in elsewhere {
-            isElsewhere.insert(reference)
-        }
-
         taken.insert(root)
         opening.append(root)
         // Its own, whichever page needs them too.
@@ -110,7 +107,7 @@ struct LinearizedLayout {
 
         for index in 1..<pages.count {
             var own: ObjectReference[] = []
-            LinearizedLayout.take(needed[index].filter { uses[$0] == 1 && !isElsewhere.contains($0) }, &taken, into: &own)
+            LinearizedLayout.take(needed[index].filter { uses[$0] == 1 }, &taken, into: &own)
             others.append(own)
         }
 
