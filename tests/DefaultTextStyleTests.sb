@@ -63,3 +63,59 @@ fn itMeasuresAsItsChild() {
     _ = styled.minWidth(30).minHeight(20)
     expect(root.measure(Size(width: 100, height: 100)) == styled.child.measure(Size(width: 100, height: 100)))
 }
+
+// Composes an element that keeps its style, new each time, as late content is.
+struct Late: DynamicComponent {
+    let made: Made
+
+    mutating fn compose(_ context: DynamicContext) -> DynamicComponentComposeResult {
+        let content = context.createElement { container in
+            _ = container.defaultTextStyle { $0.italic() }.attach(made.next())
+        }
+
+        return DynamicComponentComposeResult(content: content, hasMoreContent: false)
+    }
+}
+
+final class Made {
+    var all: Kept[] = []
+
+    fn next() -> Kept {
+        let kept = Kept()
+        all.append(kept)
+        return kept
+    }
+}
+
+@test
+fn itReachesContentComposedLateAndWithinText() {
+    let dynamic = Made()
+    let later = Made()
+    let within = Made()
+    let document = Document.create { container in
+        container.page { page in
+            page.defaultTextStyle { $0.fontSize(9) }
+            page.content().defaultTextStyle(TextStyle.default.bold()).column { column in
+                column.item().dynamic(Late(made: dynamic))
+                column.item().`lazy` { content in
+                    _ = content.defaultTextStyle { $0.underline() }.attach(later.next())
+                }
+
+                column.item().text { text in
+                    text.defaultTextStyle { $0.fontSize(30) }
+                    text.span("Beside it ")
+                    _ = text.element().width(5).height(5).attach(within.next())
+                }
+            }
+        }
+    }
+
+    _ = try! document.generatePdf()
+    let outside = TextStyle.default.fontSize(9).bold()
+    require(!dynamic.all.isEmpty && !later.all.isEmpty && !within.all.isEmpty)
+    expect(dynamic.all.allSatisfy { $0.style == outside.italic() })
+    expect(later.all.allSatisfy { $0.style == outside.underline() })
+    // A text's own default is its spans', and what is put in it takes the
+    // style from around the text.
+    expect(within.all.allSatisfy { $0.style != none && $0.style!.fontWeight == outside.fontWeight })
+}

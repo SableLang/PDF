@@ -431,3 +431,85 @@ fn aPageWithoutResourcesIsGivenThem() {
     let inherited = parsed(.load(data: file(node: "/Resources<</ProcSet[/PDF]>>")))
     expect(inherited.pages[0].resources?.count == 1 && !inherited.pages[0].dictionary.contains(.Resources))
 }
+
+// ---- What a document says of pages left out --------------------------------
+
+@test(arguments: [
+    ("[10 0 R/Fit]", false), ("<</S/GoTo/D[10 0 R/Fit]>>", false), ("<</S/GoTo/D/Gone>>", false),
+    ("[11 0 R/Fit]", true), ("<</S/GoTo/D[11 0 R/Fit]>>", true), ("<</S/URI/URI(https://example.com)>>", true), ("[]", true),
+])
+fn theOpeningActionGoesWithItsPage(_ action: String, _ isKept: Bool) {
+    let a = file(catalog: "/OpenAction\(action)/Dests<</Gone[10 0 R/Fit]/Stay[11 0 R/Fit]/Also<</D[10 0 R/Fit]>>>>")
+    let output = parsed(DocumentOperation.load(data: a).takePages("2-3"))
+    expect(output.catalog!.contains(CosName("OpenAction")) == isKept)
+    // Destinations as they were named before PDF 1.2.
+    let old = output.catalog!.dictionary(CosName("Dests"), resolver: output)!
+    expect(old.count == 1 && old.contains(CosName("Stay")))
+}
+
+@test
+fn aClosedOutlineItemStaysClosed() {
+    let outline = object(30, "<</Type/Outlines/First 31 0 R/Last 32 0 R/Count 2>>")
+        + object(31, "<</Title(Closed)/Parent 30 0 R/Dest[11 0 R/Fit]/Next 32 0 R/First 33 0 R/Last 34 0 R/Count -2>>")
+        + object(32, "<</Title(Emptied)/Parent 30 0 R/Dest[12 0 R/Fit]/Prev 31 0 R/First 35 0 R/Last 35 0 R/Count -1>>")
+        + object(33, "<</Title(Gone)/Parent 31 0 R/Dest[10 0 R/Fit]/Next 34 0 R>>")
+        + object(34, "<</Title(Stays)/Parent 31 0 R/Dest[12 0 R/Fit]/Prev 33 0 R>>")
+        + object(35, "<</Title(Gone too)/Parent 32 0 R/Dest[10 0 R/Fit]>>")
+    let output = parsed(DocumentOperation.load(data: file(catalog: "/Outlines 30 0 R", objects: outline)).takePages("2-3"))
+    let root = output.catalog!.dictionary(CosName("Outlines"), resolver: output)!
+    let closed = root.dictionary(CosName("First"), resolver: output)!
+    let emptied = root.dictionary(CosName("Last"), resolver: output)!
+    expect(root.int(.Count) == 2 && closed.int(.Count) == -1)
+    expect(closed.dictionary(CosName("First"), resolver: output)?.string(.Title)?.textValue == "Stays")
+    expect(emptied.string(.Title)?.textValue == "Emptied" && !emptied.contains(CosName("First")) && !emptied.contains(.Count))
+}
+
+@test
+fn theFormKeepsItsOrderOfWhatIsLeft() {
+    fn form(_ fields: String) -> U8[] {
+        return ("%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[\(fields)]/CO[20 0 R 21 0 R]>>>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[10 0 R 11 0 R]/Count 2>>\nendobj\n"
+            + object(10, "<</Type/Page/Parent 2 0 R/MediaBox[0 0 101 100]/Annots[20 0 R]>>")
+            + object(11, "<</Type/Page/Parent 2 0 R/MediaBox[0 0 102 100]/Annots[21 0 R]>>")
+            + object(20, "<</Subtype/Widget/FT/Tx/T(first)>>") + object(21, "<</Subtype/Widget/FT/Tx/T(second)>>") + object(22, "<</FT/Tx/T(shown nowhere)/Kids[]>>")
+            + "trailer\n<</Root 1 0 R>>\n").utf8.toArray()
+    }
+
+    // A field that is no object of its own cannot be told apart, and goes.
+    let output = parsed(DocumentOperation.load(data: form("20 0 R 21 0 R 22 0 R<</T(direct)>>")).takePages("2"))
+    let left = output.catalog!.dictionary(CosName("AcroForm"), resolver: output)!
+    let names = left.array(CosName("Fields"), resolver: output)!.elements.map { $0.resolved(output).dictionaryValue?.string(CosName("T"))?.textValue ?? "" }
+    expect(names == ["second", "shown nowhere"], "\(names)")
+    expect(left.array(CosName("CO"), resolver: output)?.count == 1)
+    // With no field left there is no form.
+    expect(!parsed(DocumentOperation.load(data: form("20 0 R")).takePages("2")).catalog!.contains(CosName("AcroForm")))
+}
+
+@test
+fn theStructureKeepsWhatHasContentLeft() {
+    let catalog = "/MarkInfo<</Marked true>>/StructTreeRoot<</Type/StructTreeRoot/K[41 0 R]/ParentTree<</Kids[45 0 R 45 0 R]>>/IDTree<</Names[(a)42 0 R(b)44 0 R]>>>>"
+    let a = "%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R\(catalog)>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[10 0 R 11 0 R]/Count 2>>\nendobj\n"
+        + object(10, "<</Type/Page/Parent 2 0 R/MediaBox[0 0 101 100]/StructParents 0>>")
+        + object(11, "<</Type/Page/Parent 2 0 R/MediaBox[0 0 102 100]/StructParents 1/Annots[30 0 R]>>")
+        + object(30, "<</Type/Annot/Subtype/Link/Rect[0 0 1 1]/StructParent 2>>")
+        // The last two: an object that is not there, and one met before.
+        + object(41, "<</S/Document/K[42 0 R 43 0 R 44 0 R 46 0 R 48 0 R 99 0 R 42 0 R]>>")
+        + object(42, "<</S/P/Pg 10 0 R/K 0/ID(a)>>")
+        // On the page that goes, with an element on the one that stays.
+        + object(43, "<</S/Sect/Pg 11 0 R/K[47 0 R]>>")
+        + object(44, "<</S/P/Pg 11 0 R/K<</Type/MCR/MCID 0>>/ID(b)>>")
+        + object(45, "<</Nums[0[42 0 R]1[44 0 R]2 46 0 R]>>")
+        + object(46, "<</S/Link/Pg 10 0 R/K[<</Type/OBJR/Obj 30 0 R>>]>>")
+        + object(47, "<</S/P/Pg 10 0 R/K[<</Type/MCR/MCID 1>>]>>")
+        + object(48, "<</S/Div>>")
+        + "trailer\n<</Root 1 0 R>>\n"
+    let output = parsed(DocumentOperation.load(data: a.utf8.toArray()).takePages("1"))
+    let root = output.catalog!.dictionary(CosName("StructTreeRoot"), resolver: output)!
+    let whole = root.array(CosName("K"), resolver: output)![0].resolved(output).dictionaryValue!
+    let kids = whole.array(CosName("K"), resolver: output)!.elements.map { $0.resolved(output).dictionaryValue! }
+    expect(kids.map { $0.name(CosName("S"))!.text } == ["P", "Sect", "Div", "P"])
+    expect(!kids[1].contains(CosName("Pg")) && kids[1].array(CosName("K"), resolver: output)?.count == 1)
+    let numbers = root.dictionary(CosName("ParentTree"), resolver: output)!.array(CosName("Nums"), resolver: output)!
+    expect(numbers.count == 2 && numbers[0].intValue == 0)
+    let identifiers = NameTree(root.dictionary(CosName("IDTree"), resolver: output)!, resolver: output)
+    expect(identifiers.names.map { $0.textValue } == ["a"])
+}

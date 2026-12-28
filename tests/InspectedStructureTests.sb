@@ -1,0 +1,22 @@
+module InspectedStructureTests
+
+// InspectedStructure: a tree as one text, and its elements of a type.
+
+import Sable.Testing
+import Pdf.Testing
+
+@test
+fn theOutlineSaysAllOfEachElement() {
+    let cell = InspectedStructure(type: "TD", id: "c1", title: "Cell", actualText: "fl", language: "de", attributes: [("Table", "ColSpan", "2"), ("Table", "RowSpan", "3")], contentCount: 1)
+    let picture = InspectedStructure(type: "Figure", alt: "A hill")
+    let tree = InspectedStructure(type: "Table", children: [InspectedStructure(type: "TR", children: [cell, picture]), InspectedStructure(type: "TR")])
+    expect(tree.outline == """
+        Table
+          TR
+            TD actual="fl" lang=de Table.ColSpan=2 Table.RowSpan=3
+            Figure alt="A hill"
+          TR
+
+        """, tree.outline)
+    expect(tree.all("TR").count == 2 && tree.all("TD")[0].id == "c1" && tree.all("Table").count == 1 && tree.all("H1").isEmpty)
+}

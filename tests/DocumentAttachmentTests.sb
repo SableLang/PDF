@@ -38,6 +38,23 @@ fn aFileSaysWhatIsNotGiven() {
 }
 
 @test
+fn whatIsGivenOfAFileOnDiskIsKept() {
+    let directory = try! Temp.directory()
+    let path = directory.path.appending("data.bin")
+    try! File.write(path, "x")
+    try! File.setModified(path, changed)
+    let given = DocumentAttachment(filePath: path.string!, key: "k", attachmentName: "other.txt", creationDate: .unixEpoch, modificationDate: .unixEpoch, mimeType: "text/plain")
+    let file = try! attached([given])[0]
+    expect(file.key == "k" && file.fileName == "other.txt" && file.mimeType == "text/plain")
+    expect(file.creationDate == UtcDateTime.unixEpoch && file.modificationDate == UtcDateTime.unixEpoch)
+    // One date given, the other the file's.
+    let half = try! attached([DocumentAttachment(filePath: path.string!, creationDate: .unixEpoch)])[0]
+    expect(half.creationDate == UtcDateTime.unixEpoch && half.modificationDate == changed)
+    let otherHalf = try! attached([DocumentAttachment(filePath: path.string!, modificationDate: .unixEpoch)])[0]
+    expect(otherHalf.modificationDate == UtcDateTime.unixEpoch)
+}
+
+@test
 fn whatIsGivenIsWritten() {
     let given = DocumentAttachment(data: [1, 2], attachmentName: "factur-x.xml", modificationDate: changed, creationDate: .unixEpoch, key: "invoice", mimeType: "text/xml", description: "Invoice", relationship: .Source)
     let file = try! attached([given])[0]

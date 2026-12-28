@@ -1,18 +1,63 @@
 module FontFeaturesTests
 
-// FontFeatures: a tag for each name, as OpenType spells it.
+// FontFeatures: a tag for each of the 124 names, as #38's table has them,
+// which was written from QuestPDF's names and OpenType's registry.
 
+import Sable.Collections.{ Set }
 import Sable.Testing
 import Pdf.Text
 
 @test
 fn theNamesAreTheirTags() {
     let pairs = [
-        (FontFeatures.accessAllAlternates, "aalt"), (FontFeatures.kerning, "kern"), (FontFeatures.standardLigatures, "liga"),
-        (FontFeatures.jis2004Forms, "jp04"), (FontFeatures.subscript, "subs"), (FontFeatures.superscript, "sups"),
-        (FontFeatures.tabularFigures, "tnum"), (FontFeatures.slashedZero, "zero"), (FontFeatures.hojoKanjiForms, "hojo"),
+        (FontFeatures.accessAllAlternates, "aalt"), (FontFeatures.aboveBaseForms, "abvf"), (FontFeatures.aboveBaseMarkPositioning, "abvm"),
+        (FontFeatures.aboveBaseSubstitutions, "abvs"), (FontFeatures.alternativeFractions, "afrc"), (FontFeatures.akhand, "akhn"),
+        (FontFeatures.kerningForAlternateProportionalWidths, "apkn"), (FontFeatures.belowBaseForms, "blwf"),
+        (FontFeatures.belowBaseMarkPositioning, "blwm"), (FontFeatures.belowBaseSubstitutions, "blws"), (FontFeatures.contextualAlternates, "calt"),
+        (FontFeatures.caseSensitiveForms, "case"), (FontFeatures.glyphCompositionDecomposition, "ccmp"), (FontFeatures.conjunctFormAfterRo, "cfar"),
+        (FontFeatures.contextualHalfWidthSpacing, "chws"), (FontFeatures.conjunctForms, "cjct"), (FontFeatures.contextualLigatures, "clig"),
+        (FontFeatures.centeredCjkPunctuation, "cpct"), (FontFeatures.capitalSpacing, "cpsp"), (FontFeatures.contextualSwash, "cswh"),
+        (FontFeatures.cursivePositioning, "curs"), (FontFeatures.petiteCapitalsFromCapitals, "c2pc"),
+        (FontFeatures.smallCapitalsFromCapitals, "c2sc"), (FontFeatures.distances, "dist"), (FontFeatures.discretionaryLigatures, "dlig"),
+        (FontFeatures.denominators, "dnom"), (FontFeatures.dotlessForms, "dtls"), (FontFeatures.expertForms, "expt"),
+        (FontFeatures.finalGlyphOnLineAlternates, "falt"), (FontFeatures.terminalForms2, "fin2"), (FontFeatures.terminalForms3, "fin3"),
+        (FontFeatures.terminalForms, "fina"), (FontFeatures.flattenedAccentForms, "flac"), (FontFeatures.fractions, "frac"),
+        (FontFeatures.fullWidths, "fwid"), (FontFeatures.halfForms, "half"), (FontFeatures.halantForms, "haln"),
+        (FontFeatures.alternateHalfWidths, "halt"), (FontFeatures.historicalForms, "hist"), (FontFeatures.horizontalKanaAlternates, "hkna"),
+        (FontFeatures.historicalLigatures, "hlig"), (FontFeatures.hangul, "hngl"), (FontFeatures.halfWidths, "hwid"),
+        (FontFeatures.initialForms, "init"), (FontFeatures.isolatedForms, "isol"), (FontFeatures.italics, "ital"),
+        (FontFeatures.justificationAlternates, "jalt"), (FontFeatures.jis78Forms, "jp78"), (FontFeatures.jis83Forms, "jp83"),
+        (FontFeatures.jis90Forms, "jp90"), (FontFeatures.jis2004Forms, "jp04"), (FontFeatures.kerning, "kern"), (FontFeatures.leftBounds, "lfbd"),
+        (FontFeatures.standardLigatures, "liga"), (FontFeatures.leadingJamoForms, "ljmo"), (FontFeatures.liningFigures, "lnum"),
+        (FontFeatures.localizedForms, "locl"), (FontFeatures.leftToRightAlternates, "ltra"), (FontFeatures.leftToRightMirroredForms, "ltrm"),
+        (FontFeatures.markPositioning, "mark"), (FontFeatures.medialForms2, "med2"), (FontFeatures.medialForms, "medi"),
+        (FontFeatures.mathematicalGreek, "mgrk"), (FontFeatures.markToMarkPositioning, "mkmk"), (FontFeatures.markPositioningViaSubstitution, "mset"),
+        (FontFeatures.alternateAnnotationForms, "nalt"), (FontFeatures.nlcKanjiForms, "nlck"), (FontFeatures.nuktaForms, "nukt"),
+        (FontFeatures.numerators, "numr"), (FontFeatures.oldstyleFigures, "onum"), (FontFeatures.opticalBounds, "opbd"),
+        (FontFeatures.ordinals, "ordn"), (FontFeatures.ornaments, "ornm"), (FontFeatures.proportionalAlternateWidths, "palt"),
+        (FontFeatures.petiteCapitals, "pcap"), (FontFeatures.proportionalKana, "pkna"), (FontFeatures.proportionalFigures, "pnum"),
+        (FontFeatures.preBaseForms, "pref"), (FontFeatures.preBaseSubstitutions, "pres"), (FontFeatures.postBaseForms, "pstf"),
+        (FontFeatures.postBaseSubstitutions, "psts"), (FontFeatures.proportionalWidths, "pwid"), (FontFeatures.quarterWidths, "qwid"),
+        (FontFeatures.randomize, "rand"), (FontFeatures.requiredContextualAlternates, "rclt"), (FontFeatures.rakarForms, "rkrf"),
+        (FontFeatures.requiredLigatures, "rlig"), (FontFeatures.rephForm, "rphf"), (FontFeatures.rightBounds, "rtbd"),
+        (FontFeatures.rightToLeftAlternates, "rtla"), (FontFeatures.rightToLeftMirroredForms, "rtlm"), (FontFeatures.rubyNotationForms, "ruby"),
+        (FontFeatures.requiredVariationAlternates, "rvrn"), (FontFeatures.stylisticAlternates, "salt"), (FontFeatures.scientificInferiors, "sinf"),
+        (FontFeatures.opticalSize, "size"), (FontFeatures.smallCapitals, "smcp"), (FontFeatures.simplifiedForms, "smpl"),
+        (FontFeatures.mathScriptStyleAlternates, "ssty"), (FontFeatures.stretchingGlyphDecomposition, "stch"), (FontFeatures.`subscript`, "subs"),
+        (FontFeatures.superscript, "sups"), (FontFeatures.swash, "swsh"), (FontFeatures.titling, "titl"), (FontFeatures.trailingJamoForms, "tjmo"),
+        (FontFeatures.traditionalNameForms, "tnam"), (FontFeatures.tabularFigures, "tnum"), (FontFeatures.traditionalForms, "trad"),
+        (FontFeatures.thirdWidths, "twid"), (FontFeatures.unicase, "unic"), (FontFeatures.alternateVerticalMetrics, "valt"),
+        (FontFeatures.kerningForAlternateProportionalVerticalMetrics, "vapk"), (FontFeatures.vattuVariants, "vatu"),
+        (FontFeatures.verticalContextualHalfWidthSpacing, "vchw"), (FontFeatures.verticalAlternates, "vert"),
+        (FontFeatures.alternateVerticalHalfMetrics, "vhal"), (FontFeatures.vowelJamoForms, "vjmo"), (FontFeatures.verticalKanaAlternates, "vkna"),
+        (FontFeatures.verticalKerning, "vkrn"), (FontFeatures.proportionalAlternateVerticalMetrics, "vpal"),
+        (FontFeatures.verticalAlternatesAndRotation, "vrt2"), (FontFeatures.verticalAlternatesForRotation, "vrtr"),
+        (FontFeatures.slashedZero, "zero"), (FontFeatures.hojoKanjiForms, "hojo"),
     ]
+    expect(pairs.count == 124)
+    var tags = Set<String>()
     for (name, tag) in pairs {
-        expect(name == tag && TextStyle.problem(feature: name) == none)
+        expect(name == tag && TextStyle.problem(feature: name) == none, tag)
+        expect(tags.insert(tag), "\(tag) is there twice")
     }
 }

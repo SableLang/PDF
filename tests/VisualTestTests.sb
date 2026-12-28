@@ -38,45 +38,108 @@ fn golden(_ name: String, line: Int = #line, _ build: @escaping (Container) -> V
     try VisualTest.perform(named: name, rasterDpi: 72, tolerances: [.rounding], line: line, build)
 }
 
+fn drawBorders(_ container: Container) {
+    container.row { row in
+        row.spacing(15)
+        for alignment in 0..<3 {
+            let box = row.fixedItem(60).height(60).border(8).borderColor(Colors.Blue.medium).cornerRadius(15).background(Colors.Blue.lighten4)
+            let aligned = alignment == 0 ? box.borderAlignmentInside() : alignment == 1 ? box.borderAlignmentMiddle() : box.borderAlignmentOutside()
+            aligned.text("")
+        }
+
+        row.fixedItem(60).height(60).borderLeft(2).borderTop(6).borderRight(10).borderBottom(14).text("")
+        row.fixedItem(60).height(60).borderBottom(4).borderColor(Colors.Red.medium).text("")
+    }
+}
+
 @test
 fn borders() throws {
-    try golden("borders") { container in
-        container.row { row in
-            row.spacing(15)
-            for alignment in 0..<3 {
-                let box = row.fixedItem(60).height(60).border(8).borderColor(Colors.Blue.medium).cornerRadius(15).background(Colors.Blue.lighten4)
-                let aligned = alignment == 0 ? box.borderAlignmentInside() : alignment == 1 ? box.borderAlignmentMiddle() : box.borderAlignmentOutside()
-                aligned.text("")
-            }
+    try golden("borders", drawBorders)
+}
 
-            row.fixedItem(60).height(60).borderLeft(2).borderTop(6).borderRight(10).borderBottom(14).text("")
-            row.fixedItem(60).height(60).borderBottom(4).borderColor(Colors.Red.medium).text("")
-        }
+fn drawGradientsAndShadows(_ container: Container) {
+    container.row { row in
+        row.spacing(20)
+        row.fixedItem(80).height(60).backgroundLinearGradient(45, [Colors.Red.medium, Colors.Yellow.medium, Colors.Green.medium]).text("")
+        row.fixedItem(80).height(60).border(6).borderLinearGradient(0, [Colors.Blue.medium, Colors.Pink.medium]).cornerRadius(12).text("")
+        row.fixedItem(80).height(60).background(Colors.white).cornerRadius(10).shadow(BoxShadowStyle(offsetX: 3, offsetY: 3, blur: 8, color: Colors.Grey.darken1)).text("")
     }
 }
 
 @test
 fn gradientsAndShadows() throws {
-    try golden("gradients-and-shadows") { container in
-        container.row { row in
-            row.spacing(20)
-            row.fixedItem(80).height(60).backgroundLinearGradient(45, [Colors.Red.medium, Colors.Yellow.medium, Colors.Green.medium]).text("")
-            row.fixedItem(80).height(60).border(6).borderLinearGradient(0, [Colors.Blue.medium, Colors.Pink.medium]).cornerRadius(12).text("")
-            row.fixedItem(80).height(60).background(Colors.white).cornerRadius(10).shadow(BoxShadowStyle(offsetX: 3, offsetY: 3, blur: 8, color: Colors.Grey.darken1)).text("")
-        }
+    try golden("gradients-and-shadows", drawGradientsAndShadows)
+}
+
+fn drawLines(_ container: Container) {
+    container.width(200).column { column in
+        column.spacing(10)
+        _ = column.item().lineHorizontal(1)
+        _ = column.item().lineHorizontal(4).lineColor(Colors.Red.medium)
+        _ = column.item().lineHorizontal(4).lineDashPattern([8, 4, 2, 4])
+        _ = column.item().lineHorizontal(6).lineGradient([Colors.Blue.medium, Colors.Green.medium])
+        _ = column.item().height(30).lineVertical(3)
     }
 }
 
 @test
 fn lines() throws {
-    try golden("lines") { container in
-        container.width(200).column { column in
-            column.spacing(10)
-            _ = column.item().lineHorizontal(1)
-            _ = column.item().lineHorizontal(4).lineColor(Colors.Red.medium)
-            _ = column.item().lineHorizontal(4).lineDashPattern([8, 4, 2, 4])
-            _ = column.item().lineHorizontal(6).lineGradient([Colors.Blue.medium, Colors.Green.medium])
-            _ = column.item().height(30).lineVertical(3)
+    try golden("lines", drawLines)
+}
+
+// The same drawings in a tagged PDF.
+fn tagged(_ build: @escaping (Container) -> Void) throws -> U8[] {
+    let metadata = DocumentMetadata.fixed
+    metadata.title = "Boxes and lines"
+    metadata.language = "en-US"
+    let settings = DocumentSettings()
+    settings.pdfUaConformance = .PdfUa1
+    settings.pdfAConformance = .PdfA3A
+    return try Document.create { container in
+        container.page { page in
+            page.margin(20)
+            build(page.content())
+        }
+    }.withMetadata(metadata).withSettings(settings).generatePdf()
+}
+
+fn boxesAndLines() -> (String, (Container) -> Void)[] => [("borders", drawBorders), ("gradients-and-shadows", drawGradientsAndShadows), ("lines", drawLines)]
+
+// Written before a validator is asked for, so that they are written where
+// there is none too.
+fn files() throws -> (String, String)[] {
+    return try boxesAndLines().map { name, build in (name, try ExternalValidator.file(tagged(build), named: "\(name).pdf", suite: "visual")) }
+}
+
+@test
+fn qpdfPassesTheBoxesAndLines() throws {
+    let files = try files()
+    try ExternalValidator.qpdf.require()
+    for (_, path) in files {
+        try ExternalValidator.qpdf.validate(path, ["--check"]).expectPassed()
+    }
+}
+
+@test
+fn veraPdfPassesTheBoxesAndLinesTagged() throws {
+    let files = try files()
+    try ExternalValidator.veraPdf.require()
+    for (_, path) in files {
+        for flavour in ["ua1", "3a"] {
+            try ExternalValidator.veraPdf.validate(path, ["--flavour", flavour, "--format", "json"]).expectPassed()
+        }
+    }
+}
+
+@test
+fn debugAreasAndPlaceholders() throws {
+    try golden("debugging-aids") { container in
+        container.row { row in
+            row.spacing(15)
+            row.fixedItem(80).height(60).placeholder()
+            row.fixedItem(80).height(60).placeholder("chart")
+            row.fixedItem(80).height(60).debugArea().padding(10).background(Colors.Grey.lighten3).text("One")
+            row.fixedItem(80).height(60).debugArea("totals", Colors.Blue.medium).padding(10).background(Colors.Grey.lighten3).text("Two")
         }
     }
 }

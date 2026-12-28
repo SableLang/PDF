@@ -1,0 +1,14 @@
+module SvgPathTests
+
+// SvgPath: the placeholder's icon takes no space, and there has to be some.
+
+import Sable.Testing
+import Pdf.Canvas.{ Colors }
+import Pdf.Layout
+
+@test
+fn itTakesNoSpaceButNeedsSome() {
+    let icon = SvgPath("M0 0H10V10Z", color: Colors.black)
+    expect(icon.measure(.zero) == .fullRender(.zero) && icon.measure(.max) == .fullRender(.zero))
+    expect(icon.measure(Size(width: -1, height: 5)) == .wrap("The available space is negative."))
+}

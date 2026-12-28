@@ -66,6 +66,21 @@ fn whatIsWrongIsRecorded() {
 }
 
 @test
+fn aPageNumberTakesAStyleAndAFormat() {
+    let container = Container.detached()
+    container.text { text in
+        text.currentPageNumber().bold().fontSize(8).lineHeight(none).format { number in
+            number.map { "- \($0) -" }
+        }
+    }
+
+    let block = container.child as! TextBlock
+    let span = require(block.spans.first)
+    expect(span.style == TextStyle.default.bold().fontSize(8).lineHeight(none))
+    expect(container.composeErrors.messages.isEmpty)
+}
+
+@test
 fn everySetterStylesTheSpan() {
     let container = Container.detached()
     let span = container.text("a")

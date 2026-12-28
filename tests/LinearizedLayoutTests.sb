@@ -189,3 +189,26 @@ fn qpdfFindsNothingWrong() throws {
         try ExternalValidator.qpdf.validate(path, ["--check-linearization"]).expectPassed()
     }
 }
+
+// Takes nothing.
+struct FullSink: Writer {
+    mutating fn write(_ bytes: U8[:]) throws(IoError) {
+        throw .Failed(path: "the sink")
+    }
+
+    mutating fn flush() throws(IoError) { }
+}
+
+@test
+fn anErrorOfTheSinksIsThrown() {
+    var sink = FullSink()
+    do {
+        try file(1).writeLinearized(to: &sink)
+        fail("it was written")
+    } catch {
+        guard case .Sink(_) = error else {
+            fail(error.description())
+            return
+        }
+    }
+}

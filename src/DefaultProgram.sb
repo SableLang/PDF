@@ -27,7 +27,7 @@ package struct DefaultProgram {
         }
     }
 
-    static let current: Mutex<FileOpener> = Mutex(FileOpener({ path in try DefaultProgram.open(path) }))
+    static let current: Mutex<FileOpener> = Mutex(FileOpener({ path in try DefaultProgram.start(command(for: path, on: Platform.os), path) }))
 
     /// The command that opens the file on the system named as
     /// `Platform.os` names it.
@@ -39,11 +39,6 @@ package struct DefaultProgram {
         }
 
         return Command(program).argument(path)
-    }
-
-    /// Starts the system's default program on the file.
-    package static fn open(_ path: String) throws(IoError) {
-        try start(command(for: path, on: Platform.os), path)
     }
 
     /// Starts the command and does not wait for it; a command that cannot

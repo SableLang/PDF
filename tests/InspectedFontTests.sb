@@ -1,0 +1,12 @@
+module InspectedFontTests
+
+// InspectedFont: a subset's tag, and the name without it.
+
+import Sable.Testing
+import Pdf.Testing
+
+@test(arguments: [("ABCDEF+Lato-Bold", "ABCDEF", "Lato-Bold"), ("Lato-Bold", "", "Lato-Bold"), ("ABC+Lato", "", "ABC+Lato"), ("A+B+C", "", "A+B+C"), ("", "", "")])
+fn aTagIsSixLettersBeforeAPlus(_ baseFont: String, _ tag: String, _ name: String) {
+    let font = InspectedFont(baseFont: baseFont, subtype: "Type1", isEmbedded: false)
+    expect((font.subsetTag ?? "") == tag && font.name == name)
+}

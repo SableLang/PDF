@@ -4,6 +4,7 @@ module LayoutOverflowDebuggerTests
 // and what it measured; and the proxies it puts in the tree (#53).
 
 import Sable.Testing
+import Pdf
 import Pdf.Layout
 import Pdf.Testing
 
@@ -113,4 +114,38 @@ fn cachesAreTakenOutFirst() {
     _ = page.applyCaching()
     let tree = LayoutOverflowDebugger.record(SnapshotCacheRecorderProxy(page))
     expect(tree.value.child === page && page.extractElements(of: SnapshotCacheRecorderProxy.self).isEmpty)
+}
+
+// What a cause says, without where this file is on the machine.
+fn written(_ build: (Container) -> Void) -> String {
+    let cause = LayoutOverflowDebugger.findRootCause(in: compose(build))!
+    let kept = "\(cause.ancestors)\n\(cause.measurement)".split("\n").map { String($0) }.filter { line in
+        !line.contains("Source path: ") && !line.contains("Line number: ")
+    }
+
+    return kept.joined(separator: "\n")
+}
+
+@test
+fn whatTheCausesSay() {
+    let cases: (String, (Container) -> Void)[] = [
+        ("An image too wide for its column", { container in
+            container.column { column in column.item().width(300).image(Placeholders.image(30, 10)) }
+        }),
+        ("A row whose fixed items exceed its width", { container in
+            container.row { row in
+                row.fixedItem(150).solidBlock(width: 10, height: 10)
+                row.fixedItem(150).solidBlock(width: 10, height: 10)
+            }
+        }),
+        ("Content to show whole that is taller than a page", { $0.showEntire().continuousBlock(width: 100, height: 150) }),
+        ("A column in a column whose item overflows", { container in
+            container.column { outer in
+                outer.item().height(20).solidBlock()
+                outer.item().debugPointer("inner").column { inner in tooTall(inner.item()) }
+            }
+        }),
+    ]
+
+    assertSnapshot(cases.map { name, build in "#### \(name)\n\(written(build))" }.joined(separator: "\n\n"))
 }
