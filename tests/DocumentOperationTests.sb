@@ -564,3 +564,13 @@ fn qpdfPassesReportsAndAttachments() throws {
         try ExternalValidator.qpdf.validate(path, ["--check"]).expectPassed()
     }
 }
+
+@test
+fn whatCannotBeOpenedOrWrittenIsSaid() {
+    let locked = "%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[]/Count 0>>\nendobj\n3 0 obj\n<</Filter/Unheard/V 4>>\nendobj\ntrailer\n<</Root 1 0 R/Encrypt 3 0 R/ID[(a)(a)]>>\n%%EOF\n"
+    let unsupported = message { () throws(DocumentOperationError) in _ = try DocumentOperation.load(data: locked.utf8.toArray()).save() }
+    expect(unsupported.contains("is encrypted in a way that is not supported") && unsupported.contains("/Unheard"), unsupported)
+    // A linearised file starts with its first page.
+    let unwritten = message { () throws(DocumentOperationError) in _ = try DocumentOperation.load(data: file(101, 0)).linearize().save() }
+    expect(unwritten.contains("the document cannot be written") && unwritten.contains("needs a page"), unwritten)
+}
