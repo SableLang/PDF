@@ -6,6 +6,8 @@ module DocumentFontsTests
 
 import Sable.Testing
 import Sable.Drawing
+import Sable.IO
+import Sable.Text
 import Pdf.Canvas
 import Pdf.Text
 
@@ -88,4 +90,95 @@ fn theSystemsFontsDrawWhatTheOthersDoNot() throws {
 
     expect(found.chain.uncovered("a\(character)").isEmpty && found.chain[0].postScriptName == "Lato-Regular")
     expect(found.handles.count == found.chain.count)
+}
+
+// ---- Weights and slants --------------------------------------------------------
+
+// The bytes of Sable Test Sans under a name of as many letters, of a weight,
+// upright or italic: its name table's strings and OS/2's usWeightClass and
+// fsSelection changed.
+fn face(_ family: String, weight: Int, italic: Bool = false) -> U8[] {
+    var bytes = try! File.readBytes("tests/fonts/SableTestSans.ttf")
+    fn number(_ at: Int, _ count: Int) -> Int {
+        var value = 0
+        for index in at..<(at + count) {
+            value = value * 256 + (bytes[index] as Int)
+        }
+
+        return value
+    }
+
+    let old = "Sable Test Sans".utf8.toArray()
+    let new = family.utf8.toArray()
+    require(old.count == new.count)
+    for table in 0..<number(4, 2) {
+        let record = 12 + 16 * table
+        let offset = number(record + 8, 4)
+        match String.fromUtf8Lossy(bytes[record..<record + 4]) {
+            case "OS/2" => {
+                bytes[offset + 4] = (weight >> 8) as U8
+                bytes[offset + 5] = (weight & 0xFF) as U8
+                bytes[offset + 62] = 0
+                bytes[offset + 63] = italic ? 0x01 : 0x40
+            }
+            case "name" => {
+                // In Latin-1, and in UTF-16.
+                for step in [1, 2] {
+                    var at = offset
+                    while at + old.count * step <= offset + number(record + 12, 4) {
+                        if (0..<old.count).allSatisfy({ bytes[at + $0 * step] == old[$0] }) {
+                            for index in 0..<old.count {
+                                bytes[at + index * step] = new[index]
+                            }
+                        }
+
+                        at += 1
+                    }
+                }
+            }
+            default => { }
+        }
+    }
+
+    return bytes
+}
+
+fn weight(_ fonts: DocumentFonts, _ family: String, _ asked: FontWeight, italic: Bool = false) -> Int {
+    let found = try! fonts.fonts(for: style { italic ? $0.fontFamily(family).weight(asked).italic() : $0.fontFamily(family).weight(asked) })
+    expect(found.missing.isEmpty && found.chain[0].family == family)
+    return found.chain[0].weight
+}
+
+let weights: FontWeight[] = [.Thin, .ExtraLight, .Light, .Normal, .Medium, .SemiBold, .Bold, .ExtraBold, .Black, .ExtraBlack]
+
+// CSS Fonts 4 § 5.2: 400 and 500 try each other, then lighter, then heavier;
+// below them lighter first, above them heavier first.
+@test(arguments: [
+    ("Sable Weights A", [300, 600, 900], [300, 300, 300, 300, 300, 600, 900, 900, 900, 900]),
+    ("Sable Weights B", [100, 500, 800], [100, 100, 100, 500, 500, 800, 800, 800, 800, 800]),
+    ("Sable Weights C", [400, 700], [400, 400, 400, 400, 400, 700, 700, 700, 700, 700]),
+])
+fn theNearestWeightIsFound(_ family: String, _ there: Int[], _ expected: Int[]) {
+    for value in there {
+        try! FontManager.registerFontFromBinaryData(face(family, weight: value))
+    }
+
+    let fonts = DocumentFonts(options: options())
+    expect(weights.map { weight(fonts, family, $0) } == expected, family)
+    // Without an italic, the upright of the weight.
+    expect(weights.map { weight(fonts, family, $0, italic: true) } == expected, family)
+}
+
+@test
+fn theSlantIsMatchedBeforeTheWeight() {
+    let family = "Sable Slanted 1"
+    for (value, italic) in [(300, false), (700, false), (400, true)] {
+        try! FontManager.registerFontFromBinaryData(face(family, weight: value, italic: italic))
+    }
+
+    let alone = "Sable Slanted 2"
+    try! FontManager.registerFontFromBinaryData(face(alone, weight: 500, italic: true))
+    let fonts = DocumentFonts(options: options())
+    expect(weight(fonts, family, .Bold, italic: true) == 400 && weight(fonts, family, .Bold) == 700 && weight(fonts, family, .Normal) == 300)
+    expect(weight(fonts, alone, .Normal) == 500)
 }

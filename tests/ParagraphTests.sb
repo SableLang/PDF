@@ -122,6 +122,29 @@ fn whatNoFontDrawsIsNamed() {
     expect(laid("abc").missingFamilies.isEmpty && laid("abc").unresolvedCodePoints.isEmpty)
 }
 
+// Sable Test Sans has é, and x, but no acute on its own.
+@test
+fn aLetterAndItsMarksAreInOneFont() {
+    try! FontManager.registerFontFromFile("tests/fonts/SableTestSans.ttf")
+    let sans = style { $0.fontFamily("Sable Test Sans", "Lato") }
+    let found = runs(laid([("ae\u{301}x\u{301}b", sans)]))
+    expect(found.map { $0.text!.toString() } == ["ae\u{301}", "x\u{301}", "b"], "\(found.map { $0.text!.toString() })")
+    require(found.count == 3)
+    expect(found[0].font == found[2].font && found[0].font != found[1].font)
+}
+
+@test
+fn whatIsNotSeenChangesNoFontAndIsNotMissing() {
+    try! FontManager.registerFontFromFile("tests/fonts/SableTestSans.ttf")
+    let sans = style { $0.fontFamily("Sable Test Sans", "Lato") }
+    for invisible in ["\u{200D}", "\u{FE0F}", "\u{AD}", "\u{200B}", "\u{2060}", "\u{FEFF}"] {
+        let paragraph = laid([("a\(invisible)b", sans)])
+        let fonts = runs(paragraph).map { $0.font }
+        expect(!fonts.isEmpty && fonts.allSatisfy { $0 == fonts[0] }, "\(invisible.scalars.first!)")
+        expect(paragraph.unresolvedCodePoints.isEmpty, "\(paragraph.unresolvedCodePoints)")
+    }
+}
+
 // ---- Breaking ----------------------------------------------------------------
 
 @test
