@@ -6,65 +6,107 @@ module SecondRendererTests
 // each smooths in its own way.
 
 import ConformanceDocuments
+import MuPdf
 import Pdf
+import Pdf.Layout.{ ColumnDescriptor }
 import Pdf.Operations
-import Pdf.Testing
+import Pdf.Text
 import Sable.Drawing
-import Sable.IO
 import Sable.Testing
-
-// The mean difference of a channel, of 255. A page of these is mostly
-// white, so text a point out of place is well over it.
-let tolerance: F64 = 2
-
-fn difference(_ one: Image<Rgba8>, _ other: Image<Rgba8>) -> F64 {
-    var sum = 0
-    for y in 0..<one.height {
-        for x in 0..<one.width {
-            let a = one[x, y]
-            let b = other[x, y]
-            sum += (Int(a.r) - Int(b.r)).abs() + (Int(a.g) - Int(b.g)).abs() + (Int(a.b) - Int(b.b)).abs()
-        }
-    }
-
-    return F64(sum) / F64(one.width * one.height * 3)
-}
 
 @test
 fn muPdfDrawsWhatWeDo() throws {
-    try ExternalValidator.mutool.require()
-    let document = everyElement()
-    let path = try ExternalValidator.file(document.generatePdf(), named: "everything.pdf", suite: "mutool")
+    try same(everyElement(), "everything")
+}
+
+// The document drawn by both.
+fn same(_ document: Document, _ name: String) throws {
     let settings = ImageGenerationSettings()
     settings.rasterDpi = 144
-    let ours = try document.generateImages(settings: settings)
-    for (index, page) in ours.enumerated() {
-        let drawn = "\(path)-\(index + 1).png"
-        let completed = try ExternalValidator.mutool.run(["draw", "-q", "-r", "144", "-o", drawn, path, "\(index + 1)"])
-        require(completed.succeeded, "mutool: \(completed.errors)")
-        try File.writeBytes("\(path)-\(index + 1)-ours.png", page)
-        let theirs: Image<Rgba8> = try Png.decode(File.readBytes(drawn))
-        let own: Image<Rgba8> = try Png.decode(page)
-        require(theirs.width == own.width && theirs.height == own.height, "\(theirs.width) × \(theirs.height), not \(own.width) × \(own.height)")
-        let mean = difference(own, theirs)
-        expect(mean < tolerance, "page \(index + 1) differs by \(mean) of 255")
+    try expectSame(document.generatePdf(), as: document.generateImages(settings: settings), dpi: 144, name)
+}
+
+fn page(_ build: @escaping (ColumnDescriptor) -> Void) -> Document {
+    return .create { container in
+        container.page { page in
+            page.size(420, 260)
+            page.margin(10)
+            page.content().column { column in
+                column.spacing(10)
+                build(column)
+            }
+        }
     }
 }
 
-// A page's picture, by MuPDF.
-fn picture(_ bytes: U8[], page: Int, _ name: String) throws -> U8[] {
-    let path = try ExternalValidator.file(bytes, named: "\(name).pdf", suite: "mutool")
-    let drawn = "\(path)-\(page).png"
-    let completed = try ExternalValidator.mutool.run(["draw", "-q", "-r", "72", "-o", drawn, path, "\(page)"])
-    require(completed.succeeded, "mutool: \(completed.errors)")
-    return try File.readBytes(drawn)
+// Fills and strokes, at every fifteen degrees, opaque, of one alpha and of
+// several (#17).
+@test(arguments: [2, 3, 5])
+fn gradientsAreDrawnAlike(_ stops: Int) throws {
+    let colors = [Colors.Red.medium, Colors.Yellow.medium, Colors.Blue.medium, Colors.Green.medium, Colors.Purple.medium][0..<stops].toArray()
+    let faded = colors.enumerated().map { index, color in color.withAlpha(index % 2 == 0 ? 1 : 0.2) }
+    let document = page { column in
+        for shades in [colors, colors.map { $0.withAlpha(0.5) }, faded] {
+            column.item().row { row in
+                row.spacing(10)
+                for step in 0...6 {
+                    row.fixedItem(45).height(28).backgroundLinearGradient(F32(step) * 15, shades).text("")
+                }
+            }
+
+            column.item().row { row in
+                row.spacing(10)
+                for step in 0...6 {
+                    row.fixedItem(45).height(28).border(6).borderLinearGradient(F32(step) * 15, shades).cornerRadius(8).text("")
+                }
+            }
+
+            _ = column.item().lineHorizontal(5).lineGradient(shades)
+        }
+    }
+
+    try same(document, "gradients-\(stops)")
 }
+
+// Colours that tell every corner from the others.
+fn corners(alpha: Bool = false, grey: Bool = false) -> Image<Rgba8> {
+    return Image(width: 80, height: 40) { x, y in
+        let across = (x * 3) as U8
+        let down = (y * 6) as U8
+        return Rgba8(r: across, g: grey ? across : down, b: grey ? across : 120, a: alpha ? 255 - down : 255)
+    }
+}
+
+// JPEGs as they are, in each of the EXIF orientations, and samples with alpha
+// and without (#19).
+@test
+fn imagesAreShownAlike() throws {
+    let turns: ImageOrientation[] = [.Normal, .FlippedHorizontally, .Rotated180, .FlippedVertically, .Transposed, .Rotated90, .Transversed, .Rotated270]
+    let document = page { column in
+        column.item().row { row in
+            row.spacing(5)
+            for turn in turns {
+                row.fixedItem(45).image(Jpeg.encode(corners(), quality: 95, orientation: turn)).useOriginalImage()
+            }
+        }
+
+        column.item().background(Colors.Yellow.lighten3).padding(5).row { row in
+            row.spacing(5)
+            for file in [Png.encode(corners()), Png.encode(corners(alpha: true)), Png.encode(corners(grey: true)), Png.encode(corners(alpha: true, grey: true))] {
+                row.fixedItem(90).image(file).useOriginalImage()
+            }
+        }
+    }
+
+    try same(document, "images")
+}
+
+fn picture(_ bytes: U8[], page: Int, _ name: String) throws -> Image<Rgba8> => try pictures(of: bytes, pages: page, dpi: 72, name)[page - 1]
 
 @test
 fn aLinearisedFileLooksTheSame() throws {
     let bytes = try everyElement().generatePdf()
     let linear = try DocumentOperation.load(data: bytes).linearize().save()
-    try ExternalValidator.mutool.require()
     for page in 1...2 {
         expect(try picture(bytes, page: page, "original") == try picture(linear, page: page, "linearized"), "page \(page)")
     }
@@ -77,6 +119,5 @@ fn aMergedPageLooksTheSame() throws {
     let source = "%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 200 120]/Rotate 90/Resources<</Font<</F0 4 0 R>>>>>>\nendobj\n3 0 obj\n<</Type/Page/Parent 2 0 R/Contents 5 0 R>>\nendobj\n4 0 obj\n<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>\nendobj\n5 0 obj\n<</Length \(text.utf8.count)>>stream\n\(text)\nendstream\nendobj\ntrailer\n<</Root 1 0 R>>\n%%EOF\n".utf8.toArray()
     let whole = try DocumentOperation.load(data: source).save()
     let merged = try DocumentOperation.load(data: try everyElement().generatePdf()).merge(data: source).save()
-    try ExternalValidator.mutool.require()
     expect(try picture(whole, page: 1, "inherited") == try picture(merged, page: 3, "merged"))
 }

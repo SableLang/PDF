@@ -4,6 +4,7 @@ module EmbeddedFontsTests
 // file with its fonts, the same bytes serially and in parallel, and drawn
 // by the raster back end from the same table.
 
+import MuPdf
 import Sable.Testing
 import Sable.Concurrency
 import Sable.Drawing
@@ -198,4 +199,128 @@ fn aThousandDocumentsAtOnceAreTheSameBytes() throws {
     let expected = try line("fly and fight, Ωμέγα")
     let same = (0..<1000).parallel.withDegree(16).map { _ in (try? line("fly and fight, Ωμέγα")) == expected }
     expect(!same.contains(false))
+}
+
+// ---- By other programs ----------------------------------------------------------
+
+// The test collection with its families named apart from those of the fonts
+// it is made of.
+fn pair() -> U8[] {
+    var bytes = try! File.readBytes("tests/fonts/SableTestPair.ttc")
+    let old = "Sable Test".utf8.toArray()
+    let new = "Sable Pair".utf8.toArray()
+    // In Latin-1, and in UTF-16.
+    for step in [1, 2] {
+        for at in 0..<bytes.count - old.count * step {
+            if (0..<old.count).allSatisfy({ bytes[at + $0 * step] == old[$0] }) {
+                for index in 0..<old.count {
+                    bytes[at + index * step] = new[index]
+                }
+            }
+        }
+    }
+
+    return bytes
+}
+
+// TrueType, CFF by name, CFF by CID, and the two faces of a collection.
+let faces: (String, String)[] = [("Sable Test Sans", "Plain Sans"), ("Sable Test Cff", "Plain Cff"), ("Sable Test Cid", "日本語の文字"), ("Sable Pair Sans", "Paired Sans"), ("Sable Pair Cff", "Paired Cff")]
+
+fn everyFace() throws -> U8[] {
+    for file in ["SableTestSans.ttf", "SableTestCff.otf", "SableTestCid.otf"] {
+        try FontManager.registerFontFromFile("tests/fonts/\(file)")
+    }
+
+    try FontManager.registerFontFromBinaryData(pair())
+    let document = Document.create { container in
+        container.page { page in
+            page.content().column { column in
+                for (family, text) in faces {
+                    column.item().text(text).fontFamily(family)
+                }
+            }
+        }
+    }
+
+    document.metadata.title = "Faces"
+    document.metadata.language = "en"
+    document.settings.compressDocument = false
+    document.settings.pdfAConformance = .PdfA2U
+    document.settings.pdfUaConformance = .PdfUa1
+    return try document.generatePdf()
+}
+
+@test
+fn veraPdfPassesEveryKindOfFace() throws {
+    let bytes = try everyFace()
+    // Five of them, and Lato in none of their places.
+    let written = String.fromUtf8Lossy(bytes)
+    expect(written.split("/Subtype/Type0").count == 6 && !written.contains("Lato"))
+    let path = try ExternalValidator.file(bytes, named: "faces.pdf", suite: "embedded-fonts")
+    try ExternalValidator.veraPdf.require()
+    for flavour in ["2b", "2u", "ua1"] {
+        try ExternalValidator.veraPdf.validate(path, ["--flavour", flavour, "--format", "json"]).expectPassed()
+    }
+}
+
+@test
+fn muPdfReadsTheTextOfEveryKindOfFace() throws {
+    let read = try text(of: everyFace(), "faces")
+    for (family, wanted) in faces {
+        expect(read.contains(wanted), "\(family) in \(read)")
+    }
+}
+
+@test
+fn muPdfReadsTheTextOfAFaceNotEmbedded() throws {
+    var bytes = try File.readBytes("tests/fonts/SableTestSans.ttf")
+    // OS/2's fsType, 8 bytes into the table: restricted.
+    let count = Int(bytes[5])
+    for index in 0..<count {
+        let at = 12 + index * 16
+        if .fromUtf8Lossy(bytes[at..<at + 4]) == "OS/2" {
+            bytes[Int(bytes[at + 9]) << 16 | Int(bytes[at + 10]) << 8 | Int(bytes[at + 11]) + 9] = 2
+        }
+    }
+
+    let table = FontTable()
+    let sans = try Font(bytes)
+    let handle = table.add(sans)
+    let pdf = PdfDocumentCanvas(sink: MemoryStream(), options: PdfDocumentOptions(compress: false), fonts: table)
+    pdf.beginDocument()
+    pdf.beginPage(size: SizeF(width: 200, height: 100))
+    pdf.drawingCanvas.drawGlyphRun(run("Restricted", sans, handle, at: PointF(x: 10, y: 50)))
+    try pdf.endPage()
+    try pdf.endDocument()
+    let file = String.fromUtf8Lossy(pdf.sink.bytes)
+    expect(file.contains("/Subtype/Type3") && !file.contains("/FontFile"))
+    expect(try text(of: pdf.sink.bytes, "restricted").contains("Restricted"))
+}
+
+// What is not seen in a line is not read, a hyphen shown at its end is, and
+// a ligature is its letters.
+@test
+fn muPdfReadsWhatIsSeen() throws {
+    let hidden = try line("Ser\u{AD}ver\u{200B}da\u{2060}te\u{FEFF}i end")
+    let ligatures = try line("fly and fight") { $0.enableFontFeature(FontFeatures.standardLigatures) }
+    let broken = try Document.create { container in
+        container.page { page in page.content().width(50).text("Server\u{AD}datei") }
+    }.generatePdf()
+
+    expect(try text(of: hidden, "hidden").trimmed() == "Serverdatei end")
+    expect(try text(of: ligatures, "ligatures").trimmed() == "fly and fight")
+    let lines = try text(of: broken, "broken").split("\n").map { $0.trimmed().toString() }.filter { !$0.isEmpty }
+    expect(lines == ["Server-", "datei"], "\(lines)")
+
+    // Every letter begins at a place of its own.
+    var places: String[] = []
+    for part in try text(of: hidden, format: "stext", "places").split("<char ").dropFirst(1) {
+        places.append(part.split(" x=\"")[1].split("\"")[0].toString())
+    }
+
+    let areApart = (0..<places.count).allSatisfy { index in
+        places.filter { $0 == places[index] }.count == 1
+    }
+
+    expect(places.count == 15 && areApart, "\(places)")
 }

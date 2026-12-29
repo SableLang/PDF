@@ -8,6 +8,7 @@ module ImageEmbedderTests
 // Flate samples with soft masks; ICC profiles; sharing; limits. Each file
 // is written whole and read back with Pdf.Cos.
 
+import MuPdf
 import Sable.Testing
 import Sable.Drawing
 import Sable.IO
@@ -760,5 +761,72 @@ fn aDocumentInPdfAHasNoCmykImage() throws {
         }
 
         expect(spaces == [conformance == .None ? "DeviceCMYK" : "DeviceRGB"], "\(spaces)")
+    }
+}
+
+// The colours a reader shows of the JPEGs passed through, by one that is not
+// ours: each is a flat block.
+@test
+fn muPdfShowsTheColoursOfEveryJpeg() throws {
+    // The block's components, its Adobe marker, and the least and the most of
+    // each channel shown. What a printer's cyan is on a screen, each reader
+    // has its own idea of.
+    let cases: (Int[], Int?, (Int, Int, Int), (Int, Int, Int))[] = [
+        ([100], none, (97, 97, 97), (103, 103, 103)),
+        ([150, 90, 200], none, (248, 108, 79), (254, 115, 86)),
+        ([200, 50, 100], 0, (197, 47, 97), (203, 53, 103)),
+        ([0, 255, 255, 255], 0, (0, 130, 200), (60, 255, 255)),
+        ([255, 255, 255, 0], 0, (0, 0, 0), (60, 60, 60)),
+        ([255, 255, 255, 255], 0, (250, 250, 250), (255, 255, 255)),
+        ([0, 128, 128, 0], 2, (0, 0, 0), (60, 60, 60)),
+        ([0, 128, 128, 255], 2, (250, 250, 250), (255, 255, 255)),
+    ]
+    for (index, (values, adobe, least, most)) in cases.enumerated() {
+        let output = Output()
+        _ = output.add(try output.embedder.embed(jpeg: handMade(values, adobe: adobe), into: output.writer))
+        let shown = try pictures(of: try output.file(), pages: 1, dpi: 72, "jpeg-\(index)")[0][20, 20]
+        let isRight = Int(shown.r) >= least.0 && Int(shown.g) >= least.1 && Int(shown.b) >= least.2
+            && Int(shown.r) <= most.0 && Int(shown.g) <= most.1 && Int(shown.b) <= most.2
+        expect(isRight, "\(values) of marker \(adobe:?) is shown as \(shown.r) \(shown.g) \(shown.b)")
+    }
+}
+
+// The profile's header with the rest a validator reads of it (ICC.1 7.2):
+// its size, its class and the space it converts to.
+fn classed(_ space: String, _ kind: String, _ connection: String) -> U8[] {
+    var data = profile(space)
+    data[3] = 160
+    data.replaceSubrange(12..<16, with: bytes(kind))
+    data.replaceSubrange(20..<24, with: bytes(connection))
+    return data
+}
+
+@test
+fn veraPdfPassesTheImages() throws {
+    var paths: (String, String)[] = []
+    for (conformance, flavour) in [(PdfAConformance.PdfA2B, "2b"), (.PdfA3B, "3b")] {
+        let made = Document.create { container in
+            container.page { page in
+                page.content().column { column in
+                    for file in [
+                        Png.encode(Image(width: 4, height: 4) { (x, y) in Rgba8(r: (x * 60) as U8, g: (y * 60) as U8, b: 0, a: (x * 80) as U8) }),
+                        Jpeg.encode(photo(), quality: 75, iccProfile: classed("RGB ", "mntr", "XYZ ")),
+                        handMade([30, 60, 90, 120], adobe: 0),
+                        handMade([30, 60, 90, 120], adobe: 0, extra: iccSegment(classed("CMYK", "prtr", "Lab "))),
+                    ] {
+                        column.item().width(50).image(file).useOriginalImage()
+                    }
+                }
+            }
+        }
+
+        made.settings.pdfAConformance = conformance
+        made.metadata.title = "Images"
+        paths.append((flavour, try ExternalValidator.file(made.generatePdf(), named: "images-\(flavour).pdf", suite: "image-embedder")))
+    }
+
+    try ExternalValidator.veraPdf.require()
+    for (flavour, path) in paths {
+        try ExternalValidator.veraPdf.validate(path, ["--flavour", flavour, "--format", "json"]).expectPassed()
     }
 }

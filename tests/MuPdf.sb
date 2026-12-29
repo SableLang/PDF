@@ -1,0 +1,65 @@
+module MuPdf
+
+// MuPDF's `mutool draw`, for the tests that compare what it shows of a file,
+// or reads in it, with what is meant (#4). A file is written before the
+// program is asked for, so that it is made where there is none too.
+
+import Pdf.Testing
+import Sable.Drawing
+import Sable.IO
+import Sable.Testing
+
+/// The mean difference of a channel, of 255.
+public fn difference(_ one: Image<Rgba8>, _ other: Image<Rgba8>) -> F64 {
+    var sum = 0
+    for y in 0..<one.height {
+        for x in 0..<one.width {
+            let a = one[x, y]
+            let b = other[x, y]
+            sum += (Int(a.r) - Int(b.r)).abs() + (Int(a.g) - Int(b.g)).abs() + (Int(a.b) - Int(b.b)).abs()
+        }
+    }
+
+    return F64(sum) / F64(one.width * one.height * 3)
+}
+
+/// The pictures MuPDF draws of the first pages of a file. `name` is the
+/// file's, and no other test's: they run at the same time.
+public fn pictures(of bytes: U8[], pages: Int, dpi: Int, _ name: String) throws -> Image<Rgba8>[] {
+    let path = try ExternalValidator.file(bytes, named: "\(name).pdf", suite: "mutool")
+    try ExternalValidator.mutool.require()
+    var drawn: Image<Rgba8>[] = []
+    for page in 1...pages {
+        let file = "\(path)-\(page).png"
+        let completed = try ExternalValidator.mutool.run(["draw", "-q", "-r", "\(dpi)", "-o", file, path, "\(page)"])
+        require(completed.succeeded, "mutool: \(completed.errors)")
+        drawn.append(try Png.decode(File.readBytes(file)))
+    }
+
+    return drawn
+}
+
+/// Fails unless MuPDF draws every page as the pictures, within the tolerance.
+public fn expectSame(_ bytes: U8[], as ours: U8[][], dpi: Int, tolerance: F64 = 2, _ name: String) throws {
+    // Left beside MuPDF's, to be looked at.
+    for (index, page) in ours.enumerated() {
+        _ = try ExternalValidator.file(page, named: "\(name)-\(index + 1)-ours.png", suite: "mutool")
+    }
+
+    for (index, theirs) in try pictures(of: bytes, pages: ours.count, dpi: dpi, name).enumerated() {
+        let own: Image<Rgba8> = try Png.decode(ours[index])
+        require(theirs.width == own.width && theirs.height == own.height, "\(theirs.width) × \(theirs.height), not \(own.width) × \(own.height)")
+        let mean = difference(own, theirs)
+        expect(mean < tolerance, "page \(index + 1) of \(name) differs by \(mean) of 255")
+    }
+}
+
+/// What MuPDF reads in the first page of a file: its `text`, or with
+/// `stext` each character's place.
+public fn text(of bytes: U8[], format: String = "text", _ name: String) throws -> String {
+    let path = try ExternalValidator.file(bytes, named: "\(name).pdf", suite: "mutool")
+    try ExternalValidator.mutool.require()
+    let completed = try ExternalValidator.mutool.run(["draw", "-q", "-F", format, "-o", "-", path, "1"])
+    require(completed.succeeded, "mutool: \(completed.errors)")
+    return completed.output
+}

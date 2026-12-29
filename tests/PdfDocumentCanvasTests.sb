@@ -7,12 +7,13 @@ module PdfDocumentCanvasTests
 // every file it writes read back by Pdf.Cos and, where qpdf is installed,
 // passed by `qpdf --check`.
 
+import MuPdf
 import Sable.Testing
 import Sable.Concurrency
 import Sable.Drawing
 import Sable.Math.Geometry
 import Sable.IO
-import Anbu.Draw.{ DrawRecorder, ImageTable }
+import Anbu.Draw.{ DrawRecorder, FontHandle, ImageHandle, ImageTable, PositionedGlyph }
 import Pdf.Cos
 import Pdf.Content
 import Pdf.Canvas
@@ -470,4 +471,96 @@ fn aSectionMarkIsNoAnnotation() {
     let link = CanvasMark.SectionLink(area: RectF(x: 0, y: 0, width: 1, height: 1), corners: [], name: "a", description: "to a").link!.dictionary(on: ObjectReference(number: 1), height: 10)
     expect(link.get(CosName("Contents"))!.stringValue!.textValue == "to a")
     expect(PdfDocumentCanvas<MemoryStream>.destination(page: ObjectReference(number: 2), at: PointF(x: 0.5, y: 1.25), height: 10) == .Array(CosArray([.Reference(ObjectReference(number: 2)), .name("XYZ"), .Real(0.5), .Real(8.75), .Null])))
+}
+
+// ---- Beside another renderer ---------------------------------------------------
+
+// Every command that paints, each over a part of those beside it.
+fn commands(_ canvas: any DrawingCanvas, _ pixels: ImageHandle, _ font: Font, _ handle: FontHandle) -> (() -> Void)[] {
+    let glyph = font.glyph(for: 'H')!
+    let drawn = CanvasGlyphRun(font: handle, size: 60, glyphs: [PositionedGlyph(id: U32(glyph.value), at: PointF(x: 40, y: 85))], paint: .Solid(.black), text: "H".asSubstring, clusters: [0])
+    var recorder = DrawRecorder()
+    recorder.pushLayer(opacity: 0.8, blend: .Multiply)
+    recorder.fill(rect: RectF(x: 45, y: 35, width: 30, height: 30), with: .Solid(.yellow))
+    recorder.fill(ellipseIn: RectF(x: 55, y: 45, width: 35, height: 35), with: .Solid(.red))
+    recorder.popLayer()
+    let list = recorder.list
+    return [
+        { canvas.drawRectangle(at: PointF(x: 10, y: 10), size: SizeF(width: 50, height: 50), paint: CanvasPaint(color: .blue)) },
+        { canvas.drawLine(from: PointF(x: 5, y: 30), to: PointF(x: 95, y: 70), paint: CanvasPaint(color: .rgba(1, 0, 0, 0.6), strokeWidth: 12)) },
+        { canvas.drawComplexBorder(inner: RoundedRect(RectF(x: 35, y: 25, width: 40, height: 40), radii: CornerRadii(all: 3)), outer: RoundedRect(RectF(x: 20, y: 15, width: 65, height: 60), radii: CornerRadii(all: 12)), paint: CanvasPaint(color: .green)) },
+        {
+            canvas.save()
+            canvas.clipRoundedRectangle(RoundedRect(RectF(x: 30, y: 40, width: 60, height: 50), radii: CornerRadii(all: 10)))
+            canvas.drawRectangle(at: PointF(x: 30, y: 40), size: SizeF(width: 60, height: 50), paint: CanvasPaint(CanvasPaint.linearGradient(from: PointF(x: 30, y: 0), to: PointF(x: 90, y: 0), colors: [Color.red, Color.rgba(0, 0, 1, 0.3)])))
+            canvas.restore()
+        },
+        { canvas.drawShadow(BoxShadow(box: RectF(x: 15, y: 50, width: 50, height: 30), radii: CornerRadii(all: 4), color: .rgba(0, 0, 0, 0.7), offsetX: 2, offsetY: 3, spread: 1, blur: 6)) },
+        { canvas.drawShadow(BoxShadow(box: RectF(x: 60, y: 10, width: 30, height: 50), color: .gray)) },
+        {
+            canvas.save()
+            canvas.translate(PointF(x: 30, y: 20))
+            canvas.rotate(degrees: 20)
+            canvas.clipRectangle(RectF(x: 0, y: 0, width: 45, height: 40))
+            canvas.drawImage(pixels, size: SizeF(width: 50, height: 50))
+            canvas.restore()
+        },
+        {
+            canvas.save()
+            canvas.translate(PointF(x: 25, y: 45))
+            canvas.drawSvgPath("M0 40 C10 0 20 50 50 20 Q 60 30 60 45 Z", color: .rgba(0.2, 0.4, 0.6))
+            canvas.restore()
+        },
+        {
+            canvas.save()
+            canvas.clipOverflowArea(availableSpace: RectF(x: 10, y: 60, width: 30, height: 15), requiredSpace: RectF(x: 10, y: 60, width: 70, height: 35))
+            canvas.drawOverflowArea(RectF(x: 10, y: 60, width: 70, height: 35))
+            canvas.restore()
+        },
+        { canvas.drawGlyphRun(drawn) },
+        {
+            let level = canvas.zIndex
+            canvas.draw(snapshot: PageSnapshot(layers: [LayerSnapshot(zIndex: level, list: list)]))
+        },
+    ]
+}
+
+// A page for each turn of the layers, so that each command is once at every
+// height, and one for the reverse, which puts each pair the other way too.
+fn inEveryOrder(_ document: some DocumentCanvas, _ pixels: ImageHandle, _ font: Font, _ handle: FontHandle) throws {
+    document.beginDocument()
+    let count = commands(document.drawingCanvas, pixels, font, handle).count
+    for turn in 0..<count * 2 {
+        document.beginPage(size: SizeF(width: 100, height: 100))
+        var canvas = document.drawingCanvas
+        for (index, draw) in commands(canvas, pixels, font, handle).enumerated() {
+            let place = (index + turn) % count
+            canvas.zIndex = turn < count ? place : count - 1 - place
+            draw()
+        }
+
+        try document.endPage()
+    }
+
+    try document.endDocument()
+}
+
+@test
+fn muPdfDrawsEveryCommandInEveryOrder() throws {
+    let images = ImageTable()
+    let pixels = images.add(Image(width: 50, height: 50) { (x, y) in Rgba8(r: (x * 5) as U8, g: (y * 5) as U8, b: 200, a: 200) })
+    let fonts = FontTable()
+    let font = try Font.load("tests/fonts/SableTestSans.ttf")
+    let handle = fonts.add(font)
+    let pdf = PdfDocumentCanvas(sink: MemoryStream(), images: images, fonts: fonts)
+    try inEveryOrder(pdf, pixels, font, handle)
+    let raster = ImageDocumentCanvas(rasterDpi: 144, images: images, fonts: fonts)
+    try inEveryOrder(raster, pixels, font, handle)
+    // An order that is another one looks it, by more than the tolerance.
+    let pages = raster.images.map { page -> Image<Rgba8> in try! Png.decode(page) }
+    for index in 1..<pages.count {
+        expect(difference(pages[index - 1], pages[index]) > 2, "page \(index + 1)")
+    }
+
+    try expectSame(pdf.sink.bytes, as: raster.images, dpi: 144, "every-order")
 }
