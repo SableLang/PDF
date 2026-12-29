@@ -47,6 +47,25 @@ public final class MergedDocument: DocumentSource {
     public var settings: DocumentSettings => ownSettings
 
     /// Each part numbers its pages from 1, with its own total: the default.
+    ///
+    /// ```sable
+    /// import Pdf.Testing
+    /// import Pdf.Text
+    ///
+    /// let part = Document.create { container in
+    ///     container.page { page in
+    ///         page.content().text { text in
+    ///             text.currentPageNumber()
+    ///             text.span(" of ")
+    ///             text.totalPages()
+    ///         }
+    ///     }
+    /// }
+    /// fn numbers(_ merged: MergedDocument) -> String[] => PdfInspector(bytes: try! merged.generatePdf()).pages.map { $0.text }
+    ///
+    /// assert(numbers(Document.merge(part, part).useOriginalPageNumbers()) == ["1 of 1\n", "1 of 1\n"])
+    /// assert(numbers(Document.merge(part, part).useContinuousPageNumbers()) == ["1 of 2\n", "2 of 2\n"])
+    /// ```
     @discardable
     public fn useOriginalPageNumbers() -> MergedDocument {
         continuousPageNumbers = false

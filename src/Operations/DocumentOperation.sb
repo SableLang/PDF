@@ -111,6 +111,19 @@ public final class DocumentOperation {
     ///
     /// Only the pages come, with their links: not the file's outline, names,
     /// attachments, structure or form. It must open without a password.
+    ///
+    /// ```sable
+    /// import Pdf
+    /// import Pdf.Cos
+    /// import Sable.IO
+    ///
+    /// let page = try! Document.create { container in container.page { page in page.size(PageSizes.a6) } }.generatePdf()
+    /// let directory = try! Temp.directory()
+    /// let annex = directory.path.appending("annex.pdf")
+    /// try! File.writeBytes(annex, page)
+    /// let output = try! DocumentOperation.load(data: page).mergeFile("\(annex)").mergeFile("\(annex)", pageSelector: "1").save()
+    /// assert(try! CosDocument.parse(output).pages.count == 3)
+    /// ```
     @discardable
     public fn mergeFile(_ filePath: String, pageSelector: String? = none) throws(DocumentOperationError) -> DocumentOperation {
         return merge(try FileSource.find(filePath), pageSelector)
@@ -135,6 +148,23 @@ public final class DocumentOperation {
 
     /// Pages of another file drawn under the document's: over those of the
     /// calls before, and under the page's own content.
+    ///
+    /// ```sable
+    /// import Pdf
+    /// import Pdf.Layout
+    /// import Pdf.Testing
+    /// import Pdf.Text
+    ///
+    /// let letter = try! Document.create { container in
+    ///     container.page { page in page.content().text("Dear reader") }
+    /// }.generatePdf()
+    /// let paper = try! Document.create { container in
+    ///     container.page { page in page.header().background(Colors.Grey.lighten3).height(80) }
+    /// }.generatePdf()
+    /// let output = try! DocumentOperation.load(data: letter).underlayFile(LayerConfiguration(data: paper)).save()
+    /// let page = PdfInspector(bytes: output).pages[0]
+    /// assert(page.text == "Dear reader\n" && page.operators.contains("Do"))
+    /// ```
     @discardable
     public fn underlayFile(_ configuration: LayerConfiguration) throws(DocumentOperationError) -> DocumentOperation {
         underlays.append((configuration: configuration, source: try configuration.found(), isOverlay: false))
@@ -195,6 +225,20 @@ public final class DocumentOperation {
     // ---- Attachments and metadata -------------------------------------------
 
     /// A file put in the document.
+    ///
+    /// ```sable
+    /// import Pdf
+    /// import Pdf.Cos
+    /// import Pdf.Interactive
+    /// import Sable.Time
+    ///
+    /// let invoice = try! Document.create { container in container.page { _ in } }.generatePdf()
+    /// let changed = UtcDateTime.of(year: 2026, month: 1, day: 1, hour: 0, minute: 0, second: 0)!
+    /// let data = DocumentAttachment(data: "<invoice/>".utf8.toArray(), attachmentName: "invoice.xml", modificationDate: changed, mimeType: "text/xml", relationship: .Source)
+    /// let output = try! DocumentOperation.load(data: invoice).addAttachment(data).save()
+    /// let files = try! EmbeddedFiles.read(from: CosDocument.parse(output))
+    /// assert(files.map { $0.fileName } == ["invoice.xml"])
+    /// ```
     @discardable
     public fn addAttachment(_ attachment: DocumentAttachment) throws(DocumentOperationError) -> DocumentOperation {
         var found = attachment
@@ -209,6 +253,19 @@ public final class DocumentOperation {
     /// XML put in the XMP metadata of the document, which must have some:
     /// `rdf:Description` elements, that may use the prefix `rdf` without
     /// declaring it (`XmpPacket.extend`).
+    ///
+    /// ```sable
+    /// import Pdf
+    /// import Pdf.Cos
+    /// import Pdf.Metadata
+    /// import Sable.Text
+    ///
+    /// let report = try! Document.create { container in container.page { _ in } }.generatePdf()
+    /// let more = "<rdf:Description rdf:about='' xmlns:my='https://example.com/ns#'><my:Department>Sales</my:Department></rdf:Description>"
+    /// let output = try! DocumentOperation.load(data: report).extendMetadata(more).save()
+    /// let packet = XmpPacket.read(from: try! CosDocument.parse(output))!
+    /// assert(String.fromUtf8Lossy(packet).contains("<my:Department>Sales</my:Department>"))
+    /// ```
     @discardable
     public fn extendMetadata(_ metadata: String) -> DocumentOperation {
         self.metadata.append(metadata)
@@ -267,6 +324,15 @@ public final class DocumentOperation {
     /// The file laid out for the web: a reader shows its first page before the
     /// rest has come, and asks for any other alone
     /// (`CosDocument.writeLinearized`). It is a little larger.
+    ///
+    /// ```sable
+    /// import Pdf
+    /// import Pdf.Cos
+    ///
+    /// let report = try! Document.create { container in container.page { _ in } }.generatePdf()
+    /// let output = try! DocumentOperation.load(data: report).linearize().save()
+    /// assert(try! CosDocument.parse(output).isLinearized)
+    /// ```
     @discardable
     public fn linearize() -> DocumentOperation {
         isLinearized = true

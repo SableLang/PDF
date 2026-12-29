@@ -225,6 +225,33 @@ public final class TextDescriptor {
 
     /// Adds the number of a section's first page; `123` where there is no
     /// such section, as for the three below.
+    ///
+    /// ```sable
+    /// import Pdf
+    /// import Pdf.Testing
+    ///
+    /// let document = Document.create { container in
+    ///     container.page { page in
+    ///         page.content().column { column in
+    ///             column.item().text { text in
+    ///                 text.sectionLink("Prices", sectionName: "prices")
+    ///                 text.span(", from page ")
+    ///                 text.beginPageNumberOfSection("prices")
+    ///                 text.span(" to ")
+    ///                 text.endPageNumberOfSection("prices")
+    ///             }
+    ///             column.item().pageBreak()
+    ///             column.item().section("prices").column { prices in
+    ///                 prices.item().text("Bread")
+    ///                 prices.item().pageBreak()
+    ///                 prices.item().text("Milk")
+    ///             }
+    ///         }
+    ///     }
+    /// }
+    /// let first = PdfInspector(bytes: try! document.generatePdf()).pages[0]
+    /// assert(first.text == "Prices, from page 2 to 3\n")
+    /// ```
     @discardable
     public fn beginPageNumberOfSection(_ name: String) -> TextPageNumberDescriptor => pageNumber(of: name) { section, _ in section.pageStart }
 

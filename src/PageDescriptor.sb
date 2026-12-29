@@ -109,6 +109,21 @@ public final class PageDescriptor {
     }
 
     /// The page is at most this size.
+    ///
+    /// ```sable
+    /// import Pdf.Cos
+    ///
+    /// // As tall as what is on it, from 200 points to A4.
+    /// let document = Document.create { container in
+    ///     container.page { page in
+    ///         page.minSize(PageSize(595, 200))
+    ///         page.maxSize(PageSizes.a4)
+    ///         _ = page.content().height(300)
+    ///     }
+    /// }
+    /// let box = (try! CosDocument.parse(document.generatePdf())).pages[0].mediaBox
+    /// assert(box[3] == .Integer(300))
+    /// ```
     public fn maxSize(_ size: PageSize) {
         page.maxSize = size
     }
@@ -225,6 +240,19 @@ public final class PageDescriptor {
 
     /// The slot drawn over everything, the size of the page, on every page:
     /// a watermark.
+    ///
+    /// ```sable
+    /// import Pdf
+    /// import Pdf.Text
+    ///
+    /// let document = Document.create { container in
+    ///     container.page { page in
+    ///         page.content().text("The figures so far")
+    ///         page.foreground().alignCenter().alignMiddle().text("DRAFT").fontSize(90).fontColor(Colors.Red.lighten4)
+    ///     }
+    /// }
+    /// assert(try! document.generatePdf().count > 0)
+    /// ```
     public fn foreground() -> Container {
         return slot("Foreground", page.foreground)
     }
