@@ -1,10 +1,8 @@
 module Pdf.Svg
 
 import Pdf.Layout
-import Sable.IO.Compression
-import Sable.Drawing.{ SvgDocument, SvgLength, SvgOptions }
+import Sable.Drawing.{ SvgDocument, SvgLength }
 import Sable.IO
-import Sable.Serialize.Xml
 import Sable.Text
 
 /// An SVG picture to put in documents with `Container.svg(_:)` (QuestPDF
@@ -32,19 +30,12 @@ public final class SvgImage: Sendable {
     /// The document parsed.
     package let document: SvgDocument
 
-    // The text, kept only where the document must be read again for each
-    // space (`document(in:)`).
-    let source: U8[]?
-
     init(bytes: U8[]) throws(DocumentError) {
         do {
             document = try .parse(bytes: bytes)
         } catch {
             throw .Compose(message: SvgImage.undecodable)
         }
-
-        let size = document.size
-        source = size.viewBox == none && (size.width.unit == .Percent || size.height.unit == .Percent) ? bytes : none
     }
 
     /// The SVG of a text (QuestPDF `FromText`). One that is no SVG is an
@@ -83,29 +74,6 @@ public final class SvgImage: Sendable {
     /// the space, so that it fills it whatever its unit.
     package fn viewport(in space: Size) -> Size {
         return Size(width: SvgImage.side(document.size.width, in: space.width), height: SvgImage.side(document.size.height, in: space.height))
-    }
-
-    /// The document to draw at a viewport's size. One without a view box whose
-    /// side is a percentage is read again with the viewport as its size:
-    /// Sable's renderer takes such a side for 100 units, not for the space's.
-    package fn document(in viewport: Size) -> SvgDocument {
-        guard let bytes = source else {
-            return document
-        }
-
-        do {
-            var text = bytes
-            if bytes.count > 2 && bytes[0] == 0x1F && bytes[1] == 0x8B {
-                text = try Gzip.decompress(bytes, limits: DecompressionLimits(maximumLength: SvgOptions().maxDecompressedLength))
-            }
-
-            let xml = try Xml.parse(bytes: text, SvgOptions().xml)
-            xml.root.setAttribute("width", "\(viewport.width)")
-            xml.root.setAttribute("height", "\(viewport.height)")
-            return try .parse(try Xml.print(xml))
-        } catch {
-            return document
-        }
     }
 
     static fn side(_ length: SvgLength, in space: F32) -> F32 {
