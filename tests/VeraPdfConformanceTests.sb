@@ -49,6 +49,20 @@ fn pdfUa() throws {
     try judge("ua1", flavours: ["ua1"]) { settings in settings.pdfUaConformance = .PdfUa1 }
 }
 
+// With a classic table, and no object streams (#12).
+@test
+fn anUncompressedDocument() throws {
+    try judge("2b-plain", flavours: ["2b"]) { settings in
+        settings.pdfAConformance = .PdfA2B
+        settings.compressDocument = false
+    }
+
+    try judge("ua1-plain", flavours: ["ua1"]) { settings in
+        settings.pdfUaConformance = .PdfUa1
+        settings.compressDocument = false
+    }
+}
+
 @test
 fn pdfAAndPdfUaAtOnce() throws {
     try judge("3a-ua1", flavours: ["3a", "ua1"]) { settings in

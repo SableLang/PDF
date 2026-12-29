@@ -545,6 +545,90 @@ fn offsetsAndNumbersPastWhatIsThereDoNotTrap() {
     _ = try? CosDocument.parse(builder.data, options: strict())
 }
 
+// The plain file, its cross-reference stream's fields of the widths given
+// and its entries in two subsections, without object 0's.
+fn withWidths(_ widths: Int[]) -> U8[] {
+    var builder = Builder(header: "%PDF-1.5\n")
+    builder.object(1, catalog)
+    builder.object(2, pages)
+    builder.object(3, page)
+    builder.stream(4, "", bytes("q Q"))
+    let at = builder.data.count
+    var rows: U8[] = []
+    for offset in [builder.offsets[1]!, builder.offsets[2]!, builder.offsets[4]!, at, builder.offsets[3]!] {
+        for (width, value) in [(widths[0], 1), (widths[1], offset), (widths[2], 0)] {
+            for place in 0..<width {
+                let shift = (width - 1 - place) * 8
+                rows.append(shift > 24 ? 0 : (value >> shift & 0xFF) as U8)
+            }
+        }
+    }
+
+    builder.stream(5, "/Type/XRef/W[\(widths[0]) \(widths[1]) \(widths[2])]/Size 6/Index[1 2 4 2 3 1]/Root 1 0 R", rows)
+    builder.raw("startxref\n\(at)\n%%EOF\n")
+    return builder.data
+}
+
+@test
+fn fieldsOfEveryWidthAreRead() throws {
+    // A type of no width is 1, a generation of none 0 (7.5.8.2).
+    for type in [0, 1, 2] {
+        for offset in [2, 3, 4, 8] {
+            for generation in [0, 1, 2] {
+                let document = try CosDocument.parse(withWidths([type, offset, generation]), options: strict())
+                let name = "/W[\(type) \(offset) \(generation)]"
+                expect(document.warnings.isEmpty, "\(name): \(messages(document))")
+                expect(document.objects.count == 4 && document.pages.count == 1, name)
+                expect(try document.resolve(reference(4))!.streamValue!.decodedData() == bytes("q Q"), name)
+            }
+        }
+    }
+}
+
+// Two object streams, the second extending the first (7.5.7).
+fn extended() -> Builder {
+    var builder = Builder(header: "%PDF-1.5\n")
+    let (older, first) = objectStream([(1, catalog), (2, pages)])
+    builder.stream(5, "/Type/ObjStm/N 2/First \(first)", older)
+    let (newer, second) = objectStream([(3, page)])
+    builder.stream(6, "/Type/ObjStm/N 1/First \(second)/Extends 5 0 R", newer)
+    builder.stream(4, "", bytes("q Q"))
+    builder.xrefStream(7, [(0, 0, 65535), (2, 5, 0), (2, 5, 1), (2, 6, 0), (1, builder.offsets[4]!, 0), (1, builder.offsets[5]!, 0), (1, builder.offsets[6]!, 0), (1, builder.data.count, 0)], trailer: "/Size 8/Root 1 0 R")
+    return builder
+}
+
+@test
+fn anObjectStreamThatExtendsAnotherIsRead() throws {
+    let document = try CosDocument.parse(extended().data, options: strict())
+    expect(document.warnings.isEmpty, "\(messages(document))")
+    expect(document.objects.count == 4 && document.pages.count == 1 && document.pages[0].reference == reference(3))
+    // And found again where the cross-reference stream is not.
+    let repaired = try CosDocument.parse(replaced(extended().data, "startxref", "startxxxx"))
+    expect(repaired.pages.count == 1 && repaired.pages[0].reference == reference(3))
+    // One that extends itself, or what is not there, is read all the same.
+    for other in ["6 0 R", "9 0 R"] {
+        let odd = try CosDocument.parse(replaced(extended().data, "/Extends 5 0 R", "/Extends \(other)"))
+        expect(odd.pages.count == 1, other)
+    }
+}
+
+@test
+fn aPrevChainOfBothFormsIsRead() throws {
+    // A table, a stream over it, and a table over both.
+    var builder = plain(header: "%PDF-1.5\n")
+    builder.object(3, "<</Type/Page/Parent 2 0 R/MediaBox[0 0 20 20]/Contents 4 0 R>>")
+    let at = builder.data.count
+    builder.xrefStream(5, [(1, builder.offsets[3]!, 0), (0, 0, 0), (1, at, 0)], trailer: "/Size 6/Root 1 0 R", first: 3)
+    let two = try CosDocument.parse(builder.data, options: strict())
+    expect(two.pages[0].mediaBox[2] == .Integer(20) && two.resolve(reference(4)) == none)
+    builder.stream(4, "", bytes("q Q"))
+    builder.table([(4, builder.offsets[4])], trailer: "/Size 6/Root 1 0 R")
+    let three = try CosDocument.parse(builder.data, options: strict())
+    expect(three.warnings.isEmpty, "\(messages(three))")
+    expect(three.pages[0].mediaBox[2] == .Integer(20) && three.catalog != none)
+    expect(try three.resolve(reference(4))!.streamValue!.decodedData() == bytes("q Q"))
+}
+
 @test
 fn hybridFilesReadTheHiddenStreamBeforePrev() throws {
     // A table that has the catalog and contents in use and the page tree
@@ -1320,7 +1404,7 @@ fn parseEverything(_ data: U8[]) {
 }
 
 fn seeds() -> U8[][] {
-    return [plain().data, updated().data, compressed().data, compressed(compress: false).data, withObject3("3 0 obj\n<</Length 3>>\nstream\nabcdef\nendstream\nendobj\n")]
+    return [plain().data, updated().data, compressed().data, compressed(compress: false).data, extended().data, withWidths([0, 2, 0]), withObject3("3 0 obj\n<</Length 3>>\nstream\nabcdef\nendstream\nendobj\n")]
 }
 
 @fuzz

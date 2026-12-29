@@ -223,6 +223,16 @@ fn anEncryptedFileIsLinearisedToo() {
     }
 }
 
+// So neither its catalog, its parameters nor a page is in one.
+@test
+fn noObjectIsInAnObjectStream() {
+    for options in [CosWriteOptions(), CosWriteOptions(crossReference: .Stream, objectStreams: true)] {
+        let bytes = linearized(file(5), options)
+        check(bytes)
+        expect(!String.fromUtf8Lossy(bytes).contains("/ObjStm"))
+    }
+}
+
 @test
 fn theSameDocumentGivesTheSameBytes() {
     expect(linearized(file(5)) == linearized(file(5)))
