@@ -545,6 +545,20 @@ fn inEveryOrder(_ document: some DocumentCanvas, _ pixels: ImageHandle, _ font: 
     try document.endDocument()
 }
 
+// Alpha changes apart from the colour, as in the PDF: half of the way from
+// red to a blue that is not seen is purple at a half.
+@test
+fn aGradientThatFadesKeepsItsColours() throws {
+    let raster = ImageDocumentCanvas(rasterDpi: 72)
+    raster.beginDocument()
+    raster.beginPage(size: SizeF(width: 100, height: 10))
+    raster.drawingCanvas.drawRectangle(at: .zero, size: SizeF(width: 100, height: 10), paint: CanvasPaint(CanvasPaint.linearGradient(from: .zero, to: PointF(x: 100, y: 0), colors: [Color.rgba(1, 0, 0, 1), Color.rgba(0, 0, 1, 0)])))
+    try raster.endPage()
+    let page: Image<Rgba8> = try Png.decode(raster.images[0])
+    let middle = page[50, 5]
+    expect((Int(middle.r) - 191).abs() < 4 && (Int(middle.g) - 128).abs() < 4 && (Int(middle.b) - 191).abs() < 4, "\(middle.r) \(middle.g) \(middle.b)")
+}
+
 @test
 fn muPdfDrawsEveryCommandInEveryOrder() throws {
     let images = ImageTable()

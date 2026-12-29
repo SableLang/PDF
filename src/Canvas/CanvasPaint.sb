@@ -61,6 +61,9 @@ public struct CanvasPaint {
     /// The gradient QuestPDF builds (`SetLinearGradient`): from `start` to
     /// `end`, the colours spaced evenly along it, the first at 0 and the
     /// last at 1, for QuestPDF passes no offsets. One colour is that colour.
+    /// Between two colours their alpha changes apart from their red, green
+    /// and blue, as in a PDF's shading under its soft mask and in an SVG's
+    /// gradient, so that a page looks the same in each output.
     ///
     /// ```sable
     /// let paint = CanvasPaint.linearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 10, y: 0), colors: [Color.red, Color.green, Color.blue])
@@ -82,6 +85,6 @@ public struct CanvasPaint {
             stops.append(GradientStop(F32(index) / last, colors[index]))
         }
 
-        return .Linear(LinearGradient(from: start, to: end, stops: stops))
+        return .Linear(LinearGradient(from: start, to: end, stops: stops, interpolation: .Straight))
     }
 }
