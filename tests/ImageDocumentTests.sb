@@ -4,6 +4,7 @@ module ImageDocumentTests
 // inside a text, pixels in image output, and a broken one's error (#20, #49;
 // QuestPDF.UnitTests ImageTests' document cases).
 
+import Sable.Concurrency
 import Sable.Testing
 import Sable.Drawing.{ Jpeg, Png, Qoi, Rgba8 }
 import Sable.Drawing as Drawing
@@ -45,6 +46,19 @@ fn aSharedImageIsInTheFileOnce() {
     }
 
     expect(ten < one + 2000, "\(one) and \(ten)")
+}
+
+@test
+fn sixteenDocumentsAtOnceShareAnImage() {
+    let image = try! Image.fromBinaryData(photo(600, 400))
+    let threads = (0..<16).map { _ in
+        Thread.spawn { bytes { $0.width(100).image(image) } }
+    }
+
+    let alone = bytes { $0.width(100).image(image) }
+    for thread in threads {
+        expect(thread.join() == alone)
+    }
 }
 
 @test

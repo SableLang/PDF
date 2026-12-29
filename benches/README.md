@@ -22,7 +22,8 @@ sable bench TablesBench
 | `canvas-record` | recording a page of 331 commands, and that it allocates nothing |
 | `text-massive` | a book of 170 KB as one text: breaking its paragraphs into lines, and paging it |
 | `text-many` | the same book with a text for each of its lines, in a column: what an element costs |
-| `images` | three photographs of 1500 × 2000 pixels at three sizes: decoding, resampling, encoding |
+| `images` | three photographs of 1500 × 2000 pixels at three sizes: decoding, resampling, encoding; and one of 4000 × 3000 drawn 5 × 4 cm large |
+| `object-streams` | writing a tagged document of 100 pages with object streams |
 | `tables` | 1,000 rows of 8 columns with a header on every page and cells over two rows; 200 rows of 50 columns |
 
 `book/` is not a benchmark but what they share: the book, the settings and
@@ -47,6 +48,26 @@ measured (#8).
 | `ImagesBench.threePhotographs` | 163 ms | 3 |
 | `TablesBench.aThousandRows` | 592 ms | 34 |
 | `TablesBench.fiftyColumns` | 323 ms | 4 |
+
+2026-12-29, the same machine, Sable 0.29.0:
+
+| Benchmark | Time | Pages |
+|---|---|---|
+| `ObjectStreamsBench.aHundredTaggedPages` | 2.8 ms | 100 |
+| `ImagesBench.aLargePhotographDrawnSmall` | 197 ms | 1 |
+
+## Sizes
+
+What these two are for is the size of a file, which their checks give
+beside that of the file made the other way (`--json` prints them), measured
+the same day:
+
+| Document | Bytes | The other way | Share |
+|---|---|---|---|
+| 100 tagged pages, with object streams, against a table and none (#12) | 94,539 | 324,716 | 29% |
+| A 4000 × 3000 JPEG at 5 × 4 cm and 288 dots an inch, against `useOriginalImage()` (#20) | 15,648 | 1,032,639 | 1.5% |
+
+Both documents of each pair are compressed.
 
 QuestPDF's own numbers have not been taken: that needs .NET and its package,
 which this repository does not use.

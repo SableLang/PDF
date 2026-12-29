@@ -17,14 +17,14 @@ import BenchBook
 import Pdf
 import Pdf.Cos
 
-fn photograph(seed: U64) -> U8[] {
+fn photograph(seed: U64, width: Int = 1500, height: Int = 2000) -> U8[] {
     var generator = Pcg64(seed: seed)
     let phase = F32(seed)
-    var picture = Picture(width: 1500, height: 2000, fill: Rgba8(r: 0, g: 0, b: 0))
-    for y in 0..<2000 {
-        for x in 0..<1500 {
-            let u = F32(x) / 1500
-            let v = F32(y) / 2000
+    var picture = Picture(width: width, height: height, fill: Rgba8(r: 0, g: 0, b: 0))
+    for y in 0..<height {
+        for x in 0..<width {
+            let u = F32(x) / F32(width)
+            let v = F32(y) / F32(height)
             // A dark shape before a bright ground.
             let isShape = (u - 0.5) * (u - 0.5) + (v - 0.6) * (v - 0.6) < 0.06
             let light: F32 = isShape ? 0.35 : 0.8
@@ -64,4 +64,29 @@ fn threePhotographs(_ b: Bencher) {
     b.itemsPerIteration = pages
     let length = b.iterate { (try! document.generatePdf()).count }
     b.check("\(pages) pages, \(length) bytes")
+}
+
+/// A photograph of 4000 × 3000 pixels drawn 5 × 4 cm large at 288 dots an
+/// inch (#20). Its check has the length of the file, and that of the one with
+/// the photograph as it is.
+@bench
+fn aLargePhotographDrawnSmall(_ b: Bencher) {
+    prepare()
+    let photograph = photograph(seed: 1, width: 4000, height: 3000)
+    fn document(isOriginal: Bool) -> Document {
+        return dated(.create { container in
+            container.page { page in
+                page.size(PageSizes.a4)
+                let image = page.content().width(5.cm()).height(4.cm()).image(photograph).fitArea()
+                if isOriginal {
+                    image.useOriginalImage()
+                }
+            }
+        })
+    }
+
+    let small = document(isOriginal: false)
+    let original = (try! document(isOriginal: true).generatePdf()).count
+    let length = b.iterate { (try! small.generatePdf()).count }
+    b.check("\(length) bytes, \(original) with the original")
 }

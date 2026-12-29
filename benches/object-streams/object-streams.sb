@@ -1,0 +1,49 @@
+module ObjectStreamsBench
+
+// A tagged document of 100 pages, most of whose objects are its structure's
+// small ones (#12): what writing it costs, and how much smaller object streams
+// (ISO 32000-2, 7.5.7) make the file.
+
+import Sable.IO
+import Sable.Testing
+import BenchBook
+import Pdf
+import Pdf.Cos
+import Pdf.Text
+
+fn length(_ document: CosDocument, _ options: CosWriteOptions) -> Int {
+    var output = MemoryStream()
+    try! document.write(to: &output, options: options)
+    return output.bytes.count
+}
+
+/// The document written with object streams. Its check has the length of the
+/// file, and that of the one with a table and none, compressed as well.
+@bench
+fn aHundredTaggedPages(_ b: Bencher) {
+    prepare()
+    let settings = DocumentSettings()
+    settings.pdfUaConformance = .PdfUa1
+    let document = dated(.create { container in
+        for number in 1...100 {
+            container.page { page in
+                page.size(PageSizes.a4)
+                page.margin(40)
+                page.content().column { column in
+                    column.item().semanticHeading1().text("Page \(number)")
+                    for line in 1...20 {
+                        column.item().semanticParagraph().text("Paragraph \(line) of page \(number)")
+                    }
+                }
+            }
+        }
+    }).withSettings(settings)
+
+    document.metadata.title = "A hundred pages"
+    document.metadata.language = "en"
+    let parsed = try! CosDocument.parse(document.generatePdf())
+    let plain = length(parsed, CosWriteOptions(crossReference: .Table, objectStreams: false))
+    let packed = b.iterate { length(parsed, CosWriteOptions()) }
+    b.itemsPerIteration = parsed.pages.count
+    b.check("\(parsed.pages.count) pages, \(packed) bytes, \(plain) without object streams")
+}

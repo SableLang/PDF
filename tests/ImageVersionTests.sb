@@ -49,6 +49,16 @@ fn whatIsNoImageIsRefusedAtOnce() {
 }
 
 @test
+fn aHeaderCutShortIsRefusedInEveryFormat() {
+    let image = picture(12, 8)
+    for file in [Png.encode(image), Jpeg.encode(image), Bmp.encode(image), WebP.encode(image), Gif.encode(image), Tiff.encode(image), Qoi.encode(image), Ico.encode([image])] {
+        for count in [2, 5, 8] {
+            expect(message { () throws(ImageError) in try ImageVersion(file[0..<count].toArray()) } != "none", "\(count) bytes of \(try! ImageVersion(file).info.format)")
+        }
+    }
+}
+
+@test
 fn aBrokenBodyIsRefusedWhenItsPixelsAreAsked() {
     // A QOI file's header, and not all of its pixels.
     let version = try! ImageVersion(Qoi.encode(picture(60, 60))[0..<40].toArray())
