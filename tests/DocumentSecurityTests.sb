@@ -6,7 +6,9 @@ module DocumentSecurityTests
 // wrong passwords; what is and is not encrypted (ISO 32000-2 7.6.2); the
 // metadata stream left readable (7.6.5); the version and extension level
 // raised; and the encrypted fixtures of tests/data/security, one per
-// revision (and both methods of revision 4), which are #14's.
+// revision (and both methods of revision 4), which are #14's; and the same
+// document encrypted by qpdf, with the values it and Python's hashes find on
+// the way to the key (tools/conformance/security).
 
 import Sable.Testing
 import Sable.Text
@@ -445,5 +447,121 @@ fn aFileIsOpenedFromItsPath() throws {
     try check(read)
     expectThrows(saying: "the password was not accepted as the user or the owner password") {
         _ = try CosDocument.open("tests/data/security/r4-aes.pdf", password: "nope")
+    }
+}
+
+// ---- Encrypted by qpdf ------------------------------------------------------
+
+// tools/conformance/security/fixtures.sh: the revision, /P, and the file key
+// `qpdf --show-encryption-key` gives.
+fn byQpdf() -> (String, SecurityRevision, I32, String)[] {
+    return [
+        ("r2", .R2, -12, "4b03185adf"),
+        ("r3", .R3, -2056, "fa71e5d43ef80f575b47c7308e111608"),
+        ("r4-rc4", .R4, -36, "7cee25c7446dfa6abca7453ef6bd0d5d"),
+        ("r4-aes", .R4, -1028, "45da57333aa43457d257be49e33910e1"),
+        ("r5", .R5, -260, "e7939e83f16323f517f3242e25f7eebec7924b98e55640e994c49a7b38bf8508"),
+        ("r6", .R6, -20, "7d98d173b54d72fd6da307bba1347239391c91b4db1d64f8e77051bfac02a3e1"),
+        ("r6-clear", .R6, -4, "6e13eeb4189efe6397f8f2ffde25487e3d941e553d2c67f029c1c09d8754b947"),
+    ]
+}
+
+@test
+fn whatQpdfEncryptedOpensWithEitherPasswordAndNoOther() throws {
+    for (name, revision, permissions, key) in byQpdf() {
+        let file = try File.readBytes("tests/data/security/qpdf-\(name).pdf")
+        for (password, isOwner) in [("user", false), ("owner", true)] {
+            let read = try CosDocument.parse(file, password: password)
+            try check(read)
+            let security = require(read.security as? StandardSecurityHandler)
+            expect(security.revision == revision && security.isOwner == isOwner && security.permissionBits == permissions, name)
+            if key.utf8.count < 64 {
+                // Those of revisions 5 and 6 are in the steps below.
+                let identifier = require(read.trailer.array(CosName("ID"), resolver: read)?[0].stringValue).bytes
+                let owner = require(security.dictionary.string(CosName("O"))).bytes
+                let found = StandardAlgorithms.fileKey(password: "user".utf8.toArray(), owner: owner, permissions: permissions, fileIdentifier: identifier, revision: revision, length: key.utf8.count / 2, encryptMetadata: true)
+                expect(found == hex(key), name)
+            }
+
+            expect(read.warnings.isEmpty && security.warnings.isEmpty, "\(name): \(read.warnings) \(security.warnings)")
+        }
+
+        expectThrows(saying: "the password was not accepted as the user or the owner password") {
+            _ = try CosDocument.parse(file, password: "wrong")
+        }
+
+        expect(String.fromUtf8Lossy(file).contains("Plain metadata") == (name == "r6-clear"), name)
+    }
+}
+
+// What is on the way from a password to the key (Algorithms 2.A, 2.B and
+// 13), as steps.py works it out.
+struct Steps {
+    let name: String
+    let userHash: String
+    let userKey: String
+    let ownerHash: String
+    let ownerKey: String
+    let fileKey: String
+    let perms: String
+}
+
+fn steps() -> Steps[] {
+    return [
+        Steps {
+            name: "r5",
+            userHash: "8f800f99b0793e14fa12a7cce32f29a92183f627d9ae7ba4e3d532d874011ab1",
+            userKey: "5611820f08aa5bb68e9e37312b017d1fe81d74f06fae5f573faa3333a7b44d19",
+            ownerHash: "8f624527072a03e28562a6fb9d0d3ee41222cc153f5af6e0ae64bdfaae9e55c9",
+            ownerKey: "b90c7f590656fec1b13c3469d6ad2c03b535597a2cd95926f49a25db843feb25",
+            fileKey: "e7939e83f16323f517f3242e25f7eebec7924b98e55640e994c49a7b38bf8508",
+            perms: "fcfeffffffffffff546164627bd2d8a9",
+        },
+        Steps {
+            name: "r6",
+            userHash: "deff57484b65d9c7f062fd29b9d7b47f9669e5300804917061a506e0cad20f6f",
+            userKey: "788e65abdcd96e0223b53c53ebf2fbeac7e9f8cf951efc891f8a7d5ac0b7b2eb",
+            ownerHash: "6784664ff9cb962144874b405b677a0cadc9164c1000ecb1c7654068561d3dbb",
+            ownerKey: "ccaa97ead07b8fe654445eba56e51f58d79e7239a420380675ef8773d67cd8e6",
+            fileKey: "7d98d173b54d72fd6da307bba1347239391c91b4db1d64f8e77051bfac02a3e1",
+            perms: "ecffffffffffffff5461646201ccec75",
+        },
+        Steps {
+            name: "r6-clear",
+            userHash: "5052a2f70d3fa93739aeb2901e3a6442b8ba4bafe7a1122f5a1e79c776bf91d5",
+            userKey: "980cf367d869860c09b01613f4d3a81c295275659c56956f3ec96890664ae07f",
+            ownerHash: "fc24940c1eab2d53c41060c2d3a90e0be6e82a735a5ee0e21c7496f752645c30",
+            ownerKey: "5b386a959ee6756c4ae54dd9de7a251c89df5ac63e55fc9d484ba1bbf1ab78cd",
+            fileKey: "6e13eeb4189efe6397f8f2ffde25487e3d941e553d2c67f029c1c09d8754b947",
+            perms: "fcffffffffffffff4661646207ee56be",
+        },
+    ]
+}
+
+@test
+fn eachStepToTheKeyOfQpdfsFilesIsAsKnown() throws {
+    for known in steps() {
+        let read = try CosDocument.parse(File.readBytes("tests/data/security/qpdf-\(known.name).pdf"), password: "user")
+        let security = require(read.security as? StandardSecurityHandler)
+        let entry = { (key: String) in require(security.dictionary.string(CosName(key))).bytes }
+        let (u, o) = (entry("U"), entry("O"))
+        let (user, owner) = ("user".utf8.toArray(), "owner".utf8.toArray())
+        let revision = security.revision
+        expect(StandardAlgorithms.hash(password: user, salt: u[32..<40], userData: [], revision: revision) == hex(known.userHash), known.name)
+        expect(u[0..<32].toArray() == hex(known.userHash), known.name)
+        let userKey = StandardAlgorithms.hash(password: user, salt: u[40..<48], userData: [], revision: revision)
+        expect(userKey == hex(known.userKey), known.name)
+        expect(StandardAlgorithms.aes256(decrypt: entry("UE"), key: userKey) == hex(known.fileKey), known.name)
+        expect(StandardAlgorithms.hash(password: owner, salt: o[32..<40], userData: u[0..<48], revision: revision) == hex(known.ownerHash), known.name)
+        expect(o[0..<32].toArray() == hex(known.ownerHash), known.name)
+        let ownerKey = StandardAlgorithms.hash(password: owner, salt: o[40..<48], userData: u[0..<48], revision: revision)
+        expect(ownerKey == hex(known.ownerKey), known.name)
+        expect(StandardAlgorithms.aes256(decrypt: entry("OE"), key: ownerKey) == hex(known.fileKey), known.name)
+        // The four bytes at the end are any.
+        let perms = hex(known.perms)
+        let isMetadataEncrypted = perms[8] == 0x54
+        expect(isMetadataEncrypted == (known.name != "r6-clear"), known.name)
+        expect(StandardAlgorithms.perms(permissions: security.permissionBits, encryptMetadata: isMetadataEncrypted, fileKey: hex(known.fileKey), filler: perms[12..<16]) == entry("Perms"), known.name)
+        expect(StandardAlgorithms.permsAgree(entry("Perms"), fileKey: hex(known.fileKey), permissions: security.permissionBits, encryptMetadata: isMetadataEncrypted), known.name)
     }
 }

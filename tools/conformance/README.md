@@ -89,6 +89,7 @@ What each validator judges today:
 | qpdf | pages whose content streams Pdf.Content's `ContentWriter` wrote | `QpdfConformanceTests`, `ContentWriterTests` |
 | qpdf | what the operations write, linearised files included (`--check-linearization`), and the examples' files | `DocumentOperationTests`, `LinearizedLayoutTests`, the examples' tests |
 | qpdf | encryption both ways: every choice of permissions of each class, with `--show-encryption`; and files qpdf encrypts at revisions 2 to 6, opened and decrypted here | `QpdfEncryptionTests` |
+| qpdf | files it encrypted at every revision, committed (`security/fixtures.sh`), with the key it finds and the steps to it worked out apart from this library (`security/steps.py`) | `DocumentSecurityTests` |
 | qpdf and mutool | overlays and underlays beside qpdf's of the same job: which page is where, in what order, in every combination of boxes and `/Rotate`; mutool draws both. The page's own content is expected to stay in place, which qpdf 12.4.2 moves where a page's TrimBox or CropBox and its MediaBox have different middles | `QpdfLayerTests` |
 | veraPDF | every document of `tests/ConformanceCase.sb` (QuestPDF's conformance documents, and one of everything) at PDF/A-2a, 2b, 2u, 3a, 3b, 3u, PDF/UA-1, and PDF/A-3a with PDF/UA-1; and the Factur-X example, with PDF/UA-1 too | `VeraPdfConformanceTests`, `examples/factur-x` |
 | Mustang | the Factur-X example, made in one pass, with PDF/UA-1 too, and in steps | `examples/factur-x` |

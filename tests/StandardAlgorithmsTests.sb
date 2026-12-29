@@ -11,6 +11,7 @@ module StandardAlgorithmsTests
 // were computed once by an independent implementation over Python's
 // `cryptography` and `hashlib`, which reproduces pdf.js's values too.
 
+import Sable.Crypto.{ Insecure }
 import Sable.Testing
 import Sable.Text
 import Pdf.Cos
@@ -175,4 +176,18 @@ fn perms() {
 fn littleEndian() {
     expect(StandardAlgorithms.littleEndian(-4) == [0xFC, 0xFF, 0xFF, 0xFF])
     expect(StandardAlgorithms.littleEndian(0x01020304) == [4, 3, 2, 1])
+}
+
+// RFC 6229 section 2, for the two lengths of key that are written: the
+// stream at 0, at 16 and at 4096.
+@test
+fn rc4IsAsRfc6229Says() throws {
+    for (key, first, second, last) in [
+        ("0102030405", "b2396305f03dc027ccc3524a0a1118a8", "6982944f18fc82d589c403a47a0d0919", "ff25b58995996707e51fbdf08b34d875"),
+        ("0102030405060708090a0b0c0d0e0f10", "9ac7cc9a609d1ef7b2932899cde41b97", "5248c4959014126a6e8a84f11d1a9e1c", "a36a4c301ae8ac13610ccbc12256cacc"),
+    ] {
+        var cipher = try Insecure.Rc4(key: hex(key))
+        let stream = cipher.process(U8[](repeating: 0, count: 4112))
+        expect(stream[0..<16].toArray() == hex(first) && stream[16..<32].toArray() == hex(second) && stream[4096..<4112].toArray() == hex(last), key)
+    }
 }
