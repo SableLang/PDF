@@ -5,6 +5,11 @@ module QpdfLayerTests
 // its points comes to be, whatever boxes and turns the two pages have. The
 // two files are written differently, so what is compared is what their
 // content does; mutool, where it is, draws both as well.
+//
+// In one thing qpdf (12.4.2) is not followed: it draws the page's own content
+// as a form of the page's TrimBox (or CropBox) put in the middle of its
+// MediaBox, so where the two boxes have different middles the content of the
+// page moves. Here it stays where it was, and that is what is expected of it.
 
 import Pdf.Content
 import Pdf.Cos
@@ -20,13 +25,14 @@ import Sable.Text
 let suite = "qpdf-layers"
 
 // A file of pages, each with the entries given, that draws a bar and a
-// square whose sizes tell the page: number + index.
-fn file(_ number: Int, _ pages: String[]) -> U8[] {
+// square whose sizes tell the page: number + index. Pages with a CropBox are
+// left blank where it is asked.
+fn file(_ number: Int, _ pages: String[], blankWhereCropped: Bool = false) -> U8[] {
     var kids = ""
     var objects = ""
     for (index, entries) in pages.enumerated() {
         let mark = number + index
-        let text = "0.8 0.2 0.\(index + 1) rg \(mark) 3 9 4 re f 0 0 1 rg 5 5 6 14 re f"
+        let text = blankWhereCropped && entries.contains("/CropBox") ? "" : "0.8 0.2 0.\(index + 1) rg \(mark) 3 9 4 re f 0 0 1 rg 5 5 6 14 re f"
         kids += "\(index * 2 + 10) 0 R "
         objects += "\(index * 2 + 10) 0 obj\n<</Type/Page/Parent 2 0 R/Resources<<>>/Contents \(index * 2 + 11) 0 R\(entries)>>\nendobj\n"
         objects += "\(index * 2 + 11) 0 obj\n<</Length \(text.utf8.count)>>stream\n\(text)\nendstream\nendobj\n"
@@ -115,10 +121,13 @@ fn expectSame(_ ours: U8[], _ theirs: U8[], _ name: String) throws {
         let marks = page.map { $0.mark }
         expect(marks == other[index].map { $0.mark }, "\(name), page \(index + 1): \(marks), and qpdf \(other[index].map { $0.mark })")
         for place in 0..<page.count.min(other[index].count) {
-            let (one, two) = (page[place], other[index][place])
+            let one = page[place]
+            // The page's own content is where it was, not where qpdf has it.
+            let isOwn = one.mark == 101 + index
+            let wanted = isOwn ? [Vector2(0, 0), Vector2(10, 0), Vector2(0, 10)] : other[index][place].points
             for corner in 0..<3 {
-                let (a, b) = (one.points[corner], two.points[corner])
-                expect((a.x - b.x).abs() < 0.05 && (a.y - b.y).abs() < 0.05, "\(name), page \(index + 1), \(one.mark): \(one.points), and qpdf \(two.points)")
+                let (a, b) = (one.points[corner], wanted[corner])
+                expect((a.x - b.x).abs() < 0.05 && (a.y - b.y).abs() < 0.05, "\(name), page \(index + 1), \(one.mark): \(one.points), not \(wanted)")
             }
         }
     }
@@ -197,10 +206,10 @@ fn shapes(_ width: Int, _ height: Int) -> (String, String)[] {
 }
 
 // Every shape of a page under every shape of a layer, smaller and larger.
-fn placements(_ size: Int) throws -> (String, U8[], U8[], U8[])[] {
+fn placements(_ size: Int, blankWhereCropped: Bool = false) throws -> (String, U8[], U8[], U8[])[] {
     var found: (String, U8[], U8[], U8[])[] = []
     let targets = shapes(200, 120)
-    let target = file(101, targets.map { $0.1 })
+    let target = file(101, targets.map { $0.1 }, blankWhereCropped: blankWhereCropped)
     let (width, height) = size == 0 ? (80, 60) : (300, 260)
     for (name, entries) in shapes(width, height) {
         let source = file(31, [entries])
@@ -229,11 +238,12 @@ fn pictures(_ path: String, _ count: Int) throws -> Image<Rgba8>[] {
     return try (1...count).map { page in try Png.decode(File.readBytes("\(path)-\(page).png")) as Image<Rgba8> }
 }
 
+// Pages whose content qpdf moves are blank, so that only the layer is seen.
 @test(arguments: [0, 1])
 fn aLayerLooksAsQpdfs(_ size: Int) throws {
     try ExternalValidator.qpdf.require()
     try ExternalValidator.mutool.require()
-    for (name, target, source, bytes) in try placements(size) {
+    for (name, target, source, bytes) in try placements(size, blankWhereCropped: true) {
         let theirs = try byQpdf(target, [("overlay", source, ["--from=1", "--repeat=1"])], named: "look-\(name)")
         let count = shapes(1, 1).count
         let own = try pictures(ExternalValidator.file(bytes, named: "look-\(name)-ours.pdf", suite: suite), count)
