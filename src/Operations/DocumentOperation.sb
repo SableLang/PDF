@@ -147,6 +147,45 @@ public final class DocumentOperation {
     /// Each is drawn in the middle of the page, upright as it is shown, made
     /// smaller where it is larger than the page and never larger. Its
     /// annotations are not.
+    ///
+    /// ```sable
+    /// import Pdf
+    /// import Pdf.Testing
+    /// import Pdf.Text
+    ///
+    /// // A file of three pages, without numbers.
+    /// let report = try! Document.create { container in
+    ///     container.page { page in
+    ///         page.size(PageSizes.a5)
+    ///         page.content().column { column in
+    ///             column.item().text("One")
+    ///             column.item().pageBreak()
+    ///             column.item().text("Two")
+    ///             column.item().pageBreak()
+    ///             column.item().text("Three")
+    ///         }
+    ///     }
+    /// }.generatePdf()
+    ///
+    /// // As many pages with nothing but their number, put over it.
+    /// let numbers = try! Document.create { container in
+    ///     container.page { page in
+    ///         page.size(PageSizes.a5)
+    ///         page.margin(20)
+    ///         page.content().column { column in
+    ///             column.item().pageBreak()
+    ///             column.item().pageBreak()
+    ///         }
+    ///         page.footer().alignCenter().text { text in _ = text.currentPageNumber() }
+    ///     }
+    /// }.generatePdf()
+    /// let output = try! DocumentOperation.load(data: report).overlayFile(LayerConfiguration(data: numbers)).save()
+    /// let pages = PdfInspector(bytes: output).pages
+    /// assert(pages.map { $0.text } == ["One\n", "Two\n", "Three\n"])
+    /// assert(PdfInspector(bytes: numbers).pages.map { $0.text } == ["1\n", "2\n", "3\n"])
+    /// // Each has its number drawn over it.
+    /// assert(pages.allSatisfy { $0.operators.contains("Do") })
+    /// ```
     @discardable
     public fn overlayFile(_ configuration: LayerConfiguration) throws(DocumentOperationError) -> DocumentOperation {
         overlays.append((configuration: configuration, source: try configuration.found(), isOverlay: true))

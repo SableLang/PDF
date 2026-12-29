@@ -238,6 +238,55 @@ fn pictures(_ path: String, _ count: Int) throws -> Image<Rgba8>[] {
     return try (1...count).map { page in try Png.decode(File.readBytes("\(path)-\(page).png")) as Image<Rgba8> }
 }
 
+// How many points of a picture the other has neither there nor right beside
+// it. An edge that is on the border of two points falls to either with the
+// last digit of a number, and with it a whole row; where the layer is exactly
+// is for the test above.
+fn unmatched(_ one: Image<Rgba8>, _ other: Image<Rgba8>) -> Int {
+    var count = 0
+    for y in 0..<one.height {
+        for x in 0..<one.width {
+            count += isNear(one[x, y], other[x, y]) || isBeside(one[x, y], other, x, y) ? 0 : 1
+        }
+    }
+
+    return count
+}
+
+fn isBeside(_ point: Rgba8, _ other: Image<Rgba8>, _ x: Int, _ y: Int) -> Bool {
+    for v in (y - 1).max(0)...(y + 1).min(other.height - 1) {
+        for u in (x - 1).max(0)...(x + 1).min(other.width - 1) {
+            if isNear(point, other[u, v]) {
+                return true
+            }
+        }
+    }
+
+    return false
+}
+
+fn isNear(_ a: Rgba8, _ b: Rgba8) -> Bool {
+    return (Int(a.r) - Int(b.r)).abs() <= 32 && (Int(a.g) - Int(b.g)).abs() <= 32 && (Int(a.b) - Int(b.b)).abs() <= 32
+}
+
+// An extra row is no difference; a shape two points away is.
+@test
+fn picturesAreComparedToAPoint() {
+    let square = { (left: Int, height: Int) in
+        var image = Image(width: 20, height: 20, fill: Rgba8(255, 255, 255, 255))
+        for y in 5..<(5 + height) {
+            for x in left..<(left + 6) {
+                image[x, y] = Rgba8(200, 0, 0, 255)
+            }
+        }
+
+        return image
+    }
+
+    expect(unmatched(square(5, 4), square(5, 5)) == 0 && unmatched(square(5, 5), square(5, 4)) == 0)
+    expect(unmatched(square(5, 4), square(7, 4)) > 0)
+}
+
 // Pages whose content qpdf moves are blank, so that only the layer is seen.
 @test(arguments: [0, 1])
 fn aLayerLooksAsQpdfs(_ size: Int) throws {
@@ -251,15 +300,7 @@ fn aLayerLooksAsQpdfs(_ size: Int) throws {
         for index in 0..<count {
             let (one, two) = (own[index], other[index])
             require(one.width == two.width && one.height == two.height, "\(name), page \(index + 1)")
-            // A point's edge may fall a shade apart.
-            var apart = 0
-            for y in 0..<one.height {
-                for x in 0..<one.width {
-                    let (a, b) = (one[x, y], two[x, y])
-                    apart += (Int(a.r) - Int(b.r)).abs() > 32 || (Int(a.g) - Int(b.g)).abs() > 32 || (Int(a.b) - Int(b.b)).abs() > 32 ? 1 : 0
-                }
-            }
-
+            let apart = unmatched(one, two) + unmatched(two, one)
             expect(apart == 0, "\(name), page \(index + 1): \(apart) points differ")
         }
     }
