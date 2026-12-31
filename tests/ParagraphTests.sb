@@ -478,3 +478,101 @@ fn manyThreadsLayOutTheSame() {
         expect(thread.join())
     }
 }
+
+// Each rectangle drawn, in order.
+fn rectangles(_ paragraph: Paragraph) -> RectF[] {
+    var found: RectF[] = []
+    for operation in operations(paragraph) {
+        if case .DrawRectangle(let at, let size, _) = operation {
+            found.append(RectF(x: at.x, y: at.y, width: size.width, height: size.height))
+        }
+    }
+
+    return found
+}
+
+@test
+fn aRaisedTextIsDecoratedWhereItStands() {
+    let lato = DocumentFonts().font(families: [], weight: 400, italic: false)!
+    for (raise, shift) in [({ $0.superscript() }, -4.2), ({ $0.`subscript`() }, 3)] as ((TextStyle) -> TextStyle, F32)[] {
+        let raised = laid([("a", plain), ("2", style { raise($0.underline()) })])
+        let own = TextDecorationGeometry(font: lato, size: 7.2, thickness: 1)
+        let bar = rectangles(raised)[0]
+        expect(near(bar.height, own.thickness) && near(bar.y + bar.height / 2, raised.lines[0].baseline + shift + own.underline), "\(bar)")
+    }
+}
+
+@test
+fn decorationsRunOverSpacingButNotOverHangingSpace() {
+    let spaced = laid([("abc", style { $0.underline().letterSpacing(0.2) })])
+    expect(near(rectangles(spaced)[0].width, spaced.lines[0].width) && spaced.lines[0].width > width("abc") + 4)
+    let wrapped = laid([("aaa     bbb", style { $0.underline().backgroundColor(.yellow) })], width: width("bbb") + 1)
+    let found = rectangles(wrapped)
+    require(found.count == 4)
+    // A line's background and its underline, each as wide as its word.
+    for (index, word) in ["aaa", "aaa", "bbb", "bbb"].enumerated() {
+        expect(near(found[index].width, width(word)), "\(found[index])")
+    }
+
+    // A space within a line is decorated.
+    expect(near(rectangles(laid([("a b", style { $0.underline() })]))[0].width, width("a b")))
+}
+
+@test
+fn aBoxInTheTextIsNotDecorated() {
+    let lined = style { $0.underline().backgroundColor(.yellow) }
+    var builder = ParagraphBuilder(fonts: DocumentFonts())
+    builder.addText("ab", style: lined)
+    builder.addPlaceholder(width: 50, height: 5, alignment: .AboveBaseline)
+    builder.addText("cd", style: lined)
+    let paragraph = try! builder.build()
+    paragraph.layout(width: 500)
+    let left = width("ab")
+    let found = rectangles(paragraph)
+    require(found.count == 4)
+    for rect in found {
+        expect(rect.x + rect.width <= left + 0.02 || rect.x >= left + 49.98, "\(rect)")
+    }
+}
+
+@test
+fn aBackgroundFollowsItsTextInBothDirections() {
+    let marked = style { $0.backgroundColor(.yellow) }
+    // The first two characters and the first Hebrew letter, which stands
+    // to the right of the second.
+    let paragraph = laid([("ab \u{5D0}", marked), ("\u{5D1} cd", plain)])
+    let expected = paragraph.rects(for: paragraph.text.startIndex..<String.Index(utf8Offset: 5))
+    let found = rectangles(paragraph)
+    expect(expected.count == 2 && found.count == 2, "\(found)")
+    let total: F32 = found.map { $0.width }.reduce(0) { $0 + $1 }
+    let wanted: F32 = expected.map { $0.width }.reduce(0) { $0 + $1 }
+    expect(near(total, wanted))
+}
+
+@test
+fn mixedDirectionsAreOrderedByTheirParagraph() {
+    fn left(_ paragraph: Paragraph, _ from: Int, _ to: Int) -> F32 => paragraph.rects(for: String.Index(utf8Offset: from)..<String.Index(utf8Offset: to))[0].x
+    let text = "ab \u{5D0}\u{5D1} cd"
+    let ltr = laid(text)
+    let rtl = laid(text, ParagraphOptions(direction: .RightToLeft))
+    expect(left(ltr, 0, 2) < left(ltr, 3, 7) && left(ltr, 3, 7) < left(ltr, 8, 10))
+    expect(left(rtl, 0, 2) > left(rtl, 3, 7) && left(rtl, 3, 7) > left(rtl, 8, 10))
+}
+
+// Backgrounds, glyphs, then decorations, a line at a time, whatever the
+// styles in it.
+@test
+fn aLineIsPaintedInItsOrder() {
+    let styled = style { $0.backgroundColor(.yellow).underline() }
+    let paragraph = laid([("aa ", styled), ("bb ", styled.bold()), ("cc", styled)], width: width("aa bb") + 3)
+    var kinds = ""
+    for operation in operations(paragraph) {
+        match operation {
+            case .DrawRectangle(_, _, let paint) => kinds += paint.fill == .Solid(.yellow) ? "b" : "d"
+            case .DrawGlyphRun(_)                => kinds += "g"
+            default                              => kinds += "?"
+        }
+    }
+
+    expect(paragraph.lines.count == 2 && kinds == "bbggddbgd", kinds)
+}

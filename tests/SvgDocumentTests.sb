@@ -4,6 +4,7 @@ module SvgDocumentTests
 // content and real text in a PDF, the pictures they name, their fonts, and
 // pages that go on where one draws pixels (#36).
 
+import Sable.Concurrency
 import Sable.Drawing
 import Sable.IO
 import Sable.Testing
@@ -153,5 +154,50 @@ fn pixelsOfOneAndOfAnotherAreTold() {
     for page in pages {
         let image: Image<Rgba8> = try! .decode(page)
         expect(image[10, 10] == red && image[30, 10] == blue && image[50, 10] == green)
+    }
+}
+
+// Files are read from the directory the program runs in: here the
+// repository's.
+@test
+fn aPictureInAFileIsDrawn() {
+    let text = svg("viewBox='0 0 60 40'", "<image href='tests/golden/two-pages_0.png' width='30' height='30' preserveAspectRatio='none'/>")
+    expect(pixels(text)[10, 10] != white && pixels(text)[50, 10] == white)
+    expect(PdfInspector(bytes: try! document(text).generatePdf()).page(0).imageNames.count == 1)
+}
+
+@test
+fn aFamilyIsFoundWhateverItsCase() {
+    try! FontManager.registerFontFromFile("tests/fonts/SableTestSans.ttf")
+    let fonts = DocumentFonts()
+    fn family(_ names: String...) -> String? => fonts.font(families: names.toArray(), weight: 400, italic: false)?.family
+    expect(family("sable TEST sans") == "Sable Test Sans" && family("Nowhere", "Sable Test Sans", "Lato") == "Sable Test Sans")
+    expect(family("Lato", "Sable Test Sans") == "Lato" && family("Nowhere") == "Lato" && family() == "Lato")
+    // Named in a list, with quotation marks and without.
+    let sans = pixels(svg("viewBox='0 0 60 40'", "<text y='30' font-size='20' font-family='Sable Test Sans'>abc</text>"))
+    let listed = pixels(svg("viewBox='0 0 60 40'", "<text y='30' font-size='20' font-family='Nowhere, \"sable test sans\", Lato'>abc</text>"))
+    let lato = pixels(svg("viewBox='0 0 60 40'", "<text y='30' font-size='20' font-family='Nowhere'>abc</text>"))
+    expect(sans == listed && sans != lato)
+}
+
+@test
+fn oneIsDrawnOnManyThreadsAtOnce() {
+    let shared = try! SvgImage.fromText(svg("viewBox='0 0 60 40'", "<circle cx='20' cy='20' r='15' fill='red'/><text x='30' y='20' font-size='10'>Hello</text>"))
+    fn drawn() -> U8[] {
+        return try! Document.create { container in
+            container.page { page in
+                page.size(60, 40)
+                page.content().svg(shared)
+            }
+        }.generateImages()[0]
+    }
+
+    let expected = drawn()
+    let threads = (0..<4).map { _ in
+        Thread.spawn { drawn() == expected }
+    }
+
+    for thread in threads {
+        expect(thread.join())
     }
 }

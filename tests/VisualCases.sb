@@ -1,0 +1,285 @@
+module VisualCases
+
+// The cases of QuestPDF's visual tests (QuestPDF.VisualTests' Line, Rotate,
+// RotateLayout, StyledBox, Svg and TextStyle), several to a page and with
+// inputs of our own. VisualTestTests compares each page with its golden,
+// SvgDocumentCanvasTests with what its SVG looks like, and SecondRendererTests
+// with what MuPDF shows of its PDF (#34, #35, #36, #39, #40).
+
+import Pdf
+import Pdf.Canvas
+import Pdf.Layout
+import Pdf.Svg
+import Pdf.Text
+import Sable.Drawing.{ Color, Png, Rgba8 }
+import Sable.Drawing.{ Image as Picture }
+
+/// Each case's name, which its golden has too, and its one page.
+public fn visualCases() -> (name: String, document: Document)[] {
+    return [
+        (name: "line-thickness", document: sheet(100, lineThickness)),
+        (name: "line-paints", document: sheet(110, linePaints)),
+        (name: "line-dashes", document: sheet(130, lineDashes)),
+        (name: "rotate", document: sheet(80, rotations)),
+        (name: "rotate-layout", document: sheet(90, layoutTurns)),
+        (name: "box-backgrounds", document: sheet(150, backgrounds)),
+        (name: "box-corners", document: sheet(80, corners)),
+        (name: "box-borders", document: sheet(230, borders)),
+        (name: "box-shadows", document: sheet(220, shadows)),
+        (name: "box-clipping", document: sheet(90, clipping)),
+        (name: "text-fonts", document: sheet(145, fonts)),
+        (name: "text-spacing", document: sheet(250, spacing)),
+        (name: "text-decorations", document: sheet(270, decorations)),
+        (name: "text-positions", document: sheet(135, positions)),
+        (name: "svg-baselines", document: sheet(120, svgBaselines)),
+        (name: "svg-offsets", document: sheet(100, svgOffsets)),
+    ]
+}
+
+// A white page of 440 points across, of rows.
+fn sheet(_ height: F32, _ build: @escaping (ColumnDescriptor) -> Void) -> Document {
+    return .create { container in
+        container.page { page in
+            page.size(440, height)
+            page.margin(10)
+            page.pageColor(Colors.white)
+            page.content().column { column in
+                column.spacing(10)
+                build(column)
+            }
+        }
+    }
+}
+
+// A row of boxes of one size, each made from a value.
+fn boxes<T>(_ column: ColumnDescriptor, _ values: T[], width: F32 = 50, height: F32 = 50, spacing: F32 = 20, _ make: (Container, T) -> Container) {
+    column.item().row { row in
+        row.spacing(spacing)
+        for value in values {
+            make(row.fixedItem(width).height(height), value).text("")
+        }
+    }
+}
+
+let shades: Color[] = [Colors.Red.medium, Colors.Yellow.medium, Colors.Green.medium, Colors.Blue.medium, Colors.Purple.medium]
+
+// ---- Lines -------------------------------------------------------------------
+
+fn lineThickness(_ column: ColumnDescriptor) {
+    column.item().height(80).row { row in
+        row.spacing(20)
+        row.flexItem().column { lines in
+            lines.spacing(15)
+            for thickness in [1, 2, 4, 8] as F32[] {
+                _ = lines.item().lineHorizontal(thickness)
+            }
+        }
+
+        for thickness in [1, 2, 4, 8] as F32[] {
+            _ = row.autoItem().lineVertical(thickness)
+        }
+    }
+}
+
+fn linePaints(_ column: ColumnDescriptor) {
+    for color in ["#F44336", "#4CAF50", "#2196F3"] {
+        _ = column.item().lineHorizontal(4).lineColor(try! Color.fromHex(color))
+    }
+
+    for count in [2, 3, 5] {
+        _ = column.item().lineHorizontal(4).lineGradient(shades[0..<count].toArray())
+    }
+}
+
+fn lineDashes(_ column: ColumnDescriptor) {
+    for pattern in [[1, 1], [1, 2], [2, 1], [2, 2], [4, 4], [8, 8], [4, 4, 12, 4], [1, 2, 3, 4, 5, 6, 7, 8]] as F32[][] {
+        _ = column.item().lineHorizontal(2).lineDashPattern(pattern)
+    }
+
+    _ = column.item().lineHorizontal(8).lineDashPattern([12, 4, 4, 4]).lineGradient(shades)
+}
+
+// ---- Turns -------------------------------------------------------------------
+
+fn rotations(_ column: ColumnDescriptor) {
+    column.item().row { row in
+        for angle in [-15, 0, 15, 30, 45, 90] as F32[] {
+            row.fixedItem(70).height(60).paddingLeft(25).paddingTop(15).width(35).height(20).rotate(angle).background(Colors.Blue.lighten3).text("Ab").fontSize(12)
+        }
+    }
+}
+
+fn layoutTurns(_ column: ColumnDescriptor) {
+    column.item().row { row in
+        row.spacing(25)
+        for turns in 0...3 {
+            var box = row.autoItem()
+            for _ in 0..<turns {
+                box = box.rotateLayoutClockwise()
+            }
+
+            box.background(Colors.Green.lighten3).padding(5).text("Turned").fontSize(14)
+        }
+    }
+}
+
+// ---- Boxes -------------------------------------------------------------------
+
+fn backgrounds(_ column: ColumnDescriptor) {
+    boxes(column, shades, height: 30) { $0.background($1) }
+    boxes(column, [0, 30, 45, 60, 90] as F32[], height: 30) { $0.backgroundLinearGradient($1, [Colors.Red.medium, Colors.Blue.medium]) }
+    boxes(column, [0, 30, 45, 60, 90] as F32[], height: 30) { $0.backgroundLinearGradient($1, shades) }
+}
+
+fn corners(_ column: ColumnDescriptor) {
+    column.item().row { row in
+        row.spacing(12)
+        for radius in [0, 5, 15, 25] as F32[] {
+            row.fixedItem(45).height(50).cornerRadius(radius).background(Colors.Blue.medium).text("")
+        }
+
+        row.fixedItem(45).height(50).cornerRadiusTopLeft(20).background(Colors.Green.medium).text("")
+        row.fixedItem(45).height(50).cornerRadiusTopRight(20).background(Colors.Green.medium).text("")
+        row.fixedItem(45).height(50).cornerRadiusBottomLeft(20).cornerRadiusBottomRight(10).background(Colors.Green.medium).text("")
+    }
+}
+
+fn borders(_ column: ColumnDescriptor) {
+    boxes(column, [1, 2, 4, 8] as F32[]) { $0.border($1) }
+    boxes(column, [1, 2, 4, 8] as F32[]) { $0.border($1).borderColor(Colors.Red.medium).cornerRadius($1 * 3) }
+    boxes(column, [0, 45, 90] as F32[]) { $0.border(6).borderLinearGradient($1, shades).cornerRadius(10) }
+    column.item().row { row in
+        row.spacing(20)
+        for alignment in 0..<3 {
+            let box = row.fixedItem(40).height(30).border(8).borderColor(Colors.Blue.medium.withAlpha(0.5)).background(Colors.Yellow.lighten2)
+            let aligned = alignment == 0 ? box.borderAlignmentInside() : alignment == 1 ? box.borderAlignmentMiddle() : box.borderAlignmentOutside()
+            aligned.text("")
+        }
+
+        row.fixedItem(40).height(30).borderLeft(1).borderTop(3).borderRight(6).borderBottom(9).cornerRadius(8).text("")
+    }
+}
+
+fn shadows(_ column: ColumnDescriptor) {
+    fn shadowed(_ styles: BoxShadowStyle[]) {
+        boxes(column, styles, width: 45, height: 40, spacing: 35) { $0.background(Colors.white).cornerRadius(6).shadow($1) }
+    }
+
+    shadowed([Colors.Grey.darken2, Colors.Red.medium, Colors.Blue.medium].map { BoxShadowStyle(blur: 6, color: $0) })
+    shadowed(([0, 2, 5, 10] as F32[]).map { BoxShadowStyle(offsetX: 4, offsetY: 4, blur: $0, color: Colors.Grey.darken2) })
+    shadowed(([0, 3, 6] as F32[]).map { BoxShadowStyle(spread: $0, blur: 4, color: Colors.Grey.darken2) })
+    shadowed(([(8, 0), (-8, 0), (0, 8), (0, -8)] as (F32, F32)[]).map { x, y in BoxShadowStyle(offsetX: x, offsetY: y, blur: 4, color: Colors.Grey.darken2) })
+}
+
+fn clipping(_ column: ColumnDescriptor) {
+    let picture = Png.encode(Picture(width: 90, height: 60) { x, y in Rgba8(r: (x * 2) as U8, g: (y * 4) as U8, b: 120) })
+    column.item().row { row in
+        row.spacing(20)
+        row.fixedItem(90).height(60).cornerRadius(20).image(picture)
+        row.fixedItem(90).height(60).cornerRadius(20).background(Colors.Grey.lighten3).text("Text cut at its box's corners").fontSize(14)
+        _ = row.fixedItem(90).height(60).cornerRadiusTopLeft(30).cornerRadiusBottomRight(30).background(Colors.Red.lighten3).paddingLeft(45).background(Colors.Red.darken2)
+    }
+}
+
+// ---- Text --------------------------------------------------------------------
+
+fn fonts(_ column: ColumnDescriptor) {
+    column.item().text { text in
+        for size in [8, 12, 16, 24] as F32[] {
+            text.span("Size \(Int(size)) ").fontSize(size)
+        }
+    }
+
+    column.item().text { text in
+        for (index, weight) in [FontWeight.Thin, .ExtraLight, .Light, .Normal, .Medium, .SemiBold, .Bold, .ExtraBold, .Black].enumerated() {
+            text.span("Weight \((index + 1) * 100) ").weight(weight)
+            text.span("italic, ").weight(weight).italic()
+        }
+    }
+
+    column.item().text { text in
+        for color in shades {
+            text.span("Coloured ").fontColor(color)
+        }
+
+        text.span("on yellow, over the end of a line").backgroundColor(Colors.Yellow.lighten2)
+        text.span(" and ")
+        text.span("on blue").fontColor(Colors.white).backgroundColor(Colors.Blue.darken2)
+    }
+}
+
+fn spacing(_ column: ColumnDescriptor) {
+    column.item().row { row in
+        row.spacing(15)
+        for factor in [0.75, 1, 1.5, 2] as F32[] {
+            row.flexItem().background(Colors.Grey.lighten3).text("Lines of text at a line height of \(factor)").lineHeight(factor)
+        }
+    }
+
+    for factor in [-0.05, 0, 0.1, 0.2] as F32[] {
+        column.item().text("Letters set apart").letterSpacing(factor)
+    }
+
+    for factor in [-0.1, 0.25, 0.5] as F32[] {
+        column.item().text("Words set apart by more").wordSpacing(factor)
+    }
+}
+
+fn decorations(_ column: ColumnDescriptor) {
+    let styles: (String, (TextStyle) -> TextStyle)[] = [
+        ("Solid", { $0.decorationSolid() }), ("Double", { $0.decorationDouble() }), ("Wavy", { $0.decorationWavy() }),
+        ("Dotted", { $0.decorationDotted() }), ("Dashed", { $0.decorationDashed() }),
+    ]
+    let lines: ((TextStyle) -> TextStyle)[] = [{ $0.underline() }, { $0.overline() }, { $0.strikethrough() }]
+    for line in lines {
+        column.item().text { text in
+            for (name, style) in styles {
+                text.span("\(name) jag").style(style(line(TextStyle.default.fontSize(16))))
+                text.span("   ")
+            }
+        }
+    }
+
+    for (_, style) in styles {
+        column.item().text { text in
+            for (index, thickness) in ([1, 2, 3] as F32[]).enumerated() {
+                text.span("Thicker by \(Int(thickness))").style(style(TextStyle.default.underline().decorationColor(shades[index * 2]).decorationThickness(thickness)))
+                text.span("    ")
+            }
+        }
+    }
+}
+
+fn positions(_ column: ColumnDescriptor) {
+    column.item().text { text in
+        text.span("H").fontSize(20)
+        text.span("2").fontSize(20).`subscript`().underline()
+        text.span("O, x").fontSize(20)
+        text.span("2").fontSize(20).superscript().underline().backgroundColor(Colors.Yellow.lighten2)
+        text.span(" + y").fontSize(20)
+    }
+
+    column.item().text("Without ligatures: fi fl ffi").fontSize(20).disableFontFeature(FontFeatures.standardLigatures)
+    column.item().text("With ligatures: fi fl ffi").fontSize(20).enableFontFeature(FontFeatures.standardLigatures)
+}
+
+// ---- SVG ---------------------------------------------------------------------
+
+fn svgBaselines(_ column: ColumnDescriptor) {
+    let names = ["auto", "alphabetic", "middle", "central", "hanging", "mathematical", "ideographic", "text-before-edge", "text-after-edge"]
+    var content = "<line x1='0' y1='50' x2='420' y2='50' stroke='red' stroke-width='0.5'/>"
+    for (index, name) in names.enumerated() {
+        content += "<text x='\(index * 46)' y='50' font-size='18' dominant-baseline='\(name)'>Agx\(index)</text>"
+    }
+
+    column.item().svg("<svg xmlns='http://www.w3.org/2000/svg' width='420' height='100' viewBox='0 0 420 100'>\(content)</svg>")
+}
+
+fn svgOffsets(_ column: ColumnDescriptor) {
+    column.item().svg("""
+        <svg xmlns='http://www.w3.org/2000/svg' width='420' height='80' viewBox='0 0 420 80' font-size='16'>
+            <text x='10' y='30'>One<tspan dy='10'>lower</tspan><tspan dy='-20' fill='red'>higher</tspan><tspan dx='15' dy='10'>apart</tspan></text>
+            <text x='300' y='20' text-anchor='middle'>middle<tspan x='300' dy='1.2em'>below it</tspan><tspan x='300' dy='1.2em' font-weight='bold'>and again</tspan></text>
+        </svg>
+        """)
+}

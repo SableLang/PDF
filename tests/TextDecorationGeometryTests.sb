@@ -5,6 +5,8 @@ module TextDecorationGeometryTests
 
 import Sable.Testing
 import Sable.Drawing
+import Sable.IO
+import Anbu.Text.{ FontFace }
 import Pdf.Canvas
 import Pdf.Testing
 import Pdf.Text
@@ -82,4 +84,90 @@ fn aWaveEndsWithTheText() {
 
     let thickness = TextDecorationGeometry(font: font, size: 14, thickness: 3).thickness
     expect(near(path.bounds.x, 10) && near(path.bounds.width, 90) && near(paint.strokeWidth!, thickness))
+}
+
+// ---- Every line in every style --------------------------------------------------
+
+@test(arguments: [(10 as F32, 1 as F32), (10, 2), (10, 0.5), (40, 1), (40, 2), (40, 0.5)])
+fn everyLineInEveryStyleIsAtItsPlace(_ size: F32, _ factor: F32) {
+    let geometry = TextDecorationGeometry(font: font, size: size, thickness: factor)
+    let thick = geometry.thickness
+    let lines: ((TextStyle) -> TextStyle, F32)[] = [({ $0.underline() }, geometry.underline), ({ $0.overline() }, geometry.overline), ({ $0.strikethrough() }, geometry.strikethrough)]
+    for (line, place) in lines {
+        let y = 50 + place
+        fn drawn(_ style: (TextStyle) -> TextStyle) -> CanvasOperation[] {
+            let canvas = OperationRecordingCanvas()
+            geometry.paint(style(line(.default)), on: canvas, left: 10, right: 100, baseline: 50)
+            return canvas.operations
+        }
+
+        for (style, count) in [({ $0.decorationSolid() }, 1), ({ $0.decorationDouble() }, 2)] as ((TextStyle) -> TextStyle, Int)[] {
+            let bars = drawn(style)
+            expect(bars.count == count)
+            guard case .DrawRectangle(let at, let bar, _) = bars[0] else {
+                fail("not a rectangle")
+                return
+            }
+
+            expect(near(at.y + bar.height / 2, y) && near(bar.height, thick) && at.x == 10 && bar.width == 90)
+        }
+
+        for style in [{ $0.decorationDotted() }, { $0.decorationDashed() }] as ((TextStyle) -> TextStyle)[] {
+            guard case .DrawLine(let from, let to, let paint) = drawn(style)[0] else {
+                fail("not a line")
+                return
+            }
+
+            expect(near(from.y, y) && near(to.y, y) && near(paint.strokeWidth!, thick))
+        }
+
+        guard case .DrawPath(let wave, let paint) = drawn({ $0.decorationWavy() })[0] else {
+            fail("not a path")
+            return
+        }
+
+        // As far above its place as below it.
+        expect(near(paint.strokeWidth!, thick) && wave.bounds.y < y && wave.bounds.y + wave.bounds.height > y && wave.bounds.height <= thick * 2 + 0.001)
+    }
+}
+
+// ---- Fonts that do not say --------------------------------------------------------
+
+// The font with zeros in two bytes at each place of a table.
+fn without(_ places: (String, Int)[]) -> Font {
+    var bytes = try! File.readBytes("tests/fonts/SableTestSans.ttf")
+    fn number(_ at: Int, _ count: Int) -> Int => (0..<count).reduce(0) { $0 * 256 + Int(bytes[at + $1]) }
+    let tables = number(4, 2)
+    for (name, place) in places {
+        for index in 0..<tables {
+            let entry = 12 + index * 16
+            if bytes[entry..<entry + 4].toArray() == name.utf8.toArray() {
+                let at = number(entry + 8, 4) + place
+                bytes[at] = 0
+                bytes[at + 1] = 0
+            }
+        }
+    }
+
+    return try! FontFace(bytes).font
+}
+
+@test
+fn aFontThatSaysNothingHasSkiasPlaces() {
+    // post's underlinePosition and underlineThickness, and OS/2's
+    // yStrikeoutPosition.
+    let silent = without([("post", 8), ("post", 10), ("OS/2", 28)])
+    require(silent.underlinePosition == 0 && silent.underlineThickness == 0 && (silent.os2?.strikeoutPosition ?? 0) == 0)
+    let geometry = TextDecorationGeometry(font: silent, size: 28, thickness: 2)
+    let scale = silent.metrics.scale(forSize: 28)
+    expect(near(geometry.thickness, 4) && near(geometry.underline, -F32(silent.metrics.descender) * scale))
+    if let height = silent.metrics.xHeight, height > 0 {
+        expect(near(geometry.strikethrough, -F32(height) * scale / 2))
+    }
+
+    // And with no x-height either, a third of the ascent.
+    let bare = without([("OS/2", 28), ("OS/2", 86)])
+    if (bare.metrics.xHeight ?? 0) == 0 {
+        expect(near(TextDecorationGeometry(font: bare, size: 28, thickness: 1).strikethrough, -F32(bare.metrics.ascender) * scale / 3))
+    }
 }

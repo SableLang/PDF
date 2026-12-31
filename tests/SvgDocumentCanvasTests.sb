@@ -8,17 +8,18 @@ import Sable.Testing
 import Sable.Drawing
 import Sable.Math.Geometry
 import Sable.Serialize.Xml
-import Anbu.Draw.{ ImageTable }
+import Anbu.Draw.{ FontHandle, ImageTable, PositionedGlyph }
 import Pdf
 import Pdf.Canvas
 import Pdf.Content
 import Pdf.Layout.{ Container }
 import Pdf.Svg
 import Pdf.Text
+import VisualCases
 
 // What one page of 40 by 30 is written as.
-fn written(images: ImageTable = ImageTable(), _ draw: (any DrawingCanvas) -> Void) -> String {
-    let document = SvgDocumentCanvas(images: images)
+fn written(images: ImageTable = ImageTable(), fonts: FontTable = FontTable(), _ draw: (any DrawingCanvas) -> Void) -> String {
+    let document = SvgDocumentCanvas(images: images, fonts: fonts)
     document.beginDocument()
     document.beginPage(size: SizeF(width: 40, height: 30))
     draw(document.drawingCanvas)
@@ -60,6 +61,8 @@ fn anImageKeepsTheFormItCameIn() {
     let picture = table.add(Image(width: 2, height: 2, fill: Rgba8(r: 0, g: 255, b: 0)))
     let page = written(images: table) { canvas in canvas.drawImage(picture, size: ten) }
     expect(page.contains("<image") && page.contains("data:image/png;base64,"))
+    // Smoothed where it is scaled, as in the other outputs.
+    expect(!page.contains("image-rendering"), page)
     let photograph = Jpeg.encode(Image(width: 16, height: 16, fill: Rgba8(r: 0, g: 0, b: 255)), quality: 90)
     let document = Document.create { container in
         container.page { page in
@@ -153,4 +156,100 @@ fn aPageDrawnBackIsTheImageOfIt() {
         let apart = difference(expected, image(again))
         expect(apart < 1, "\(name): \(apart)")
     }
+}
+
+@test
+fn theVisualCasesAreDrawnBackAlike() {
+    let white = Rgba8(r: 255, g: 255, b: 255)
+    for (name, document) in visualCases() {
+        let expected = image(document)
+        let text = (try! document.generateSvg())[0]
+        let again = Document.create { container in
+            container.page { page in
+                page.size(F32(expected.width) / 2, F32(expected.height) / 2)
+                page.pageColor(.white)
+                page.content().svg(text)
+            }
+        }
+
+        expect(expected.pixels.contains { $0 != white }, name)
+        let apart = difference(expected, image(again))
+        expect(apart < 1, "\(name): \(apart)")
+    }
+}
+
+// ---- What each command writes ------------------------------------------------------
+
+@test
+fn eachCommandIsWrittenAsItsElements() {
+    let table = ImageTable()
+    let picture = table.add(Image(width: 2, height: 1, fill: Rgba8(r: 0, g: 255, b: 0)))
+    let box = RectF(x: 2, y: 3, width: 20, height: 10)
+    let round = RoundedRect(box, radii: CornerRadii(all: 4))
+    let faded: Color = .rgba(1, 0, 0, 0.5)
+    fn filled(_ canvas: any DrawingCanvas) {
+        canvas.drawRectangle(at: .zero, size: ten, paint: CanvasPaint(color: .blue))
+    }
+
+    fn svg(_ content: String) -> (any DrawingCanvas) -> Void {
+        let document = try! SvgDocument.parse("<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'>\(content)</svg>")
+        return { $0.drawSvg(SvgDrawing(document, images: table), size: ten) }
+    }
+
+    let rows: (String, (any DrawingCanvas) -> Void)[] = [
+        ("transforms", { canvas in
+            canvas.save()
+            canvas.translate(PointF(x: 5, y: 6))
+            canvas.scale(x: 2, y: 3)
+            filled(canvas)
+            canvas.restore()
+            canvas.save()
+            canvas.rotate(degrees: 90)
+            filled(canvas)
+            canvas.restore()
+            filled(canvas)
+        }),
+        ("a matrix set", { canvas in
+            canvas.translate(PointF(x: 5, y: 6))
+            var own = canvas
+            own.matrix = Matrix3x2(scale: Vector2(2, 2))
+            filled(canvas)
+        }),
+        ("a rectangle's clip", { canvas in
+            canvas.clipRectangle(box)
+            filled(canvas)
+        }),
+        ("a rounded clip", { canvas in
+            canvas.clipRoundedRectangle(round)
+            filled(canvas)
+        }),
+        ("an overflow's clip", { canvas in
+            canvas.clipOverflowArea(availableSpace: box, requiredSpace: RectF(x: 2, y: 3, width: 30, height: 20))
+            filled(canvas)
+        }),
+        ("a rectangle", filled),
+        ("a line, dashed", { $0.drawLine(from: .zero, to: PointF(x: 10, y: 5), paint: CanvasPaint(color: .black, strokeWidth: 1.5, dash: [3, 1])) }),
+        ("a line of no width", { $0.drawLine(from: .zero, to: PointF(x: 10, y: 5), paint: CanvasPaint(color: .black, strokeWidth: 0)) }),
+        ("a complex border", { $0.drawComplexBorder(inner: RoundedRect(RectF(x: 4, y: 5, width: 16, height: 6)), outer: round, paint: CanvasPaint(color: .black)) }),
+        ("a path", { $0.drawSvgPath("M 0 0 L 10 0 L 0 10 Z", color: .red) }),
+        ("a colour with alpha", { canvas in
+            canvas.drawRectangle(at: .zero, size: ten, paint: CanvasPaint(color: faded))
+            canvas.drawLine(from: .zero, to: PointF(x: 10, y: 5), paint: CanvasPaint(color: faded, strokeWidth: 2))
+        }),
+        ("a linear gradient", { $0.drawRectangle(at: .zero, size: ten, paint: CanvasPaint(CanvasPaint.linearGradient(from: .zero, to: PointF(x: 10, y: 0), colors: [.blue, faded, .green]))) }),
+        ("a radial gradient", { $0.drawRectangle(at: .zero, size: ten, paint: CanvasPaint(.Radial(RadialGradient(center: PointF(x: 5, y: 5), radius: 5, stops: [GradientStop(0, .red), GradientStop(1, .blue)])))) }),
+        ("an SVG's layer", svg("<g opacity='0.5' style='mix-blend-mode: multiply'><rect width='9' height='9'/><rect width='5' height='5'/></g>")),
+        ("an SVG's mask", svg("<mask id='m'><rect width='5' height='10' fill='white'/></mask><rect width='10' height='10' fill='red' mask='url(#m)'/>")),
+        ("an SVG's pattern", svg("<pattern id='p' width='4' height='4' patternUnits='userSpaceOnUse'><rect width='2' height='4' fill='red'/></pattern><rect width='8' height='8' fill='url(#p)'/>")),
+        ("an image", { $0.drawImage(picture, size: ten) }),
+        ("glyphs", { $0.drawGlyphRun(CanvasGlyphRun(font: FontHandle(1), size: 10, glyphs: [PositionedGlyph(id: 3, at: PointF(x: 1, y: 8))], paint: .Solid(.black))) }),
+        ("a blurred shadow", { $0.drawShadow(BoxShadow(box: box, radii: CornerRadii(all: 4), color: faded, offsetX: 1, offsetY: 2, blur: 6)) }),
+        ("a crisp shadow", { $0.drawShadow(BoxShadow(box: box, color: .black, offsetX: 1, offsetY: 2)) }),
+        ("an overflow's area", { $0.drawOverflowArea(RectF(x: 0, y: 0, width: 20, height: 10)) }),
+        ("a link", { $0.drawHyperlink(size: ten, url: "https://example.com", description: none) }),
+    ]
+
+    let fonts = FontTable()
+    fonts.add(try! Font.load("tests/fonts/SableTestSans.ttf"))
+    assertSnapshot(rows.map { name, draw in "#### \(name)\n\(written(images: table, fonts: fonts, draw).replacing("><", with: ">\n<"))" }.joined(separator: "\n\n"))
 }

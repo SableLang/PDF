@@ -15,6 +15,7 @@ import Pdf.Text
 import Sable.Drawing.{ Rgba8 }
 import Sable.Drawing.{ Image as Picture }
 import Sable.Testing
+import VisualCases
 
 fn grey(_ width: Int = 100, off count: Int = 0, by amount: Int = 0) -> Picture<Rgba8> {
     var picture = Picture(width: width, height: 100, fill: Rgba8(r: 100, g: 100, b: 100))
@@ -214,4 +215,36 @@ fn aPageForEachImage() throws {
             }
         }
     }, named: "two-pages", rasterDpi: 72, tolerances: [.rounding])
+}
+
+// ---- QuestPDF's visual tests ---------------------------------------------------
+
+@test
+fn everyVisualCase() throws {
+    for (name, document) in visualCases() {
+        try VisualTest.verifyPages(document, named: name, tolerances: [.rounding])
+    }
+}
+
+// A line in a content that goes on to a second page is on the first, and in
+// `repeat()` on both.
+@test
+fn aLineIsDrawnOnceUnlessRepeated() throws {
+    try VisualTest.verifyPages(Document.create { container in
+        container.page { page in
+            page.size(60, 40)
+            page.margin(5)
+            page.pageColor(Colors.white)
+            page.content().row { row in
+                row.spacing(10)
+                _ = row.autoItem().lineVertical(5).lineColor(Colors.Red.medium)
+                _ = row.autoItem().`repeat`().lineVertical(5).lineColor(Colors.Blue.medium)
+                row.flexItem().column { column in
+                    for _ in 0..<2 {
+                        _ = column.item().height(20).background(Colors.Grey.lighten2)
+                    }
+                }
+            }
+        }
+    }, named: "lines-on-two-pages", rasterDpi: 72, tolerances: [.rounding])
 }

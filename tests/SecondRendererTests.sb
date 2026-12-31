@@ -13,6 +13,7 @@ import Pdf.Operations
 import Pdf.Text
 import Sable.Drawing
 import Sable.Testing
+import VisualCases
 
 @test
 fn muPdfDrawsWhatWeDo() throws {
@@ -120,4 +121,13 @@ fn aMergedPageLooksTheSame() throws {
     let whole = try DocumentOperation.load(data: source).save()
     let merged = try DocumentOperation.load(data: try everyElement().generatePdf()).merge(data: source).save()
     expect(try picture(whole, page: 1, "inherited") == try picture(merged, page: 3, "merged"))
+}
+
+// The cases of QuestPDF's visual tests, whose pictures are kept in
+// tests/golden.
+@test
+fn theVisualCasesAreDrawnAlike() throws {
+    for (name, document) in visualCases() {
+        try same(document, "case-\(name)")
+    }
 }
