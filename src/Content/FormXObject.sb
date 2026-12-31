@@ -60,8 +60,8 @@ public struct FormXObject: Sendable {
     /// The page as a form, to be drawn over or under another (#28), as qpdf
     /// makes one for `--overlay` and `--underlay`:
     ///
-    /// - its content streams, their filters undone, joined with a space
-    ///   between, and wrapped in `q … Q` with as many `q` before and `Q`
+    /// - its content streams, their filters undone, joined with a line feed
+    ///   between (a comment ends there, 7.2.4), and wrapped in `q … Q` with as many `q` before and `Q`
     ///   after as balance it where its own `q` and `Q` do not (8.4.2);
     /// - its resources as it has them, inherited ones included: their
     ///   references are the document's, and copying them into another is
@@ -71,7 +71,9 @@ public struct FormXObject: Sendable {
     ///   the page is shown, its lower-left corner at the origin.
     ///
     /// A page with no content is an empty form. Content whose filters fail
-    /// is `ContentError.Filter`.
+    /// is `ContentError.Filter`, as is content larger, all its streams
+    /// together, than `FilterLimits` allow one stream of their size: a small
+    /// stream named many times does not each time get as much.
     ///
     /// ```sable
     /// import Sable.Text
@@ -85,18 +87,18 @@ public struct FormXObject: Sendable {
     /// page.set(CosName.Contents, .Reference(contents))
     /// let view = PageView(reference: none, dictionary: page, resources: none, mediaBox: CosArray.numbers([0.0, 0, 200, 100]), cropBox: none, rotate: 90)
     /// let form = try! FormXObject.fromPage(view, in: document)
-    /// assert(String.fromUtf8Lossy(form.content) == "q q 0 0 10 10 re f Q Q")
+    /// assert(String.fromUtf8Lossy(form.content) == "q q 0 0 10 10 re f\nQ Q")
     /// assert(form.matrix == Matrix3x2(0, -1, 1, 0, 0, 200))
     /// ```
     public static fn fromPage(_ page: PageView, in document: CosDocument) throws(ContentError) -> FormXObject {
-        var streams: CosStream[] = []
+        var streams: CosObject[] = []
         if let contents = page.dictionary.get(.Contents) {
             match contents.resolved(document) {
-                case .Stream(let stream) => streams.append(stream)
+                case .Stream(_) => streams.append(contents)
                 case .Array(let array) => {
                     for element in array.elements {
-                        if let stream = element.resolved(document).streamValue {
-                            streams.append(stream)
+                        if element.resolved(document).streamValue != none {
+                            streams.append(element)
                         }
                     }
                 }
@@ -105,16 +107,21 @@ public struct FormXObject: Sendable {
         }
 
         var joined: U8[] = []
-        for stream in streams {
+        var budget = DecodingBudget(for: streams, in: document)
+        for object in streams {
+            guard let stream = object.resolved(document).streamValue else {
+                continue
+            }
+
             var data: U8[] = []
             do {
-                data = try stream.decodedData(resolver: document)
+                data = try budget.decoded(stream)
             } catch {
                 throw .Filter(error)
             }
 
             if !joined.isEmpty {
-                joined.append(0x20)
+                joined.append(0x0A)
             }
 
             joined.append(contentsOf: data)
@@ -184,7 +191,8 @@ public struct FormXObject: Sendable {
 
     // The content as it is where its `q` and `Q` balance; otherwise wrapped
     // in `q … Q`, with a `q` before for each `Q` that closes none and a `Q`
-    // after for each `q` left open. Content the parser cannot read is
+    // after for each `q` left open, the first on a line of its own, where no
+    // comment at the content's end reaches. Content the parser cannot read is
     // taken as balanced.
     static fn balanced(_ content: U8[]) -> U8[] {
         if content.isEmpty {
@@ -216,8 +224,8 @@ public struct FormXObject: Sendable {
         }
 
         result.append(contentsOf: content)
-        for _ in 0..<(depth - lowest + 1) {
-            result.append(contentsOf: " Q".utf8)
+        for index in 0..<(depth - lowest + 1) {
+            result.append(contentsOf: (index == 0 ? "\nQ" : " Q").utf8)
         }
 
         return result

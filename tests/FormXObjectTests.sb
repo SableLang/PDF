@@ -120,7 +120,7 @@ fn anUnclosedSaveIsClosed() {
     let contents = document.add(.Stream(CosStream(data: "q q 0 0 1 1 re f".utf8.toArray())))
     let form = try! FormXObject.fromPage(page(contents: .Reference(contents)), in: document)
     let text = String.fromUtf8Lossy(form.content)
-    expect(text == "q q q 0 0 1 1 re f Q Q Q", text)
+    expect(text == "q q q 0 0 1 1 re f\nQ Q Q", text)
     var parser = ContentParser()
     expect(ContentParser.isSaveRestoreBalanced(try! parser.parse(form.content)))
 }
@@ -131,7 +131,7 @@ fn aRestoreOfNothingIsMatched() {
     let contents = document.add(.Stream(CosStream(data: "0 0 1 1 re f Q Q q".utf8.toArray())))
     let form = try! FormXObject.fromPage(page(contents: .Reference(contents)), in: document)
     let text = String.fromUtf8Lossy(form.content)
-    expect(text == "q q q 0 0 1 1 re f Q Q q Q Q", text)
+    expect(text == "q q q 0 0 1 1 re f Q Q q\nQ Q", text)
     var parser = ContentParser()
     expect(ContentParser.isSaveRestoreBalanced(try! parser.parse(form.content)))
 }
@@ -146,7 +146,7 @@ fn severalStreamsAreJoinedWithTheirFiltersUndone() {
     let second = document.add(.Stream(CosStream(dictionary: compressed, data: deflated, state: .Encoded)))
     let view = page(contents: .Array(CosArray([.Reference(first), .Reference(second), .Integer(3)])))
     let form = try! FormXObject.fromPage(view, in: document)
-    expect(String.fromUtf8Lossy(form.content) == "q 0 0 1 1 re  f Q")
+    expect(String.fromUtf8Lossy(form.content) == "q 0 0 1 1 re\n f Q")
 }
 
 @test
@@ -180,4 +180,38 @@ fn aBadCropBoxFallsBackToTheMediaBox() {
     expect(form.bounds == RectF(x: 0, y: 0, width: 300, height: 400))
     let neither = PageView(reference: none, dictionary: CosDictionary(), resources: none, mediaBox: CosArray([.name("x"), .Integer(0), .Integer(0), .Integer(0)]), cropBox: none, rotate: 0)
     expect((try! FormXObject.fromPage(neither, in: document)).bounds == RectF(x: 0, y: 0, width: 612, height: 792))
+}
+
+// A comment runs to the end of its line (ISO 32000-2 7.2.4), not over what
+// is written after it.
+@test
+fn aCommentAtTheEndHidesNothing() {
+    var document = CosDocument()
+    let open = document.add(.Stream(CosStream(data: "q 0 0 1 1 re f % the end".utf8.toArray())))
+    let close = document.add(.Stream(CosStream(data: "Q % closed".utf8.toArray())))
+    let both = CosObject.Array(CosArray([.Reference(open), .Reference(close)]))
+    for contents in [CosObject.Reference(open), both] {
+        let form = try! FormXObject.fromPage(page(contents: contents), in: document)
+        let names = try! ContentParser.operators(form.content)
+        expect(names.filter { $0 == "q" }.count == names.filter { $0 == "Q" }.count && names.contains("Q"), "\(names)")
+    }
+}
+
+@test
+fn oneStreamNamedManyTimesIsHeldToOneLimit() {
+    var document = CosDocument()
+    var dictionary = CosDictionary()
+    dictionary.set(.Filter, .Name(.FlateDecode))
+    let data = Zlib.compress(U8[](repeating: 0x20, count: 1 << 20))
+    let small = CosObject.Reference(document.add(.Stream(CosStream(dictionary: dictionary, data: data, state: .Encoded))))
+    let many = page(contents: .Array(CosArray(CosObject[](repeating: small, count: 5000))))
+    do {
+        _ = try FormXObject.fromPage(many, in: document)
+        fail("read")
+    } catch {
+        expect("\(error)".contains("TooLarge"), "\(error)")
+    }
+
+    let few = page(contents: .Array(CosArray([small, small])))
+    expect((try! FormXObject.fromPage(few, in: document)).content.count > 2 << 20)
 }

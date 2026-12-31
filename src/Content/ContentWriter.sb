@@ -17,8 +17,8 @@ import Sable.Math.Geometry
 /// drawing wants; a painting operator, a glyph run or an image writes only
 /// what differs from what the stream has in effect. A colour, a line width, a
 /// dash or an alpha set and never used costs nothing, and one set twice is
-/// written once. A stroke of width 0 writes nothing at all: `0 w` in PDF would
-/// be the thinnest line a device can draw (8.4.3.2).
+/// written once. A stroke of width 0 is a hairline, `0 w`: the thinnest line
+/// the device can draw (8.4.3.2).
 ///
 /// **The matrix and the clips are written per drawing**, as the canvas
 /// (#32) keeps them: `apply(transform:clips:)` compares them with what the
@@ -45,7 +45,7 @@ import Sable.Math.Geometry
 /// writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
 /// try! writer.stroke()
 /// let text = String.fromUtf8Lossy(try! writer.finish())
-/// assert(text == "1 0 0 -1 0 100 cm\n1 0 0 rg 10 10 20 5 re f\n")
+/// assert(text == "1 0 0 -1 0 100 cm\n1 0 0 rg 10 10 20 5 re f\n0.5 G 0 w 4 M 0 0 1 1 re S\n")
 /// ```
 public final class ContentWriter {
     /// The names given to the resources the stream uses: its resource
@@ -86,13 +86,27 @@ public final class ContentWriter {
     /// height, it is a page's, and begins with the flip to the canvas's
     /// y-down coordinates; without one (a form XObject's, a Type 3 glyph's)
     /// it is written in the coordinates it is given.
-    public init(resources: ResourceNames = ResourceNames(), pageHeight: F32? = none, limits: CosLimits = CosLimits.Pdf) {
+    ///
+    /// A form begins with the graphics state in effect at its `Do` (8.10.1).
+    /// With `inheritsState` the writer takes none of it as known, but the
+    /// blend mode and the alphas, which a transparency group sets back
+    /// (11.6.6), and writes all that what it draws depends on.
+    ///
+    /// ```sable
+    /// import Sable.Text
+    ///
+    /// let writer = ContentWriter(inheritsState: true)
+    /// writer.rect(RectF(x: 0, y: 0, width: 5, height: 5))
+    /// try! writer.fill(.NonZero)
+    /// assert(String.fromUtf8Lossy(try! writer.finish()) == "0 g 0 0 5 5 re f\n")
+    /// ```
+    public init(resources: ResourceNames = ResourceNames(), pageHeight: F32? = none, limits: CosLimits = CosLimits.Pdf, inheritsState: Bool = false) {
         self.resources = resources
         self.limits = limits
         self.stream = CosEncoder(limits: limits)
         self.pending = []
         self.wanted = GraphicsParameters()
-        self.inEffect = GraphicsParameters()
+        self.inEffect = inheritsState ? .inherited : GraphicsParameters()
         self.saved = []
         self.levels = []
         self.marked = []
@@ -360,13 +374,14 @@ public final class ContentWriter {
         try paint(rule == .EvenOdd ? "f*" : "f")
     }
 
-    /// `S`: the path stroked; nothing at all when the line width is 0.
+    /// `S`: the path stroked, with a line width of 0 as thin as the device
+    /// can draw (8.4.3.2).
     public fn stroke() throws(ContentError) {
         if !hasPath {
             return
         }
 
-        if !(wanted.lineWidth > 0) {
+        if !(wanted.lineWidth >= 0) {
             discardPath()
             return
         }
@@ -376,10 +391,9 @@ public final class ContentWriter {
         try paint("S")
     }
 
-    /// `B` or `B*`: the path filled, then stroked; only filled when the line
-    /// width is 0.
+    /// `B` or `B*`: the path filled, then stroked as `stroke()` strokes it.
     public fn fillAndStroke(_ rule: FillRule) throws(ContentError) {
-        if !(wanted.lineWidth > 0) {
+        if !(wanted.lineWidth >= 0) {
             try fill(rule)
             return
         }
@@ -553,7 +567,7 @@ public final class ContentWriter {
         }
 
         if inEffect.mode != wanted.mode {
-            try integer(wanted.mode.operand as I64)
+            try integer(wanted.mode!.operand as I64)
             stream.keyword("Tr")
             inEffect.mode = wanted.mode
         }
@@ -849,6 +863,7 @@ public final class ContentWriter {
                     try nameOperand(name)
                     stream.keyword("scn")
                 }
+                case .Unknown => { }
             }
 
             inEffect.fill = fill
@@ -875,6 +890,7 @@ public final class ContentWriter {
                     try nameOperand(name)
                     stream.keyword("SCN")
                 }
+                case .Unknown => { }
             }
 
             inEffect.stroke = stroke
@@ -888,13 +904,13 @@ public final class ContentWriter {
         }
 
         if inEffect.cap != wanted.cap {
-            try integer(ContentWriter.capOperand(wanted.cap))
+            try integer(ContentWriter.capOperand(wanted.cap!))
             stream.keyword("J")
             inEffect.cap = wanted.cap
         }
 
         if inEffect.join != wanted.join {
-            try integer(ContentWriter.joinOperand(wanted.join))
+            try integer(ContentWriter.joinOperand(wanted.join!))
             stream.keyword("j")
             inEffect.join = wanted.join
         }
@@ -1120,11 +1136,16 @@ union ContentPaint: Sendable {
     Solid(Color)
     Pattern(CosName, F32)
 
+    // What the page had in effect where a form is drawn: never what is
+    // wanted, and equal to nothing that is.
+    Unknown
+
     var alpha: F32 {
         get {
             return match self {
                 case .Solid(let c)          => ContentWriter.unit(c.a)
                 case .Pattern(_, let alpha) => ContentWriter.unit(alpha)
+                case .Unknown               => 1
             }
         }
     }
@@ -1164,7 +1185,8 @@ union StateLevel: Sendable {
 }
 
 // The parameters of the graphics state the writer sets (8.4.1, Tables 51
-// and 52), with their initial values.
+// and 52), with their initial values. The cap, the join and the text mode are
+// none only where what is in effect is not known.
 @derive(Equatable, Debug)
 struct GraphicsParameters: Sendable {
     var fill: ContentPaint
@@ -1172,14 +1194,14 @@ struct GraphicsParameters: Sendable {
     var fillAlpha: F32
     var strokeAlpha: F32
     var lineWidth: F32
-    var cap: LineCap
-    var join: LineJoin
+    var cap: LineCap?
+    var join: LineJoin?
     var miterLimit: F32
     var dash: F32[]
     var phase: F32
     var font: CosName?
     var fontSize: F32
-    var mode: TextRenderMode
+    var mode: TextRenderMode?
 
     var blend: PdfBlendMode
 
@@ -1202,6 +1224,24 @@ struct GraphicsParameters: Sendable {
         self.mode = .Fill
         self.blend = .Normal
         self.ctm = .identity
+    }
+
+    // What a transparency group's form begins with: all it does not set
+    // is as it was at the `Do` (8.10.1), but the blend mode and the alphas,
+    // which are the initial ones (11.6.6).
+    static var inherited: GraphicsParameters {
+        get {
+            var state = GraphicsParameters()
+            state.fill = .Unknown
+            state.stroke = .Unknown
+            state.lineWidth = .nan
+            state.cap = none
+            state.join = none
+            state.miterLimit = .nan
+            state.phase = .nan
+            state.mode = none
+            return state
+        }
     }
 }
 

@@ -87,13 +87,13 @@ public struct ContentParser: Sendable {
     }
 
     /// The operations of a page whose `/Contents` is an array of streams:
-    /// their data joined with a space between, as one stream (7.8.2), so
-    /// that a token may not run from one into the next.
+    /// their data joined with a line feed between, as one stream (7.8.2), so
+    /// that neither a token nor a comment may run from one into the next.
     public mutating fn parse(streams: U8[][:]) throws(ContentError) -> ContentOperation[] {
         var joined: U8[] = []
         for (index, stream) in streams.enumerated() {
             if index > 0 {
-                joined.append(0x20)
+                joined.append(0x0A)
             }
 
             joined.append(contentsOf: stream)

@@ -72,7 +72,8 @@ public struct Shading: Sendable {
     /// spread repeats over.
     ///
     /// A gradient whose two points are one is its last stop's colour
-    /// throughout, as SVG paints it (SVG 1.1 13.2.2).
+    /// throughout, as SVG paints it (SVG 1.1 13.2.2); so is one whose
+    /// periods over the area reach past what a coordinate holds.
     ///
     /// ```sable
     /// let gradient = LinearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 10, y: 0),
@@ -83,11 +84,17 @@ public struct Shading: Sendable {
     public static fn linear(_ gradient: LinearGradient, covering area: RectF, alpha: Bool = false) -> Shading {
         let base = alpha ? .alphas(gradient.stops) : PdfFunction.gradient(gradient.stops)
         let start = gradient.start
-        let dx = gradient.end.x - start.x
-        let dy = gradient.end.y - start.y
+        // In F64, where no product of two coordinates is infinite.
+        let dx = F64(gradient.end.x) - F64(start.x)
+        let dy = F64(gradient.end.y) - F64(start.y)
         let squared = dx * dx + dy * dy
-        if !(squared > 0) {
+        if !(F32(squared) > 0) {
             return Shading(coords: [start.x, start.y, start.x + 1, start.y], function: Shading.last(base), isGray: alpha)
+        }
+
+        // Padded, the colours at the ends are held by /Extend.
+        if gradient.spread == .Pad {
+            return Shading(coords: [start.x, start.y, gradient.end.x, gradient.end.y], function: base, isGray: alpha)
         }
 
         // The parameter at each corner of the area, in the gradient's
@@ -95,7 +102,7 @@ public struct Shading: Sendable {
         var low: F32 = 0
         var high: F32 = 1
         for corner in Shading.corners(area, in: gradient.transform) {
-            let t = ((corner.x - start.x) * dx + (corner.y - start.y) * dy) / squared
+            let t = F32(((F64(corner.x) - F64(start.x)) * dx + (F64(corner.y) - F64(start.y)) * dy) / squared)
             low = low.minimum(t)
             high = high.maximum(t)
         }
@@ -106,8 +113,13 @@ public struct Shading: Sendable {
             return Shading(coords: [start.x, start.y, gradient.end.x, gradient.end.y], function: function, isGray: alpha)
         }
 
+        let coords = [F32(F64(start.x) + dx * F64(from)), F32(F64(start.y) + dy * F64(from)), F32(F64(start.x) + dx * F64(to)), F32(F64(start.y) + dy * F64(to))]
+        if coords.contains(where: { !$0.isFinite }) {
+            return Shading(coords: [0, 0, 1, 0], function: Shading.last(base), isGray: alpha)
+        }
+
         return Shading(
-            coords: [start.x + dx * from, start.y + dy * from, start.x + dx * to, start.y + dy * to],
+            coords: coords,
             function: function,
             domain: [from, to],
             isGray: alpha,
@@ -140,14 +152,14 @@ public struct Shading: Sendable {
         // point p once r0 + t(r1 − r0) ≥ |p − focus| + t|centre − focus|.
         var high: F32 = 1
         if gradient.spread != .Pad {
-            let cx = center.x - focus.x
-            let cy = center.y - focus.y
-            let grows = (r1 - r0) - (cx * cx + cy * cy).squareRoot()
+            let cx = F64(center.x) - F64(focus.x)
+            let cy = F64(center.y) - F64(focus.y)
+            let grows = (F64(r1) - F64(r0)) - (cx * cx + cy * cy).squareRoot()
             if grows > 0 {
                 for corner in Shading.corners(area, in: gradient.transform) {
-                    let px = corner.x - focus.x
-                    let py = corner.y - focus.y
-                    high = high.maximum(((px * px + py * py).squareRoot() - r0) / grows)
+                    let px = F64(corner.x) - F64(focus.x)
+                    let py = F64(corner.y) - F64(focus.y)
+                    high = high.maximum(F32(((px * px + py * py).squareRoot() - F64(r0)) / grows))
                 }
             } else {
                 high = F32(PdfFunction.maxPeriods)
@@ -160,8 +172,13 @@ public struct Shading: Sendable {
             return Shading(coords: [focus.x, focus.y, r0, center.x, center.y, r1], function: function, isGray: alpha)
         }
 
+        let coords = [focus.x, focus.y, r0, focus.x + (center.x - focus.x) * to, focus.y + (center.y - focus.y) * to, r0 + (r1 - r0) * to]
+        if coords.contains(where: { !$0.isFinite }) {
+            return Shading(coords: [0, 0, 0, 0, 0, 1], function: Shading.last(base), isGray: alpha)
+        }
+
         return Shading(
-            coords: [focus.x, focus.y, r0, focus.x + (center.x - focus.x) * to, focus.y + (center.y - focus.y) * to, r0 + (r1 - r0) * to],
+            coords: coords,
             function: function,
             domain: [0, to],
             isGray: alpha,
@@ -254,12 +271,23 @@ public struct Shading: Sendable {
         return result
     }
 
+    // The whole number below the parameter, within the periods there may be;
+    // 0 for what is not a number, as an area of one gives.
     static fn floor(_ value: F32) -> Int {
+        if value.isNaN {
+            return 0
+        }
+
         let bound = F32(PdfFunction.maxPeriods)
         return value < -bound ? -PdfFunction.maxPeriods : value.floor() as Int
     }
 
+    // The whole number above it, 1 for what is not a number.
     static fn ceiling(_ value: F32) -> Int {
+        if value.isNaN {
+            return 1
+        }
+
         let bound = F32(PdfFunction.maxPeriods)
         return value > bound ? PdfFunction.maxPeriods : value.ceiling() as Int
     }

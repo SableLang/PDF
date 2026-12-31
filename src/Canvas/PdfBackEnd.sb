@@ -381,7 +381,7 @@ public final class PdfBackEnd<W: Writer> {
             }
             case .PushLayer(let opacity, let blend) => {
                 // A mode PDF has none of is drawn over what is there.
-                writers.append(ContentWriter(limits: writer.options.limits))
+                writers.append(ContentWriter(limits: writer.options.limits, inheritsState: true))
                 levels.append(.Layer(opacity: opacity, blend: PdfBlendMode.from(blend) ?? .Normal))
             }
             case .PopLayer => {
@@ -390,7 +390,7 @@ public final class PdfBackEnd<W: Writer> {
                 }
             }
             case .PushMask(let kind) => {
-                writers.append(ContentWriter(limits: writer.options.limits))
+                writers.append(ContentWriter(limits: writer.options.limits, inheritsState: true))
                 levels.append(.Mask(kind))
             }
             case .BeginMaskedContent => {
@@ -399,7 +399,7 @@ public final class PdfBackEnd<W: Writer> {
                 }
 
                 let mask = try group(writers.removeLast())
-                writers.append(ContentWriter(limits: writer.options.limits))
+                writers.append(ContentWriter(limits: writer.options.limits, inheritsState: true))
                 levels.append(.Masked(mask.map { kind == .Alpha ? .Alpha(group: $0) : SoftMask.Luminosity(group: $0, backdrop: [0, 0, 0]) }))
             }
             case .PopMask => {

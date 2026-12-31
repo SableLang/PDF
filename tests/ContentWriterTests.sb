@@ -333,30 +333,28 @@ fn aSizeOfZeroWritesNoAdjustments() {
 // ---- State written once a change ---------------------------------------------
 
 @test
-fn zeroWidthStrokesProduceNoOperators() {
+fn aStrokeOfNoWidthIsTheThinnestLine() {
+    // The thinnest line the device can draw (ISO 32000-2 8.4.3.2).
     let writer = ContentWriter()
     writer.setLineWidth(0)
-    writer.setStrokeColor(.rgba(1, 0, 0, 0.5))
-    writer.setDash([2, 2], phase: 0)
-    writer.setLineCap(.Square)
-    writer.rect(RectF(x: 0, y: 0, width: 10, height: 10))
-    try! writer.stroke()
     var line = Path2D()
     line.moveTo(PointF(x: 0, y: 0))
     line.lineTo(PointF(x: 10, y: 10))
     writer.path(line)
     try! writer.stroke()
-    expect(text(writer) == "")
-    expect(writer.resources.isEmpty)
+    writer.setLineWidth(-1)
+    writer.path(line)
+    try! writer.stroke()
+    expect(text(writer) == "0 w 4 M 0 0 m 10 10 l S\n", text(writer))
 }
 
 @test
-fn aZeroWidthFillAndStrokeOnlyFills() {
+fn aFillAndStrokeOfNoWidthIsBoth() {
     let writer = ContentWriter()
     writer.setLineWidth(0)
     writer.rect(RectF(x: 0, y: 0, width: 10, height: 10))
     try! writer.fillAndStroke(.EvenOdd)
-    expect(text(writer) == "0 0 10 10 re f*\n")
+    expect(text(writer) == "0 w 4 M 0 0 10 10 re B*\n", text(writer))
 }
 
 @test
@@ -1051,14 +1049,11 @@ fn aSolidPaintIsAColour() {
 }
 
 @test
-fn nothingIsPaintedWithNoPathOrNoWidth() {
+fn nothingIsPaintedWithNoPath() {
     let writer = ContentWriter()
     var pool = ResourcePool()
     let gradient = Paint.Linear(LinearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 1, y: 0), stops: stops(2)))
     try! writer.fill(gradient, rule: .NonZero, pool: &pool)
-    try! writer.stroke(gradient, pool: &pool)
-    writer.setLineWidth(0)
-    writer.path(Path2D.parse("M0 0 L1 0")!)
     try! writer.stroke(gradient, pool: &pool)
     try! writer.fill(.stripes(color: .black, width: 1, gap: 1), rule: .NonZero, pool: &pool)
     expect(text(writer) == "")
@@ -1300,4 +1295,28 @@ fn anImageAfterAnExternalGraphicsStateWritesAKnownStrokeAlpha() {
     let state = writer.resources.object(named: CosName("G0"), as: .ExtGState)!.dictionaryValue!
     expect(state.number(CosName("CA")) == 1)
     _ = try! writer.finish()
+}
+
+@test
+fn aFadingGradientIsNotFainterForWhatWasFilledBefore() {
+    var pool = ResourcePool()
+    let writer = ContentWriter()
+    writer.setFillColor(.rgba(0, 1, 0, 0.5))
+    writer.rect(RectF(x: 0, y: 0, width: 10, height: 10))
+    try! writer.fill(.NonZero)
+    writer.rect(RectF(x: 0, y: 0, width: 10, height: 10))
+    let fading = [GradientStop(0, .rgba(1, 0, 0, 1)), GradientStop(1, .rgba(0, 0, 1, 0))]
+    try! writer.fill(.Linear(LinearGradient(from: .zero, to: PointF(x: 10, y: 0), stops: fading)), rule: .NonZero, pool: &pool)
+    var alpha: CosObject? = none
+    for operation in operations(writer) {
+        if operation.operatorName == "gs", let name = operation.operands[0].nameValue {
+            alpha = resource(writer, name.text, as: .ExtGState, in: pool)?.dictionaryValue?.get(CosName("ca")) ?? alpha
+        }
+
+        if operation.operatorName == "sh" {
+            break
+        }
+    }
+
+    expect(alpha == .Integer(1) || alpha == .Real(1), "\(alpha:?)")
 }

@@ -5,10 +5,12 @@ module LineTests
 // it is stroked on a recording canvas.
 
 import Sable.Testing
-import Sable.Drawing.{ Color, Paint, PointF, Stroke }
+import Sable.Drawing.{ Color, Image, Paint, Png, PointF, Rgba8, Stroke }
 import Anbu.Draw.{ DrawList }
+import Pdf
 import Pdf.Canvas
 import Pdf.Layout
+import Pdf.Testing
 
 fn line(_ container: Container) -> Line => container.child as! Line
 
@@ -201,4 +203,25 @@ fn aGradientRunsFromStartToEnd() {
     element.draw(size(100, 10))
     let paint = canvas.snapshot().list.paint(at: 0)
     expect(paint == CanvasPaint.linearGradient(from: PointF(x: 0, y: 0.5), to: PointF(x: 100, y: 0.5), colors: [Colors.Red.medium, Colors.Blue.medium]))
+}
+
+@test
+fn aLineOfNoThicknessIsSeenInEachOutput() throws {
+    let settings = DocumentSettings()
+    settings.compressDocument = false
+    let document = Document.create { container in
+        container.page { page in
+            page.size(20, 20)
+            page.pageColor(.white)
+            _ = page.content().paddingTop(10).lineHorizontal(0)
+        }
+    }.withSettings(settings)
+
+    let pdf = PdfInspector(try document.generatePdf()).page(0)
+    expect(pdf.operations.contains { $0.operatorName == "w" && $0.operands == [.Integer(0)] } && pdf.operators.contains("S"), "\(pdf.operators)")
+    expect(try document.generateSvg()[0].contains("vector-effect=\"non-scaling-stroke\""))
+    let settingsOfImage = ImageGenerationSettings()
+    settingsOfImage.imageFormat = .Png
+    let image: Image<Rgba8> = try Png.decode(try document.generateImages(settings: settingsOfImage)[0])
+    expect(image.pixels.contains { $0 != Rgba8(r: 255, g: 255, b: 255) })
 }

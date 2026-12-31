@@ -245,10 +245,13 @@ public final class RasterBackEnd {
     }
 
     // A side on the device in whole pixels, at least one and at most the
-    // source's.
+    // source's, which a side that is infinite or no number is too.
     static fn sideOnDevice(_ device: F32, _ source: Int) -> Int {
-        let rounded = Int(device.ceiling())
-        return rounded < 1 ? 1 : (rounded > source ? source : rounded)
+        if !(device < F32(source)) {
+            return source
+        }
+
+        return device <= 1 ? 1 : Int(device.ceiling())
     }
 
     // The source rectangle of the image resized to the size, once for each

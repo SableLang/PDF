@@ -91,12 +91,13 @@ extension ContentWriter {
             return
         }
 
-        if !hasPath || !(wanted.lineWidth > 0) {
+        if !hasPath || !(wanted.lineWidth >= 0) {
             discardPath()
             return
         }
 
-        let width = wanted.lineWidth
+        // A hairline is a pixel wide, which is less than a point.
+        let width = wanted.lineWidth > 0 ? wanted.lineWidth : 1
         let reach = width / 2 * (wanted.miterLimit > 1.5 ? wanted.miterLimit : 1.5)
         let line = pendingBounds
         let area = RectF(x: line.x - reach, y: line.y - reach, width: line.width + reach * 2, height: line.height + reach * 2)
@@ -320,14 +321,16 @@ extension ContentWriter {
     // The gradient's alpha, inside the `q` the drawing is in: the fill or
     // stroke alpha where it is uniform, a soft mask where it is not.
     fn applyGradientAlpha(_ gradient: GradientParts, stroking: Bool, covering area: RectF, pool: inout ResourcePool) throws(ContentError) {
-        if let alpha = gradient.alpha {
-            let fill = inEffect.fillAlpha != inEffect.fillAlpha ? wanted.fill.alpha : inEffect.fillAlpha
-            let stroke = inEffect.strokeAlpha != inEffect.strokeAlpha ? wanted.stroke.alpha : inEffect.strokeAlpha
-            try useAlpha(fill: stroking ? fill : alpha, stroke: stroking ? alpha : stroke)
+        // Where the stops' alphas differ, they are all in the mask, and what
+        // was painted before must leave none of its own (11.3.7.2).
+        let alpha = gradient.alpha ?? 1
+        let fillBefore = inEffect.fillAlpha != inEffect.fillAlpha ? wanted.fill.alpha : inEffect.fillAlpha
+        let strokeBefore = inEffect.strokeAlpha != inEffect.strokeAlpha ? wanted.stroke.alpha : inEffect.strokeAlpha
+        try useAlpha(fill: stroking ? fillBefore : alpha, stroke: stroking ? alpha : strokeBefore)
+        if gradient.alpha != none {
             return
         }
 
-        try useBlend()
         let group = ContentWriter()
         if !gradient.transform.isIdentity {
             try group.concat(gradient.transform)

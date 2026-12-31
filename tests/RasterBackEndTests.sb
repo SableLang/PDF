@@ -434,3 +434,17 @@ fn theSamePageGivesTheSamePixels() {
     let second = rendered(40, 30, images: table, draw)
     expect(first == second)
 }
+
+@test
+fn anImageStretchedVeryFarIsDrawn() {
+    let table = ImageTable()
+    let picture = table.add(Image(width: 4, height: 4, fill: red))
+    for scale in [1e25 as F32, 1e38, .infinity, .nan] {
+        let image = rendered(10, 10, images: table) { canvas in
+            canvas.scale(0.001, scale)
+            canvas.drawImage(picture, size: SizeF(width: 10, height: 10))
+        }
+
+        expect(image.width == 20 && image.height == 20)
+    }
+}

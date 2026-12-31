@@ -1,7 +1,7 @@
 module Pdf.Canvas
 
 import Sable.Drawing
-import Anbu.Draw.{ ImageResolver, SvgBackEnd }
+import Anbu.Draw.{ DrawRecorder, ImageResolver, SvgBackEnd }
 
 /// The document canvas that writes each page as an SVG document:
 /// `generateSvg`'s back end (#35, #44).
@@ -85,8 +85,16 @@ public final class SvgDocumentCanvas: DocumentCanvas {
         backEnd.idPrefix = "p\(pages.count + 1)-"
         // A quotation mark is escaped in an attribute and there is no text,
         // so these are always a stroke's width and the place of a link.
+        // Each layer is played by itself: a list of them all would have its
+        // own handles for the images and the fonts of an SVG in one.
+        let end = "</svg>"
+        var text = backEnd.render(DrawRecorder().list, width: size.width, height: size.height).trimmingSuffix(end)
+        for layer in page.snapshot().layers {
+            backEnd.write(layer.list, into: &text)
+        }
+
         pages.append(
-            backEnd.render(page.snapshot().list, width: size.width, height: size.height)
+            (text + end)
             .replacing(" stroke-width=\"0\"", with: " stroke-width=\"1\" vector-effect=\"non-scaling-stroke\"")
             .replacing("<g data-marker=\"\(CanvasMark.markerId)\"></g>", with: "")
         )

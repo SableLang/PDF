@@ -181,12 +181,10 @@ fn aLineIsMLS() {
 }
 
 @test
-fn aHairlineDrawsNothingAsContentWriterDecided() {
-    // A line of no width is a hairline in Skia; ContentWriter (#16)
-    // draws nothing for a stroke of width 0.
+fn aLineOfNoWidthIsAHairline() {
     let page = canvas()
     page.drawLine(from: PointF(x: 0, y: 5), to: PointF(x: 50, y: 5), paint: CanvasPaint(color: .black))
-    expect(play(page) == "1 0 0 -1 0 100 cm\n")
+    expect(play(page) == "1 0 0 -1 0 100 cm\n0 w 4 M 0 5 m 50 5 l S\n", play(page))
 }
 
 @test
@@ -668,4 +666,45 @@ fn aReferenceThePoolDidNotWriteIsRefused() {
     }
 
     expect(thrown != none)
+}
+
+// A form begins with the graphics state in effect where it is drawn (ISO
+// 32000-2 8.10.1), so what it depends on is in it.
+fn blackAndThin(_ recorder: inout DrawRecorder, width: F32 = 5) {
+    recorder.fill(rect: RectF(x: 0, y: 0, width: width, height: 5), with: .Solid(.black))
+    recorder.stroke(rect: RectF(x: 0, y: 0, width: 9, height: 9), Stroke(width: 1), with: .Solid(.black))
+}
+
+fn redAndWide() -> DrawRecorder {
+    var recorder = DrawRecorder()
+    recorder.fill(rect: RectF(x: 0, y: 0, width: 5, height: 5), with: .Solid(.red))
+    recorder.stroke(rect: RectF(x: 0, y: 0, width: 9, height: 9), Stroke(width: 8), with: .Solid(.red))
+    return recorder
+}
+
+@test
+fn aLayerSaysWhatItIsDrawnWith() {
+    var recorder = redAndWide()
+    recorder.pushLayer(opacity: 0.5, blend: .SourceOver)
+    blackAndThin(&recorder)
+    recorder.popLayer()
+    let (_, _, back) = playList(recorder.list)
+    let file = finished(back)
+    expect(file.contains("0 g ") && file.contains("0 G ") && file.contains("1 w "), file)
+}
+
+@test
+fn aMaskAndWhatItMasksSayWhatTheyAreDrawnWith() {
+    var recorder = redAndWide()
+    recorder.pushMask(.Luminance)
+    blackAndThin(&recorder)
+    recorder.beginMaskedContent()
+    // Not the same, which would be one form for both.
+    blackAndThin(&recorder, width: 6)
+    recorder.popMask()
+    let (_, _, back) = playList(recorder.list)
+    let file = finished(back)
+    for written in ["0 g ", "0 G ", "1 w "] {
+        expect(file.split(written).count == 3, "\(written): \(file)")
+    }
 }
