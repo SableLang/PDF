@@ -6,10 +6,10 @@ import Sable.Drawing.{ Color, Image, Png, Rgba8 }
 import Sable.Globalization
 import Sable.Time
 
-/// Made-up content for sketching a layout before the real content exists:
-/// QuestPDF's `Placeholders`. Words, sentences and paragraphs, names,
-/// e-mail addresses, telephone numbers and addresses of web pages, prices,
-/// dates and times, numbers, colours of the palette, and images.
+/// Made-up content for sketching a layout before the real content exists.
+/// Words, sentences and paragraphs, names, e-mail addresses, telephone numbers
+/// and addresses of web pages, prices, dates and times, numbers, colours of
+/// the palette, and images.
 ///
 /// Every generator draws from one random source. Without a generator it is
 /// the shared one, seeded once from the system's random numbers, so it
@@ -22,10 +22,10 @@ import Sable.Time
 /// prices and numbers in its way, unless `relativeTo:` and `locale:` say
 /// otherwise; nothing else reads the clock or the locale.
 ///
-/// The words are not QuestPDF's list: they are the distinct words of the
-/// passage of Cicero's *De finibus bonorum et malorum* (1.32–33, 45 BC)
-/// that "lorem ipsum" was made from, in the public domain; a long word, of
-/// more than eight letters, is what QuestPDF takes for names and addresses.
+/// The words are the distinct words of the passage of Cicero's *De finibus
+/// bonorum et malorum* (1.32–33, 45 BC) that "lorem ipsum" was made from, in
+/// the public domain; a long word, of more than eight letters, is what names
+/// and addresses are made of.
 ///
 /// ```sable
 /// var generator = Pcg64(seed: 7)
@@ -92,9 +92,7 @@ public struct Placeholders {
         return Pcg64(seed: system.next())
     }
 
-    /// Seeds the shared source, so that what follows is the same on every
-    /// run: what QuestPDF's callers do by giving its `Random` field a seeded
-    /// `Random`.
+    /// Seeds the shared source, so that what follows is the same on every run.
     ///
     /// ```sable
     /// Placeholders.reseed(42)
@@ -269,11 +267,9 @@ public struct Placeholders {
         return "www.\(Placeholders.longWord(using: &generator)).com"
     }
 
-    /// A price, a whole number from 0 to 100 and 0.99, written as money in
-    /// the currency and the locale: QuestPDF writes it in the system
-    /// locale's own currency (`"C"`), which Sable.Globalization does not
-    /// know a locale for, so the currency is given and is the US dollar
-    /// unless said.
+    /// A price, a whole number from 0 to 100 and 0.99, written as money in the
+    /// currency and the locale, the US dollar unless said: Sable.Globalization
+    /// does not know a locale's own currency.
     ///
     /// ```sable
     /// var generator = Pcg64(seed: 1)
@@ -292,9 +288,8 @@ public struct Placeholders {
 
     // ---- Dates ------------------------------------------------------------
 
-    /// A time within 500 days of the moment, either way, as the locale
-    /// writes a time at length (QuestPDF `"T"`; the locale's medium time
-    /// here, its hours, minutes and seconds).
+    /// A time within 500 days of the moment, either way, as the locale writes
+    /// a time at length (its medium time: hours, minutes and seconds).
     ///
     /// ```sable
     /// var generator = Pcg64(seed: 3)
@@ -311,8 +306,8 @@ public struct Placeholders {
         return DateTimeFormatter(time: .Medium, locale: locale).format(Placeholders.instant(near: moment, using: &generator))
     }
 
-    /// A date within 500 days of the moment, either way, as the locale
-    /// writes it shortly (QuestPDF `"d"`).
+    /// A date within 500 days of the moment, either way, as the locale writes
+    /// it shortly.
     ///
     /// ```sable
     /// var generator = Pcg64(seed: 3)
@@ -329,8 +324,8 @@ public struct Placeholders {
         return DateTimeFormatter(date: .Short, locale: locale).format(Placeholders.instant(near: moment, using: &generator))
     }
 
-    /// A date within 500 days of the moment, either way, as the locale
-    /// writes it at length, with the weekday (QuestPDF `"D"`).
+    /// A date within 500 days of the moment, either way, as the locale writes
+    /// it at length, with the weekday.
     ///
     /// ```sable
     /// var generator = Pcg64(seed: 3)
@@ -348,7 +343,7 @@ public struct Placeholders {
     }
 
     /// A date and time within 500 days of the moment, either way: the short
-    /// date and the time at length (QuestPDF `"G"`).
+    /// date and the time at length.
     ///
     /// ```sable
     /// var generator = Pcg64(seed: 3)
@@ -382,7 +377,7 @@ public struct Placeholders {
     }
 
     /// A number below 99 with two decimals and its thousands grouped, as the
-    /// locale writes it (QuestPDF `"N2"`).
+    /// locale writes it.
     ///
     /// ```sable
     /// var generator = Pcg64(seed: 5)
@@ -403,7 +398,7 @@ public struct Placeholders {
     }
 
     /// A percentage from 0 to 100, with no decimals, as the locale writes the
-    /// number (QuestPDF `"N0"`), and `%`.
+    /// number, and `%`.
     ///
     /// ```sable
     /// assert(Placeholders.percent().hasSuffix("%"))
@@ -459,8 +454,7 @@ public struct Placeholders {
     /// numbers, so that the longer is 64, keeping about the same shape. A
     /// side that is not positive stops the program.
     ///
-    /// QuestPDF paints a pattern of its own in native code; the gradient is
-    /// this library's.
+    /// The gradient is this library's.
     ///
     /// ```sable
     /// let image: Image<Rgba8> = try! Png.decode(Placeholders.image(400, 200))

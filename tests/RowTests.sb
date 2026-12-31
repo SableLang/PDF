@@ -1,20 +1,18 @@
 module RowTests
 
-// Row: QuestPDF.LayoutTests' RowTests and QuestPDF.UnitTests' RowTests,
-// ported. Fixed, flex and auto widths; the row's height; each item paging
-// on its own; spacing; right to left; the wraps; a fully drawn row drawn
-// again; the paging state; the descriptor's validation and the items'
-// hints. Added: the auto width measured again after a reset, items drawn
-// at the row's own height (#3, row 6), and the layout cache with an auto
-// item. The layout tests run on Pdf.Testing's layout test engine.
+// Row: how it is laid out, and its descriptor. Fixed, flex and auto widths;
+// the row's height; each item paging on its own; spacing; right to left; the
+// wraps; a fully drawn row drawn again; the paging state; the descriptor's
+// validation and the items' hints. Added: the auto width measured again after
+// a reset, items drawn at the row's own height (#3, row 6), and the layout
+// cache with an auto item. The layout tests run on Pdf.Testing's layout test
+// engine.
 //
-// QuestPDF's tests draw items with all the height the row was given; here
-// they get the row's own height (#3, row 6). In every test below the row is
-// drawn as tall as it measured, so the expectations are QuestPDF's.
+// The items get the row's own height, not all the height the row was given
+// (#3, row 6). In every test below the row is drawn as tall as it measured.
 //
-// QuestPDF's layout tests that expect the wrap of a constraint inside an
-// item read it from the detailed layout error (#53); here the row's own
-// wrap is checked, and the constraint's below it.
+// The row's own wrap is checked, and the wrap of a constraint inside an item
+// below it.
 
 import Sable.Testing
 import Pdf
@@ -39,7 +37,7 @@ fn sized(width: F32? = none, height: F32? = none) -> Element {
     return root.child
 }
 
-// ---- QuestPDF.LayoutTests RowTests: positioning --------------------------------
+// ---- Layout, positioning -------------------------------------------------------
 
 @test
 fn singleFixedItem() {
@@ -582,8 +580,8 @@ fn rerenderingOfFullyDrawnRow() {
         }
     }
 
-    // QuestPDF draws b and c 100 tall, the height the inner row is given;
-    // here they get the inner row's own height, 50 (#3, row 6).
+    // b and c get the inner row's own height, 50, not the 100 it is given (#3,
+    // row 6).
     test.expectDrawResult { document in
         document.page { page in
             page.requiredArea(width: 100, height: 100)
@@ -639,7 +637,7 @@ fn checkRenderingState() {
     }
 }
 
-// ---- QuestPDF.UnitTests RowTests -----------------------------------------------
+// ---- The element and its descriptor --------------------------------------------
 
 @test(arguments: [-F32.greatestFiniteMagnitude, -5, -F32.leastNonzeroMagnitude])
 fn negativeSpacingIsAComposeError(_ value: F32) {
@@ -812,7 +810,7 @@ fn itemsAreDrawnAtTheRowsOwnHeight() {
         }
     }
 
-    // QuestPDF would draw both 100 tall, the height the row is given.
+    // Not 100, the height the row is given.
     test.expectDrawResult { document in
         document.page { page in
             page.requiredArea(width: 60, height: 35)

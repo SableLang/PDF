@@ -5,10 +5,10 @@ import Sable.Drawing.{ SvgDocument, SvgLength }
 import Sable.IO
 import Sable.Text
 
-/// An SVG picture to put in documents with `Container.svg(_:)` (QuestPDF
-/// `SvgImage`). It is drawn as the paths, gradients and text it is made of,
-/// so that it is sharp at any size, and parsed once however often it is
-/// drawn, in any number of documents and on any thread.
+/// An SVG picture to put in documents with `Container.svg(_:)`. It is drawn as
+/// the paths, gradients and text it is made of, so that it is sharp at any
+/// size, and parsed once however often it is drawn, in any number of documents
+/// and on any thread.
 ///
 /// What it refers to is found so: a picture (`<image>`) in a `data:` URL, or
 /// in a file by a relative path, looked for from the current directory and
@@ -38,14 +38,14 @@ public final class SvgImage: Sendable {
         }
     }
 
-    /// The SVG of a text (QuestPDF `FromText`). One that is no SVG is an
-    /// error, "Cannot decode the provided SVG image."
+    /// The SVG of a text. One that is no SVG is an error, "Cannot decode the
+    /// provided SVG image."
     public static fn fromText(_ svg: String) throws(DocumentError) -> SvgImage {
         return try SvgImage(bytes: svg.utf8Bytes())
     }
 
-    /// The SVG of a file (QuestPDF `FromFile`), looked for from the current
-    /// directory and then from the application's.
+    /// The SVG of a file, looked for from the current directory and then from
+    /// the application's.
     public static fn fromFile(_ path: some PathLike) throws(DocumentError) -> SvgImage {
         return try SvgImage(bytes: try Image.read(try Image.find("\(path.filePath)")))
     }

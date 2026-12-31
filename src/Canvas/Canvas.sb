@@ -5,26 +5,23 @@ module Pdf.Canvas
 // layer order into a PDF page, a raster image, an SVG document, the semantic
 // pass (which only gathers the structure tree) or nothing.
 //
-// After QuestPDF's Drawing/DrawingCanvases/, Drawing/DocumentCanvases/ and its
-// canvas calls into Skia (Skia/SkCanvas.cs). A page is an Anbu.Draw DrawList
-// (#2); the raster and SVG back ends are Anbu's SoftwareBackEnd and
-// SvgBackEnd, and the PDF back end is written here. What a page needs of the
-// list is added to Anbu through its issues #345, #346, #347, #350 and
-// #351.
+// A page is an Anbu.Draw DrawList (#2); the raster and SVG back ends are
+// Anbu's SoftwareBackEnd and SvgBackEnd, and the PDF back end is written here.
+// What a page needs of the list is added to Anbu through its issues #345,
+// #346, #347, #350 and #351.
 //
 // What is here (#32): the canvas protocol, DrawingCanvas, and its three
 // canvases — RecordingCanvas, which records a page as one Anbu DrawRecorder
 // per layer and keeps the absolute matrix and save/restore of matrix and clip
-// itself; TrackingCanvas, QuestPDF's discarding and semantic canvases as one
-// type with a CanvasKind; ProxyCanvas, whose target is swapped page by page.
-// A page is a PageSnapshot of LayerSnapshots. A semantic node id is an Anbu
-// marker round what is drawn under it; links and destinations are
-// CanvasMarks, each leaving an empty marker of CanvasMark.markerId where it
-// was made. The calls take CanvasPaint, RoundedRect, CanvasGlyphRun,
-// Pdf.Content's BoxShadow and CornerRadii, and Anbu's ImageHandle and
-// FontHandle; Matrix3x2.transformedBounds(of:) is QuestPDF's
-// GetTransformedBoundingBox. DocumentCanvas is the document-level protocol,
-// with SemanticDocumentCanvas and DiscardDocumentCanvas.
+// itself; TrackingCanvas, the discarding and the semantic canvas as one type
+// with a CanvasKind; ProxyCanvas, whose target is swapped page by page. A page
+// is a PageSnapshot of LayerSnapshots. A semantic node id is an Anbu marker
+// round what is drawn under it; links and destinations are CanvasMarks, each
+// leaving an empty marker of CanvasMark.markerId where it was made. The calls
+// take CanvasPaint, RoundedRect, CanvasGlyphRun, Pdf.Content's BoxShadow and
+// CornerRadii, and Anbu's ImageHandle and FontHandle. DocumentCanvas is the
+// document-level protocol, with SemanticDocumentCanvas and
+// DiscardDocumentCanvas.
 //
 // The PDF back end (#33): PdfDocumentCanvas, the document canvas that
 // writes a file with PdfDocumentOptions, plays each page's layers through a
@@ -36,11 +33,11 @@ module Pdf.Canvas
 //
 // The raster back end (#34): ImageDocumentCanvas, the document canvas that
 // draws each page through a RasterBackEnd onto Sable.Drawing's Canvas at a
-// resolution and encodes it. RasterBackEnd is Anbu's SoftwareBackEnd with
-// what QuestPDF draws that CSS does not: a stroke of width 0 a hairline of
-// one device pixel, images sampled bilinearly and resized with Lanczos 3
-// where they are drawn at less than half their size. Glyph runs and shadows
-// are Anbu's own.
+// resolution and encodes it. RasterBackEnd is Anbu's SoftwareBackEnd with what
+// documents draw that CSS does not: a stroke of width 0 a hairline of one
+// device pixel, images sampled bilinearly and resized with Lanczos 3 where
+// they are drawn at less than half their size. Glyph runs and shadows are
+// Anbu's own.
 //
 // The SVG back end (#35): SvgDocumentCanvas, the document canvas that writes
 // each page through Anbu's SvgBackEnd, text as outlines, and a stroke of

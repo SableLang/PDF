@@ -2,9 +2,9 @@ module Pdf.Layout
 
 import Pdf.Canvas
 
-/// Something laid out on a page: QuestPDF's `IElement` and its internal
-/// `Element`. Users hold elements (dynamic content, detached content, #51)
-/// but cannot measure or draw them; the layout members are the package's.
+/// Something laid out on a page. Users hold elements (dynamic content,
+/// detached content, #51) but cannot measure or draw them; the layout members
+/// are the package's.
 ///
 /// An element is measured, as often as its parent likes, against the space
 /// it is offered (`measure(_:)`, which answers a `SpacePlan` and changes
@@ -105,8 +105,8 @@ public open abstract class Element {
         visit(self)
     }
 
-    /// Releases what every element of the tree holds beyond its memory
-    /// (QuestPDF `ReleaseDisposableChildren`): once a document is generated.
+    /// Releases what every element of the tree holds beyond its memory: once a
+    /// document is generated.
     package fn releaseResources() {
         visitChildren { element in
             element.releaseOwnResources()
@@ -114,9 +114,9 @@ public open abstract class Element {
     }
 
     /// Puts the layout cache over what below this element may be cached, and
-    /// answers whether all of it, this element included, may be (QuestPDF
-    /// `ApplyCaching`): the generator's caching pass (#43), which wraps the
-    /// root itself when the answer is yes.
+    /// answers whether all of it, this element included, may be: the
+    /// generator's caching pass (#43), which wraps the root itself when the
+    /// answer is yes.
     ///
     /// By default an element may be cached when every child may be, and
     /// every child is asked, even after one says no, since asking also
@@ -168,9 +168,8 @@ public open abstract class Element {
         return false
     }
 
-    /// Takes every proxy (`ElementProxy`) out of the tree below this
-    /// element, putting its child back in its place, and releases what each
-    /// held (QuestPDF `RemoveExistingProxies`).
+    /// Takes every proxy (`ElementProxy`) out of the tree below this element,
+    /// putting its child back in its place, and releases what each held.
     ///
     /// ```sable
     /// let root = Container.detached()
@@ -222,8 +221,8 @@ public open abstract class Element {
     }
 
     /// The elements of the kind in the tree below this element, this one
-    /// included, as a forest: each under the nearest one of the kind above
-    /// it, the topmost as roots, in order (QuestPDF `ExtractElementsOfType`).
+    /// included, as a forest: each under the nearest one of the kind above it,
+    /// the topmost as roots, in order.
     ///
     /// ```sable
     /// let root = Container.detached()

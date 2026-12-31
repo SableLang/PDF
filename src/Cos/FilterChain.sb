@@ -235,10 +235,10 @@ public struct FilterChain: Sendable {
         return try run(encoded, limits, security, &warnings, strict: false)
     }
 
-    /// The data encoded, by each filter from the last to the first: Flate
-    /// at the compression level given (3, QuestPDF's, by default), after its
-    /// predictor if it has one. CCITT fax, JBIG2, JPEG 2000 and DCT cannot
-    /// be encoded here (`FilterError.Unsupported`): a JPEG is made by
+    /// The data encoded, by each filter from the last to the first: Flate at
+    /// the compression level given (3 by default), after its predictor if it
+    /// has one. CCITT fax, JBIG2, JPEG 2000 and DCT cannot be encoded here
+    /// (`FilterError.Unsupported`): a JPEG is made by
     /// `Sable.Drawing.Jpeg.encode` and written as an encoded stream.
     public fn encode(_ decoded: U8[:], compressionLevel: Int = 3, security: (any SecurityHandler)? = none) throws(FilterError) -> U8[] {
         var data = decoded.toArray()

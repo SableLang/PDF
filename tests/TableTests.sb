@@ -1,16 +1,11 @@
 module TableTests
 
-// Table: QuestPDF.LayoutTests' TableTests and QuestPDF.UnitTests'
-// TableTests, ported, with the behaviour of the issue (#50) its tests do
-// not reach: the descriptors and their compose errors, placement, the
-// validation messages, column widths, extending the last cells, overlaps,
-// right to left, the header and the footer, the wraps and the paging
-// state. Left out: QuestPDF's obsolete `ColumnsDefinition` (not carried
-// over) and `Fixed(2.Inch())` (a length is a number of points here, so
-// `fixed(144)` is the same call), and tagging (#21, #52).
+// Table: the descriptors and their compose errors, placement, the validation
+// messages, column widths, extending the last cells, overlaps, right to left,
+// the header and the footer, the wraps and the paging state. Tagging is in
+// TableSemanticsTests (#21, #52).
 //
-// Right to left, cells are mirrored within the table's own width (#3, row
-// 22); QuestPDF mirrors them within the space given.
+// Right to left, cells are mirrored within the table's own width (#3, row 22).
 
 import Sable.Testing
 import Sable.Math.Geometry
@@ -20,10 +15,10 @@ import Pdf.Layout
 
 // ---- The layout test engine ---------------------------------------------------
 //
-// QuestPDF.LayoutTests' LayoutTest, in brief, until #55's engines land: the
-// content is laid out page by page in a fixed space, and each page is
-// checked by the size the content measured and where and how big each
-// mocked element was drawn. A wrap is the error the page loop would raise.
+// A layout test in brief: the content is laid out page by page in a fixed
+// space, and each page is checked by the size the content measured and where
+// and how big each mocked element was drawn. A wrap is the error the page loop
+// would raise.
 
 @derive(Equatable, Debug)
 struct Drawn {
@@ -53,8 +48,7 @@ final class Log {
     var drawn: Drawn[] = []
 }
 
-// Records where it is drawn and passes everything to its child: QuestPDF's
-// Mock and ElementObserver.
+// Records where it is drawn and passes everything to its child.
 final class Mock: Element {
     let id: String
     let log: Log
@@ -87,7 +81,7 @@ final class Mock: Element {
     }
 }
 
-// A block that fits whole or not at all: QuestPDF's SolidBlock.
+// A block that fits whole or not at all.
 final class Solid: Element, Stateful {
     let width: F32
     let height: F32
@@ -130,8 +124,7 @@ final class Solid: Element, Stateful {
     }
 }
 
-// A block that splits over as many pages as it needs: QuestPDF's
-// ContinuousBlock.
+// A block that splits over as many pages as it needs.
 final class Continuous: Element, Stateful {
     let width: F32
     let height: F32
@@ -323,7 +316,7 @@ fn samePlaces(_ actual: (Int, Int)[], _ expected: (Int, Int)[]) -> Bool {
     return true
 }
 
-// ---- QuestPDF.UnitTests TableTests: columns ------------------------------------
+// ---- The element and its descriptor, columns -----------------------------------
 
 @test(arguments: [-10, -F32.leastNonzeroMagnitude])
 fn fixedColumnCannotHaveNegativeWidth(_ width: F32) {
@@ -409,7 +402,7 @@ fn columnsCannotBeDefinedTwice() {
 
 @test
 fn columnsCannotBeDefinedTwiceEvenWhenTheFirstCallDefinedNone() {
-    // #3, row 21: QuestPDF checks for columns, and lets this through.
+    // #3, row 21.
     let root = tableRoot { table in
         table.columns { _ in }
         table.columns { columns in
@@ -478,7 +471,7 @@ fn footerCannotBeDefinedTwice() {
     expect(footer.cells.count == 1)
 }
 
-// ---- QuestPDF.UnitTests TableTests: cells --------------------------------------
+// ---- The element and its descriptor, cells -------------------------------------
 
 @test
 fn cellStoresItsRowAndColumn() {
@@ -977,7 +970,7 @@ fn fixedColumnsNeedNoWidth() {
     expectPages(run(root, log, 0, 100), [page(0, 10, [at("a", 0, 0, 0, 10)])])
 }
 
-// ---- QuestPDF.LayoutTests TableTests -------------------------------------------
+// ---- Layout --------------------------------------------------------------------
 
 @test
 fn cellAfterRowSpanWrapsToNextPage() {

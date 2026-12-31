@@ -1,9 +1,9 @@
 module Pdf.Layout
 
-/// A cell of a table, and the container its content goes in: QuestPDF's
-/// `ITableCellContainer` and its `TableCell` in one. `TableDescriptor.cell()`
-/// and `TableCellDescriptor.cell()` make it; every container method applies
-/// to it, and these place it, all answering the cell so the chain goes on.
+/// A cell of a table, and the container its content goes in.
+/// `TableDescriptor.cell()` and `TableCellDescriptor.cell()` make it; every
+/// container method applies to it, and these place it, all answering the cell
+/// so the chain goes on.
 ///
 /// Positions and spans count from 1. A cell whose row or column is not set
 /// is placed by the table (`Container.table(_:)` tells how); a cell spans
@@ -55,10 +55,9 @@ public final class TableCellContainer: Container {
     /// The last column the cell spans.
     package var lastColumn: Int => columnNumber + spannedColumns - 1
 
-    /// Puts the cell in column `value`, counted from 1 (QuestPDF `Column`).
-    /// 0 records "The cell column position cannot be 0. Columns are numbered
-    /// starting with 1. To let the table choose the column, do not call the
-    /// Column method.".
+    /// Puts the cell in column `value`, counted from 1. 0 records "The cell
+    /// column position cannot be 0. Columns are numbered starting with 1. To
+    /// let the table choose the column, do not call the Column method.".
     ///
     /// ```sable
     /// let cell = TableCellContainer()
@@ -74,9 +73,8 @@ public final class TableCellContainer: Container {
         return self
     }
 
-    /// Makes the cell span `value` columns (QuestPDF `ColumnSpan`). 0
-    /// records "The cell column span cannot be 0. A cell spans at least one
-    /// column.".
+    /// Makes the cell span `value` columns. 0 records "The cell column span
+    /// cannot be 0. A cell spans at least one column.".
     ///
     /// ```sable
     /// let cell = TableCellContainer()
@@ -93,10 +91,9 @@ public final class TableCellContainer: Container {
         return self
     }
 
-    /// Puts the cell in row `value`, counted from 1 (QuestPDF `Row`). 0
-    /// records "The cell row position cannot be 0. Rows are numbered
-    /// starting with 1. To let the table choose the row, do not call the Row
-    /// method.".
+    /// Puts the cell in row `value`, counted from 1. 0 records "The cell row
+    /// position cannot be 0. Rows are numbered starting with 1. To let the
+    /// table choose the row, do not call the Row method.".
     ///
     /// ```sable
     /// let cell = TableCellContainer()
@@ -112,8 +109,8 @@ public final class TableCellContainer: Container {
         return self
     }
 
-    /// Makes the cell span `value` rows (QuestPDF `RowSpan`). 0 records "The
-    /// cell row span cannot be 0. A cell spans at least one row.".
+    /// Makes the cell span `value` rows. 0 records "The cell row span cannot
+    /// be 0. A cell spans at least one row.".
     ///
     /// ```sable
     /// let cell = TableCellContainer()
@@ -132,10 +129,9 @@ public final class TableCellContainer: Container {
     /// Its place in the structure tree, once its table is in it.
     package var holder: SemanticNodeHolder? = none
 
-    /// Marks a body cell as the header of its row (QuestPDF
-    /// `SemanticHorizontalHeader`): a `TH` in tagged output, which the cells
-    /// to its right refer to. It changes nothing in the layout, and nothing
-    /// outside a `semanticTable()`.
+    /// Marks a body cell as the header of its row: a `TH` in tagged output,
+    /// which the cells to its right refer to. It changes nothing in the
+    /// layout, and nothing outside a `semanticTable()`.
     ///
     /// ```sable
     /// let cell = TableCellContainer()
@@ -146,8 +142,8 @@ public final class TableCellContainer: Container {
         return self
     }
 
-    /// Where the cell is: `R=2   C=1`, with ` (span n)` after a row or
-    /// column it spans more than one of (QuestPDF's).
+    /// Where the cell is: `R=2   C=1`, with ` (span n)` after a row or column
+    /// it spans more than one of.
     package override fn companionHint() -> String? {
         let rows = spannedRows > 1 ? " (span \(spannedRows))" : ""
         let columns = spannedColumns > 1 ? " (span \(spannedColumns))" : ""

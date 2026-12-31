@@ -1,9 +1,8 @@
 module LengthTests
 
-// Length and the mm(), cm() and inch() extensions: QuestPDF.UnitTests'
-// LengthTests and LengthExtensionsTests. Its tests against the obsolete Unit
-// have no counterpart, as Unit is not here (#3 row 45): the constants are
-// checked instead.
+// Length and the mm(), cm() and inch() extensions. Its tests against the
+// obsolete Unit have no counterpart, as Unit is not here (#3 row 45): the
+// constants are checked instead.
 
 import Sable.Testing
 import Pdf
@@ -15,7 +14,7 @@ fn theConstantsAreSinglePrecisionQuotients() {
     expect(Length.pointsPerInch == 72)
     expect(Length.pointsPerCentimetre == F32(72) / F32(2.54))
     expect(Length.pointsPerMillimetre == F32(7.2) / F32(2.54))
-    // The obsolete Unit's factors, as QuestPDF had them.
+    // The factor of each unit.
     expect(Length.pointsPerCentimetre.bits == F32(28.346457).bits)
     expect(Length.pointsPerMillimetre.bits == F32(2.8346457).bits)
 }
@@ -46,8 +45,8 @@ fn wholeNumbersAndFloatsAndDoublesGiveTheSameResult() {
 
 @test
 fn conversionUsesSinglePrecisionArithmetic() {
-    // In double precision 0.1 mm is 0.28346456692913385; QuestPDF rounds
-    // 0.1 to single precision first and multiplies there.
+    // In double precision 0.1 mm is 0.28346456692913385; here 0.1 is rounded
+    // to single precision first and multiplied there.
     let value = 0.1
     expect(Length.mm(value).bits == (F32(value) * Length.pointsPerMillimetre).bits)
     expect(Length.cm(value).bits == (F32(value) * Length.pointsPerCentimetre).bits)

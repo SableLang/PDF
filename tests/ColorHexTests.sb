@@ -1,8 +1,8 @@
 module ColorHexTests
 
-// Color+Hex: QuestPDF's colour on Sable.Drawing's Color — its hex parser
-// (ColorParser), its text form, the integer conversion of #3 row 12, and
-// its byte components, kept exactly.
+// Color+Hex: hex and integers on Sable.Drawing's Color — the hex parser, the
+// text form, the integer conversion of #3 row 12, and the byte components,
+// kept exactly.
 
 import Sable.Testing
 import Sable.Drawing
@@ -31,7 +31,7 @@ fn everyFormIsRead(_ text: String, _ value: U32) throws {
 }
 
 @test(arguments: ["", "   ", "\t\n", "#", "##", "F", "#FF", "FFFFF", "#FFFFFFF", "FFFFFFFFF", "#GGG", "#FF88ZZ", "# FFF", "FF 880", "0x FF8800", "#12345678 9"])
-fn otherTextThrowsQuestPdfsMessage(_ text: String) {
+fn otherTextThrowsItsMessage(_ text: String) {
     expectThrows(ColorParseError.InvalidFormat(text)) {
         _ = try Color.fromHex(text)
     }
@@ -102,8 +102,8 @@ fn colorZeroIsTransparentAndFromUIntZeroIsNot() {
 
 @test
 fn aFractionalAlphaIsSableDrawingsAndKeptAsItIs() {
-    // Not QuestPDF's: it truncates 0.5 to the byte 127 and stops outside 0
-    // to 1. Sable.Drawing's withAlpha keeps the fraction (#54).
+    // 0.5 is rounded to the byte 128, and a fraction is not checked to be from
+    // 0 to 1. Sable.Drawing's withAlpha keeps the fraction (#54).
     let color = Color(0xFF11_2233).withAlpha(F32(0.5))
     expect(color.a == 0.5 && color.rgba8.a == 128)
     expect((color.argb & 0x00FF_FFFF) == 0x0011_2233)
@@ -142,7 +142,7 @@ fn bytesAreKeptExactlyBySableDrawing() {
 }
 
 @test
-fn hexIsCssAndDescriptionIsQuestPdfs() {
+fn hexIsCssAndDescriptionHasAlphaFirst() {
     let color = Color(0x80FF_8800)
     expect(color.hex == "#ff880080")
     expect(color.description == "#80FF8800")

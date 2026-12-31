@@ -3,8 +3,8 @@ module Pdf.Canvas
 import Sable.Drawing
 import Pdf.Tagging.{ SemanticTreeNode }
 
-/// What a document is generated into, page by page (QuestPDF
-/// `IDocumentCanvas`): a back end, and the canvas its elements draw with.
+/// What a document is generated into, page by page: a back end, and the canvas
+/// its elements draw with.
 ///
 /// The generator (#43) calls `beginDocument`, then `beginPage`, draws the
 /// page's elements into `drawingCanvas` and calls `endPage`, for every page,
@@ -35,22 +35,22 @@ public protocol DocumentCanvas {
     /// The canvas the elements of the page draw into.
     var drawingCanvas: any DrawingCanvas { get }
 
-    /// The document's structure, before `beginDocument` (QuestPDF
-    /// `SetSemanticTree`): everything in it where the document is tagged,
-    /// and otherwise its headings. A canvas with no use for it ignores it;
-    /// one the document cannot be written for as it is throws.
+    /// The document's structure, before `beginDocument`: everything in it
+    /// where the document is tagged, and otherwise its headings. A canvas with
+    /// no use for it ignores it; one the document cannot be written for as it
+    /// is throws.
     fn setSemanticTree(_ root: SemanticTreeNode, isTagged: Bool) throws
 
-    /// The document starts (QuestPDF `BeginDocument`).
+    /// The document starts.
     fn beginDocument()
 
-    /// The document ends, or generating it failed (QuestPDF `EndDocument`).
+    /// The document ends, or generating it failed.
     fn endDocument() throws
 
-    /// A page of the size starts (QuestPDF `BeginPage`).
+    /// A page of the size starts.
     fn beginPage(size: SizeF)
 
-    /// The page ends, and is played into the output (QuestPDF `EndPage`).
+    /// The page ends, and is played into the output.
     fn endPage() throws
 }
 

@@ -10,9 +10,9 @@ import Sable.Crypto
 /// reads them.
 ///
 /// `standard(revision:...)` makes one to write a file with, at revision 2
-/// (RC4, 40-bit), 4 (AES-128) or 6 (AES-256): QuestPDF's 40-, 128- and
-/// 256-bit encryptions. `open(dictionary:fileIdentifier:password:)` makes
-/// one from a file's encryption dictionary, of revision 2 to 6.
+/// (RC4, 40-bit), 4 (AES-128) or 6 (AES-256).
+/// `open(dictionary:fileIdentifier:password:)` makes one from a file's
+/// encryption dictionary, of revision 2 to 6.
 ///
 /// The output is deterministic unless `random` is asked for: the file key
 /// of revision 6, its salts and the initialisation vectors of AES are
@@ -100,14 +100,13 @@ public struct StandardSecurityHandler: DocumentSecurity {
     /// A handler to write a file with, at revision 2, 4 or 6 (7.6.4.4).
     ///
     /// Revision 2 is RC4 with a 40-bit key (`/V 1`), revision 4 AES-128
-    /// through the crypt filter `/StdCF` (`/V 4`), revision 6 AES-256
-    /// (`/V 5`). Passwords of revisions 2 and 4 are encoded in
-    /// PDFDocEncoding, and a character it lacks is
-    /// `SecurityError.PasswordNotEncodable`; those of revision 6 are
-    /// prepared with SASLprep and encoded in UTF-8, and one SASLprep
-    /// refuses is too. An empty owner password is allowed, as in QuestPDF:
-    /// the user password then opens the file as the owner's would, and
-    /// anyone who can open it can lift its restrictions.
+    /// through the crypt filter `/StdCF` (`/V 4`), revision 6 AES-256 (`/V
+    /// 5`). Passwords of revisions 2 and 4 are encoded in PDFDocEncoding, and
+    /// a character it lacks is `SecurityError.PasswordNotEncodable`; those of
+    /// revision 6 are prepared with SASLprep and encoded in UTF-8, and one
+    /// SASLprep refuses is too. An empty owner password is allowed: the user
+    /// password then opens the file as the owner's would, and anyone who can
+    /// open it can lift its restrictions.
     ///
     /// `encryptMetadata: false` leaves the metadata stream readable, from
     /// revision 4. `fileKey` gives revision 6's file key, 32 bytes; without

@@ -9,10 +9,9 @@ import Sable.Drawing.{ Png, Rgba8 }
 import Sable.Drawing.{ Image as Picture }
 import Sable.Testing
 
-/// A document's pages compared with pictures of them that were looked at
-/// once and kept (QuestPDF's `VisualTest` and `ImageComparer`), by
-/// `Anbu.Testing`'s golden images. `sable test --bless` writes them, and a
-/// page that has none fails.
+/// A document's pages compared with pictures of them that were looked at once
+/// and kept, by `Anbu.Testing`'s golden images. `sable test --bless` writes
+/// them, and a page that has none fails.
 ///
 /// ```sable
 /// import Anbu.Testing
@@ -25,13 +24,12 @@ import Sable.Testing
 /// assert(VisualTest.matches(red, red) && !VisualTest.matches(red, other))
 /// ```
 public enum VisualTest {
-    /// QuestPDF's rule, both parts of which are to hold: no channel of a
-    /// pixel is off by more than 8, and at most 0.05% of the pixels are off
-    /// at all.
-    public static let questPdf: ImageTolerance[] = [ImageTolerance(channel: 8), ImageTolerance(channel: 0, fraction: 0.0005)]
+    /// The usual rule, both parts of which are to hold: no channel of a pixel
+    /// is off by more than 8, and at most 0.05% of the pixels are off at all.
+    public static let usual: ImageTolerance[] = [ImageTolerance(channel: 8), ImageTolerance(channel: 0, fraction: 0.0005)]
 
     /// Whether the pictures are of one size and within every tolerance.
-    public static fn matches(_ drawn: Picture<Rgba8>, _ expected: Picture<Rgba8>, tolerances: ImageTolerance[] = VisualTest.questPdf) -> Bool {
+    public static fn matches(_ drawn: Picture<Rgba8>, _ expected: Picture<Rgba8>, tolerances: ImageTolerance[] = VisualTest.usual) -> Bool {
         for tolerance in tolerances {
             if !ImageComparison(drawn, expected, tolerance: tolerance).matches {
                 return false
@@ -43,7 +41,7 @@ public enum VisualTest {
 
     /// Draws each page of the document at `rasterDpi` and compares it with
     /// `<directory>/<name>.png`, or, of several, `<name>_<index>.png` from 0.
-    public static fn verifyPages(_ document: some DocumentSource, named name: String, directory: String = "tests/golden", rasterDpi: Int = 144, tolerances: ImageTolerance[] = VisualTest.questPdf, file: String = #file, line: Int = #line) throws {
+    public static fn verifyPages(_ document: some DocumentSource, named name: String, directory: String = "tests/golden", rasterDpi: Int = 144, tolerances: ImageTolerance[] = VisualTest.usual, file: String = #file, line: Int = #line) throws {
         let settings = ImageGenerationSettings()
         settings.rasterDpi = rasterDpi
         let pages = try document.generateImages(settings: settings)
@@ -65,10 +63,10 @@ public enum VisualTest {
         }
     }
 
-    /// Composes the content on the page QuestPDF's visual tests use — as
-    /// large as the content, up to 1000 × 1000 points, white, with a margin
-    /// of 20 and text of 16 — and compares it with its golden image.
-    public static fn perform(named name: String, directory: String = "tests/golden", rasterDpi: Int = 144, tolerances: ImageTolerance[] = VisualTest.questPdf, file: String = #file, line: Int = #line, _ build: @escaping (Container) -> Void) throws {
+    /// Composes the content on a page as large as the content, up to 1000 ×
+    /// 1000 points, white, with a margin of 20 and text of 16, and compares it
+    /// with its golden image.
+    public static fn perform(named name: String, directory: String = "tests/golden", rasterDpi: Int = 144, tolerances: ImageTolerance[] = VisualTest.usual, file: String = #file, line: Int = #line, _ build: @escaping (Container) -> Void) throws {
         try verifyPages(Document.create { container in
             container.page { page in
                 page.minSize(PageSize(0, 0))

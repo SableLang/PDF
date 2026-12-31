@@ -9,7 +9,7 @@ import Pdf.Metadata.{ DocumentInformation, XmpPacket }
 import Pdf.Text.{ DefaultTextStyle, DocumentFonts }
 import Pdf.Canvas.{ DocumentCanvas, ImageDocumentCanvas, PdfDocumentCanvas, PdfDocumentOptions, SvgDocumentCanvas }
 
-/// The ways to generate a document (QuestPDF `GenerateExtensions`).
+/// The ways to generate a document.
 ///
 /// Each generation composes the document afresh (`compose(_:)`), throws
 /// the first compose error, gives each page its content direction (its
@@ -162,12 +162,12 @@ extension DocumentSource {
         }
     }
 
-    /// The document as images, one a page, in page order (QuestPDF
-    /// `GenerateImages`), drawn by `ImageDocumentCanvas` (#34) at the
-    /// settings' resolution and encoded in their format:
+    /// The document as images, one a page, in page order, drawn by
+    /// `ImageDocumentCanvas` (#34) at the settings' resolution and encoded in
+    /// their format:
     ///
     /// - each page is `size × rasterDpi / 72` pixels, each side truncated
-    ///   toward zero, as QuestPDF casts;
+    ///   toward zero;
     /// - what nothing covers is white, unless `useTransparentBackground` is
     ///   set and the format is PNG or WebP (JPEG has no alpha);
     /// - JPEG is baseline and WebP lossy, its alpha kept exactly, both at
@@ -230,12 +230,10 @@ extension DocumentSource {
         return canvas.images
     }
 
-    /// The document as images written to files, one a page, in page order:
-    /// the function gives each page's path from its index, **starting at
-    /// 0**, and a file already there is replaced (QuestPDF
-    /// `GenerateImages(GenerateDocumentImagePath, …)`). The files are
-    /// written once the whole document is drawn; a file that cannot be
-    /// written is an `Io` error.
+    /// The document as images written to files, one a page, in page order: the
+    /// function gives each page's path from its index, **starting at 0**, and
+    /// a file already there is replaced. The files are written once the whole
+    /// document is drawn; a file that cannot be written is an `Io` error.
     ///
     /// ```sable
     /// let directory = try! Temp.directory()
@@ -261,9 +259,8 @@ extension DocumentSource {
         }
     }
 
-    /// The document as SVG, one document a page, in page order (QuestPDF
-    /// `GenerateSvg`): pictures of the pages, sharp at any size, without
-    /// links, structure or metadata.
+    /// The document as SVG, one document a page, in page order: pictures of
+    /// the pages, sharp at any size, without links, structure or metadata.
     ///
     /// Sizes are in points, which a browser shows as so many of its pixels,
     /// smaller than the page is printed; text is its outlines, so that it

@@ -1,11 +1,10 @@
 module InlinedTests
 
-// Inlined: QuestPDF.LayoutTests' InlinedTests, ported onto the layout test
-// engine (Pdf.Testing): the five alignments, right to left, lines with
-// spacing, a line moved to the next page, a zero-height item stretched, a
-// partly fitting item rejected, and inlined in an auto item of a row. Added
-// (QuestPDF has no unit tests for it): the spacing validation, the
-// baselines, empty items taking no spacing (#3, row 7) and the paging state.
+// Inlined: on the layout test engine (Pdf.Testing), the five alignments, right
+// to left, lines with spacing, a line moved to the next page, a zero-height
+// item stretched, a partly fitting item rejected, and inlined in an auto item
+// of a row. Beside them, the spacing validation, the baselines, empty items
+// taking no spacing (#3, row 7) and the paging state.
 
 import Sable.Testing
 import Pdf.Layout
@@ -43,7 +42,7 @@ fn expectThreeSquares(_ test: LayoutTest, _ x: F32[], file: String = #file, line
     }
 }
 
-// ---- QuestPDF.LayoutTests InlinedTests -----------------------------------------
+// ---- Layout --------------------------------------------------------------------
 
 @test
 fn defaultAlignment() {
@@ -178,7 +177,7 @@ fn zeroHeightItemStretchesToLineHeight() {
         }
     }
 
-    // QuestPDF's quirk, kept: the stretched item is also pushed down by the
+    // A quirk kept on purpose: the stretched item is also pushed down by the
     // offset its own height gives, so it is drawn below the line.
     test.expectDrawResult { document in
         document.page { page in
@@ -219,8 +218,8 @@ fn insideRowAutoItemWithCenterAlignment() {
         }
     }
 
-    // QuestPDF draws the items 500 tall, all the height the row is given;
-    // here they get the row's own height, 100 (#3, row 6).
+    // The items get the row's own height, 100, not all the height the row is
+    // given, 500 (#3, row 6).
     test.expectDrawResult { document in
         document.page { page in
             page.requiredArea(width: 800, height: 100)
@@ -320,7 +319,7 @@ fn emptyItemsTakeNoSpacing() {
         }
     }
 
-    // QuestPDF puts the spacing on both sides of the hidden item too.
+    // The hidden item takes no spacing.
     test.expectDrawResult { document in
         document.page { page in
             page.requiredArea(width: 210, height: 30)

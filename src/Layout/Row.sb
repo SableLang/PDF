@@ -3,23 +3,18 @@ module Pdf.Layout
 import Sable.Drawing.{ PointF }
 import Pdf.Canvas
 
-/// Items side by side, each paging on its own: QuestPDF's `Row`, made by
-/// `Container.row(_:)`.
+/// Items side by side, each paging on its own, made by `Container.row(_:)`.
 ///
 /// **Widths.** A fixed item is as wide as it was given; an auto item as
 /// wide as its content measured with unlimited space (measured once, and
 /// again after a reset); flex items share what the others and the spacing
 /// between every two items leave, in proportion to their weights.
 ///
-/// **Height.** Every item is measured in its width and the height
-/// available; the row is as tall as the tallest item not yet drawn in full,
-/// and every item is drawn that tall. QuestPDF draws each item with all the
-/// height the row was given instead (a to-do in its source); here the
-/// items get the row's own height (#3, row 6), which differs where a row is
-/// drawn taller than it measured — a row inside an item of a taller row,
-/// for one. QuestPDF's layout tests `RerenderingOfFullyDrawnRow` and
-/// `InlinedTests.InsideRowAutoItemWithCenterAlignment` pin the items at the
-/// full height; their ports here expect the row's.
+/// **Height.** Every item is measured in its width and the height available;
+/// the row is as tall as the tallest item not yet drawn in full, and every
+/// item is drawn that tall. The items get the row's own height, not all the
+/// height the row was given (#3, row 6), which differs where a row is drawn
+/// taller than it measured — a row inside an item of a taller row, for one.
 ///
 /// **Paging.** An item drawn in full is done: on later pages it measures
 /// as empty and the row grows only with the items still going. The row is
@@ -64,8 +59,8 @@ package final class Row: Element, Stateful, ContentDirectionAware {
         return all
     }
 
-    /// Leaves the items in place: as in QuestPDF, a proxy goes below each
-    /// item, which the caching pass reaches through the item itself.
+    /// Leaves the items in place: a proxy goes below each item, which the
+    /// caching pass reaches through the item itself.
     package override fn createProxy(_ _wrap: (Element) -> Element) { }
 
     /// What the row may cache: as any element, unless an auto item's content

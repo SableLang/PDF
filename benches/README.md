@@ -32,7 +32,7 @@ memory. A benchmark's check is its page count and its length in bytes, so a
 document that differs from one iteration or process to the next fails it.
 
 The book is placeholder text from a fixed seed, and the photographs are
-made as the program starts: no file of QuestPDF's is here. Its words are few
+made as the program starts: nothing is downloaded. Its words are few
 and repeat more than a real book's do, which favours whatever is cached by
 word. The photographs are baseline JPEGs, so progressive decoding is not
 measured (#8).
@@ -68,9 +68,6 @@ the same day:
 | A 4000 × 3000 JPEG at 5 × 4 cm and 288 dots an inch, against `useOriginalImage()` (#20) | 15,648 | 1,032,639 | 1.5% |
 
 Both documents of each pair are compressed.
-
-QuestPDF's own numbers have not been taken: that needs .NET and its package,
-which this repository does not use.
 
 ## Comparing
 

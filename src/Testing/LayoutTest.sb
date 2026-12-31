@@ -6,8 +6,7 @@ import Pdf.Canvas
 import Pdf.Layout
 
 /// A layout test: content laid out in pages of a fixed space, with what was
-/// drawn where on every page compared with what is expected (QuestPDF's
-/// `LayoutTest`, from its layout test engine).
+/// drawn where on every page compared with what is expected.
 ///
 /// The content's parts to watch are mocks (`Container.mock(_:)`), and what
 /// fills them are blocks: solid, continuous or overflowing
@@ -63,15 +62,14 @@ public final class LayoutTest {
         self.space = space
     }
 
-    /// A test whose pages each give the content `width` by `height`
-    /// (QuestPDF `HavingSpaceOfSize`).
+    /// A test whose pages each give the content `width` by `height`.
     public static fn havingSpace(width: F32, height: F32) -> LayoutTest {
         return LayoutTest(space: Size(width: width, height: height))
     }
 
-    /// Composes the content in a container of the test's space (QuestPDF
-    /// `ForContent`): inside the page guard (`PageLimitGuard`), the space's
-    /// width and height and the document's own mock.
+    /// Composes the content in a container of the test's space: inside the
+    /// page guard (`PageLimitGuard`), the space's width and height and the
+    /// document's own mock.
     @discardable
     public fn forContent(_ build: (Container) -> Void) -> LayoutTest {
         let area = Container.detached()
@@ -137,11 +135,11 @@ public final class LayoutTest {
         }
     }
 
-    /// Generates the document and expects its pages to be the ones
-    /// `build` describes (QuestPDF `ExpectDrawResult`): the same number of
-    /// pages, and on each the same required area and the same mocks in the
-    /// same order, at the same position and of the same size, all within
-    /// `Size.epsilon`, and with the same state where one is expected.
+    /// Generates the document and expects its pages to be the ones `build`
+    /// describes: the same number of pages, and on each the same required area
+    /// and the same mocks in the same order, at the same position and of the
+    /// same size, all within `Size.epsilon`, and with the same state where one
+    /// is expected.
     ///
     /// A failure says what differs as three tables, rows identical, rows
     /// only expected and rows only drawn, one row per page and mock.
@@ -165,10 +163,10 @@ public final class LayoutTest {
         }
     }
 
-    /// Generates the document, with detailed layout errors (#53), and
-    /// expects it to fail with a layout error whose text contains `text`
-    /// (QuestPDF `ExpectLayoutException`). The text searched is the error's
-    /// message and the reason the content gave for not fitting.
+    /// Generates the document, with detailed layout errors (#53), and expects
+    /// it to fail with a layout error whose text contains `text`. The text
+    /// searched is the error's message and the reason the content gave for not
+    /// fitting.
     public fn expectLayoutError(containing text: String, file: String = #file, line: Int = #line) {
         do {
             _ = try generate(detailedLayoutErrors: true)
@@ -186,9 +184,8 @@ public final class LayoutTest {
     }
 
     /// Writes the content as a PDF document and attaches it to the test as
-    /// `layout-test.pdf` (QuestPDF `VisualizeOutput`, which opens a viewer:
-    /// a test never opens a window). The blocks are filled, so where each
-    /// one went can be seen.
+    /// `layout-test.pdf` (a test never opens a window). The blocks are filled,
+    /// so where each one went can be seen.
     @discardable
     public fn visualise() -> LayoutTest {
         let content = prepared(recording: false)

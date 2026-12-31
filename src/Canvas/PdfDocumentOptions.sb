@@ -5,18 +5,17 @@ import Pdf.Cos.{ CosWriteOptions }
 import Pdf.Interactive.{ EmbeddedFile }
 import Pdf.Metadata.{ DocumentInformation }
 
-/// How a `PdfDocumentCanvas` writes its file: what QuestPDF's
-/// `SkPdfDocumentMetadata` gives Skia's PDF back end of the document's
-/// settings (#33): `generatePdf` fills it from `DocumentSettings` (#44).
+/// How a `PdfDocumentCanvas` writes its file (#33): `generatePdf` fills it
+/// from `DocumentSettings` (#44).
 ///
-/// - `compress`: QuestPDF's `CompressDocument`, on by default. On, content
+/// - `compress`: whether streams are compressed, on by default. On, content
 ///   streams and the other streams that follow the setting are Flate
 ///   compressed at zlib level 3, small objects go in object streams and the
-///   cross-reference section is a stream (ISO 32000-2 7.5.7, 7.5.8); off,
-///   they are written as they are, which is what tests read back.
-/// - `rasterDpi`: QuestPDF's `ImageRasterDpi`, 288 by default: the
-///   resolution, in dots per inch on the page, at which what PDF cannot
-///   draw as vectors — a blurred shadow — is rasterised.
+///   cross-reference section is a stream (ISO 32000-2 7.5.7, 7.5.8); off, they
+///   are written as they are, which is what tests read back.
+/// - `rasterDpi`, 288 by default: the resolution, in dots per inch on the
+///   page, at which what PDF cannot draw as vectors — a blurred shadow — is
+///   rasterised.
 /// - `fileIdentifier`: the first string of the trailer's `/ID` (14.4), or
 ///   none for the MD5 of the file, so that the same document gives the same
 ///   bytes.

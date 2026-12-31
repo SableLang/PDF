@@ -1,11 +1,11 @@
 # Working on PDF: notes for coding agents
 
 PDF is a library written in Sable for composing documents in code and laying
-them out page by page, after QuestPDF's API, and for writing, reading and
+them out page by page, and for writing, reading and
 editing the PDF format beneath them. It depends on nothing but the Sable
-toolchain. [README.md](README.md) has the modules and their tiers;
-[CONTRIBUTING.md](CONTRIBUTING.md) has the layout and the commands; this file
-is what to hold to while changing things.
+toolchain. [README.md](README.md) is for those who use it;
+[CONTRIBUTING.md](CONTRIBUTING.md) has the modules and their tiers, the layout
+and the commands; this file is what to hold to while changing things.
 
 ## Ground rules
 
@@ -17,7 +17,7 @@ is what to hold to while changing things.
   inline formatting context) and its draw list (`Anbu.Draw`) are this
   library's, and what documents need of them is added there, through an issue
   in SableLang/Anbu linked from the issue here — not worked around here.
-  Paging, the PDF format and QuestPDF's API stay here, and Anbu never learns
+  Paging, the PDF format and the composing API stay here, and Anbu never learns
   of PDF.
 - **A gap in Sable is fixed in Sable.** Font subsetting, an SVG renderer,
   codec details and complex-script shaping belong in Sable.Drawing, not
@@ -25,14 +25,14 @@ is what to hold to while changing things.
   stay only with an issue here that shows the gap, links the Sable issue,
   and names every place the workaround is used (file, line, what to undo),
   so it can be taken out when the gap closes. Label it `blocked: sable`.
-- **QuestPDF's API, not its code.** Follow QuestPDF's public API and its
-  documented behaviour closely — names, shapes, defaults, error conditions —
-  spelled as Sable spells things, and only its current names (no obsolete
-  aliases). Do not translate its implementation: QuestPDF after 2022.12.15
-  is under its own licence. Write from the behaviour, the PDF standards and
-  the tests. The MIT-licensed 2022.12.15 release may be read as code. Do not
-  copy its golden images or its bundled font archive; Lato is OFL and comes
-  from its upstream.
+- **The composing API is settled.** Its names, shapes, defaults, error
+  conditions and messages are what the doc comments and the tests say; a
+  change to one is a decision of its own, with its reason in an issue (#3 has
+  those made so far). One name for each thing, no obsolete aliases.
+- **Written here, not translated.** Write from the documented behaviour, the
+  PDF standards and the tests, never by translating another library's source,
+  and copy no other project's golden images or font archive. Lato is OFL and
+  comes from its upstream.
 - **The standards are the reference for the format.** ISO 32000-2 for PDF,
   ISO 19005-2 and -3 for PDF/A, ISO 14289-1 for PDF/UA, ISO 16684-1 for XMP.
   A comment that depends on a rule cites its clause.

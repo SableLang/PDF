@@ -5,32 +5,30 @@ import Sable.IO
 import Pdf.Canvas
 import Pdf.Tagging.{ SemanticTreeManager }
 
-/// What turns a composed element tree into pages (QuestPDF
-/// `DocumentGenerator`): it prepares the tree, then lays it out and draws
-/// it twice, running the page loop in each pass.
+/// What turns a composed element tree into pages: it prepares the tree, then
+/// lays it out and draws it twice, running the page loop in each pass.
 ///
-/// **Preparing** (`configureContent(_:options:)`, QuestPDF
-/// `ConfigureContent`): the content direction is given to every element
-/// that depends on it, and the layout cache put over what may be cached
-/// (`GenerationOptions`). The document container, the inherited text style,
-/// the default image settings and the semantic paragraphs join this pass
-/// with the elements they serve (#44, #38 and #41, #49, #52).
+/// **Preparing** (`configureContent(_:options:)`): the content direction is
+/// given to every element that depends on it, and the layout cache put over
+/// what may be cached (`GenerationOptions`). The document container, the
+/// inherited text style, the default image settings and the semantic
+/// paragraphs join this pass with the elements they serve (#44, #38 and #41,
+/// #49, #52).
 ///
 /// **Two passes** (`renderDocument(_:to:options:)`): the first goes to a
 /// `SemanticDocumentCanvas`, which draws nothing, and counts the pages,
 /// records the sections and captured positions, and gathers the structure
 /// tree; the second, which knows the page count, goes to the document's
-/// canvas. One `PageContext` serves both. So every callback of the user's
-/// that layout calls — a dynamic component, a `showIf` predicate, a lazy
-/// builder, a dynamic image or SVG — runs at least twice, and during the
-/// first pass the total page count is not known yet (#3, row 16: QuestPDF's
-/// behaviour, kept, and said on each callback).
+/// canvas. One `PageContext` serves both. So every callback of the user's that
+/// layout calls — a dynamic component, a `showIf` predicate, a lazy builder, a
+/// dynamic image or SVG — runs at least twice, and during the first pass the
+/// total page count is not known yet (#3, row 16, said on each callback).
 ///
-/// **The page loop** (`renderPass(_:to:context:options:)`, QuestPDF
-/// `RenderPass`): measure the root against the largest page (`Size.max`);
-/// stop with a layout error if not even a part fits; otherwise begin a page
-/// of the measured size, draw the root into it, end the page, and go on
-/// until the root has been drawn in full. Pages may differ in size.
+/// **The page loop** (`renderPass(_:to:context:options:)`): measure the root
+/// against the largest page (`Size.max`); stop with a layout error if not even
+/// a part fits; otherwise begin a page of the measured size, draw the root
+/// into it, end the page, and go on until the root has been drawn in full.
+/// Pages may differ in size.
 ///
 /// **Errors** (`DocumentError`): a failure an element recorded on the page
 /// context while measuring is thrown as it is; while drawing, a `Drawing`
@@ -48,7 +46,7 @@ import Pdf.Tagging.{ SemanticTreeManager }
 /// assert(context.documentLength == 1 && !context.isInitialRenderingPhase)
 /// ```
 package struct DocumentGenerator {
-    /// The first sentence of every layout error, QuestPDF's.
+    /// The first sentence of every layout error.
     package static let layoutErrorIntroduction = "The provided document content contains conflicting size constraints. For example, some elements may require more space than is available. "
 
     /// The setting that turns detailed layout errors on, as the messages
@@ -58,17 +56,15 @@ package struct DocumentGenerator {
     /// The setting that holds the page limit, as its message names it (#44).
     package static let pageLimitSetting = "Pdf.Settings.pageLimit"
 
-    /// The message of a failure while drawing that was not a drawing error,
-    /// QuestPDF's.
+    /// The message of a failure while drawing that was not a drawing error.
     package static let drawingErrorMessage = "An exception occurred during document drawing."
 
     // ---- Preparing ----------------------------------------------------------
 
-    /// The tree prepared for layout (QuestPDF `ConfigureContent`): the
-    /// content direction given out (`applyContentDirection(_:_:)`) and, if
-    /// `options.enableCaching`, the layout cache put in
-    /// (`Element.applyCaching()`). The root returned is `content`, or a
-    /// cache over it when all of it may be cached.
+    /// The tree prepared for layout: the content direction given out
+    /// (`applyContentDirection(_:_:)`) and, if `options.enableCaching`, the
+    /// layout cache put in (`Element.applyCaching()`). The root returned is
+    /// `content`, or a cache over it when all of it may be cached.
     ///
     /// ```sable
     /// let content = Container.detached()
@@ -87,9 +83,9 @@ package struct DocumentGenerator {
         return content
     }
 
-    /// Gives `direction` to every `ContentDirectionAware` element of the
-    /// tree (QuestPDF `ApplyContentDirection`); `none` leaves each its own.
-    /// A `ContentDirectionSetter` switches it for its subtree (#46).
+    /// Gives `direction` to every `ContentDirectionAware` element of the tree;
+    /// `none` leaves each its own. A `ContentDirectionSetter` switches it for
+    /// its subtree (#46).
     ///
     /// ```sable
     /// let root = Container.detached()
@@ -114,9 +110,8 @@ package struct DocumentGenerator {
         }
     }
 
-    /// Gives every element of the tree the canvas and every
-    /// `PageContextAware` one the page context (QuestPDF
-    /// `InjectDependencies`).
+    /// Gives every element of the tree the canvas and every `PageContextAware`
+    /// one the page context.
     ///
     /// ```sable
     /// let root = Container.detached()
@@ -138,7 +133,7 @@ package struct DocumentGenerator {
     /// Prepares `content` and renders it in two passes, the second to
     /// `canvas`, between its `beginDocument()` and `endDocument()`; answers
     /// the page context, which knows the page count, the sections and the
-    /// captured positions (QuestPDF `RenderDocument`).
+    /// captured positions.
     ///
     /// ```sable
     /// let context = try! DocumentGenerator.renderDocument(Container.detached(), to: DiscardDocumentCanvas())
@@ -166,17 +161,17 @@ package struct DocumentGenerator {
         return context
     }
 
-    /// Renders the parts of a merged document into one (QuestPDF
-    /// `RenderMergedDocument`): each part prepared into a tree of its own;
-    /// the first pass of every part, in order; then one `beginDocument()`,
-    /// the second pass of every part, in order, and one `endDocument()`.
-    /// Each part's sections are its own (`PageContext.setDocumentId`).
+    /// Renders the parts of a merged document into one: each part prepared
+    /// into a tree of its own; the first pass of every part, in order; then
+    /// one `beginDocument()`, the second pass of every part, in order, and one
+    /// `endDocument()`. Each part's sections are its own
+    /// (`PageContext.setDocumentId`).
     ///
     /// With `continuousPageNumbers` the parts share one page context and are
     /// numbered 1 to N over the whole; otherwise each has its own, numbered
-    /// from 1 with its own total (QuestPDF's default). Answers the page
-    /// context of each part, in order: the same one for every part when they
-    /// are numbered continuously.
+    /// from 1 with its own total (the default). Answers the page context of
+    /// each part, in order: the same one for every part when they are numbered
+    /// continuously.
     ///
     /// ```sable
     /// let parts: Element[] = [Container.detached(), Container.detached()]
@@ -232,10 +227,9 @@ package struct DocumentGenerator {
         return contexts
     }
 
-    /// One pass of the page loop over `root` into `canvas` (QuestPDF
-    /// `RenderPass`): the canvas and the page context given to every
-    /// element, every stateful element reset hard, then page after page
-    /// until the root has been drawn in full.
+    /// One pass of the page loop over `root` into `canvas`: the canvas and the
+    /// page context given to every element, every stateful element reset hard,
+    /// then page after page until the root has been drawn in full.
     ///
     /// Each page: the page number moves on and the root is measured against
     /// `Size.max`, with no page size known yet. A failure recorded on the
@@ -337,8 +331,8 @@ package struct DocumentGenerator {
 
     // ---- Errors -------------------------------------------------------------
 
-    /// The layout error's message when the root does not fit (QuestPDF's
-    /// words): the introduction, two newlines and then
+    /// The layout error's message when the root does not fit: the
+    /// introduction, two newlines and then
     ///
     /// - detailed errors off: how to turn them on;
     /// - on, with `rootCause` found — the list of the elements above the
@@ -381,9 +375,9 @@ package struct DocumentGenerator {
         return "The document has more than \(limit) pages, the limit the \(DocumentGenerator.pageLimitSetting) setting allows. Its content may never fit on a page, or an element may keep rendering in part without making progress."
     }
 
-    /// The error a failure while drawing is thrown as: a `Drawing` error or
-    /// an `Io` one as it is, an `IoError` as `Io`, anything else wrapped in
-    /// a `Drawing` error with QuestPDF's message.
+    /// The error a failure while drawing is thrown as: a `Drawing` error or an
+    /// `Io` one as it is, an `IoError` as `Io`, anything else wrapped in a
+    /// `Drawing` error.
     ///
     /// ```sable
     /// let wrapped = DocumentGenerator.drawingError(DocumentError.Layout(message: "inner"))

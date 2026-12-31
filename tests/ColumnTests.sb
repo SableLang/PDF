@@ -1,13 +1,12 @@
 module ColumnTests
 
-// Column: QuestPDF.LayoutTests' ColumnTests and QuestPDF.UnitTests'
-// ColumnTests, ported. Items stacked and paged item by item; spacing only
-// between items with height and never at the top of a page; empty,
-// zero-height and hidden items; a partly drawn item ending the page; items
-// postponed by KeepTogether and EnsureSpace with horizontal padding; the
-// tolerance; the wraps; a column in a repeated header and in a
-// multi-column; the descriptor's validation, items, proxies and state.
-// The layout tests run on Pdf.Testing's layout test engine.
+// Column: how it is laid out, and its descriptor. Items stacked and paged item
+// by item; spacing only between items with height and never at the top of a
+// page; empty, zero-height and hidden items; a partly drawn item ending the
+// page; items postponed by KeepTogether and EnsureSpace with horizontal
+// padding; the tolerance; the wraps; a column in a repeated header and in a
+// multi-column; the descriptor's validation, items, proxies and state. The
+// layout tests run on Pdf.Testing's layout test engine.
 
 import Sable.Testing
 import Pdf
@@ -15,7 +14,7 @@ import Pdf.Canvas
 import Pdf.Layout
 import Pdf.Testing
 
-// ---- QuestPDF.LayoutTests ColumnTests -----------------------------------------
+// ---- Layout --------------------------------------------------------------------
 
 @test
 fn typical() {
@@ -484,11 +483,10 @@ fn zeroHeightItemDoesNotCreateNewPageWhenRemainingSpaceIsSmallerThanSpacing() {
     }
 }
 
-// Content postponed by keepTogether() or ensureSpace(_:) takes no height
-// on the page it skips, but its padding takes width: the column must take
-// it all the same (QuestPDF issue 1484). QuestPDF leaves the first page
-// blank where the content cannot fit on any page (a to-do in its tests),
-// and so does this.
+// Content postponed by keepTogether() or ensureSpace(_:) takes no height on
+// the page it skips, but its padding takes width: the column must take it all
+// the same. The first page is left blank where the content cannot fit on any
+// page.
 
 @test
 fn postponedItemWithHorizontalPaddingInsideRow() {
@@ -796,7 +794,7 @@ fn itemsFlowAcrossColumnsOfMultiColumn() {
     }
 }
 
-// ---- QuestPDF.UnitTests ColumnTests --------------------------------------------
+// ---- The element and its descriptor --------------------------------------------
 
 @test(arguments: [-F32.greatestFiniteMagnitude, -5, -F32.leastNonzeroMagnitude])
 fn negativeSpacingIsAComposeError(_ value: F32) {

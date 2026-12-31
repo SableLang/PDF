@@ -5,17 +5,16 @@ import Pdf.Layout
 import Sable.Drawing.{ Color }
 
 /// What configures a page set, given to the closure of
-/// `DocumentContainer.page(_:)` (QuestPDF `PageDescriptor`): its size, its
-/// margins, its colour and content direction, and its five slots.
+/// `DocumentContainer.page(_:)`: its size, its margins, its colour and content
+/// direction, and its five slots.
 ///
-/// Sizes and margins are replaced by each call, not added to. A bad
-/// argument, or a slot asked for twice, records a compose error with
-/// QuestPDF's message and changes nothing; generation throws the first as
-/// `DocumentError.Compose`.
+/// Sizes and margins are replaced by each call, not added to. A bad argument,
+/// or a slot asked for twice, records a compose error and changes nothing;
+/// generation throws the first as `DocumentError.Compose`.
 ///
 /// | Method | Effect |
 /// |---|---|
-/// | `size(_:_:)`, `size(_:)` | the page is exactly that size; a side of zero or less is an error (#3 row 37: QuestPDF takes zero) |
+/// | `size(_:_:)`, `size(_:)` | the page is exactly that size; a side of zero or less is an error (#3 row 37) |
 /// | `continuousSize(_:)` | that width, and as tall as its content, up to 14 400 points a page |
 /// | `minSize(_:)`, `maxSize(_:)` | one bound; the page is laid out between them |
 /// | `margin…(_:)` | inside the page, around header, content and footer; negative margins are taken |
@@ -23,9 +22,9 @@ import Sable.Drawing.{ Color }
 /// | `contentFromLeftToRight()`, `contentFromRightToLeft()` | the page's direction; the document's by default |
 /// | `background()`, `foreground()`, `header()`, `content()`, `footer()` | the slots, once each |
 ///
-/// A page with neither bound set is A4. See `Page` for how a page is laid
-/// out. QuestPDF's overloads taking a `Unit` are not kept (`Length` and
-/// `mm()` convert instead), nor its obsolete `Background(Color)`.
+/// A page with neither bound set is A4. See `Page` for how a page is laid out.
+/// Sizes and margins in other units are given with `Length` and `mm()`, and a
+/// background colour with `pageColor(_:)`.
 ///
 /// ```sable
 /// import Pdf

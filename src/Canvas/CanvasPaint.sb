@@ -2,17 +2,15 @@ module Pdf.Canvas
 
 import Sable.Drawing
 
-/// How a line, a rectangle or a border is painted: what QuestPDF builds as
-/// an `SkPaint`.
+/// How a line, a rectangle or a border is painted.
 ///
 /// A fill (`Paint` of Sable.Drawing: a colour or a gradient), and, for a
 /// stroked paint, the stroke's width and dash pattern. A paint with a stroke
-/// width strokes; one without fills (QuestPDF `SetStroke`). The cap is butt
-/// and the join miter, Skia's defaults, which QuestPDF never changes
-/// [inferred from its sources]. The dash intervals are on, off, on, off…,
-/// an even number of them, as the caller checks (#48).
+/// width strokes; one without fills. The cap is butt and the join miter. The
+/// dash intervals are on, off, on, off…, an even number of them, as the caller
+/// checks (#48).
 ///
-/// A value: QuestPDF's process-wide `SkPaintCache` is not needed.
+/// A value: nothing of it is cached.
 ///
 /// ```sable
 /// let fill = CanvasPaint(color: Color.red)
@@ -58,12 +56,11 @@ public struct CanvasPaint {
         }
     }
 
-    /// The gradient QuestPDF builds (`SetLinearGradient`): from `start` to
-    /// `end`, the colours spaced evenly along it, the first at 0 and the
-    /// last at 1, for QuestPDF passes no offsets. One colour is that colour.
-    /// Between two colours their alpha changes apart from their red, green
-    /// and blue, as in a PDF's shading under its soft mask and in an SVG's
-    /// gradient, so that a page looks the same in each output.
+    /// A gradient from `start` to `end`, the colours spaced evenly along it,
+    /// the first at 0 and the last at 1. One colour is that colour. Between
+    /// two colours their alpha changes apart from their red, green and blue,
+    /// as in a PDF's shading under its soft mask and in an SVG's gradient, so
+    /// that a page looks the same in each output.
     ///
     /// ```sable
     /// let paint = CanvasPaint.linearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 10, y: 0), colors: [Color.red, Color.green, Color.blue])

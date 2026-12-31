@@ -5,10 +5,10 @@ import Sable.Concurrency.{ Mutex }
 import Sable.Drawing.{ ImageError }
 import Sable.IO
 
-/// A picture to put in documents with `Container.image(_:)` (QuestPDF
-/// `Image`): a JPEG, PNG, BMP, WebP, GIF, TIFF, ICO, CUR or QOI file, of
-/// which an animation shows its first frame, a TIFF its first page and an
-/// icon its largest entry. Its EXIF orientation is applied.
+/// A picture to put in documents with `Container.image(_:)`: a JPEG, PNG, BMP,
+/// WebP, GIF, TIFF, ICO, CUR or QOI file, of which an animation shows its
+/// first frame, a TIFF its first page and an icon its largest entry. Its EXIF
+/// orientation is applied.
 ///
 /// One may be drawn any number of times, in any number of documents, on any
 /// thread: it is embedded in a file once, and the smaller copies made of it
@@ -45,7 +45,7 @@ public final class Image: Sendable {
         self.original = original
     }
 
-    /// The image of a file's bytes (QuestPDF `FromBinaryData`).
+    /// The image of a file's bytes.
     public static fn fromBinaryData(_ bytes: U8[]) throws(DocumentError) -> Image {
         do {
             return Image(try ImageVersion(bytes))
@@ -54,14 +54,14 @@ public final class Image: Sendable {
         }
     }
 
-    /// The image of a file (QuestPDF `FromFile`), looked for from the current
-    /// directory and then from the application's. It is read each time:
-    /// `Container.image(path:)` keeps small ones.
+    /// The image of a file, looked for from the current directory and then
+    /// from the application's. It is read each time: `Container.image(path:)`
+    /// keeps small ones.
     public static fn fromFile(_ path: some PathLike) throws(DocumentError) -> Image {
         return try fromBinaryData(try read(try find("\(path.filePath)")))
     }
 
-    /// The image of what a reader has left (QuestPDF `FromStream`).
+    /// The image of what a reader has left.
     public static fn fromStream(_ reader: some Reader) throws(DocumentError) -> Image {
         var source = reader
         var bytes: U8[] = []

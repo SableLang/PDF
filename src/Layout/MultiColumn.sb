@@ -4,8 +4,7 @@ import Sable.Drawing.{ PointF }
 import Pdf.Canvas
 
 /// One flow of content poured into several columns side by side, as a
-/// newspaper sets text: QuestPDF's `MultiColumn`, made by
-/// `Container.multiColumn(_:)`.
+/// newspaper sets text, made by `Container.multiColumn(_:)`.
 ///
 /// The columns are equally wide, `spacing` apart, and as tall as the space
 /// given. The content fills the first column, goes on in the second, and so
@@ -13,13 +12,11 @@ import Pdf.Canvas
 /// left, the first column is the rightmost. The element is always as wide
 /// as the space; it is as tall as its tallest column.
 ///
-/// **Measuring by drawing.** How much of the content one column takes
-/// depends on how much the columns before it took, which only drawing
-/// tells: so to measure, the content is drawn column by column into a
-/// canvas that keeps nothing, and the paging state of every element of the
-/// content is put back afterwards. Measuring never moves it on.
-/// (QuestPDF puts an observer over each stateful element instead and puts
-/// back only those drawn; what they keep is the same.)
+/// **Measuring by drawing.** How much of the content one column takes depends
+/// on how much the columns before it took, which only drawing tells: so to
+/// measure, the content is drawn column by column into a canvas that keeps
+/// nothing, and the paging state of every element of the content is put back
+/// afterwards. Measuring never moves it on.
 ///
 /// **Balancing** (`balanceHeight`): on the last page, when all that is left
 /// fits, the columns are made as short as they can be with the content
@@ -129,9 +126,9 @@ package final class MultiColumn: Element, ContentDirectionAware {
     }
 
     /// Draws the content column by column in all the space given, and the
-    /// spacer in the gaps between the columns used. Balanced, the element
-    /// is drawn at the height it measured because `multiColumn(_:)` puts it
-    /// in `shrinkVertical()`, as QuestPDF does.
+    /// spacer in the gaps between the columns used. Balanced, the element is
+    /// drawn at the height it measured because `multiColumn(_:)` puts it in
+    /// `shrinkVertical()`.
     package override fn draw(_ available: Size) {
         point(content, at: canvas)
         let width = columnWidth(available.width)

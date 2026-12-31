@@ -12,9 +12,10 @@ import Pdf.Images.{ EmbeddedImage, ImageEmbedder, ImageEmbedOptions }
 import Pdf.Tagging.{ ArtifactKind }
 import Sable.Text
 
-/// Plays recorded pages into a PDF file (#33): the PDF back end beside
-/// Anbu's `SoftwareBackEnd` and `SvgBackEnd`, written here so that Anbu
-/// never learns of PDF. What Skia's PDF back end (SkPDF) did for QuestPDF.
+/// Plays recorded pages into a PDF file (#33): the PDF back end beside Anbu's
+/// `SoftwareBackEnd` and `SvgBackEnd`, written here so that Anbu never learns
+/// of PDF. What a PDF back end does with a recorded page: SkPDF's part in
+/// Skia.
 ///
 /// Each command of an `Anbu.Draw.DrawList` becomes content-stream operators
 /// (`Pdf.Content.ContentWriter`, ISO 32000-2 8):
@@ -554,7 +555,7 @@ public final class PdfBackEnd<W: Writer> {
 
     // ---- Shadows ------------------------------------------------------------
 
-    // The shadow as QuestPDF draws it (`Pdf.Content.BoxShadow`, #3 row 35):
+    // The shadow as it is drawn here (`Pdf.Content.BoxShadow`, #3 row 35):
     // unblurred, a vector fill; blurred, its coverage at `rasterDpi` on the
     // page as the soft mask of an image of its colour (11.6.5.3).
     fn drawShadow(_ recorded: Draw.BoxShadow) throws {
@@ -592,9 +593,9 @@ public final class PdfBackEnd<W: Writer> {
         try image.draw(on: content, named: name, in: shadow.extent)
     }
 
-    /// The shadow Anbu recorded, as `Pdf.Content` draws it: the canvas
-    /// records QuestPDF's blur as Anbu's, twice the sigma (`RecordingCanvas`),
-    /// so the blur is the one whose sigma that is.
+    /// The shadow Anbu recorded, as `Pdf.Content` draws it: the canvas records
+    /// a box's blur as Anbu's, twice the sigma (`RecordingCanvas`), so the
+    /// blur is the one whose sigma that is.
     ///
     /// ```sable
     /// let recorded = Anbu.Draw.BoxShadow(box: RectF(x: 0, y: 0, width: 10, height: 10), offsetY: 2, blur: 2 * BoxShadow.shadowSigma(blur: 4), color: Color.black)

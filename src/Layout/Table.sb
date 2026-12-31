@@ -3,9 +3,9 @@ module Pdf.Layout
 import Sable.Drawing.{ PointF }
 import Pdf.Canvas
 
-/// One part of a table — its header, its body or its footer — laying its
-/// cells out on a grid and paging row by row: QuestPDF's `Table` element.
-/// `Container.table(_:)` makes three, sharing one list of columns.
+/// One part of a table — its header, its body or its footer — laying its cells
+/// out on a grid and paging row by row. `Container.table(_:)` makes three,
+/// sharing one list of columns.
 ///
 /// **Columns.** At a width `W`, a column is its fixed width plus its weight
 /// times `(W − Σ fixed) / Σ weights` (`TableColumnDefinition.widths`).
@@ -28,16 +28,12 @@ import Pdf.Canvas
 ///   layout error rather than in endless pages.
 ///
 /// **Overlaps.** Cells placed over one another are drawn in the order they
-/// were declared, the later on top (QuestPDF's `OverlappingCells` example
-/// relies on it). With `Settings.enableDetailedLayoutErrors` an overlap is
-/// reported as a layout error instead (#3, row 11; QuestPDF never reports
-/// one).
+/// were declared, the later on top. With `Settings.enableDetailedLayoutErrors`
+/// an overlap is reported as a layout error instead (#3, row 11).
 ///
-/// **Right to left**, the cells are mirrored within the table's own width:
-/// the first column is at the table's right edge. QuestPDF mirrors them
-/// within the width the table is given, which puts a table narrower than
-/// its space against the space's right edge (#3, row 22); here that is
-/// left to the element the table is in.
+/// **Right to left**, the cells are mirrored within the table's own width: the
+/// first column is at the table's right edge. Where the table sits in a wider
+/// space is left to the element the table is in (#3, row 22).
 ///
 /// ```sable
 /// let root = Container.detached()
@@ -125,11 +121,11 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
 
     // ---- Placement ------------------------------------------------------------
 
-    /// Gives every cell without a row or a column one, in declaration order
-    /// (QuestPDF's planner). For each column, the first row automatic
-    /// placement takes as free starts at 1, and only grows: a cell never
-    /// goes into a hole above a cell already placed. A cursor starts at row
-    /// 1, column 1, and moves to each cell once it is placed.
+    /// Gives every cell without a row or a column one, in declaration order.
+    /// For each column, the first row automatic placement takes as free starts
+    /// at 1, and only grows: a cell never goes into a hole above a cell
+    /// already placed. A cursor starts at row 1, column 1, and moves to each
+    /// cell once it is placed.
     ///
     /// - Neither set: the first position from the cursor on, in reading
     ///   order, where the cell's columns are all free; a cell wider than the
@@ -233,10 +229,10 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
         return row
     }
 
-    /// The first problem with the placed cells, as QuestPDF words it, or
-    /// `none`. Every message starts with "Detected issue in table cells
-    /// configuration.". A position or span below 1 cannot be set through
-    /// the cell's methods, but is checked all the same.
+    /// The first problem with the placed cells, or `none`. Every message
+    /// starts with "Detected issue in table cells configuration.". A position
+    /// or span below 1 cannot be set through the cell's methods, but is
+    /// checked all the same.
     ///
     /// ```sable
     /// let part = Table()

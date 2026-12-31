@@ -25,6 +25,35 @@ all: `Pdf.Cos` is `src/Cos/`, whose index file is `Cos.sb`.
 [AGENTS.md](AGENTS.md). A file holds a type, or it holds a module's comment
 and no declarations.
 
+## The modules
+
+The core is the library; an extension is built on it, and no core module
+imports one (the compiler reports S3239 if one does).
+
+| Module | Tier | What it is |
+|---|---|---|
+| `Pdf` | core | the composing API: documents, pages, containers, settings, metadata, generation, colours, page sizes, units, placeholders |
+| `Pdf.Layout` | core | the element protocol, the page loop, and every element, the table included |
+| `Pdf.Text` | core | fonts, text styles, the paragraph engine, the text element |
+| `Pdf.Canvas` | core | the drawing canvas, Z-index layers, and the PDF, raster and SVG back ends |
+| `Pdf.Svg` | core | SVG images in a document |
+| `Pdf.Cos` | core | the object model, the serialiser, cross-reference and object streams, filters, the parser |
+| `Pdf.Security` | core | the standard security handler: RC4 and AES, revisions 2–6 |
+| `Pdf.Content` | core | content streams, the graphics state, shadings, patterns, soft masks, form XObjects |
+| `Pdf.Fonts` | core | font embedding: Type0 and CIDFonts, widths, ToUnicode, ActualText |
+| `Pdf.Images` | core | image XObjects and the image pipeline |
+| `Pdf.Tagging` | core | the structure tree, marked content, artifacts |
+| `Pdf.Interactive` | core | links, named destinations, outlines, embedded files |
+| `Pdf.Metadata` | core | the Info dictionary and XMP |
+| `Pdf.Conformance` | core | PDF/A-2 and -3 (a, b, u), PDF/UA-1 |
+| `Pdf.Operations` | core | operations on existing files: select, merge, overlay, attach, encrypt, decrypt, linearise |
+| `Pdf.Testing` | extension | layout tests, golden images, PDF inspection |
+
+[#1](https://github.com/SableLang/PDF/issues/1) tracks the work module by
+module. Some of it waits on Sable's standard library: each gap is an issue
+here, labelled `blocked: sable`, noting the workaround and where it is used,
+so it can be taken out when the gap closes.
+
 ## The commands
 
 ```bash
@@ -81,8 +110,8 @@ tools/fuzz/run.sh CosParserTests.parseAnyBytes 10m
 2. Give each type its own file beside it, named after the type.
 3. Add the module to `modules:` in `package.sb` with its tier, `.core` or
    `.extension`. A core module may not import an extension one.
-4. Add a `tests/<Type>Tests.sb` per type, and a row to the table in
-   [README.md](README.md).
+4. Add a `tests/<Type>Tests.sb` per type, and a row to the table of
+   modules above.
 
 ## Before opening a pull request
 

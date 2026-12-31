@@ -5,9 +5,9 @@ import Pdf.Images.{ ImageCompressionQuality }
 import Pdf.Interactive.{ EmbeddedFile }
 import Pdf.Layout.{ ContentDirection }
 
-/// How a document is generated (QuestPDF `DocumentSettings`): the
-/// conformance it is written to, whether its streams are compressed, how
-/// images are compressed and rasterised, and its content direction.
+/// How a document is generated: the conformance it is written to, whether its
+/// streams are compressed, how images are compressed and rasterised, and its
+/// content direction.
 ///
 /// A document gives its settings through `DocumentSource.settings`;
 /// `Document.withSettings(_:)` sets them on a document made with
@@ -24,12 +24,9 @@ import Pdf.Layout.{ ContentDirection }
 /// | `attachments`, `xmpExtensions` | none |
 /// | `onConformanceWarning` | none |
 ///
-/// The last three are this library's own: QuestPDF attaches files and extends
-/// the XMP metadata only of a finished file (`DocumentOperation`), so an
-/// electronic invoice takes two steps there and one here (#3, row 51); and it
-/// does not look at a document's structure (#26).
-///
-/// QuestPDF's obsolete `PdfA` flag is not kept.
+/// The last three attach files, extend the XMP metadata and check the
+/// structure as the document is generated, so an electronic invoice takes one
+/// step (#3, row 51; #26).
 ///
 /// ```sable
 /// let settings = DocumentSettings()
@@ -104,8 +101,8 @@ public final class DocumentSettings {
     /// ```
     public var onConformanceWarning: ((ConformanceWarning) -> Void)? = none
 
-    /// The settings by default: QuestPDF's `DocumentSettings.Default` (`default` is
-    /// a keyword in Sable), a fresh object every time.
+    /// The settings by default (`default` is a keyword in Sable), a fresh
+    /// object every time.
     public init() { }
 
     /// Whether the file is tagged (ISO 32000-2 14.8): when it is to be

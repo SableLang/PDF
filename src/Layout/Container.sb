@@ -1,17 +1,16 @@
 module Pdf.Layout
 
-/// A slot for one element: what every fluent method of the composing API is
-/// a method of (QuestPDF's `IContainer` and its internal
-/// `ContainerElement`), and, as a plain container, the element that only
-/// passes its child through (QuestPDF's `Container`).
+/// A slot for one element: what every fluent method of the composing API is a
+/// method of, and, as a plain container, the element that only passes its
+/// child through.
 ///
 /// A container measures and draws its child in the space it is given. The
 /// elements that change that space or how the child is drawn (`Padding`,
 /// `Alignment`, ...) are containers too, inside the package.
 ///
-/// Every method that adds an element goes through `attach`: a container
-/// takes one child, and giving it a second is a compose error, recorded
-/// with QuestPDF's message on the document's `ComposeErrors`.
+/// Every method that adds an element goes through `attach`: a container takes
+/// one child, and giving it a second is a compose error, recorded on the
+/// document's `ComposeErrors`.
 ///
 /// ```sable
 /// let root = Container.detached()
@@ -23,7 +22,7 @@ module Pdf.Layout
 /// assert(root.composeErrors.messages.count == 1)
 /// ```
 public open class Container: Element {
-    /// QuestPDF's message for a second child given to a container.
+    /// The message for a second child given to a container.
     package static let multipleChildrenMessage = "You should not assign multiple child elements to a single-child container. This may happen when a container variable is used outside of its scope/closure OR the container is used in multiple fluent API chains OR the container is used incorrectly in a loop. This exception is thrown to help you detect that some part of the code is overriding fragments of the document layout with a new content - essentially destroying existing content."
 
     /// What placing the same content twice is told.
@@ -40,9 +39,9 @@ public open class Container: Element {
     /// The compose errors of the document this container is part of.
     package var composeErrors = ComposeErrors()
 
-    /// A container that is not part of a document yet: content built before
-    /// it is placed (QuestPDF `EmptyContainer.Create()`, #51). Compose
-    /// errors recorded through it move to the document's when it is placed.
+    /// A container that is not part of a document yet: content built before it
+    /// is placed (#51). Compose errors recorded through it move to the
+    /// document's when it is placed.
     ///
     /// ```sable
     /// let detached = Container.detached()
@@ -54,9 +53,8 @@ public open class Container: Element {
         return container
     }
 
-    /// Attaches a plain container that passes its child through, and
-    /// returns it, so the chain continues inside it. QuestPDF's
-    /// `Container()`.
+    /// Attaches a plain container that passes its child through, and returns
+    /// it, so the chain continues inside it.
     ///
     /// ```sable
     /// let root = Container.detached()
@@ -68,8 +66,7 @@ public open class Container: Element {
     }
 
     /// Makes `element` this container's child and returns it, so the chain
-    /// continues inside it: the one way every fluent method adds an element
-    /// (QuestPDF `ElementExtensions.Element<T>`).
+    /// continues inside it: the one way every fluent method adds an element.
     ///
     /// - If the container already has a child that is not `Empty`, records
     ///   the multiple-children compose error and returns `element` without
@@ -118,8 +115,7 @@ public open class Container: Element {
     }
 
     /// The child's plan. A child's wrap is returned with the child's reason
-    /// kept and the child's name put in front of its path (#3, row 14, as
-    /// proposed; QuestPDF returns a new wrap, "Forwarded from child").
+    /// kept and the child's name put in front of its path (#3, row 14).
     package override fn measure(_ available: Size) -> SpacePlan {
         let plan = child.measure(available)
         if plan.type == .Wrap {

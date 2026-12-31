@@ -1,13 +1,12 @@
 module Pdf.Layout
 
-/// What the closure of `Container.table(_:)` builds a table with: QuestPDF's
-/// `TableDescriptor`. Made only by `table(_:)`.
+/// What the closure of `Container.table(_:)` builds a table with. Made only by
+/// `table(_:)`.
 ///
-/// A table has three parts — a header, a body and a footer — sharing one
-/// list of columns. `columns(_:)`, `header(_:)` and `footer(_:)` may each be
-/// called once: a second call records a compose error where it is made and
-/// does not run its closure (#3, row 21; QuestPDF lets a second call through
-/// when the first defined nothing).
+/// A table has three parts — a header, a body and a footer — sharing one list
+/// of columns. `columns(_:)`, `header(_:)` and `footer(_:)` may each be called
+/// once: a second call records a compose error where it is made and does not
+/// run its closure (#3, row 21).
 ///
 /// ```sable
 /// let root = Container.detached()
@@ -46,9 +45,9 @@ public final class TableDescriptor {
         self.errors = errors
     }
 
-    /// Defines the columns, from the first to the last (QuestPDF
-    /// `Columns`). A second call records "Table columns have already been
-    /// defined. Please call the 'Table.Columns' method only once.".
+    /// Defines the columns, from the first to the last. A second call records
+    /// "Table columns have already been defined. Please call the
+    /// 'Table.Columns' method only once.".
     ///
     /// ```sable
     /// let descriptor = TableDescriptor(errors: ComposeErrors())
@@ -72,9 +71,8 @@ public final class TableDescriptor {
     }
 
     /// Stretches the body's last cell in every column down to the table's
-    /// bottom edge on each page (QuestPDF `ExtendLastCellsToTableBottom`),
-    /// so columns of uneven height end level. The header and the footer
-    /// are not stretched.
+    /// bottom edge on each page, so columns of uneven height end level. The
+    /// header and the footer are not stretched.
     ///
     /// ```sable
     /// let descriptor = TableDescriptor(errors: ComposeErrors())
@@ -85,11 +83,10 @@ public final class TableDescriptor {
         body.extendLastCellsToTableBottom = true
     }
 
-    /// Adds the header's cells, drawn above the body on every page the
-    /// table is on (QuestPDF `Header`). The header has its own rows: its
-    /// cells are placed apart from the body's. A second call records "The
-    /// 'Table.Header' layer has already been defined. Please call this
-    /// method only once.".
+    /// Adds the header's cells, drawn above the body on every page the table
+    /// is on. The header has its own rows: its cells are placed apart from the
+    /// body's. A second call records "The 'Table.Header' layer has already
+    /// been defined. Please call this method only once.".
     ///
     /// ```sable
     /// let descriptor = TableDescriptor(errors: ComposeErrors())
@@ -108,10 +105,10 @@ public final class TableDescriptor {
         build(TableCellDescriptor(part: headerPart, errors: errors))
     }
 
-    /// Adds the footer's cells, drawn below the body on every page the
-    /// table is on (QuestPDF `Footer`); placed apart from the body's, as
-    /// the header's are. A second call records "The 'Table.Footer' layer
-    /// has already been defined. Please call this method only once.".
+    /// Adds the footer's cells, drawn below the body on every page the table
+    /// is on; placed apart from the body's, as the header's are. A second call
+    /// records "The 'Table.Footer' layer has already been defined. Please call
+    /// this method only once.".
     ///
     /// ```sable
     /// let errors = ComposeErrors()
@@ -141,11 +138,10 @@ public final class TableDescriptor {
         return body.add(errors: errors, file: file, line: line, function: function)
     }
 
-    /// Gives the three parts the columns, places their cells and checks
-    /// them (QuestPDF's at the end of `Table`): the first problem is
-    /// recorded as a compose error and the answer is false. No column
-    /// records "Table should have at least one column. Please call the
-    /// 'Columns' method to define columns."; see `Table.place()` and
+    /// Gives the three parts the columns, places their cells and checks them:
+    /// the first problem is recorded as a compose error and the answer is
+    /// false. No column records "Table should have at least one column. Please
+    /// call the 'Columns' method to define columns."; see `Table.place()` and
     /// `Table.validate()` for the rest.
     ///
     /// ```sable

@@ -4,12 +4,11 @@ import Sable.Drawing
 import Sable.Math.Geometry
 import Anbu.Draw.{ DrawCommand, DrawList, DrawRecorder, ImageHandle, ImageResolver, PositionedGlyph, SoftwareBackEnd }
 
-/// Plays recorded pages onto `Sable.Drawing`'s canvas (#34): the raster
-/// back end behind `generateImages`, what Skia's raster canvas did for
-/// QuestPDF (`ImageDocumentCanvas`).
+/// Plays recorded pages onto `Sable.Drawing`'s canvas (#34): the raster back
+/// end behind `generateImages`.
 ///
-/// It is Anbu's `SoftwareBackEnd` (#2) with what QuestPDF draws that CSS
-/// does not. Each command of an `Anbu.Draw.DrawList`:
+/// It is Anbu's `SoftwareBackEnd` (#2) with what documents draw that CSS does
+/// not. Each command of an `Anbu.Draw.DrawList`:
 ///
 /// | Command | On the surface |
 /// |---|---|
@@ -19,7 +18,7 @@ import Anbu.Draw.{ DrawCommand, DrawList, DrawRecorder, ImageHandle, ImageResolv
 /// | `PushTransform` / `PopTransform` | `save`, the matrix composed before the canvas's / `restore` |
 /// | `PushLayer` / `PopLayer` | `Canvas.beginLayer(opacity:blend:)` / `endLayer` |
 /// | `DrawImage` | the pixels `images` resolves, filling the destination with bilinear sampling; drawn at less than half its size on either axis, first resized to its size on the device with Lanczos 3, so that it does not alias |
-/// | `DrawShadow` | Anbu's: the shape's coverage blurred by the shadow's sigma (`Pdf.Content.BoxShadow.shadowSigma(blur:)`, #3 row 35) on the device's grid. It shows under its box too, as QuestPDF's does (`cutOut: false`) |
+/// | `DrawShadow` | Anbu's: the shape's coverage blurred by the shadow's sigma (`Pdf.Content.BoxShadow.shadowSigma(blur:)`, #3 row 35) on the device's grid. It shows under its box too (`cutOut: false`) |
 /// | `DrawGlyphs` | Anbu's: each glyph's outline, unhinted, in the font `fonts` gives (handle `n` is `fonts[n - 1]`); a run in a font it does not have is skipped and counted in `skippedGlyphRuns` |
 /// | `PushMarker` / `PopMarker` | nothing: tags and links do not draw |
 ///
@@ -75,8 +74,8 @@ public final class RasterBackEnd {
         self.resized = [:]
     }
 
-    /// The size in pixels of a page of the size at the resolution:
-    /// `size × dpi / 72`, each side truncated toward zero, as QuestPDF casts.
+    /// The size in pixels of a page of the size at the resolution: `size × dpi
+    /// / 72`, each side truncated toward zero.
     ///
     /// ```sable
     /// let size = RasterBackEnd.pixelSize(of: SizeF(width: 595, height: 842), dpi: 288)
@@ -92,8 +91,8 @@ public final class RasterBackEnd {
 
     /// The page drawn on a surface of its size at the resolution
     /// (`pixelSize(of:dpi:)`), its layers in ascending Z order, over the
-    /// background: white by default, as QuestPDF draws under every page
-    /// (`Color.transparent` leaves what nothing covers transparent).
+    /// background: white by default (`Color.transparent` leaves what nothing
+    /// covers transparent).
     ///
     /// Throws `ImageError.TooLarge` before anything is made when the
     /// surface would exceed `ImageLimits()`: 65,535 pixels a side, or a GiB.

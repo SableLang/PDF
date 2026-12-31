@@ -1,9 +1,8 @@
 module Pdf.Layout
 
-/// What an element answers to "how much of you fits here?": QuestPDF's
-/// `SpacePlan`. Measuring never draws and never moves an element's paging
-/// state, so a parent may measure a child as often as it likes before it
-/// decides what to give it.
+/// What an element answers to "how much of you fits here?". Measuring never
+/// draws and never moves an element's paging state, so a parent may measure a
+/// child as often as it likes before it decides what to give it.
 ///
 /// - `empty()`: nothing (more) to draw. The element was drawn in full on an
 ///   earlier page, or is hidden; it takes no space and counts as complete.
@@ -40,9 +39,8 @@ package struct SpacePlan: Sendable {
     /// through below the one that returns it, outermost first, ending with
     /// the one that wrapped. Empty where the wrap was decided.
     ///
-    /// QuestPDF replaces a forwarded reason with "Forwarded from child";
-    /// this keeps the child's reason and adds the path (#3, row 14, as
-    /// proposed).
+    /// A forwarded wrap keeps the child's reason and adds the path (#3, row
+    /// 14).
     package let wrapPath: String[]
 
     init(type: SpacePlanType, width: F32, height: F32, wrapReason: String?, wrapPath: String[]) {
@@ -106,9 +104,8 @@ package struct SpacePlan: Sendable {
     /// The width and height the element takes.
     package var size: Size => Size(width: width, height: height)
 
-    /// The plan as QuestPDF writes it: `Wrap` for a wrap, otherwise its
-    /// type and size with three decimals, `FullRender (Width: 10.000,
-    /// Height: 20.000)`.
+    /// The plan as text: `Wrap` for a wrap, otherwise its type and size with
+    /// three decimals, `FullRender (Width: 10.000, Height: 20.000)`.
     package var description: String {
         get {
             if type == .Wrap {

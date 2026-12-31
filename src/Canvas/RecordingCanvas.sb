@@ -6,18 +6,18 @@ import Anbu.Draw.{ DrawRecorder, ImageHandle, ImageTable }
 import Anbu.Draw as Draw
 import Pdf.Content.{ BoxShadow, CornerRadii }
 
-/// The canvas a page is recorded with (QuestPDF `SkiaDrawingCanvas`): one
-/// `Anbu.Draw.DrawRecorder` per Z-index layer, made when the layer is first
-/// switched to, and a `PageSnapshot` of them all at the end.
+/// The canvas a page is recorded with: one `Anbu.Draw.DrawRecorder` per
+/// Z-index layer, made when the layer is first switched to, and a
+/// `PageSnapshot` of them all at the end.
 ///
-/// The matrix is kept here, absolute, as QuestPDF's canvas keeps it, and so
-/// are `save` and `restore` of the matrix and the clip together, one stack
-/// per layer. The recorders are given them as Anbu takes them: a pushed
-/// transform and pushed clips, settled only when something is drawn, so that
-/// a `save` and `restore` around nothing records nothing. A clip is pushed
-/// in the page's coordinates, so it outlives the transform it was made
-/// under. A semantic node id is a marker (`PushMarker`) around what is drawn
-/// while it is current; a link or a destination is a `CanvasMark`.
+/// The matrix is kept here, absolute, and so are `save` and `restore` of the
+/// matrix and the clip together, one stack per layer. The recorders are given
+/// them as Anbu takes them: a pushed transform and pushed clips, settled only
+/// when something is drawn, so that a `save` and `restore` around nothing
+/// records nothing. A clip is pushed in the page's coordinates, so it outlives
+/// the transform it was made under. A semantic node id is a marker
+/// (`PushMarker`) around what is drawn while it is current; a link or a
+/// destination is a `CanvasMark`.
 ///
 /// Every call is recorded with what it needs — the matrix in force, the
 /// paint, the shape — so a snapshot plays with no layout and no element.
@@ -28,7 +28,7 @@ import Pdf.Content.{ BoxShadow, CornerRadii }
 ///
 /// A new layer takes the matrix of the layer it was switched from, and what
 /// `inheritance` says of the semantic node and the clip: by default neither,
-/// as QuestPDF does, as #3 decided (row 34) (`LayerInheritance`).
+/// as #3 decided (row 34) (`LayerInheritance`).
 ///
 /// ```sable
 /// let canvas = RecordingCanvas(width: 595, height: 842)
@@ -287,10 +287,10 @@ public final class RecordingCanvas: DrawingCanvas {
 
     /// The shadow as Anbu records one: the same box, corners, offset and
     /// spread, and the blur Anbu draws with a sigma of half of it given as
-    /// twice the sigma #3's row 35 proposes (`BoxShadow.shadowSigma`), so
-    /// that every back end blurs it by that one rule. It is not cut out
-    /// under its box, as CSS's is: QuestPDF's shows through a box with no
-    /// background or a translucent one.
+    /// twice the sigma #3's row 35 proposes (`BoxShadow.shadowSigma`), so that
+    /// every back end blurs it by that one rule. It is not cut out under its
+    /// box, as CSS's is: it shows through a box with no background or a
+    /// translucent one.
     static fn recorded(_ shadow: BoxShadow) -> Draw.BoxShadow {
         let r = shadow.radii
         let radii = Draw.CornerRadii(topLeft: r.topLeft, topRight: r.topRight, bottomRight: r.bottomRight, bottomLeft: r.bottomLeft)
@@ -348,8 +348,7 @@ public final class RecordingCanvas: DrawingCanvas {
         layers[at].recorder.fill(parsed!, with: .Solid(color), rule: .NonZero)
     }
 
-    /// The overflow stripes' colour: QuestPDF's `Colors.Red.Medium`
-    /// [inferred: QuestPDF draws its overflow area in native code].
+    /// The overflow stripes' colour: `Colors.Red.medium`.
     public static var overflowColor: Color => .rgb(hex: 0xF44336)
 
     /// How wide each overflow stripe is, and the gap after it, in points

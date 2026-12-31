@@ -5,8 +5,8 @@ import Sable.Math.Geometry
 import Anbu.Draw.{ ImageHandle }
 import Pdf.Content.{ BoxShadow }
 
-/// What every element draws into, and the only way it draws (QuestPDF
-/// `IDrawingCanvas`): one call for each thing an element does.
+/// What every element draws into, and the only way it draws: one call for each
+/// thing an element does.
 ///
 /// Coordinates are points, the origin at the top left and y down; the
 /// current matrix (`matrix`) places them on the page. What is drawn goes to
@@ -41,68 +41,61 @@ public protocol DrawingCanvas {
     /// Which canvas it is, for the elements that must tell (`CanvasKind`).
     var kind: CanvasKind { get }
 
-    /// Every layer's recording, ended, as one snapshot (QuestPDF
-    /// `GetSnapshot`). The canvas is spent afterwards.
+    /// Every layer's recording, ended, as one snapshot. The canvas is spent
+    /// afterwards.
     fn snapshot() -> PageSnapshot
 
-    /// Each layer of the snapshot played, in ascending Z order, into the
-    /// layer of this canvas of the same Z index — made if there is none —
-    /// under the identity matrix, for a snapshot is recorded with absolute
-    /// transforms; the matrix and the current layer are as they were
-    /// afterwards (QuestPDF `DrawSnapshot`).
+    /// Each layer of the snapshot played, in ascending Z order, into the layer
+    /// of this canvas of the same Z index — made if there is none — under the
+    /// identity matrix, for a snapshot is recorded with absolute transforms;
+    /// the matrix and the current layer are as they were afterwards.
     fn draw(snapshot: PageSnapshot)
 
-    /// Saves the current layer's matrix and clip (QuestPDF `Save`).
+    /// Saves the current layer's matrix and clip.
     fn save()
 
-    /// Brings back the current layer's matrix and clip as the last `save`
-    /// left them (QuestPDF `Restore`). One with no `save` is a programming
-    /// error.
+    /// Brings back the current layer's matrix and clip as the last `save` left
+    /// them. One with no `save` is a programming error.
     fn restore()
 
     /// The layer drawing goes to; 0 at first. Setting it switches layer,
-    /// making it the first time, and carries the current matrix into it
-    /// (QuestPDF `GetZIndex`, `SetZIndex`).
+    /// making it the first time, and carries the current matrix into it.
     var zIndex: Int { get set }
 
-    /// The current transform, from the canvas's coordinates to the page's
-    /// (QuestPDF `GetCurrentMatrix`, `SetMatrix`).
+    /// The current transform, from the canvas's coordinates to the page's.
     var matrix: Matrix3x2 { get set }
 
-    /// Moves the origin by the offset, before the current transform
-    /// (QuestPDF `Translate`).
+    /// Moves the origin by the offset, before the current transform.
     fn translate(_ offset: PointF)
 
     /// Scales by the factors, before the current transform; a negative one
-    /// flips (QuestPDF `Scale`).
+    /// flips.
     fn scale(x: F32, y: F32)
 
-    /// Turns by the angle, clockwise in y-down coordinates, in degrees,
-    /// before the current transform (QuestPDF `Rotate`).
+    /// Turns by the angle, clockwise in y-down coordinates, in degrees, before
+    /// the current transform.
     fn rotate(degrees: F32)
 
-    /// A straight line, stroked with the paint (QuestPDF `DrawLine`).
+    /// A straight line, stroked with the paint.
     fn drawLine(from: PointF, to: PointF, paint: CanvasPaint)
 
     /// The rectangle, filled, or stroked along its edges when the paint
-    /// strokes (QuestPDF `DrawRectangle`).
+    /// strokes.
     fn drawRectangle(at position: PointF, size: SizeF, paint: CanvasPaint)
 
     /// The area between two rounded rectangles, filled: a border of its own
-    /// thickness on each side (QuestPDF `DrawComplexBorder`, Skia
-    /// `drawDRRect`).
+    /// thickness on each side (Skia `drawDRRect`).
     fn drawComplexBorder(inner: RoundedRect, outer: RoundedRect, paint: CanvasPaint)
 
-    /// A box's blurred shadow (QuestPDF `DrawShadow`); its blur is drawn by
+    /// A box's blurred shadow; its blur is drawn by
     /// `BoxShadow.shadowSigma(blur:)`, #3's row 35.
     fn drawShadow(_ shadow: BoxShadow)
 
-    /// A run of shaped glyphs (QuestPDF `DrawParagraph`, which draws text
-    /// otherwise: see `CanvasGlyphRun`).
+    /// A run of shaped glyphs (`CanvasGlyphRun`).
     fn drawGlyphRun(_ run: CanvasGlyphRun)
 
-    /// The image, stretched into `(0, 0, size)` (QuestPDF `DrawImage`). The
-    /// handle keeps the image's identity, so a back end writes it once.
+    /// The image, stretched into `(0, 0, size)`. The handle keeps the image's
+    /// identity, so a back end writes it once.
     fn drawImage(_ image: ImageHandle, size: SizeF)
 
     /// A path in its own coordinates, filled non-zero or, where the paint
@@ -110,42 +103,39 @@ public protocol DrawingCanvas {
     fn drawPath(_ path: Path2D, paint: CanvasPaint)
 
     /// The SVG document drawn into `(0, 0, size)` as the paths, text, layers
-    /// and images it is made of (QuestPDF `DrawSvg`).
+    /// and images it is made of.
     fn drawSvg(_ svg: SvgDrawing, size: SizeF)
 
     /// SVG path data, filled non-zero in the colour, in its own coordinates
-    /// (QuestPDF `DrawSvgPath`, the placeholder's icon, #53). Data that does
-    /// not parse is a programming error.
+    /// (the placeholder's icon, #53). Data that does not parse is a
+    /// programming error.
     fn drawSvgPath(_ data: String, color: Color)
 
-    /// Red stripes at 45 degrees over the rectangle: where content
-    /// overflowed (QuestPDF `DrawOverflowArea`, #53).
+    /// Red stripes at 45 degrees over the rectangle: where content overflowed
+    /// (#53).
     fn drawOverflowArea(_ rect: RectF)
 
-    /// Clips to what `requiredSpace` has outside `availableSpace`: an even-odd clip of
-    /// the two (QuestPDF `ClipOverflowArea`, #53).
+    /// Clips to what `requiredSpace` has outside `availableSpace`: an even-odd
+    /// clip of the two (#53).
     fn clipOverflowArea(availableSpace: RectF, requiredSpace: RectF)
 
-    /// Clips to the rectangle as well (QuestPDF `ClipRectangle`).
+    /// Clips to the rectangle as well.
     fn clipRectangle(_ rect: RectF)
 
-    /// Clips to the rounded rectangle as well (QuestPDF
-    /// `ClipRoundedRectangle`).
+    /// Clips to the rounded rectangle as well.
     fn clipRoundedRectangle(_ rect: RoundedRect)
 
     /// A link to the URI over `(0, 0, size)`; the description is its
-    /// alternative text (QuestPDF `DrawHyperlink`, #22, #26).
+    /// alternative text (#22, #26).
     fn drawHyperlink(size: SizeF, url: String, description: String?)
 
-    /// A link to the named destination over `(0, 0, size)` (QuestPDF
-    /// `DrawSectionLink`, #22).
+    /// A link to the named destination over `(0, 0, size)` (#22).
     fn drawSectionLink(size: SizeF, name: String, description: String?)
 
-    /// A named destination at the origin (QuestPDF `DrawSection`, #22).
+    /// A named destination at the origin (#22).
     fn drawSection(_ name: String)
 
     /// The structure element (positive) or artifact kind (negative) what is
-    /// drawn next belongs to; 0 for none (QuestPDF `GetSemanticNodeId`,
-    /// `SetSemanticNodeId`; the ids are #21's).
+    /// drawn next belongs to; 0 for none (the ids are #21's).
     var semanticNodeId: Int { get set }
 }
