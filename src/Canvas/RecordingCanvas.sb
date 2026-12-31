@@ -313,7 +313,8 @@ public final class RecordingCanvas: DrawingCanvas {
 
     public fn drawImage(_ image: ImageHandle, size: SizeF) {
         let at = drawing()
-        layers[at].recorder.drawImage(image, in: RectF(x: 0, y: 0, width: size.width, height: size.height))
+        // Smoothed where it is scaled, which an SVG says of its images.
+        layers[at].recorder.drawImage(image, in: RectF(x: 0, y: 0, width: size.width, height: size.height), filter: .Bilinear)
     }
 
     public fn drawPath(_ path: Path2D, paint: CanvasPaint) {
