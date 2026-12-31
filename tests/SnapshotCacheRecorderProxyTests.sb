@@ -11,6 +11,7 @@ import Sable.Drawing.{ Color, PointF, RectF, SizeF }
 import Sable.Math.Geometry
 import Pdf.Canvas
 import Pdf.Layout
+import Pdf.Testing
 
 final class Leaf: Element, Stateful {
     var measures = 0
@@ -205,4 +206,30 @@ fn releasingTheTreeReachesTheProxy() {
     cache.draw(space)
     cache.releaseResources()
     expect(cache.recordedPages.isEmpty)
+}
+
+// Ten rows under one that is there only once the page count is known: from
+// page 2 on they are further on than in the first pass.
+@test
+fn whatMovesInTheSecondPassIsDrawnAsWithNoCache() throws {
+    var made: String[][] = []
+    for caching in [true, false] {
+        let root = Container.detached()
+        root.width(100).height(200).column { column in
+            _ = column.item().showIf { context in context.pageNumber == 1 && context.totalPages != none }.height(40).width(90).background(.blue)
+            column.item().column { rows in
+                for index in 1..<11 {
+                    _ = rows.item().height(40).width(F32(index)).background(.red)
+                }
+            }
+        }
+
+        let output = SvgDocumentCanvas()
+        var options = GenerationOptions()
+        options.enableCaching = caching
+        _ = try DocumentGenerator.renderDocument(PageLimitGuard(root), to: output, options: options)
+        made.append(output.pages)
+    }
+
+    expect(made[0] == made[1] && made[0].count == 3, "\(made[0].count) and \(made[1].count)")
 }

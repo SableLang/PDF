@@ -182,3 +182,16 @@ fn theSlantIsMatchedBeforeTheWeight() {
     expect(weight(fonts, family, .Bold, italic: true) == 400 && weight(fonts, family, .Bold) == 700 && weight(fonts, family, .Normal) == 300)
     expect(weight(fonts, alone, .Normal) == 500)
 }
+
+@test
+fn eachWeightOfAVariableFontHasItsHandle() {
+    try! FontManager.registerFontFromFile("tests/fonts/SableTestVar.ttf")
+    let table = FontTable()
+    let fonts = DocumentFonts(table, options: options())
+    let regular = try! fonts.fonts(for: style { $0.fontFamily("Sable Test Var") })
+    let bold = try! fonts.fonts(for: style { $0.fontFamily("Sable Test Var").bold() })
+    let again = try! fonts.fonts(for: style { $0.fontFamily("Sable Test Var").bold().fontSize(30) })
+    expect(regular.handles[0] != bold.handles[0] && again.handles[0] == bold.handles[0])
+    let (thin, thick) = (table.font(for: regular.handles[0])!, table.font(for: bold.handles[0])!)
+    expect(thin.axisValues.map { $0.1 } != thick.axisValues.map { $0.1 })
+}

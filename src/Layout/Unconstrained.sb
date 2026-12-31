@@ -41,7 +41,14 @@ package final class Unconstrained: Container, ContentDirectionAware {
     /// of the element in right-to-left content.
     package override fn draw(_ available: Size) {
         let plan = child.measure(.max)
-        if plan.type == .Empty || plan.type == .Wrap {
+        if plan.type == .Empty {
+            // It shows nothing, but learns that it was its turn
+            // (`skipFirstOccurrence()`).
+            child.draw(.zero)
+            return
+        }
+
+        if plan.type == .Wrap {
             return
         }
 

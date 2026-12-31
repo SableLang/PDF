@@ -103,3 +103,40 @@ fn itPassesAllOnAfterTheFirstTime() {
     plan.drawElement(SimpleContainerTests.space)
         .checkDrawResult()
 }
+
+// A parent that shows nothing for a child of nothing tells it still that it
+// was its turn.
+@test
+fn itShowsLaterWhateverItIsIn() {
+    let parents: (String, (Container) -> Container)[] = [
+        ("alignment", { $0.alignRight() }),
+        ("shrink", { $0.shrink() }),
+        ("hyperlink", { $0.hyperlink("https://example.com") }),
+        ("section link", { $0.sectionLink("there") }),
+        ("unconstrained", { $0.unconstrained() }),
+        ("inlined", { parent in
+            var item = parent
+            parent.inlined { inlined in item = inlined.item() }
+            return item
+        }),
+    ]
+
+    for (name, parent) in parents {
+        let test = LayoutTest.havingSpace(width: 100, height: 100)
+        test.forContent { content in
+            let body = content.repeatingHeader { header in
+                parent(header).skipFirstOccurrence().mock("continued").solidBlock(width: 50, height: 10)
+            }
+
+            body.mock("content").continuousBlock(width: 50, height: 250)
+        }
+
+        do {
+            let pages = try test.generate()
+            let shown = pages.map { $0.mocks.contains { $0.mockId == "continued" } }
+            expect(shown.count >= 3 && !shown[0] && shown[1] && shown[2], "\(name): \(shown)")
+        } catch {
+            fail("\(name): \(error.description)")
+        }
+    }
+}

@@ -219,9 +219,11 @@ package final class DocumentFonts {
         return best
     }
 
-    // A face is known by what it says of itself.
+    // A face is known by what it says of itself, and one of a variable font
+    // by where its axes are too, as it says the same at every weight.
     fn handle(for face: FontFace) -> FontHandle {
-        let key = "\(face.families.joined(separator: "\u{0}"))\u{0}\(face.font.postScriptName ?? "")\u{0}\(face.traits)\u{0}\(face.font.data.count) \(face.font.collectionIndex)"
+        let axes = face.font.axisValues.map { "\($0.0)=\($0.1)" }.joined(separator: " ")
+        let key = "\(axes)\u{0}\(face.families.joined(separator: "\u{0}"))\u{0}\(face.font.postScriptName ?? "")\u{0}\(face.traits)\u{0}\(face.font.data.count) \(face.font.collectionIndex)"
         if let handle = handles[key] {
             return handle
         }

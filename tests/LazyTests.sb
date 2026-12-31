@@ -4,9 +4,11 @@ module LazyTests
 // is repeated, and cached only where that is asked for (#51).
 
 import Sable.Testing
+import Pdf
 import Pdf.Canvas
 import Pdf.Layout
 import Pdf.Testing
+import Pdf.Text
 
 @test
 fn itIsBuiltInEachPassAndLetGo() {
@@ -49,11 +51,12 @@ fn itsStateIsHardResetOnly() {
     element.draw(.max)
     element.resetState(hard: false)
     expect(element.measure(.max).type == .Empty)
+    // The content is in the state, and is not built again.
     element.restoreState(before)
-    expect(element.measure(.max).type == .FullRender && built == 2)
+    expect(element.measure(.max).type == .FullRender && built == 1)
     element.draw(.max)
     element.resetState(hard: true)
-    expect(element.measure(.max).type == .FullRender && built == 3)
+    expect(element.measure(.max).type == .FullRender && built == 2)
 }
 
 @test
@@ -95,5 +98,39 @@ fn anErrorInItEndsTheDocument() {
         fail("the document was laid out")
     } catch {
         expect(error.description.contains("The URL cannot be null or whitespace."))
+    }
+}
+
+// Seven lines under a header that is on page 2 only once the page count is
+// known, so the second pass has page 2 otherwise than the first.
+fn pages(cached: Bool) throws -> String[] {
+    let bytes = try Document.create { container in
+        container.page { page in
+            page.size(200, 60)
+            page.header().showIf { context in context.pageNumber == 2 && context.totalPages != none }.height(15).text("NEW")
+            let build: (Container) -> Void = { content in
+                content.column { column in
+                    for index in 1..<8 {
+                        column.item().height(15).text("L\(index)")
+                    }
+                }
+            }
+
+            if cached {
+                page.content().lazyWithCache(build)
+            } else {
+                page.content().`lazy`(build)
+            }
+        }
+    }.generatePdf()
+
+    return PdfInspector(bytes: bytes).pages.map { $0.text.trimmed() }
+}
+
+@test
+fn aPageDrawnAgainGoesOnWhereItWas() throws {
+    for cached in [false, true] {
+        let shown = try pages(cached: cached)
+        expect(shown == ["L1\nL2\nL3\nL4", "NEW\nL5\nL6\nL7"], "\(cached): \(shown)")
     }
 }

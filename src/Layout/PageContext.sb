@@ -137,11 +137,15 @@ package final class PageContext {
     }
 
     /// Records that the section `name` is on the current page: the first
-    /// call makes it start and end here, later ones move its end.
+    /// call makes it start and end here, later ones move its end. In the
+    /// second pass, which knows the end, it is never moved back.
     package fn setSectionPage(_ name: String) {
         let key = documentLocationName(name)
         if var location = locations[key] {
-            location.pageEnd = currentPage
+            if isInitialRenderingPhase || currentPage > location.pageEnd {
+                location.pageEnd = currentPage
+            }
+
             locations[key] = location
             return
         }

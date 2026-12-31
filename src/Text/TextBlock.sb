@@ -13,6 +13,10 @@ import Sable.Text
 /// them that fit; a line is never parted. A text with a page number is
 /// broken anew where the number changes it.
 ///
+/// An element in it is in one line, in as much room as it asks for, and whole:
+/// one that does not fit even so, or that would go on on another page, is a
+/// layout error.
+///
 /// ```sable
 /// let block = TextBlock()
 /// block.items = [.Span(TextBlockSpan("Hello\nworld"))]
@@ -50,6 +54,9 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
 
     // Whether the fonts were found wanting, which was then recorded.
     var failed = false
+
+    // What is wrong with an element of it that a line cannot hold.
+    var unfit: String? = none
     var isRendered = false
     var currentLine = 0
 
@@ -183,6 +190,10 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
                 return fail(.Initialization(message: error.description(), cause: none))
             }
 
+            if let message = unfit {
+                return fail(.Layout(message: message))
+            }
+
             if documentFonts().options.throwOnMissingFontFamilies {
                 let missing = paragraph!.missingFamilies
                 if !missing.isEmpty {
@@ -241,6 +252,10 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
                 case .Element(let item) => {
                     prepare(item.element)
                     let plan = item.element.measure(.max)
+                    if unfit == none && (plan.type == .Wrap || plan.type == .PartialRender) {
+                        unfit = TextBlock.unfitMessage(item.element, plan)
+                    }
+
                     item.size = Size(width: plan.width, height: plan.height)
                     item.index = boxes
                     boxes += 1
@@ -271,6 +286,25 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
         }
 
         return try builder.build()
+    }
+
+    // What is said of an element that cannot be in a line: which it is, by the
+    // innermost that does not fit and the first place in the code there is,
+    // and why.
+    static fn unfitMessage(_ element: Element, _ plan: SpacePlan) -> String {
+        var place = ""
+        element.visitChildren { each in
+            if place.isEmpty, let location = each.codeLocation {
+                place = " (\(location.description))"
+            }
+        }
+
+        let name = plan.wrapPath.last ?? element.elementName
+        if plan.type == .Wrap {
+            return "An element in a text does not fit: \(name)\(place). \(plan.wrapReason ?? "")"
+        }
+
+        return "An element in a text would go on on another page: \(name)\(place). In a line it has to be whole."
     }
 
     // The end of a line, and the room before the next.

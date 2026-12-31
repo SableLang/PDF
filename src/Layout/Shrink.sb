@@ -35,7 +35,14 @@ package final class Shrink: Container, ContentDirectionAware {
     /// when it is empty or does not fit.
     package override fn draw(_ available: Size) {
         let plan = child.measure(available)
-        if plan.type == .Empty || plan.type == .Wrap {
+        if plan.type == .Empty {
+            // It shows nothing, but learns that it was its turn
+            // (`skipFirstOccurrence()`).
+            child.draw(.zero)
+            return
+        }
+
+        if plan.type == .Wrap {
             return
         }
 

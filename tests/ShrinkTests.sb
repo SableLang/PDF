@@ -114,7 +114,8 @@ fn theDirectionComesFromTheSetterAbove() {
 fn drawsNothingForAChildThatIsEmptyOrWraps(_ plan: SpacePlan) {
     let probe = Probe(plan)
     shrunk(probe, horizontal: true, vertical: true).draw(size(100, 100))
-    expect(probe.drawn.isEmpty)
+    // An empty child is told of its turn, in no space.
+    expect(probe.drawn == (plan.type == .Empty ? [Size.zero] : []))
 }
 
 @test

@@ -99,7 +99,8 @@ fn drawsNothingForAChildThatIsEmptyOrWraps(_ plan: SpacePlan) {
     let probe = Probe(plan)
     let alignment = aligned(.Center, .Middle, probe)
     alignment.draw(size(100, 100))
-    expect(probe.drawn.isEmpty)
+    // An empty child is told of its turn, in no space.
+    expect(probe.drawn == (plan.type == .Empty ? [Size.zero] : []))
 }
 
 @test

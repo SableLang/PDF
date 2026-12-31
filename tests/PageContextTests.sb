@@ -106,3 +106,24 @@ fn theFirstFailureIsKept() {
     let failure = require(context.failure)
     expect(failure.description() == "The content does not fit.")
 }
+
+@test
+fn theSecondPassKnowsWhereASectionEnds() {
+    let context = PageContext()
+    for _ in 0..<3 {
+        context.incrementPageNumber()
+        context.setSectionPage("chapter")
+    }
+
+    context.proceedToNextRenderingPhase()
+    context.incrementPageNumber()
+    context.setSectionPage("chapter")
+    expect(context.location("chapter")?.pageEnd == 3 && context.location("chapter")?.length == 3)
+    for _ in 0..<3 {
+        context.incrementPageNumber()
+    }
+
+    // Longer than it was, it ends later.
+    context.setSectionPage("chapter")
+    expect(context.location("chapter")?.pageEnd == 4)
+}

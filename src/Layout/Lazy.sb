@@ -103,9 +103,45 @@ package final class Lazy: Container, Stateful, PageContextAware, ContentDirectio
         }
     }
 
-    package fn saveState() -> any Any => (renderCount, isRendered)
+    /// How often it was drawn, and its content with the state of what is in
+    /// it: whoever saves the states of a tree may do so before the content
+    /// is built, and restore them after it is let go.
+    package fn saveState() -> any Any {
+        var states: (any Stateful, any Any)[] = []
+        child.visitChildren { element in
+            if let stateful = element as? any Stateful {
+                states.append((stateful, stateful.saveState()))
+            }
+        }
+
+        return LazyState(renderCount: renderCount, isRendered: isRendered, content: child, states: states)
+    }
 
     package fn restoreState(_ state: any Any) {
-        (renderCount, isRendered) = state as! (Int, Bool)
+        let known = state as! LazyState
+        renderCount = known.renderCount
+        isRendered = known.isRendered
+        if known.content is Empty && !isRendered {
+            // Built since: it starts from its beginning.
+            child.resetStatefulElements(hard: true)
+            return
+        }
+
+        child = known.content
+        child.visitChildren { element in
+            element.canvas = canvas
+        }
+
+        for (element, inner) in known.states {
+            element.restoreState(inner)
+        }
     }
+}
+
+// Where lazy content is in its pages.
+struct LazyState {
+    let renderCount: Int
+    let isRendered: Bool
+    let content: Element
+    let states: (any Stateful, any Any)[]
 }

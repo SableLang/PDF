@@ -339,3 +339,54 @@ fn theSameDocumentWithTheLayoutCacheAndWithout() throws {
         expect(context.documentLength == 1)
     }
 }
+
+// The lines of each page of `lazy` or plain content of `count` lines, and
+// `after` more, in two columns of four lines.
+fn lines(isLazy: Bool, _ count: Int, after: Int) -> String[][] {
+    let test = LayoutTest.havingSpace(width: 200, height: 60)
+    test.forContent { root in
+        root.multiColumn { columns in
+            columns.columns(2)
+            columns.content().column { column in
+                let build: (Container) -> Void = { content in
+                    content.column { inner in
+                        for index in 1..<(count + 1) {
+                            inner.item().mock("L\(index)").solidBlock(width: 10, height: 15)
+                        }
+                    }
+                }
+
+                if isLazy {
+                    column.item().`lazy`(build)
+                } else {
+                    build(column.item())
+                }
+
+                for index in 1..<(after + 1) {
+                    column.item().mock("after \(index)").solidBlock(width: 10, height: 15)
+                }
+            }
+        }
+    }
+
+    do {
+        return try test.generate().map { $0.mocks.map { $0.mockId } }
+    } catch {
+        fail(error.description)
+        return []
+    }
+}
+
+@test(arguments: [(12, 8), (30, 3), (3, 0)])
+fn lazyContentIsOnItsPagesOnce(_ count: Int, _ after: Int) {
+    let shown = lines(isLazy: true, count, after: after)
+    expect(shown == lines(isLazy: false, count, after: after), "\(shown)")
+    var all: String[] = []
+    for page in shown {
+        all.append(contentsOf: page)
+    }
+
+    var wanted = (1..<(count + 1)).map { "L\($0)" }
+    wanted.append(contentsOf: (1..<(after + 1)).map { "after \($0)" })
+    expect(all == wanted, "\(all)")
+}

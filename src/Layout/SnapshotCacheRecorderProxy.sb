@@ -23,8 +23,13 @@ import Pdf.Canvas
 /// it was in the first pass. Here a recording is only played under the matrix
 /// and Z index it was made with; elsewhere the subtree is drawn again, from
 /// the state the recording left, which gives what drawing it with no cache
-/// gives. A page the first pass did not draw the subtree on is drawn the same
-/// way.
+/// gives. So is one offered another size than it was recorded in, and a page
+/// the first pass did not draw the subtree on.
+///
+/// From then on the subtree may be further on, or less far, than it was in the
+/// first pass, and so it may where a page it was recorded for has gone by
+/// without it: no later plan or recording is used, and it is measured and
+/// drawn as with no cache.
 ///
 /// It holds what it recorded until the tree's resources are released.
 ///
@@ -48,6 +53,12 @@ package final class SnapshotCacheRecorderProxy: ElementProxy, PageContextAware {
     var pages: [Int: CachedPage] = [:]
     let discard = TrackingCanvas(kind: .Discard)
 
+    // The recorded pages in order, how many of them the second pass has
+    // replayed, and whether it has done anything else than the first.
+    var order: Int[] = []
+    var replayed = 0
+    var hasDiverged = false
+
     /// A cache over `child`.
     package init(_ child: Element) {
         super.init(child)
@@ -68,6 +79,13 @@ package final class SnapshotCacheRecorderProxy: ElementProxy, PageContextAware {
 
     /// The child's plan for the page and the size, measured once.
     package override fn measure(_ available: Size) -> SpacePlan {
+        if !isAsRecorded {
+            point(at: discard)
+            let plan = child.measure(available)
+            point(at: canvas)
+            return plan
+        }
+
         let key = CacheKey(page: pageContext.currentPage, width: available.width, height: available.height)
         if let plan = plans[key] {
             return plan
@@ -90,17 +108,17 @@ package final class SnapshotCacheRecorderProxy: ElementProxy, PageContextAware {
 
         let page = pageContext.currentPage
         if !pageContext.isInitialRenderingPhase {
-            if let cached = pages.remove(page) {
-                if cached.matrix == target.matrix && cached.zIndex == target.zIndex {
-                    target.draw(snapshot: cached.snapshot)
-                    for (element, state) in cached.states {
-                        element.restoreState(state)
-                    }
-
-                    return
+            if isAsRecorded, let cached = pages.remove(page), cached.matrix == target.matrix && cached.zIndex == target.zIndex && cached.space == available {
+                replayed += 1
+                target.draw(snapshot: cached.snapshot)
+                for (element, state) in cached.states {
+                    element.restoreState(state)
                 }
+
+                return
             }
 
+            diverge()
             child.draw(available)
             return
         }
@@ -123,12 +141,38 @@ package final class SnapshotCacheRecorderProxy: ElementProxy, PageContextAware {
             }
         }
 
-        pages[page] = CachedPage(snapshot: snapshot, matrix: matrix, zIndex: zIndex, states: states)
+        if order.last != page {
+            order.append(page)
+        }
+
+        pages[page] = CachedPage(snapshot: snapshot, matrix: matrix, zIndex: zIndex, space: available, states: states)
         target.draw(snapshot: snapshot)
     }
 
     /// Forgets every plan and recording.
     package override fn releaseOwnResources() {
+        plans = [:]
+        pages = [:]
+        order = []
+        replayed = 0
+        hasDiverged = false
+    }
+
+    // Whether the subtree is where the first pass had it at the beginning of
+    // this page: every page recorded before it was replayed.
+    var isAsRecorded: Bool {
+        get {
+            if !pageContext.isInitialRenderingPhase && !hasDiverged && replayed < order.count && order[replayed] < pageContext.currentPage {
+                diverge()
+            }
+
+            return !hasDiverged
+        }
+    }
+
+    // Nothing kept is of use any more.
+    fn diverge() {
+        hasDiverged = true
         plans = [:]
         pages = [:]
     }
@@ -149,11 +193,12 @@ struct CacheKey {
     let height: F32
 }
 
-// A page's recording of the subtree, what it was recorded under, and the
+// A page's recording of the subtree, what it was recorded under and in, and the
 // paging state drawing it left.
 struct CachedPage {
     let snapshot: PageSnapshot
     let matrix: Matrix3x2
     let zIndex: Int
+    let space: Size
     let states: (any Stateful, any Any)[]
 }

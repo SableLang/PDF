@@ -91,7 +91,8 @@ fn measureEmpty() {
 fn drawSkipWhenChildWraps(_ plan: SpacePlan) {
     let probe = Probe(plan)
     free(probe).draw(size(900, 800))
-    expect(probe.drawn.isEmpty)
+    // An empty child is told of its turn, in no space.
+    expect(probe.drawn == (plan.type == .Empty ? [Size.zero] : []))
 }
 
 @test

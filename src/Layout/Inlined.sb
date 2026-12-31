@@ -19,10 +19,13 @@ import Pdf.Canvas
 /// the right when content flows right to left, where the order of the items is
 /// mirrored too. An item of no height is drawn as tall as the line, from where
 /// its own height would put it (a quirk kept on purpose). The size the element
-/// answers is that of its lines, without the room alignment adds.
+/// answers is that of its lines, without the room alignment adds but, with
+/// even room around the items, the `horizontalSpacing` kept free at each side
+/// of a line: drawn that wide, a line holds the items it was measured with.
 ///
 /// **Empty items** — content hidden, measuring `Empty` — take no width and no
-/// spacing (#3, row 7).
+/// spacing (#3, row 7). They are drawn all the same, in no space, as a column
+/// draws its own: what counts its occurrences learns of this one.
 ///
 /// ```sable
 /// let root = Container.detached()
@@ -92,7 +95,7 @@ package final class Inlined: Element, Stateful, ContentDirectionAware {
                 continue
             }
 
-            width = width.max(other: line.extent(horizontalSpacing))
+            width = width.max(other: line.extent(horizontalSpacing) + roomAtSides)
             height += line.height as F64
             shown += 1
         }
@@ -121,6 +124,10 @@ package final class Inlined: Element, Stateful, ContentDirectionAware {
         var placed = 0
         for line in lines {
             placed += line.count
+            for item in line.hidden {
+                item.draw(.zero)
+            }
+
             if line.isBlank {
                 continue
             }
@@ -158,6 +165,9 @@ package final class Inlined: Element, Stateful, ContentDirectionAware {
         }
     }
 
+    // What a line keeps free beside its items.
+    var roomAtSides: F32 => effectiveAlignment == .SpaceAround ? 2 * horizontalSpacing : 0
+
     // The lines that fit in `available` from the current item on.
     fn compose(_ available: Size) -> InlinedLine[] {
         var lines: InlinedLine[] = []
@@ -187,7 +197,7 @@ package final class Inlined: Element, Stateful, ContentDirectionAware {
     // The items, from `start` on, that fit across one line of `width`.
     fn composeLine(from start: Int, width: F32) -> InlinedLine {
         var line = InlinedLine()
-        var offset: F32 = effectiveAlignment == .SpaceAround ? 2 * horizontalSpacing : 0
+        var offset = roomAtSides
         var index = start
         while index < items.count {
             let plan = items[index].measure(Size(width: width, height: Size.infinity))
@@ -196,6 +206,7 @@ package final class Inlined: Element, Stateful, ContentDirectionAware {
             }
 
             if plan.type == .Empty {
+                line.hidden.append(items[index])
                 line.count += 1
                 index += 1
                 continue
@@ -271,10 +282,11 @@ package final class Inlined: Element, Stateful, ContentDirectionAware {
 
 // A line: the items shown in it with their sizes, the width they add up
 // to (in F64) and the tallest height; `count` also counts the empty items
-// it took, which show nothing.
+// it took, `hidden`, which show nothing.
 struct InlinedLine {
     var items: Element[] = []
     var sizes: Size[] = []
+    var hidden: Element[] = []
     var width: F64 = 0
     var height: F32 = 0
     var count = 0
