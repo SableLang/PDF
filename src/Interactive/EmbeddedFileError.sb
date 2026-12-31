@@ -1,0 +1,28 @@
+module Pdf.Interactive
+
+import Pdf.Cos
+
+/// An embedded file whose bytes cannot be read: which one, and why.
+///
+/// ```sable
+/// import Pdf.Cos
+///
+/// let error = EmbeddedFileError(key: "a.txt", reason: .TooLarge)
+/// assert(error.description() == "the embedded file \"a.txt\" cannot be read: the decoded stream would be larger than the limits allow")
+/// ```
+public struct EmbeddedFileError: Error {
+    /// The key of the file in the document's list.
+    public let key: String
+
+    /// What is wrong with its stream.
+    public let reason: FilterError
+
+    /// The error of the file of the key.
+    public init(key: String, reason: FilterError) {
+        self.key = key
+        self.reason = reason
+    }
+
+    /// What went wrong, in a sentence.
+    public fn description() -> String => "the embedded file \"\(key)\" cannot be read: \(reason.description())"
+}

@@ -4,6 +4,7 @@ module EmbeddedFilesTests
 // document that has some in a tree of two levels.
 
 import Sable.IO
+import Sable.IO.Compression
 import Sable.Testing
 import Sable.Time
 import Pdf.Cos
@@ -82,4 +83,69 @@ fn oneIsAddedToOthersOrReplacesOne() {
 fn aDocumentWithoutACatalogTakesNone() {
     var empty = CosDocument()
     expect(!EmbeddedFiles.add(file("a", ""), to: &empty))
+}
+
+// The names, each for the object, as the document's embedded files.
+fn naming(_ names: (String, CosObject)[], in document: CosDocument) -> CosDocument {
+    var tree = NameTree()
+    for (name, object) in names {
+        tree.add(name, object)
+    }
+
+    var result = document
+    var catalog = result.catalog ?? CosDictionary()
+    var inside = CosDictionary()
+    inside.set(CosName("EmbeddedFiles"), .Dictionary(tree.dictionary))
+    catalog.set(CosName("Names"), .Dictionary(inside))
+    result.trailer.set(.Root, .Reference(result.add(.Dictionary(catalog))))
+    return result
+}
+
+fn specification(_ stream: ObjectReference) -> CosObject {
+    var files = CosDictionary()
+    files.set(.F, .Reference(stream))
+    var specification = CosDictionary()
+    specification.set(CosName("EF"), .Dictionary(files))
+    return .Dictionary(specification)
+}
+
+@test
+fn manyKeysForOneStreamShareItsLimit() {
+    var document = CosDocument()
+    var dictionary = CosDictionary()
+    dictionary.set(.Filter, .Name(.FlateDecode))
+    let data = Zlib.compress(U8[](repeating: 0, count: 100_000))
+    let stream = document.add(.Stream(CosStream(dictionary: dictionary, data: data, state: .Encoded)))
+    let names = (0..<100).map { ("k\($0:03)", specification(stream)) }
+    let all = naming(names, in: document)
+    let limits = FilterLimits(maximumLength: 1_000_000)
+    do {
+        _ = try EmbeddedFiles.read(from: all, limits: limits)
+        fail("read")
+    } catch {
+        expect(error.reason == .TooLarge && error.key == "k010", "\(error)")
+    }
+
+    expect(EmbeddedFiles.keys(in: all).count == 100)
+    expect(try! EmbeddedFiles.read("k050", from: all, limits: limits)?.data.count == 100_000)
+}
+
+@test
+fn aDamagedFileIsNamedAndTheOthersAreRead() {
+    var document = CosDocument()
+    var dictionary = CosDictionary()
+    dictionary.set(.Filter, .Name(.FlateDecode))
+    let good = document.add(.Stream(CosStream(data: [1, 2])))
+    let bad = document.add(.Stream(CosStream(dictionary: dictionary, data: [1, 2, 3], state: .Encoded)))
+    let all = naming([("a", specification(good)), ("b", specification(bad)), ("c", specification(good))], in: document)
+    do {
+        _ = try EmbeddedFiles.read(from: all)
+        fail("read")
+    } catch {
+        expect(error.key == "b", "\(error)")
+    }
+
+    expect(EmbeddedFiles.keys(in: all) == ["a", "b", "c"])
+    expect(try! EmbeddedFiles.read("a", from: all)?.data == [1, 2] && EmbeddedFiles.read("c", from: all)?.data == [1, 2])
+    expect((try? EmbeddedFiles.read("b", from: all)) == none)
 }

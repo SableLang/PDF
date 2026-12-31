@@ -281,3 +281,25 @@ fn readsWhereTheLinksAre() throws {
     expect(links[0].uri == "https://example.com" && links[0].destination == none && links[0].rect == [10, 70, 50, 90], "\(links[0])")
     expect(links[1].uri == none && links[1].destination == "totals" && links[1].rect == [40, 60, 90, 70], "\(links[1])")
 }
+
+@test
+fn whatIsInItselfIsReadOnce() {
+    let structure = written("/StructTreeRoot 10 0 R", [
+        (10, "<</Type/StructTreeRoot/K 11 0 R>>"),
+        (11, "<</S/P/K[11 0 R 11 0 R]>>"),
+    ]).structureTree
+    require(structure != none)
+    expect(structure!.type == "P" && structure!.children.isEmpty)
+    let outline = written("/Outlines 10 0 R", [
+        (10, "<</First 11 0 R/Last 11 0 R>>"),
+        (11, "<</Title(Again)/First 11 0 R/Next 11 0 R>>"),
+    ]).outline
+    expect(outline.map { "\($0.0) \($0.1)" } == ["0 Again"], "\(outline)")
+}
+
+@test(arguments: ["9223372036854775807[500 600]", "-3000000 0 500", "65535[500 600]7[1]"])
+fn widthsOfNoCharacterAreNotRead(_ widths: String) {
+    let file = written("", [(10, "<</Type/Font/Subtype/Type0/BaseFont/F/DescendantFonts[<</Subtype/CIDFontType2/W[\(widths)]>>]>>")])
+    let read = file.fonts[0].widths
+    expect(read.isEmpty || read == [65535: 500], "\(read)")
+}

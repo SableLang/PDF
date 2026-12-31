@@ -95,24 +95,86 @@ public enum EmbeddedFiles {
     /// The files of a document, in the order of their keys. An entry that
     /// names no stream is passed over, and what a file does not say is as
     /// `EmbeddedFile` has it by default, a date the first of 1970.
-    public static fn read(from document: CosDocument) throws(FilterError) -> EmbeddedFile[] {
+    ///
+    /// One that cannot be decoded is an error that names its key; `keys(in:)`
+    /// and `read(_:from:limits:)` read the others. The limits are for all the
+    /// files together, as for one stream as large as theirs are: many keys
+    /// for one stream do not each get as much.
+    public static fn read(from document: CosDocument, limits: FilterLimits = FilterLimits()) throws(EmbeddedFileError) -> EmbeddedFile[] {
+        return try read(entries(of: document), document, limits)
+    }
+
+    /// The file of the key, the others not decoded, or none where the
+    /// document has none of it.
+    ///
+    /// ```sable
+    /// import Sable.Time
+    ///
+    /// var document = CosDocument()
+    /// document.trailer.set(.Root, .Reference(document.add(.Dictionary(CosDictionary()))))
+    /// EmbeddedFiles.add(EmbeddedFile(fileName: "a.txt", data: [0x61], modificationDate: .unixEpoch), to: &document)
+    /// assert(EmbeddedFiles.keys(in: document) == ["a.txt"])
+    /// assert(try! EmbeddedFiles.read("a.txt", from: document)?.data == [0x61])
+    /// assert(try! EmbeddedFiles.read("b.txt", from: document) == none)
+    /// ```
+    public static fn read(_ key: String, from document: CosDocument, limits: FilterLimits = FilterLimits()) throws(EmbeddedFileError) -> EmbeddedFile? {
+        guard let entry = entries(of: document).first(where: { $0.key == key }) else {
+            return none
+        }
+
+        return try read([entry], document, limits).first
+    }
+
+    /// The keys of the files `read(from:limits:)` gives, in order, with none
+    /// of them decoded.
+    public static fn keys(in document: CosDocument) -> String[] => entries(of: document).map { $0.key }
+
+    // The files of the tree that name a stream.
+    static fn entries(of document: CosDocument) -> EmbeddedFileEntry[] {
         guard let root = document.catalog?.dictionary(CosName("Names"), resolver: document)?.dictionary(CosName("EmbeddedFiles"), resolver: document) else {
             return []
         }
 
         let tree = NameTree(root, resolver: document)
-        var files: EmbeddedFile[] = []
+        var found: EmbeddedFileEntry[] = []
         for index in 0..<tree.names.count {
-            guard let specification = tree.values[index].resolved(document).dictionaryValue, let streams = specification.dictionary(CosName("EF"), resolver: document), let stream = streams.stream(CosName("UF"), resolver: document) ?? streams.stream(.F, resolver: document) else {
+            guard let specification = tree.values[index].resolved(document).dictionaryValue, let streams = specification.dictionary(CosName("EF"), resolver: document) else {
                 continue
             }
 
-            let key = tree.names[index].textValue
+            for name in [CosName("UF"), .F] {
+                if let object = streams.get(name), object.resolved(document).streamValue != none {
+                    found.append(EmbeddedFileEntry(key: tree.names[index].textValue, specification: specification, stream: object))
+                    break
+                }
+            }
+        }
+
+        return found
+    }
+
+    static fn read(_ entries: EmbeddedFileEntry[], _ document: CosDocument, _ limits: FilterLimits) throws(EmbeddedFileError) -> EmbeddedFile[] {
+        var budget = DecodingBudget(for: entries.map { $0.stream }, in: document, limits: limits)
+        var files: EmbeddedFile[] = []
+        for entry in entries {
+            guard let stream = entry.stream.resolved(document).streamValue else {
+                continue
+            }
+
+            var data: U8[] = []
+            do {
+                data = try budget.decoded(stream)
+            } catch {
+                throw EmbeddedFileError(key: entry.key, reason: error)
+            }
+
+            let key = entry.key
+            let specification = entry.specification
             let name = (specification.string(CosName("UF"), resolver: document) ?? specification.string(.F, resolver: document))?.textValue ?? key
             let parameters = stream.dictionary.dictionary(CosName("Params"), resolver: document)
             files.append(EmbeddedFile(
                 fileName: name,
-                data: try stream.decodedData(resolver: document),
+                data: data,
                 modificationDate: date(parameters?.string(.ModDate, resolver: document)) ?? .unixEpoch,
                 creationDate: date(parameters?.string(.CreationDate, resolver: document)),
                 key: key,
@@ -126,4 +188,12 @@ public enum EmbeddedFiles {
     }
 
     static fn date(_ text: CosString?) -> UtcDateTime? => text.flatMap { PdfDate.parse($0.textValue)?.instant }
+}
+
+// A file of the tree: its key, its specification, and the reference to its
+// stream.
+struct EmbeddedFileEntry {
+    let key: String
+    let specification: CosDictionary
+    let stream: CosObject
 }

@@ -574,3 +574,45 @@ fn whatCannotBeOpenedOrWrittenIsSaid() {
     let unwritten = message { () throws(DocumentOperationError) in _ = try DocumentOperation.load(data: file(101, 0)).linearize().save() }
     expect(unwritten.contains("the document cannot be written") && unwritten.contains("needs a page"), unwritten)
 }
+
+// A document of two pages whose structure's kids are the objects given, from
+// 42 on.
+fn structured(_ kids: String, _ objects: String) -> CosDocument {
+    let a = "%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R/StructTreeRoot 40 0 R/MarkInfo<</Marked true>>>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[10 0 R 11 0 R]/Count 2>>\nendobj\n"
+        + object(10, "<</Type/Page/Parent 2 0 R/MediaBox[0 0 101 100]>>") + object(11, "<</Type/Page/Parent 2 0 R/MediaBox[0 0 102 100]>>")
+        + object(40, "<</Type/StructTreeRoot/K 41 0 R>>") + object(41, "<</Type/StructElem/S/Document/P 40 0 R/Pg 10 0 R/K \(kids)>>") + objects + "trailer\n<</Root 1 0 R>>\n"
+    return parsed(DocumentOperation.load(data: a.utf8.toArray()).takePages("1"))
+}
+
+fn documentKids(_ output: CosDocument) -> CosObject[] {
+    let root = output.catalog!.dictionary(CosName("StructTreeRoot"), resolver: output)!
+    return root.dictionary(CosName("K"), resolver: output)!.array(CosName("K"), resolver: output)!.elements
+}
+
+// Arrays that each name the next twice would be walked 2 to the 200 times.
+@test
+fn sharedArraysOfTheStructureAreWalkedOnce() {
+    var objects = ""
+    for index in 0..<200 {
+        objects += object(100 + index, "[\(101 + index) 0 R \(101 + index) 0 R]")
+    }
+
+    objects += object(300, "[0<</Type/MCR/Pg 11 0 R/MCID 1>>]")
+    let output = structured("[100 0 R 1]", objects)
+    var at = documentKids(output)[0]
+    var depth = 0
+    while let array = at.resolved(output).arrayValue, let first = array.elements.first, first.intValue == none {
+        at = first
+        depth += 1
+    }
+
+    // The last holds what is on the page that is left alone.
+    expect(depth == 200 && at.resolved(output).arrayValue?.elements == [.Integer(0)], "\(depth)")
+}
+
+@test
+fn anArrayOfTheStructureInItselfIsLeftOutOfItself() {
+    let output = structured("[42 0 R 1]", object(42, "[42 0 R 0]"))
+    let kids = documentKids(output)
+    expect(kids.count == 2 && kids[0].resolved(output).arrayValue?.elements.contains(.Integer(0)) == true, "\(kids)")
+}

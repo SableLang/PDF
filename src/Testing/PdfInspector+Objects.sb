@@ -105,18 +105,23 @@ extension PdfInspector {
         return none
     }
 
-    // `/W`: `c [w w …]`, or `first last w` (9.7.4.3).
+    // `/W`: `c [w w …]`, or `first last w` (9.7.4.3). A CID that is none, as
+    // it is not of two bytes, ends the reading.
     static fn widths(_ font: CosDictionary, _ read: CosDocument) -> [Int: F64] {
         var widths: [Int: F64] = [:]
         let parts = (font.array(CosName("W"), resolver: read)?.elements ?? []).map { $0.resolved(read) }
         var at = 0
         while at + 1 < parts.count {
-            guard let first = parts[at].intValue else {
+            guard let first = parts[at].intValue, first >= 0 && first <= 0xFFFF else {
                 return widths
             }
 
             if let each = parts[at + 1].arrayValue {
                 for (offset, width) in each.elements.enumerated() {
+                    if first + offset > 0xFFFF {
+                        return widths
+                    }
+
                     widths[first + offset] = width.resolved(read).numberValue ?? 0
                 }
 
@@ -180,33 +185,49 @@ extension PdfInspector {
 
     /// The structure tree's top element, or none in a file not tagged; where
     /// the root has several, they are within one of the type `StructTreeRoot`.
+    /// An element that several lead to is only where it is met first.
     public var structureTree: InspectedStructure? {
         get {
             guard let read = document, let root = read.catalog?.dictionary(CosName("StructTreeRoot"), resolver: read) else {
                 return none
             }
 
-            let (children, _) = structures(root, read, depth: 0)
+            var seen = Set<ObjectReference>()
+            let (children, _) = structures(root, read, depth: 0, &seen)
             return children.count == 1 ? children[0] : InspectedStructure(type: "StructTreeRoot", children: children)
         }
     }
 
     // The elements among `/K`, and how many of it are content.
-    fn structures(_ parent: CosDictionary, _ read: CosDocument, depth: Int) -> (InspectedStructure[], Int) {
+    fn structures(_ parent: CosDictionary, _ read: CosDocument, depth: Int, _ seen: inout Set<ObjectReference>) -> (InspectedStructure[], Int) {
         var children: InspectedStructure[] = []
         var content = 0
-        guard let kids = parent.resolved(CosName("K"), resolver: read), depth < 200 else {
+        guard let given = parent.get(CosName("K")), depth < 200 else {
             return ([], 0)
         }
 
-        for kid in kids.arrayValue?.elements ?? [kids] {
+        // The kids: an array's, itself met once, or the one there is.
+        var kids = [given]
+        if let array = given.resolved(read).arrayValue {
+            if let reference = given.referenceValue, !seen.insert(reference) {
+                return ([], 0)
+            }
+
+            kids = array.elements
+        }
+
+        for kid in kids {
+            if let reference = kid.referenceValue, !seen.insert(reference) {
+                continue
+            }
+
             guard let element = kid.resolved(read).dictionaryValue, let type = element.name(CosName("S"), resolver: read)?.text else {
                 // An MCID, an MCR or an OBJR.
                 content += 1
                 continue
             }
 
-            let (within, own) = structures(element, read, depth: depth + 1)
+            let (within, own) = structures(element, read, depth: depth + 1, &seen)
             let text: (String) -> String? = { element.string(CosName($0), resolver: read)?.textValue }
             children.append(InspectedStructure(type: type, id: text("ID"), title: text("T"), alt: text("Alt"), actualText: text("ActualText"), language: text("Lang"), attributes: PdfInspector.attributes(element, read), contentCount: own, children: within))
         }
@@ -266,7 +287,8 @@ extension PdfInspector {
         return ""
     }
 
-    /// The outline's items (12.3.3), each with how deep it is, from 0.
+    /// The outline's items (12.3.3), each with how deep it is, from 0, and
+    /// each once, however many lead to it.
     public var outline: (Int, String)[] {
         get {
             guard let read = document, let root = read.catalog?.dictionary(CosName("Outlines"), resolver: read) else {
@@ -276,11 +298,16 @@ extension PdfInspector {
             var items: (Int, String)[] = []
             // What is still to be gone through: an item, and its depth.
             var waiting: (CosObject, Int)[] = []
+            var seen = Set<ObjectReference>()
             if let first = root.get(CosName("First")) {
                 waiting.append((first, 0))
             }
 
             while let (next, depth) = waiting.popLast(), items.count < 100_000 {
+                if let reference = next.referenceValue, !seen.insert(reference) {
+                    continue
+                }
+
                 guard let item = next.resolved(read).dictionaryValue else {
                     continue
                 }

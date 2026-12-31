@@ -19,6 +19,12 @@ final class DocumentPruner {
     var elements = Set<ObjectReference>()
     var seen = Set<ObjectReference>()
 
+    // What is left of each indirect array of kids, null for nothing and for
+    // one being walked (it is in itself): an array may be the kids of
+    // elements on several pages, but what is left differs only by whether
+    // the page is removed.
+    var arrays: [WalkedArray: CosObject] = [:]
+
     init(removed: Removed, destinations: Destinations) {
         self.removed = removed
         self.destinations = destinations
@@ -266,8 +272,12 @@ final class DocumentPruner {
                     return none
                 }
 
-                if object.arrayValue == none && !seen.insert(reference) {
-                    return kids
+                if object.arrayValue != none {
+                    return keptArray(reference, object, page: page, isPageRemoved: isPageRemoved, &document, depth: depth)
+                }
+
+                if !seen.insert(reference) {
+                    return elements.contains(reference) ? none : kids
                 }
 
                 guard let left = kept(object, page: page, &document, depth: depth + 1) else {
@@ -281,6 +291,24 @@ final class DocumentPruner {
             case .Dictionary(let dictionary) => return keptElement(dictionary, page: page, &document, depth: depth).map { .Dictionary($0) }
             default                          => return kids
         }
+    }
+
+    // What is left of an indirect array, as a reference: to itself where
+    // nothing is gone, else to an array of its own.
+    fn keptArray(_ reference: ObjectReference, _ array: CosObject, page: ObjectReference?, isPageRemoved: Bool, _ document: inout CosDocument, depth: Int) -> CosObject? {
+        let key = WalkedArray(reference: reference, isPageRemoved: isPageRemoved)
+        if let known = arrays[key] {
+            return known == .Null ? none : known
+        }
+
+        arrays[key] = .Null
+        guard let left = kept(array, page: page, &document, depth: depth + 1) else {
+            return none
+        }
+
+        let result = CosObject.Reference(left == array ? reference : document.add(left))
+        arrays[key] = result
+        return result
     }
 
     fn keptElement(_ given: CosDictionary, page: ObjectReference?, _ document: inout CosDocument, depth: Int) -> CosDictionary? {
@@ -349,4 +377,12 @@ final class DocumentPruner {
 struct Item {
     let reference: ObjectReference
     let inside: Item[]
+}
+
+// An indirect array of an element's kids, and whether the page it was walked
+// for is removed.
+@derive(Equatable, Hashable)
+struct WalkedArray {
+    let reference: ObjectReference
+    let isPageRemoved: Bool
 }
