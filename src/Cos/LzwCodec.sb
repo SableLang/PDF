@@ -7,9 +7,9 @@ module Pdf.Cos
 // not. A table that fills at 4096 codes without Clear-Table keeps its
 // codes and its width of 12, as readers do.
 //
-// Written here until Sable has a public LZW of PDF's kind (#10,
-// Rikarin/Sable#562): TIFF's in Sable.Drawing needs the decoded size in
-// advance, and GIF's is least significant bit first.
+// Written here until Sable's `Lzw` keeps what it decoded before damage
+// (#10, Rikarin/Sable#6557) and decodes past 4 GiB without stopping the
+// program (Rikarin/Sable#5397).
 struct LzwCodec {
     static fn decode(_ input: U8[:], earlyChange: Bool, budget: Int, report: inout FilterReport) throws(FilterError) -> U8[] {
         let early = earlyChange ? 1 : 0

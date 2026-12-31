@@ -7,6 +7,7 @@ module ParagraphTests
 import Sable.Testing
 import Sable.Concurrency
 import Sable.Drawing
+import Sable.IO
 import Sable.Text
 import Pdf.Canvas
 import Pdf.Layout
@@ -277,6 +278,61 @@ fn aSpansDirectionIsItsOwn() {
     let two = String.Index(utf8Offset: 4)..<String.Index(utf8Offset: 5)
     expect(plainOrder.rects(for: one)[0].x < plainOrder.rects(for: two)[0].x)
     expect(isolated.rects(for: one)[0].x > isolated.rects(for: two)[0].x)
+}
+
+// ---- Scripts that reorder ----------------------------------------------------
+
+// The style of the test font of these scripts, made by
+// tools/conformance/text/script_font.py, which has no layout tables: the
+// order of its glyphs is the work of each script's own shaper.
+fn scripts() -> TextStyle {
+    try! FontManager.registerFontFromBinaryData(try! File.readBytes("tests/data/scripts/PdfTestScripts.ttf"))
+    return style { $0.fontFamily("Pdf Test Scripts") }
+}
+
+fn glyphs(_ paragraph: Paragraph) -> Int[] {
+    var found: Int[] = []
+    for run in runs(paragraph) {
+        for glyph in run.glyphs {
+            found.append(Int(glyph.id))
+        }
+    }
+
+    return found
+}
+
+// Each text with its glyphs from left to right, as HarfBuzz's hb-shape
+// gives them for the same font: a sign written after its letter is drawn
+// before it.
+let reordered: (String, Int[])[] = [
+    ("\u{915}\u{93F}", [2, 1]), // Devanagari
+    ("\u{995}\u{9BF}", [4, 3]), // Bengali
+    ("\u{B95}\u{BC6}", [6, 5]), // Tamil
+    ("\u{1780}\u{17C1}", [8, 7]), // Khmer, a vowel
+    ("\u{1780}\u{17D2}\u{179A}", [9, 10, 7]), // Khmer, a ro under its letter
+    ("\u{1019}\u{1031}", [12, 11]), // Myanmar
+]
+
+@test(arguments: reordered)
+fn aSignDrawnBeforeItsLetterIsMovedThere(_ text: String, _ expected: Int[]) {
+    let paragraph = laid([(text, scripts())])
+    expect(glyphs(paragraph) == expected, "\(glyphs(paragraph))")
+    // What a reader takes is as it was written.
+    expect(texts(paragraph) == [text])
+}
+
+@test
+fn eachScriptOfALineHasItsOwnShaper() {
+    var text = ""
+    var expected: Int[] = []
+    for (part, order) in reordered {
+        text += part
+        expected.append(contentsOf: order)
+    }
+
+    let paragraph = laid([(text, scripts())])
+    expect(glyphs(paragraph) == expected, "\(glyphs(paragraph))")
+    expect(texts(paragraph) == [text])
 }
 
 // ---- Metrics -----------------------------------------------------------------

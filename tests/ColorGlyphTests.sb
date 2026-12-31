@@ -1,14 +1,17 @@
 module ColorGlyphTests
 
-// Colour glyphs (emoji) in a PDF: pictures in the font's own colours, each
-// embedded once, the text still read (#9). The font is Anbu's test font, a
+// Colour glyphs (emoji): in a PDF, pictures in the font's own colours, each
+// embedded once, the text still read; in an image and in SVG, the same
+// pictures (#9). The font is Anbu's test font, a
 // glyph for each kind of colour table.
 
 import Pdf
 import Pdf.Canvas
-import Pdf.Layout
+import Pdf.Layout.{ Container }
+import Pdf.Svg
 import Pdf.Testing
 import Pdf.Text
+import Sable.Drawing
 import Sable.IO
 import Sable.Testing
 
@@ -48,4 +51,70 @@ fn aPictureIsEmbeddedOnceForItsSize() throws {
     }
 
     expect(drawn(file.page(0)) == 3 && file.page(0).imageNames.count == 1, "\(file.page(0).imageNames)")
+}
+
+// ---- Images and SVG ----------------------------------------------------------
+
+// A page of one emoji, 40 points to its em, which the font draws as four
+// squares: red and green above blue and yellow.
+fn emojiPage() throws -> Document {
+    try FontManager.registerFontFromBinaryData(try File.readBytes("tests/data/emoji/AnbuTestEmoji.ttf"))
+    return .create { container in
+        container.page { page in
+            page.size(60, 60)
+            page.content().text("😀").fontFamily("Anbu Test Emoji").fontSize(40)
+        }
+    }
+}
+
+// Expects the four squares in the image of a page, and in their places.
+fn expectSquares(_ document: Document) throws {
+    var settings = ImageGenerationSettings()
+    settings.rasterDpi = 144
+    let image = try Image<Rgba8>.decode(try document.generateImages(settings: settings)[0])
+    let wanted = [Rgba8(r: 0xE0, g: 0x20, b: 0x20), Rgba8(r: 0x20, g: 0xA0, b: 0x20), Rgba8(r: 0x20, g: 0x20, b: 0xE0), Rgba8(r: 0xF0, g: 0xC0, b: 0x20)]
+    // Each square's pixels: how many, and the sums of their places.
+    var counts = [0, 0, 0, 0]
+    var across = [0, 0, 0, 0]
+    var down = [0, 0, 0, 0]
+    for y in 0..<image.height {
+        for x in 0..<image.width {
+            for k in 0..<4 {
+                let a = image[x, y]
+                let b = wanted[k]
+                if (Int(a.r) - Int(b.r)).abs() <= 3 && (Int(a.g) - Int(b.g)).abs() <= 3 && (Int(a.b) - Int(b.b)).abs() <= 3 {
+                    counts[k] += 1
+                    across[k] += x
+                    down[k] += y
+                }
+            }
+        }
+    }
+
+    // Each is 40 pixels a side at 144 DPI, less the edges it is blended at.
+    for k in 0..<4 {
+        require(counts[k] > 1200 && counts[k] <= 1700, "square \(k): \(counts[k]) pixels")
+    }
+
+    let x = (0..<4).map { across[$0] / counts[$0] }
+    let y = (0..<4).map { down[$0] / counts[$0] }
+    expect((x[1] - x[0] - 40).abs() <= 2 && (x[3] - x[2] - 40).abs() <= 2, "\(x)")
+    expect((y[2] - y[0] - 40).abs() <= 2 && (y[3] - y[1] - 40).abs() <= 2, "\(y)")
+}
+
+@test
+fn anEmojiIsDrawnInItsColoursInAnImage() throws {
+    try expectSquares(try emojiPage())
+}
+
+@test
+fn anEmojiIsDrawnInItsColoursInSvg() throws {
+    let svg = try emojiPage().generateSvg()[0]
+    expect(svg.contains("<image") && svg.contains("data:image/png;base64,"), svg)
+    try expectSquares(.create { container in
+        container.page { page in
+            page.size(60, 60)
+            page.content().svg(svg)
+        }
+    })
 }
