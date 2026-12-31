@@ -21,10 +21,10 @@ fn muPdfDrawsWhatWeDo() throws {
 }
 
 // The document drawn by both.
-fn same(_ document: Document, _ name: String) throws {
+fn same(_ document: Document, tolerance: F64 = 2, _ name: String) throws {
     let settings = ImageGenerationSettings()
     settings.rasterDpi = 144
-    try expectSame(document.generatePdf(), as: document.generateImages(settings: settings), dpi: 144, name)
+    try expectSame(document.generatePdf(), as: document.generateImages(settings: settings), dpi: 144, tolerance: tolerance, name)
 }
 
 fn page(_ build: @escaping (ColumnDescriptor) -> Void) -> Document {
@@ -124,9 +124,13 @@ fn aMergedPageLooksTheSame() throws {
 }
 
 // The cases of the visual tests, whose pictures are kept in tests/golden.
+//
+// MuPDF puts a line of text up to half a pixel above or below where it is,
+// which a page of nothing but small text shows as a little over 2; text a
+// whole pixel off shows as more than 4.
 @test
 fn theVisualCasesAreDrawnAlike() throws {
     for (name, document) in visualCases() {
-        try same(document, "case-\(name)")
+        try same(document, tolerance: 3, "case-\(name)")
     }
 }

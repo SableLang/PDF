@@ -94,7 +94,7 @@ What each validator judges today:
 | veraPDF | every document of `tests/ConformanceCase.sb` (one for each thing that is tagged or marked, and one of everything) at PDF/A-2a, 2b, 2u, 3a, 3b, 3u, PDF/UA-1, and PDF/A-3a with PDF/UA-1; and the Factur-X example, with PDF/UA-1 too | `VeraPdfConformanceTests`, `examples/factur-x` |
 | Mustang | the Factur-X example, made in one pass, with PDF/UA-1 too, and in steps | `examples/factur-x` |
 | mutool | the same document of everything, each page's picture within a mean of 2 of 255 of our raster back end's | `SecondRendererTests` |
-| mutool | the visual cases, whose pictures are kept in `tests/golden` | `SecondRendererTests`, `VisualCases` |
+| mutool | the visual cases, whose pictures are kept in `tests/golden`, within a mean of 3 | `SecondRendererTests`, `VisualCases` |
 | mutool | gradients of 2, 3 and 5 colours at every fifteen degrees, as fills and strokes, opaque and not; images in each EXIF orientation, with alpha and without; every drawing command at every height of the Z order: each within the same tolerance | `SecondRendererTests`, `PdfDocumentCanvasTests` |
 | mutool | the colours shown of JPEGs passed through: grey, YCbCr, RGB, CMYK and YCCK | `ImageEmbedderTests` |
 | mutool | the text read back: of each kind of face, of one that may not be embedded, of ligatures, and of a line with soft hyphens and zero-width characters | `EmbeddedFontsTests` |
