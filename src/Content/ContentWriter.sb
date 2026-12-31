@@ -101,10 +101,13 @@ public final class ContentWriter {
         wanted.miterLimit = 4
         if let height = pageHeight {
             // 8.3.2.3: the default user space has y up from the bottom-left.
-            stream.keyword("1 0 0 -1 0")
-            try! stream.real(height)
-            stream.keyword("cm")
-            stream.raw([0x0A])
+            // Not into `stream` itself, which `sable fuzz` cannot build (#85).
+            var opening = CosEncoder(limits: limits)
+            opening.keyword("1 0 0 -1 0")
+            try! opening.real(height)
+            opening.keyword("cm")
+            opening.raw([0x0A])
+            stream = opening
             inEffect.ctm = Matrix3x2(1, 0, 0, -1, 0, height)
         }
     }
