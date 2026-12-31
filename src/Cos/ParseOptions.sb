@@ -4,6 +4,12 @@ module Pdf.Cos
 /// cross-reference data is damaged, and the limits it holds untrusted input
 /// to.
 ///
+/// Whatever the options, the objects of a file together may be read from no
+/// more than twice its bytes and its object streams', and 16 MiB: past
+/// that, offsets lead many objects to the same bytes, and the file is
+/// `CosParseError.TooLarge`. The first 1,000 warnings are kept, with one
+/// more that counts the others.
+///
 /// ```sable
 /// let options = ParseOptions()
 /// assert(options.repair)
@@ -27,7 +33,8 @@ public struct ParseOptions: Sendable {
     public var maximumObjects: Int
 
     /// The limits cross-reference streams, object streams and the streams
-    /// whose `/Length` must be found are decoded within.
+    /// whose `/Length` must be found are decoded within; the object streams
+    /// together, within what one stream as large as the file may be.
     public var filterLimits: FilterLimits
 
     /// The options, each given or its default.

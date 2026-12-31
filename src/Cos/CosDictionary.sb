@@ -24,9 +24,15 @@ module Pdf.Cos
 /// font.set(CosName.Type, .Null)
 /// assert(font.count == 2)
 /// ```
-@derive(Equatable, Debug)
-public struct CosDictionary: Sendable {
+public struct CosDictionary: Equatable, Debug, Sendable {
     var entries: Entry[]
+
+    // Each key's position, once there are more than `CosDictionary.scanned`
+    // entries; empty until then, as a few keys are found faster without.
+    var places: [CosName: Int]
+
+    // The most entries that are looked through one by one.
+    static var scanned: Int => 16
 
     // One key and its value.
     @derive(Equatable, Debug)
@@ -38,6 +44,15 @@ public struct CosDictionary: Sendable {
     /// An empty dictionary.
     public init() {
         self.entries = []
+        self.places = [:]
+    }
+
+    // The entries, whose keys are all different and whose values are not
+    // null.
+    init(entries: Entry[]) {
+        self.entries = entries
+        self.places = [:]
+        place()
     }
 
     /// How many entries there are.
@@ -94,6 +109,11 @@ public struct CosDictionary: Sendable {
             entries[position].value = value
         } else {
             entries.append(Entry { key: key, value: value })
+            if !places.isEmpty {
+                places[key] = entries.count - 1
+            } else if entries.count > CosDictionary.scanned {
+                place()
+            }
         }
     }
 
@@ -103,6 +123,7 @@ public struct CosDictionary: Sendable {
         if let position = position(of: key) {
             let value = entries[position].value
             entries.remove(at: position)
+            place()
             return value
         }
 
@@ -158,7 +179,31 @@ public struct CosDictionary: Sendable {
         return resolved(key, resolver: resolver)?.streamValue
     }
 
+    /// Whether both hold the same entries in the same order.
+    public operator == (lhs: CosDictionary, rhs: CosDictionary) -> Bool {
+        return lhs.entries == rhs.entries
+    }
+
+    /// The entries, in order.
+    public fn debugDescription() -> String {
+        return "CosDictionary(entries: \(entries.debugDescription()))"
+    }
+
+    // The keys' positions counted anew.
+    mutating fn place() {
+        places = [:]
+        if entries.count > CosDictionary.scanned {
+            for (position, entry) in entries.enumerated() {
+                places[entry.key] = position
+            }
+        }
+    }
+
     fn position(of key: CosName) -> Int? {
+        if !places.isEmpty {
+            return places[key]
+        }
+
         var i = 0
         while i < entries.count {
             if entries[i].key == key {

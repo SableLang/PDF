@@ -1459,3 +1459,150 @@ fn everySeedCutShortIsReadOrRefused() {
         }
     }
 }
+
+// MARK: Small files that ask for much
+
+let half: String = "x".repeated(65_536)
+
+// A file whose entries 5 to 1,004 all give the offset of the large object 4.
+fn crowded(asStream: Bool) -> U8[] {
+    var builder = Builder()
+    builder.object(1, catalog)
+    builder.object(2, pages)
+    builder.object(3, page)
+    builder.object(4, "(\(half))")
+    let at = builder.offsets[4]!
+    if asStream {
+        var entries = [(0, 0, 0), (1, builder.offsets[1]!, 0), (1, builder.offsets[2]!, 0), (1, builder.offsets[3]!, 0)]
+        for _ in 4..<1005 {
+            entries.append((1, at, 0))
+        }
+
+        let own = builder.data.count
+        entries.append((1, own, 0))
+        builder.xrefStream(1005, entries, trailer: "/Size 1006/Root 1 0 R")
+    } else {
+        var entries: (Int, Int?)[] = [(0, none), (1, builder.offsets[1]!), (2, builder.offsets[2]!), (3, builder.offsets[3]!)]
+        for number in 4..<1005 {
+            entries.append((number, at))
+        }
+
+        builder.table(entries, trailer: "/Size 1005/Root 1 0 R")
+    }
+
+    return builder.data
+}
+
+@test(arguments: [false, true])
+fn manyEntriesForOneOffsetAreRefused(_ asStream: Bool) throws {
+    let file = crowded(asStream: asStream)
+    do {
+        _ = try CosDocument.parse(file, options: strict())
+        fail("read")
+    } catch {
+        expect("\(error)".contains("TooLarge") && error.description().contains("read from the same place"), "\(error)")
+    }
+
+    // Repaired, each object is the one that is there.
+    let document = try CosDocument.parse(file)
+    expect(document.pages.count == 1 && document.objects.count <= 5, "\(document.objects.count)")
+}
+
+@test
+fn manyMembersOfOneOffsetAreRefused() {
+    var pairs = ""
+    for number in 10..<1010 {
+        pairs += "\(number) 0 "
+    }
+
+    // The string is not closed, so each member runs to the end of the data.
+    var builder = Builder()
+    builder.object(1, catalog)
+    builder.object(2, pages)
+    builder.object(3, page)
+    builder.stream(4, "/Type/ObjStm/N 1000/First \(pairs.utf8.count)", bytes("\(pairs)(\(half)"))
+    var entries = [(0, 0, 0)]
+    for number in 1..<5 {
+        entries.append((1, builder.offsets[number]!, 0))
+    }
+
+    entries.append((1, builder.data.count, 0))
+    for _ in 6..<10 {
+        entries.append((0, 0, 0))
+    }
+
+    for index in 0..<1000 {
+        entries.append((2, 4, index))
+    }
+
+    builder.xrefStream(5, entries, trailer: "/Size 1010/Root 1 0 R")
+    do {
+        _ = try CosDocument.parse(builder.data)
+        fail("read")
+    } catch {
+        expect("\(error)".contains("TooLarge"), "\(error)")
+    }
+}
+
+@test
+fn warningsAreBounded() throws {
+    let stray = ")".repeated(100_000)
+    let direct = try CosDocument.parse(withObject3("3 0 obj\n[\(stray)]\nendobj\n"), options: strict())
+
+    var builder = Builder()
+    builder.object(1, catalog)
+    builder.object(2, pages)
+    let (data, first) = objectStream([(3, "[\(stray)]")])
+    let encoded = try FilterChain([.Flate]).encode(data)
+    builder.stream(4, "/Type/ObjStm/N 1/First \(first)/Filter/FlateDecode", encoded)
+    let own = builder.data.count
+    builder.xrefStream(5, [(0, 0, 0), (1, builder.offsets[1]!, 0), (1, builder.offsets[2]!, 0), (2, 4, 0), (1, builder.offsets[4]!, 0), (1, own, 0)], trailer: "/Size 6/Root 1 0 R")
+    let compressed = try CosDocument.parse(builder.data, options: strict())
+    for document in [direct, compressed] {
+        let list = messages(document)
+        expect(list.count <= 1001 && list.count > 100, "\(list.count)")
+        expect(list[list.count - 1].hasSuffix(" more warnings were left out"), list[list.count - 1])
+    }
+}
+
+@test
+fn entriesAreCountedWhileTheyAreRead() throws {
+    expectThrows(saying: "the file is too large: more than 2 objects") {
+        _ = try CosDocument.parse(plain().data, options: ParseOptions(repair: false, maximumObjects: 2))
+    }
+
+    // Four million free entries in a few kilobytes.
+    var builder = Builder()
+    builder.object(1, catalog)
+    builder.object(2, "<</Type/Pages/Kids[]/Count 0>>")
+    let at = builder.data.count
+    let entries = try FilterChain([.Flate]).encode(U8[](repeating: 0, count: 4_000_000))
+    builder.stream(3, "/Type/XRef/W[1 0 0]/Size 4000000/Root 1 0 R/Filter/FlateDecode", entries)
+    builder.raw("startxref\n\(at)\n%%EOF\n")
+    expectThrows(saying: "the file is too large: more than 1000 objects") {
+        _ = try CosDocument.parse(builder.data, options: ParseOptions(maximumObjects: 1000))
+    }
+}
+
+@test
+fn aTableThatIsOneNumberOffIsRebuilt() throws {
+    let shifted = replaced(plain().data, "xref\n0 5\n", "xref\n1 5\n")
+    let document = try CosDocument.parse(shifted)
+    expect(document.pages.count == 1 && document.objects.count == 4, "\(document.objects.count)")
+    expect(document.resolve(reference(4))?.streamValue != none)
+    expect(messages(document).count == 1 && messages(document)[0].contains("which holds object 1"), "\(messages(document))")
+}
+
+@test
+fn aCrossReferenceStreamOfVastRowsIsRead() {
+    var builder = Builder()
+    builder.object(1, catalog)
+    builder.object(2, "<</Type/Pages/Kids[]/Count 0>>")
+    let at = builder.data.count
+    let rows = try! FilterChain([.Flate]).encode([2, 1, 0, 9])
+    builder.stream(3, "/Type/XRef/W[1 4 2]/Size 4/Root 1 0 R/Filter/FlateDecode/DecodeParms<</Predictor 12/Colors 256/BitsPerComponent 16/Columns 16777216>>", rows)
+    builder.raw("startxref\n\(at)\n%%EOF\n")
+    // Its entries are not there, so the file is read from its objects.
+    let document = try! CosDocument.parse(builder.data)
+    expect(document.catalog != none)
+}

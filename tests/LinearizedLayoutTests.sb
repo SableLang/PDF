@@ -321,3 +321,41 @@ fn anErrorOfTheSinksIsThrown() {
         }
     }
 }
+
+// The file with each `startxref` made no keyword, so that it is rebuilt.
+fn withoutStarts(_ bytes: U8[]) -> U8[] {
+    let word = "startxref".utf8.toArray()
+    var result = bytes
+    var found = 0
+    for at in 0..<(bytes.count - word.count) {
+        if bytes[at] == word[0] && bytes[at..<(at + word.count)].toArray() == word {
+            for index in 5..<9 {
+                result[at + index] = 0x78
+            }
+
+            found += 1
+        }
+    }
+
+    expect(found == 2)
+    return result
+}
+
+// The first trailer of a linearised file, the last one a rebuild meets
+// before the other, has not all that the file's says.
+@test
+fn aRebuiltFileKeepsWhatAnyOfItsTrailersSays() throws {
+    let read = try CosDocument.parse(withoutStarts(linearized(file(3))))
+    expect(read.info?.string(.Title)?.textValue == "Document" && read.pages.count == 3)
+
+    let security = try StandardSecurityHandler.standard(revision: .R6, userPassword: "user", ownerPassword: "owner", fileIdentifier: [1, 2, 3, 4])
+    let encrypted = withoutStarts(linearized(file(3), CosWriteOptions(security: security)))
+    let opened = try CosDocument.parse(encrypted, password: "user")
+    expect(opened.isEncrypted && opened.info?.string(.Title)?.textValue == "Document" && opened.pages.count == 3)
+    do {
+        _ = try CosDocument.parse(encrypted)
+        fail("read without its password")
+    } catch {
+        expect("\(error)".contains("Encrypted"), "\(error)")
+    }
+}

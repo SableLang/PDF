@@ -176,3 +176,13 @@ fn predictorOneIsNone() throws {
     expect(try c.encode([1, 2, 3]) == Zlib.compress([1, 2, 3], level: 3))
     expect(try c.decode(Zlib.compress([1, 2, 3])) == [1, 2, 3])
 }
+
+// A row of these is 8 GiB; only what is there of it is held.
+@test
+fn aRowIsAsLargeAsItsData() throws {
+    let c = chain(12, colors: 256, bits: 16, columns: 1 << 24)
+    expect(try c.decode(Zlib.compress([2, 1, 2, 3])) == [1, 2, 3])
+    expect(try c.decode(c.encode([1, 2, 3])) == [1, 2, 3])
+    let tiff = chain(2, colors: 256, bits: 16, columns: 1 << 24)
+    expect(try tiff.decode(tiff.encode([1, 2, 3, 4])) == [1, 2, 3, 4])
+}

@@ -119,3 +119,28 @@ fn dictionariesCompareByEntriesInOrder() {
     b.set(CosName("X"), .Integer(2))
     expect(a != b)
 }
+
+@test
+fn aDictionaryOfManyKeysFindsAndKeepsEach() throws {
+    var text = "<<"
+    for index in 0..<100_000 {
+        text += "/K\(index) \(index)"
+    }
+
+    text += ">>"
+    let file = "%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R/Many 3 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[]/Count 0>>\nendobj\n3 0 obj\n\(text)\nendobj\ntrailer\n<</Root 1 0 R>>\n%%EOF\n"
+    let document = try CosDocument.parse(file.utf8.toArray())
+    var many = require(document.catalog?.dictionary(CosName("Many"), resolver: document))
+    expect(many.count == 100_000 && many.int(CosName("K0")) == 0 && many.int(CosName("K99999")) == 99_999)
+    expect(many.key(at: 500) == CosName("K500") && many.get(CosName("K100000")) == none)
+    var encoder = CosEncoder()
+    try encoder.dictionary(many)
+    expect(encoder.text == text)
+
+    // Changed after it is indexed.
+    many.remove(CosName("K3"))
+    many.set(CosName("K99999"), .Integer(1))
+    many.set(CosName("New"), .Integer(2))
+    expect(many.count == 100_000 && !many.contains(CosName("K3")) && many.int(CosName("K4")) == 4)
+    expect(many.int(CosName("K99999")) == 1 && many.int(CosName("New")) == 2 && many.key(at: 3) == CosName("K4"))
+}

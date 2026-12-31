@@ -210,7 +210,8 @@ public struct CosDocument: CosResolver, Sendable {
     /// them, as qpdf does: objects nothing reaches are left out, and a
     /// reference to an object that does not exist is written `null`.
     ///
-    /// The trailer's `/Root` and `/Info` are written; the first string of
+    /// The trailer's `/Root` and `/Info` are written, an `/Info` that is a
+    /// dictionary itself as an object (7.5.5 has it indirect); the first string of
     /// its `/ID` is kept as the permanent identifier unless the options give
     /// one (14.4). `/Root` must name a dictionary.
     ///
@@ -221,6 +222,11 @@ public struct CosDocument: CosResolver, Sendable {
     /// encrypted file is written encrypted again only so: with
     /// `security: document.security`, or a new handler.
     public fn write<W: Writer>(to sink: inout W, options: CosWriteOptions = CosWriteOptions()) throws(CosError) {
+        if let document = withIndirectInfo() {
+            try document.write(to: &sink, options: options)
+            return
+        }
+
         guard let root = trailer.get(.Root)?.referenceValue, objects[root] != none else {
             throw .Invalid(what: "the trailer has no /Root")
         }
@@ -260,6 +266,18 @@ public struct CosDocument: CosResolver, Sendable {
 
         try writer.finish(root: ObjectReference(number: numbers[root]!), info: info)
         sink = writer.sink
+    }
+
+    // The document with an `/Info` that is a dictionary in the trailer made
+    // an object of its own, or none where it is not one.
+    fn withIndirectInfo() -> CosDocument? {
+        guard let info = trailer.get(.Info), case .Dictionary(_) = info else {
+            return none
+        }
+
+        var document = self
+        document.trailer.set(.Info, .Reference(document.add(info)))
+        return document
     }
 
     // The options with the document's permanent identifier, unless they give

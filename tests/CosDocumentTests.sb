@@ -215,3 +215,20 @@ fn aStreamInsideADictionaryIsRefused() {
         _ = try written(document)
     }
 }
+
+// /Info is an indirect reference (ISO 32000-2 7.5.5, Table 15), whatever a
+// file read had.
+@test
+fn aDirectInformationDictionaryIsMadeAnObject() throws {
+    var document = tree()
+    document.trailer.set(.Info, dictionary([("Title", .text("Kept"))]))
+    var plain = MemoryStream()
+    try document.write(to: &plain, options: CosWriteOptions(compress: false, crossReference: .Table))
+    var linearized = MemoryStream()
+    try document.writeLinearized(to: &linearized, options: CosWriteOptions(compress: false, crossReference: .Table))
+    for bytes in [plain.bytes, linearized.bytes] {
+        let read = try CosDocument.parse(bytes)
+        expect(read.trailer.get(.Info)?.referenceValue != none)
+        expect(read.info?.string(.Title)?.textValue == "Kept" && read.pages.count == 3)
+    }
+}

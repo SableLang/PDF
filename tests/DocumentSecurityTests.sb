@@ -565,3 +565,28 @@ fn eachStepToTheKeyOfQpdfsFilesIsAsKnown() throws {
         expect(StandardAlgorithms.permsAgree(entry("Perms"), fileKey: hex(known.fileKey), permissions: security.permissionBits, encryptMetadata: isMetadataEncrypted), known.name)
     }
 }
+
+// /EFF alone encrypts: the streams and strings are as they are, an embedded
+// file is not (ISO 32000-2 7.6.6, Table 20).
+@test
+fn anEmbeddedFileIsEncryptedWithItsOwnFilter() throws {
+    let made = try StandardSecurityHandler.standard(revision: .R6, userPassword: "user", ownerPassword: "owner", fileIdentifier: identifier())
+    var dictionary = made.dictionary
+    dictionary.set(CosName("StmF"), .name("Identity"))
+    dictionary.set(CosName("StrF"), .name("Identity"))
+    dictionary.set(CosName("EFF"), .name("StdCF"))
+    let encryption = try StandardSecurityHandler.open(dictionary: dictionary, fileIdentifier: identifier(), password: "user")
+
+    var document = document()
+    var attached = CosDictionary()
+    attached.set(.Type, .name("EmbeddedFile"))
+    let reference = document.add(.Stream(CosStream(dictionary: attached, data: "Secret attachment".utf8.toArray())))
+    var catalog = require(document.catalog)
+    catalog.set(CosName("Extra"), .Reference(reference))
+    document.set(.Dictionary(catalog), at: require(document.trailer.get(CosName.Root)?.referenceValue))
+    let file = try write(document, CosWriteOptions(compress: false, security: encryption))
+    expect(contains(file, pageText) && !contains(file, "Secret attachment"))
+    let read = try CosDocument.parse(file, password: "user")
+    let stream = require(read.catalog?.stream(CosName("Extra"), resolver: read))
+    expect(String.fromUtf8Lossy(try stream.decodedData()) == "Secret attachment")
+}

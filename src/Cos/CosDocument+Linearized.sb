@@ -19,7 +19,7 @@ extension CosDocument {
     /// assert(read.isLinearized && read.pages.count == 1 && read.warnings.isEmpty)
     /// ```
     public fn writeLinearized<W: Writer>(to sink: inout W, options: CosWriteOptions = CosWriteOptions()) throws(CosError) {
-        let bytes = try LinearizedLayout(self).written(options)
+        let bytes = try LinearizedLayout(withIndirectInfo() ?? self).written(options)
         do {
             try sink.write(bytes)
             try sink.flush()

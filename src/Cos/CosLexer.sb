@@ -13,6 +13,9 @@ struct CosLexer {
     var position: Int
     var warnings: ParseWarning[]
 
+    // How many warnings were not kept, there being `maxWarnings` already.
+    var dropped: Int
+
     // The object being read, for the warnings, or none.
     var objectNumber: Int?
 
@@ -20,24 +23,34 @@ struct CosLexer {
         self.data = data
         self.position = position
         self.warnings = []
+        self.dropped = 0
         self.objectNumber = objectNumber
     }
 
     var atEnd: Bool => position >= data.count
 
     // Where the lexer is, and how many warnings it has, to come back to.
-    var mark: (Int, Int) => (position, warnings.count)
+    var mark: (Int, Int, Int) => (position, warnings.count, dropped)
+
+    // The most warnings kept of what is read, and of a file: a file of
+    // nothing but damage has one for each byte.
+    static var maxWarnings: Int => 1000
 
     // Back where `mark` was, the warnings since dropped.
-    mutating fn reset(_ mark: (Int, Int)) {
+    mutating fn reset(_ mark: (Int, Int, Int)) {
         position = mark.0
+        dropped = mark.2
         while warnings.count > mark.1 {
             warnings.removeLast()
         }
     }
 
     mutating fn warn(_ message: String, at offset: Int) {
-        warnings.append(ParseWarning(offset: offset, objectNumber: objectNumber, message: message))
+        if warnings.count < CosLexer.maxWarnings {
+            warnings.append(ParseWarning(offset: offset, objectNumber: objectNumber, message: message))
+        } else {
+            dropped += 1
+        }
     }
 
     // White space (7.2.3): NUL, HT, LF, FF, CR and SP.

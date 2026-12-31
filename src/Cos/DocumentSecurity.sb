@@ -47,6 +47,7 @@ module Pdf.Cos
 ///     var encryptsMetadata: Bool => true
 ///     var stringFilter: CosName => CosName("StdCF")
 ///     var streamFilter: CosName => CosName("StdCF")
+///     var embeddedFileFilter: CosName => CosName("StdCF")
 ///     var warnings: String[] => []
 ///
 ///     fn securityHandler(for object: ObjectReference) -> any SecurityHandler {
@@ -85,6 +86,11 @@ public protocol DocumentSecurity: Sendable, Debug {
     /// The crypt filter streams without a `Crypt` filter of their own are
     /// encrypted with (`/StmF`).
     var streamFilter: CosName { get }
+
+    /// The crypt filter embedded files' streams (`/Type /EmbeddedFile`,
+    /// 7.11.4) without a `Crypt` filter of their own are encrypted with
+    /// (`/EFF`): `streamFilter` where the dictionary names no other.
+    var embeddedFileFilter: CosName { get }
 
     /// What opening an encrypted file read past, as sentences: none for a
     /// handler made to write one.

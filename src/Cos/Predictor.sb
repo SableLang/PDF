@@ -93,8 +93,10 @@ struct Predictor: Sendable {
         let bpp = pixelLength
         var output: U8[] = []
         output.reserveCapacity(input.count)
-        var above = U8[](repeating: 0, count: row)
-        var current = U8[](repeating: 0, count: row)
+        // No row holds more than the input does, whatever the parameters say.
+        let held = row < input.count ? row : input.count
+        var above = U8[](repeating: 0, count: held)
+        var current = U8[](repeating: 0, count: held)
         var at = 0
         while at < input.count {
             let type = input[at]
@@ -150,8 +152,9 @@ struct Predictor: Sendable {
         var output: U8[] = []
         output.reserveCapacity(input.count + input.count / row + 1)
         var at = 0
-        var candidate = U8[](repeating: 0, count: row)
-        var best = U8[](repeating: 0, count: row)
+        let held = row < input.count ? row : input.count
+        var candidate = U8[](repeating: 0, count: held)
+        var best = U8[](repeating: 0, count: held)
         while at < input.count {
             let n = input.count - at < row ? input.count - at : row
             var chosen = predictor - 10

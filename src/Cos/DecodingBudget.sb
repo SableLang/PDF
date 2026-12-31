@@ -1,0 +1,58 @@
+module Pdf.Cos
+
+// What several streams may decode to together: `FilterLimits` for all of
+// them as for one stream as large as they are. A stream named many times is
+// counted once in what they may hold, and each time in what they do, so that
+// a small file cannot have one decoded over and over.
+//
+//     var budget = DecodingBudget(for: [first, second, first], in: document)
+//     let data = try budget.decoded(first)
+package struct DecodingBudget {
+    let limits: FilterLimits
+    let document: CosDocument
+    var left: Int
+
+    // For the streams the objects are, or refer to.
+    package init(for streams: CosObject[], in document: CosDocument, limits: FilterLimits = FilterLimits()) {
+        var met: [ObjectReference: Bool] = [:]
+        var encoded = 0
+        for object in streams {
+            // The last reference, as `resolved` follows them.
+            var last = object
+            for _ in 0..<32 {
+                if let reference = last.referenceValue, let next = document.resolve(reference), next.referenceValue != none {
+                    last = next
+                } else {
+                    break
+                }
+            }
+
+            if let reference = last.referenceValue {
+                if met[reference] != none {
+                    continue
+                }
+
+                met[reference] = true
+            }
+
+            encoded += object.resolved(document).streamValue?.data.count ?? 0
+        }
+
+        self.limits = limits
+        self.document = document
+        self.left = limits.maximumDecodedLength(encodedLength: encoded)
+    }
+
+    // The data of a stream of them, or `FilterError.TooLarge` past what is
+    // left.
+    package mutating fn decoded(_ stream: CosStream) throws(FilterError) -> U8[] {
+        let most = left < limits.maximumLength ? left : limits.maximumLength
+        let data = try stream.decodedData(limits: FilterLimits(maximumLength: most, maximumRatio: limits.maximumRatio, ratioThreshold: limits.ratioThreshold), resolver: document)
+        if data.count > left {
+            throw .TooLarge
+        }
+
+        left -= data.count
+        return data
+    }
+}
