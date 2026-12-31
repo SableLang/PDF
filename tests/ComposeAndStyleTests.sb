@@ -38,7 +38,6 @@ fn itRemembersWhereItWasCalled() {
     expect(pointer.methodName == "block" && pointer.calledFrom.contains("itRemembersWhereItWasCalled"))
     expect(pointer.filePath.contains("ComposeAndStyleTests.sb") && pointer.lineNumber > 10)
     expect(pointer.companionHint()! == "block in ComposeAndStyleTests.sb:\(pointer.lineNumber)")
-    expect(pointer.companionSearchableContent()!.hasPrefix("block ") && pointer.companionProperties().count == 4)
     let unnamed = Container.detached()
     _ = unnamed.style(padded)
     let style = unnamed.child as! SourceCodePointer
@@ -60,7 +59,7 @@ fn aComponentIsNamedByItsType() {
     container.component(Card())
     let pointer = container.child as! DebugPointer
     expect(pointer.type == .Component && pointer.label == "Card" && container.measure(.max) == .fullRender(width: 50, height: 20))
-    expect(pointer.companionSearchableContent()! == "Card" && pointer.companionProperties().count == 2)
+    expect(pointer.companionHint()!.hasSuffix(" / Card"))
 }
 
 @test

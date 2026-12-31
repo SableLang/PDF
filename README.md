@@ -46,7 +46,7 @@ overlays, attachments).
 
 Composing, layout, text, images, tables, SVG, PDF, PNG, JPEG, WebP and SVG
 output, tagging, PDF/A, PDF/UA and the operations on finished files are
-written; the previewer's window is not.
+written. QuestPDF's Companion, its live previewer, has no counterpart here.
 [#1](https://github.com/SableLang/PDF/issues/1) tracks the work module by
 module, and lists what is waiting on Sable.
 
@@ -73,7 +73,6 @@ imports one (the compiler reports S3239 if one does).
 | `Pdf.Conformance` | core | PDF/A-2 and -3 (a, b, u), PDF/UA-1 | SkPDF |
 | `Pdf.Operations` | core | operations on existing files: select, merge, overlay, attach, encrypt, decrypt, linearise | QuestPDF's `DocumentOperation`, qpdf |
 | `Pdf.Testing` | extension | layout tests, golden images, PDF inspection | QuestPDF's test engines |
-| `Pdf.Companion` | extension | a live previewer | QuestPDF's Companion |
 
 ## QuestPDF
 
