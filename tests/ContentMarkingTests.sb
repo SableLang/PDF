@@ -13,6 +13,7 @@ import Pdf.Canvas
 import Pdf.Content.{ ContentParser }
 import Pdf.Cos
 import Pdf.Layout
+import Pdf.Svg
 import Pdf.Tagging
 import Pdf.Testing
 import Pdf.Text
@@ -142,7 +143,7 @@ fn aLinkToNoSectionIsAnErrorWithDetailedErrors() {
     var options = GenerationOptions()
     options.enableDetailedLayoutErrors = true
     do {
-        _ = try DocumentGenerator.renderDocument(content, to: DiscardDocumentCanvas(), options: options)
+        _ = try DocumentGenerator.renderDocument(content, to: TrackingDocumentCanvas(kind: .Discard), options: options)
         expect(false)
     } catch {
         expect(error.description().contains("The document links to sections it does not have: 'never'."), error.description())
@@ -166,7 +167,7 @@ fn aLinkInAnArtifactIsNoDeadOne() {
             options.enableDetailedLayoutErrors = true
             options.semantics = isTagged ? .Everything : .None
             do {
-                _ = try DocumentGenerator.renderDocument(content, to: DiscardDocumentCanvas(), options: options)
+                _ = try DocumentGenerator.renderDocument(content, to: TrackingDocumentCanvas(kind: .Discard), options: options)
                 expect(isTagged, "a span: \(isSpan)")
             } catch {
                 expect(!isTagged && error.description().contains("'never'"), error.description())
@@ -505,4 +506,41 @@ fn notesAreIdentified() {
     for index in 1...2 {
         expect(names[2 * index - 1] == kids[index] && names[2 * index - 2] == kids[index].resolved(made).dictionaryValue!.get(.ID))
     }
+}
+
+// A heading that starts in a translucent layer is where the layer draws, with
+// the layout cache and without it (#236).
+@test
+fn aHeadingThatStartsInALayerIsWhereItIs() {
+    let icon = "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'><g opacity='0.5'><rect width='12' height='12' fill='red'/><rect x='6' y='6' width='12' height='12' fill='blue'/></g></svg>"
+    let before = Settings.enableCaching
+    defer {
+        Settings.enableCaching = before
+    }
+
+    var places: String[] = []
+    for cached in [false, true] {
+        Settings.enableCaching = cached
+        let read = file(isTagged: false) { container in
+            container.paddingTop(40).semanticHeading1().column { column in
+                column.item().row { row in
+                    row.autoItem().width(20).height(20).svg(icon)
+                    row.autoItem().text { text in
+                        text.span("Page ")
+                        text.currentPageNumber()
+                    }
+                }
+
+                column.item().text("Totals")
+            }
+        }
+
+        let root = read.resolve(read.catalog!.get(CosName("Outlines"))!.referenceValue!)!.dictionaryValue!
+        let first = read.resolve(root.get(CosName("First"))!.referenceValue!)!.dictionaryValue!
+        let top = first.array(CosName("Dest"))!.elements[3].numberValue!
+        expect(top < 65 && top > 50, "\(top)")
+        places.append("\(top)")
+    }
+
+    expect(places[0] == places[1], "\(places)")
 }

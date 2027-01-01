@@ -91,12 +91,10 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
     /// The fonts glyph runs are in.
     public let fonts: FontTable
 
-    let proxy: ProxyCanvas
+    let recorder: PageRecorder
     var initial: W
     var back: PdfBackEnd<W>?
     var embedded: EmbeddedFonts<W>?
-    var recording: RecordingCanvas?
-    var size: SizeF
     var pagesReference: ObjectReference?
     var pages: ObjectReference[]
     var destinations: NameTree
@@ -115,12 +113,10 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
         self.options = options
         self.images = images
         self.fonts = fonts
-        self.proxy = ProxyCanvas(target: TrackingCanvas(kind: .Discard))
+        self.recorder = PageRecorder()
         self.initial = sink
         self.back = none
         self.embedded = none
-        self.recording = none
-        self.size = .zero
         self.pagesReference = none
         self.pages = []
         self.destinations = NameTree()
@@ -132,7 +128,13 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
 
     /// The canvas the elements draw into: one for the whole document,
     /// pointed at each page's recorder in turn.
-    public var drawingCanvas: any DrawingCanvas => proxy
+    public var drawingCanvas: any DrawingCanvas => recorder.canvas
+
+    /// How many glyph runs were left out, as their font is not in `fonts`.
+    public var skippedGlyphRuns: Int => back?.skippedGlyphRuns ?? 0
+
+    /// How many images were left out, as their pixels could not be found.
+    public var skippedImages: Int => back?.skippedImages ?? 0
 
     /// The sink, with what has been written to it.
     public var sink: W => back?.writer.sink ?? initial
@@ -149,7 +151,11 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
     /// How many pages have been written.
     public var pageCount: Int => pages.count
 
-    /// The file's writer made, once: a second call does nothing.
+    /// The document's structure, given before `beginDocument`: what its pages
+    /// are marked with where it is tagged, and its headings for the outline. A
+    /// later call replaces the tree. Throws what the profile says of a
+    /// structure its standard does not allow, such as a figure without a text
+    /// in its place.
     public fn setSemanticTree(_ root: SemanticTreeNode, isTagged: Bool) throws {
         try options.profile.check(root)
         if let tell = onConformanceWarning {
@@ -162,6 +168,7 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
         marking = made.isNeeded ? made : none
     }
 
+    /// The file's writer made, once: a second call does nothing.
     public fn beginDocument() {
         if back != none {
             return
@@ -179,22 +186,12 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
     /// recorder of it, at Z index 0.
     public fn beginPage(size: SizeF) {
         beginDocument()
-        self.size = size
-        let page = RecordingCanvas(width: size.width, height: size.height)
-        page.zIndex = 0
-        recording = page
-        proxy.target = page
+        recorder.begin(size: size)
     }
 
     /// The page played and written, and given to the sink.
     public fn endPage() throws {
-        guard let page = recording else {
-            preconditionFailure("endPage with no page begun")
-        }
-
-        recording = none
-        proxy.target = TrackingCanvas(kind: .Discard)
-        let snapshot = page.snapshot()
+        let snapshot = recorder.end()
         if let io = sinkFailure {
             throw io
         }
@@ -275,6 +272,7 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
         let back = self.back!
         let writer = back.writer
         let parent = try parent()
+        let size = recorder.size
         let pageReference = try writer.reserve()
         let content = ContentWriter(pageHeight: size.height, limits: writer.options.limits)
         marking?.beginPage(pageReference, height: size.height)
@@ -295,7 +293,7 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
 
         for mark in snapshot.marks {
             if case .Section(let name, let position) = mark {
-                destinations.add(name, PdfDocumentCanvas.destination(page: pageReference, at: position, height: size.height))
+                destinations.add(name, LinkAnnotation.destination(page: pageReference, left: position.x, top: size.height - position.y))
             }
         }
 
@@ -314,7 +312,7 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
         var dictionary = CosDictionary()
         dictionary.set(.Type, .Name(.Page))
         dictionary.set(.Parent, .Reference(parent))
-        dictionary.set(.MediaBox, .Array(CosArray([LinkAnnotation.number(0), LinkAnnotation.number(0), LinkAnnotation.number(size.width), LinkAnnotation.number(size.height)])))
+        dictionary.set(.MediaBox, .Array(CosArray([.real(0), .real(0), .real(size.width), .real(size.height)])))
         dictionary.set(.Resources, resources)
         dictionary.set(.Contents, .Reference(contents))
         if isWaiting {
@@ -495,18 +493,6 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
     /// The named destinations as the root of a name tree (7.9.6), its
     /// names in the order of their bytes.
     public var namedDestinations: CosDictionary => destinations.dictionary
-
-    /// The destination of a section drawn at the point (12.3.2.2):
-    /// `[page /XYZ left top null]`, the point flipped to default user
-    /// space on a page of the height, the zoom left as it is.
-    ///
-    /// ```sable
-    /// let destination = PdfDocumentCanvas<MemoryStream>.destination(page: ObjectReference(number: 4), at: PointF(x: 15, y: 30), height: 100)
-    /// assert(destination == .Array(CosArray([.Reference(ObjectReference(number: 4)), .name("XYZ"), .Integer(15), .Integer(70), .Null])))
-    /// ```
-    public static fn destination(page: ObjectReference, at point: PointF, height: F32) -> CosObject {
-        return .Array(CosArray([.Reference(page), .name("XYZ"), LinkAnnotation.number(point.x), LinkAnnotation.number(height - point.y), .Null]))
-    }
 }
 
 // A link of a page, until its annotation is written.

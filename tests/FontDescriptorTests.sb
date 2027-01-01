@@ -61,3 +61,21 @@ fn aPostScriptNameHasNoSpaceOrDelimiter() {
         }
     }
 }
+
+@test
+fn aDescenderOfTheWrongSignIsTurned() {
+    var bytes = (try! Font.load("tests/fonts/SableTestSans.ttf")).sfntData
+    // The table's place is the third word of its entry in the directory, and
+    // the descender its fourth half word (OpenType, hhea).
+    let tag = "hhea".utf8.toArray()
+    let entry = (0..<Int(bytes[5])).map { 12 + $0 * 16 }.first { bytes[$0..<($0 + 4)].toArray() == tag }!
+    var table = 0
+    for byte in bytes[(entry + 8)..<(entry + 12)] {
+        table = table << 8 | Int(byte)
+    }
+
+    bytes.replaceSubrange((table + 6)..<(table + 8), with: [0, 200])
+    let font = try! Font(bytes)
+    expect(font.metrics.descender == 200)
+    expect(FontDescriptor(font, name: "A").dictionary.get(CosName("Descent")) == .Integer(-98))
+}

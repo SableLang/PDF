@@ -3,8 +3,10 @@ module Pdf.Canvas
 import Sable.Drawing
 import Sable.IO
 import Sable.Math.Geometry
+import Sable.Math
 import Anbu.Draw.{ DrawCommand, DrawGeometry, DrawList, DrawPath, DrawSlice, FontHandle, ImageHandle, ImageResolver, GlyphPicture }
 import Anbu.Draw as Draw
+import Anbu.Text.{ FontSynthesis }
 import Pdf.Cos
 import Pdf.Fonts.{ EmbeddedGlyph }
 import Pdf.Content
@@ -164,6 +166,7 @@ public final class PdfBackEnd<W: Writer> {
     fn playMarked(_ list: DrawList, _ marking: ContentMarking) throws {
         marking.beginList()
         let areas = PdfBackEnd.markedAreas(list)
+        let layers = PdfBackEnd.layerAreas(list)
         var owners = [0]
         // How many owners there were when the open sequence's marker was
         // pushed; 0 of a sequence with no marker of its own.
@@ -214,7 +217,7 @@ public final class PdfBackEnd<W: Writer> {
                 case .PopLayer, .PopMask => {
                     let isDrawn = open == none && targets.count == 2
                     if isDrawn {
-                        try beginMarked(marking, owners[owners.count - 1], covering: area, list)
+                        try beginMarked(marking, owners[owners.count - 1], covering: layers[index] ?? area, list)
                     }
 
                     try play(command, list)
@@ -282,6 +285,46 @@ public final class PdfBackEnd<W: Writer> {
                     let area = list.bounds(at: index)
                     if let last = markers.last, last.index >= 0 && !area.isEmpty {
                         areas[last.index] = areas[last.index].map { $0.union(area) } ?? area
+                    }
+                }
+            }
+        }
+
+        return areas
+    }
+
+    // For each layer and masked content that is in no other, by the index of
+    // the command that ends it, the area it draws in; none for one that draws
+    // nothing.
+    static fn layerAreas(_ list: DrawList) -> [Int: RectF] {
+        var areas: [Int: RectF] = [:]
+        var depth = 0
+        var drawn: RectF? = none
+        for index in 0..<list.count {
+            match list.command(at: index) {
+                case .PushLayer(_, _), .PushMask(_) => {
+                    if depth == 0 {
+                        drawn = none
+                    }
+
+                    depth += 1
+                }
+                case .BeginMaskedContent => {
+                    // What the mask is made of is not seen itself.
+                    if depth == 1 {
+                        drawn = none
+                    }
+                }
+                case .PopLayer, .PopMask => {
+                    depth -= 1
+                    if depth == 0 {
+                        areas[index] = drawn
+                    }
+                }
+                default => {
+                    let area = list.bounds(at: index)
+                    if depth > 0 && !area.isEmpty {
+                        drawn = drawn.map { $0.union(area) } ?? area
                     }
                 }
             }
@@ -686,7 +729,7 @@ public final class PdfBackEnd<W: Writer> {
         let scale = matrix.determinant.abs().squareRoot()
         let dpi = rasterDpi * (scale > 0 ? scale : 1)
         let key = ShadowKey(shadow, dpi: dpi)
-        let image = try shadows[key] ?? embedder.embed(coverage: shadow.coverage(dpi: dpi), color: shadow.color, into: writer)
+        let image = try shadows[key] ?? embedder.embed(color: shadow.color, mask: shadow.mask(dpi: dpi), into: writer)
         shadows[key] = image
         let name = content.resourceName(for: .Reference(standIn(image.reference)), as: .Image)
         try image.draw(on: content, named: name, in: shadow.extent)
@@ -730,6 +773,7 @@ public final class PdfBackEnd<W: Writer> {
             return
         }
 
+        let synthesis = font.synthesis
         let texts = PdfBackEnd.clusterTexts(run, text, list, hidesMissing: resolver.hidesMissingGlyphs)
         var origin = list.glyph(at: run.first).position
         var glyphs: ContentGlyph[] = []
@@ -744,7 +788,7 @@ public final class PdfBackEnd<W: Writer> {
 
             if let face = colours, let picture = try picture(of: placed.id, font, face, size, paint) {
                 if let last = shownIn {
-                    try show(glyphs, at: origin, in: last, size: size, paint: paint)
+                    try show(glyphs, at: origin, in: last, size: size, paint: paint, synthesis: synthesis)
                     glyphs = []
                     shownIn = none
                 }
@@ -778,7 +822,7 @@ public final class PdfBackEnd<W: Writer> {
 
             // A face drawn as Type 3 fonts has several: a run of each.
             if let last = shownIn, last.font != shown.font {
-                try show(glyphs, at: origin, in: last, size: size, paint: paint)
+                try show(glyphs, at: origin, in: last, size: size, paint: paint, synthesis: synthesis)
                 glyphs = []
                 origin = placed.position
             }
@@ -795,7 +839,7 @@ public final class PdfBackEnd<W: Writer> {
         }
 
         if let last = shownIn {
-            try show(glyphs, at: origin, in: last, size: size, paint: paint)
+            try show(glyphs, at: origin, in: last, size: size, paint: paint, synthesis: synthesis)
         }
     }
 
@@ -866,12 +910,37 @@ public final class PdfBackEnd<W: Writer> {
         }
     }
 
-    // Glyphs of one font dictionary, that of `shown`.
-    fn show(_ glyphs: ContentGlyph[], at origin: PointF, in shown: EmbeddedGlyph, size: F32, paint: Paint) throws {
+    // How much thicker a stem of a synthetic bold is, in ems: what Anbu's
+    // `FontSynthesis` adds for the other back ends, half of it on each side.
+    static var thickening: F32 => 1 / 24
+
+    // Glyphs of one font dictionary, that of `shown`, slanted by the text
+    // matrix and thickened by a stroke round them (9.3.6), which a Type 3 font
+    // has none of.
+    fn show(_ glyphs: ContentGlyph[], at origin: PointF, in shown: EmbeddedGlyph, size: F32, paint: Paint, synthesis: FontSynthesis = .plain) throws {
         content.setFont(content.resourceName(for: .Reference(standIn(shown.font)), as: .Font), size: size)
-        let run = ContentGlyphRun(origin: origin, glyphs: glyphs, codeLength: shown.codeLength)
+        let skew: F32 = synthesis.slant == 0 ? 0 : .tan(F32(synthesis.slant) * F32.pi / 180)
+        let run = ContentGlyphRun(origin: origin, glyphs: glyphs, skew: skew, codeLength: shown.codeLength)
+        if synthesis.thickens {
+            content.setLineWidth(size * PdfBackEnd.thickening)
+            content.setLineJoin(.Miter)
+            content.setMiterLimit(4)
+            content.setDash([], phase: 0)
+            content.setRenderMode(.FillAndStroke)
+        }
+
+        defer {
+            if synthesis.thickens {
+                content.setRenderMode(.Fill)
+            }
+        }
+
         if case .Solid(let colour) = paint {
             content.setFillColor(colour)
+            if synthesis.thickens {
+                content.setStrokeColor(colour)
+            }
+
             try content.showGlyphs(run)
             return
         }

@@ -50,8 +50,9 @@ public struct FontDescriptor: Sendable {
         let header = font.header
         dictionary.set(.FontBBox, .Array(CosArray([scaled(header.xMin), scaled(header.yMin), scaled(header.xMax), scaled(header.yMax)])))
         dictionary.set(CosName("ItalicAngle"), .number(F64(font.italicAngle)))
+        // The descent is negative (9.8.1), which some fonts have wrong.
         dictionary.set(CosName("Ascent"), scaled(font.metrics.ascender))
-        dictionary.set(CosName("Descent"), scaled(font.metrics.descender))
+        dictionary.set(CosName("Descent"), scaled(-font.metrics.descender.abs()))
         dictionary.set(CosName("CapHeight"), scaled(FontDescriptor.capHeight(of: font)))
         if let height = font.metrics.xHeight {
             dictionary.set(CosName("XHeight"), scaled(height))

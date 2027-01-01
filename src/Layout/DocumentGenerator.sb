@@ -16,7 +16,7 @@ import Pdf.Tagging.{ SemanticTreeManager }
 /// #49, #52).
 ///
 /// **Two passes** (`renderDocument(_:to:options:)`): the first goes to a
-/// `SemanticDocumentCanvas`, which draws nothing, and counts the pages,
+/// a `TrackingDocumentCanvas`, which draws nothing, and counts the pages,
 /// records the sections and captured positions, and gathers the structure
 /// tree; the second, which knows the page count, goes to the document's
 /// canvas. One `PageContext` serves both. So every callback of the user's that
@@ -42,7 +42,7 @@ import Pdf.Tagging.{ SemanticTreeManager }
 ///
 /// ```sable
 /// let root = Container.detached()
-/// let context = try! DocumentGenerator.renderDocument(root, to: DiscardDocumentCanvas())
+/// let context = try! DocumentGenerator.renderDocument(root, to: TrackingDocumentCanvas(kind: .Discard))
 /// assert(context.documentLength == 1 && !context.isInitialRenderingPhase)
 /// ```
 package struct DocumentGenerator {
@@ -55,9 +55,6 @@ package struct DocumentGenerator {
 
     /// The setting that holds the page limit, as its message names it (#44).
     package static let pageLimitSetting = "Pdf.Settings.pageLimit"
-
-    /// The message of a failure while drawing that was not a drawing error.
-    package static let drawingErrorMessage = "An exception occurred during document drawing."
 
     // ---- Preparing ----------------------------------------------------------
 
@@ -142,7 +139,7 @@ package struct DocumentGenerator {
     /// captured positions.
     ///
     /// ```sable
-    /// let context = try! DocumentGenerator.renderDocument(Container.detached(), to: DiscardDocumentCanvas())
+    /// let context = try! DocumentGenerator.renderDocument(Container.detached(), to: TrackingDocumentCanvas(kind: .Discard))
     /// assert(context.documentLength == 1)
     /// ```
     package static fn renderDocument(_ content: Element, to canvas: any DocumentCanvas, options: GenerationOptions = GenerationOptions()) throws(DocumentError) -> PageContext {
@@ -151,7 +148,7 @@ package struct DocumentGenerator {
         let tree = semanticTree(options)
         context.semantics = tree
         do {
-            try renderPass(root, to: SemanticDocumentCanvas(), context: context, options: options)
+            try renderPass(root, to: TrackingDocumentCanvas(kind: .Semantic), context: context, options: options)
             try checkLinks([context], options: options)
             context.proceedToNextRenderingPhase()
             try hand(tree, to: canvas)
@@ -181,7 +178,7 @@ package struct DocumentGenerator {
     ///
     /// ```sable
     /// let parts: Element[] = [Container.detached(), Container.detached()]
-    /// let contexts = try! DocumentGenerator.renderMergedDocument(parts, to: DiscardDocumentCanvas(), numbering: [1, 1])
+    /// let contexts = try! DocumentGenerator.renderMergedDocument(parts, to: TrackingDocumentCanvas(kind: .Discard), numbering: [1, 1])
     /// assert(contexts[0] === contexts[1] && contexts[0].documentLength == 2)
     /// ```
     package static fn renderMergedDocument(_ parts: Element[], to canvas: any DocumentCanvas, options: GenerationOptions = GenerationOptions(), numbering: Int[] = []) throws(DocumentError) -> PageContext[] {
@@ -203,7 +200,7 @@ package struct DocumentGenerator {
         do {
             for index in 0..<roots.count {
                 contexts[index].setDocumentId(index)
-                try renderPass(roots[index], to: SemanticDocumentCanvas(), context: contexts[index], options: options)
+                try renderPass(roots[index], to: TrackingDocumentCanvas(kind: .Semantic), context: contexts[index], options: options)
             }
 
             for context in contexts {
@@ -247,7 +244,7 @@ package struct DocumentGenerator {
     ///
     /// ```sable
     /// let context = PageContext()
-    /// try! DocumentGenerator.renderPass(Container.detached(), to: DiscardDocumentCanvas(), context: context, options: GenerationOptions())
+    /// try! DocumentGenerator.renderPass(Container.detached(), to: TrackingDocumentCanvas(kind: .Discard), context: context, options: GenerationOptions())
     /// assert(context.currentPage == 1 && context.currentPageSize == Size.zero)
     /// ```
     package static fn renderPass(_ root: Element, to canvas: any DocumentCanvas, context: PageContext, options: GenerationOptions) throws(DocumentError) {
@@ -282,13 +279,13 @@ package struct DocumentGenerator {
             canvas.beginPage(size: SizeF(width: plan.width, height: plan.height))
             root.draw(plan.size)
             if let failure = context.failure {
-                throw ended(canvas, drawingError(failure))
+                throw ended(canvas, drawingError(failure, page: context.currentPage))
             }
 
             do {
                 try canvas.endPage()
             } catch {
-                throw ended(canvas, drawingError(error))
+                throw ended(canvas, drawingError(error, page: context.currentPage))
             }
 
             if plan.type == .FullRender {
@@ -384,14 +381,15 @@ package struct DocumentGenerator {
 
     /// The error a failure while drawing is thrown as: a `Drawing` error or an
     /// `Io` one as it is, an `IoError` as `Io`, anything else wrapped in a
-    /// `Drawing` error.
+    /// `Drawing` error that says what it says, and on which page of its
+    /// document it was, if on any.
     ///
     /// ```sable
-    /// let wrapped = DocumentGenerator.drawingError(DocumentError.Layout(message: "inner"))
-    /// assert(wrapped.description() == "An exception occurred during document drawing.")
+    /// let wrapped = DocumentGenerator.drawingError(DocumentError.Layout(message: "it is torn"), page: 3)
+    /// assert(wrapped.description() == "Page 3 cannot be drawn: it is torn")
     /// assert(wrapped.source != none)
     /// ```
-    package static fn drawingError(_ error: any Error) -> DocumentError {
+    package static fn drawingError(_ error: any Error, page: Int? = none) -> DocumentError {
         if let document = error as? DocumentError {
             match document {
                 case .Drawing(_, _) => return document
@@ -404,7 +402,8 @@ package struct DocumentGenerator {
             return .Io(io)
         }
 
-        return .Drawing(message: DocumentGenerator.drawingErrorMessage, cause: error)
+        let what = page.map { "Page \($0) cannot be drawn" } ?? "The document cannot be written"
+        return .Drawing(message: "\(what): \(error.description())", cause: error)
     }
 
     // The document ended, its failure thrown as a drawing error would be.

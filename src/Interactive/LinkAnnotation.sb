@@ -45,16 +45,16 @@ public struct LinkAnnotation: Sendable {
         dictionary.set(.Type, .name("Annot"))
         dictionary.set(.Subtype, .name("Link"))
         dictionary.set(.Rect, .Array(CosArray([
-            LinkAnnotation.number(area.minX),
-            LinkAnnotation.number(height - area.maxY),
-            LinkAnnotation.number(area.maxX),
-            LinkAnnotation.number(height - area.minY),
+            .real(area.minX),
+            .real(height - area.maxY),
+            .real(area.maxX),
+            .real(height - area.minY),
         ])))
         if !corners.isEmpty {
             var points = CosArray()
             for corner in corners {
-                points.append(LinkAnnotation.number(corner.x))
-                points.append(LinkAnnotation.number(height - corner.y))
+                points.append(.real(corner.x))
+                points.append(.real(height - corner.y))
             }
 
             dictionary.set(CosName("QuadPoints"), .Array(points))
@@ -103,17 +103,14 @@ public struct LinkAnnotation: Sendable {
         return text
     }
 
-    /// A number as an object: an integer where it is whole, and otherwise
-    /// the real of its shortest digits.
-    public static fn number(_ value: F32) -> CosObject {
-        if value == value.rounded(.TowardZero) && value >= -2147483648.0 && value < 2147483648.0 {
-            return .Integer(value as I64)
-        }
-
-        if let parsed = try? F64.parse("\(value)") {
-            return .Real(parsed)
-        }
-
-        return .Real(F64(value))
+    /// A destination at a point of a page, in default user space, the zoom left
+    /// as it is: `[page /XYZ left top null]` (ISO 32000-2 12.3.2.2).
+    ///
+    /// ```sable
+    /// let destination = LinkAnnotation.destination(page: ObjectReference(number: 4), left: 15, top: 70)
+    /// assert(destination == .Array(CosArray([.Reference(ObjectReference(number: 4)), .name("XYZ"), .Integer(15), .Integer(70), .Null])))
+    /// ```
+    public static fn destination(page: ObjectReference, left: F32, top: F32) -> CosObject {
+        return .Array(CosArray([.Reference(page), .name("XYZ"), .real(left), .real(top), .Null]))
     }
 }

@@ -556,3 +556,90 @@ fn aResolutionPastAnyImageIsTooLarge() {
         }
     }
 }
+
+// ---- Hairlines under a matrix (#375) --------------------------------------------
+
+// The page is 72 by 24, a pixel a point, with black lines of width 0.
+fn hairlines(_ matrix: Matrix3x2, dash: F32[] = [], _ lines: (PointF, PointF)[], paint: Paint = .Solid(.black)) -> Image<Rgba8> {
+    var recorder = DrawRecorder()
+    recorder.pushTransform(matrix)
+    for (from, to) in lines {
+        recorder.stroke(line: from, to: to, Stroke(width: 0, dash: dash), with: paint)
+    }
+
+    recorder.popTransform()
+    var canvas = Canvas(width: 72, height: 24, background: .white)
+    RasterBackEnd().replay(recorder.list, into: &canvas)
+    return canvas.image
+}
+
+// How dark a row or a column of pixels is, in whole pixels of black.
+fn dark(_ pixels: Rgba8[]) -> F32 {
+    var sum: F32 = 0
+    for pixel in pixels {
+        sum += F32(255 - Int(pixel.r)) / 255
+    }
+
+    return sum
+}
+
+@test
+fn aHairlineIsAPixelWideUnderAnUnevenScale() {
+    let uneven = Matrix3x2(scale: Vector2(16, 1))
+    let upright = hairlines(uneven, [(PointF(x: 2.03125, y: 0), PointF(x: 2.03125, y: 24))])
+    let across = (0..<72).map { upright[$0, 12] }
+    expect((dark(across) - 1).abs() < 0.02 && across[32].r < 3, "\(dark(across))")
+    let level = hairlines(uneven, [(PointF(x: 0, y: 12.5), PointF(x: 4, y: 12.5))])
+    let down = (0..<24).map { level[30, $0] }
+    expect((dark(down) - 1).abs() < 0.02 && down[12].r < 3, "\(dark(down))")
+    // One that is flattened altogether is still seen, where it is a colour.
+    let flat = hairlines(Matrix3x2(1, 0, 0, 0, 0, 12.5), [(PointF(x: 10, y: 0), PointF(x: 60, y: 9))])
+    expect(flat[30, 12].r < 3 && flat[30, 11].r > 252)
+}
+
+@test
+fn theDashesOfAHairlineAreOfThePathAndItsPaintIsPlaced() {
+    let image = hairlines(Matrix3x2(scale: Vector2(4, 1)), dash: [2, 1], [(PointF(x: 0, y: 12.5), PointF(x: 18, y: 12.5))])
+    // Dashes of 8 pixels, gaps of 4.
+    for x in 0..<72 {
+        expect((image[x, 12].r < 3) == (x % 12 < 8), "\(x)")
+    }
+
+    let blend = Paint.Linear(LinearGradient(from: .zero, to: PointF(x: 18, y: 0), stops: [GradientStop(0, .black), GradientStop(1, .white)]))
+    let faded = hairlines(Matrix3x2(scale: Vector2(4, 1)), [(PointF(x: 0, y: 12.5), PointF(x: 18, y: 12.5))], paint: blend)
+    expect(faded[4, 12].r < 60 && faded[66, 12].r > 200)
+}
+
+@test
+fn aPathIsCutIntoItsDashes() {
+    var path = Path2D()
+    path.moveTo(PointF(x: 0, y: 0))
+    path.lineTo(PointF(x: 4, y: 0))
+    path.lineTo(PointF(x: 4, y: 4))
+    path.close()
+    fn lengths(_ dash: F32[], _ offset: F32 = 0) -> F32 {
+        var sum: F32 = 0
+        var from = PointF.zero
+        for step in RasterBackEnd.dashed(path, Stroke(width: 0, dash: dash, dashOffset: offset)).steps {
+            match step {
+                case .MoveTo(let point) => from = point
+                case .LineTo(let point) => {
+                    sum += ((point.x - from.x) * (point.x - from.x) + (point.y - from.y) * (point.y - from.y)).squareRoot()
+                    from = point
+                }
+                default => { }
+            }
+        }
+
+        return sum
+    }
+
+    let around = 8 + (32 as F32).squareRoot()
+    expect((lengths([1, 1]) - 7).abs() < 0.001, "\(lengths([1, 1]))")
+    expect((lengths([1, 1], 1) - (around - 7)).abs() < 0.001, "\(lengths([1, 1], 1))")
+    expect((lengths([1, 1], -1) - (around - 7)).abs() < 0.001)
+    expect((lengths([3]) - 6).abs() < 0.001 || lengths([3]) > 6, "\(lengths([3]))")
+    for wrong in [[], [0, 0], [1, -1], [.nan, 1], [.infinity, 1], [0.00001, 0.00001]] as F32[][] {
+        expect(RasterBackEnd.dashed(path, Stroke(width: 0, dash: wrong)) == path)
+    }
+}

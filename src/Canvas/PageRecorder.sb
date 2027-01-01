@@ -1,0 +1,50 @@
+module Pdf.Canvas
+
+import Sable.Drawing
+
+/// The page a document canvas that writes is being given: a canvas for the
+/// whole document, pointed at a fresh `RecordingCanvas` for each page.
+///
+/// ```sable
+/// let recorder = PageRecorder()
+/// recorder.begin(size: SizeF(width: 20, height: 10))
+/// recorder.canvas.drawRectangle(at: .zero, size: SizeF(width: 5, height: 5), paint: CanvasPaint(color: Color.red))
+/// assert(recorder.end().layers.count == 1 && recorder.size.width == 20)
+/// ```
+package final class PageRecorder {
+    let proxy: ProxyCanvas
+    var recording: RecordingCanvas?
+
+    /// The size of the page last begun.
+    package private(set) var size: SizeF
+
+    /// A recorder with no page begun: what is drawn is not kept.
+    package init() {
+        proxy = ProxyCanvas(target: TrackingCanvas(kind: .Discard))
+        recording = none
+        size = .zero
+    }
+
+    /// What the elements draw into, the same for every page.
+    package var canvas: any DrawingCanvas => proxy
+
+    /// A page of the size begun, at Z index 0.
+    package fn begin(size: SizeF) {
+        self.size = size
+        let page = RecordingCanvas(width: size.width, height: size.height)
+        page.zIndex = 0
+        recording = page
+        proxy.target = page
+    }
+
+    /// The page ended, and what was drawn on it. One must have been begun.
+    package fn end() -> PageSnapshot {
+        guard let page = recording else {
+            preconditionFailure("endPage with no page begun")
+        }
+
+        recording = none
+        proxy.target = TrackingCanvas(kind: .Discard)
+        return page.snapshot()
+    }
+}

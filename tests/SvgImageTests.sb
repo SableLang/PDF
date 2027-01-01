@@ -41,8 +41,15 @@ fn whatIsNoSvgIsAnError() {
             _ = try SvgImage.fromText(text)
             fail("'\(text)' was read")
         } catch {
-            expect(error.description() == "Cannot decode the provided SVG image.")
+            expect(error.description().hasPrefix("Cannot decode the provided SVG image: "))
         }
+    }
+
+    do {
+        _ = try SvgImage.fromText("<svg xmlns='http://www.w3.org/2000/svg'>\n<rect></svg>")
+        fail("it was read")
+    } catch {
+        expect(error.description() == "Cannot decode the provided SVG image: the SVG is not well-formed XML: line 2, column 7: </svg> where </rect> is wanted")
     }
 }
 
@@ -53,7 +60,13 @@ fn itIsReadFromAFile() {
     try! File.writeBytes(path, "<svg xmlns='http://www.w3.org/2000/svg' width='30' height='10'/>".utf8.toArray())
     expect(try! SvgImage.fromFile(path).aspectRatio == 3)
     try! File.writeBytes(path, [1, 2, 3])
-    expect((try? SvgImage.fromFile(path)) == none)
+    do {
+        _ = try SvgImage.fromFile(path)
+        fail("three bytes are an SVG")
+    } catch {
+        expect(error.description().hasPrefix("Cannot decode the provided SVG image '\(path)': "), error.description())
+    }
+
     try! directory.remove()
     do {
         _ = try SvgImage.fromFile("no-such-file.svg")

@@ -68,6 +68,27 @@ public union CosObject: Sendable {
         return .Real(value)
     }
 
+    /// A number of 32 bits: an integer where it is whole and within 32 bits,
+    /// and otherwise the real of its own shortest digits, which `number(_:)`
+    /// of it as an `F64` would not have.
+    ///
+    /// ```sable
+    /// let tenth: F32 = 0.1
+    /// assert(CosObject.real(tenth) == .Real(0.1) && CosObject.number(F64(tenth)) != .Real(0.1))
+    /// assert(CosObject.real(3) == .Integer(3))
+    /// ```
+    public static fn real(_ value: F32) -> CosObject {
+        if value == value.rounded(.TowardZero) && value >= -2147483648.0 && value < 2147483648.0 {
+            return .Integer(value as I64)
+        }
+
+        if let parsed = try? F64.parse("\(value)") {
+            return .Real(parsed)
+        }
+
+        return .Real(F64(value))
+    }
+
     /// The object a reference stands for, followed through references to
     /// references (at most 32), or the object itself when it is no
     /// reference. A reference the resolver has nothing for, or no

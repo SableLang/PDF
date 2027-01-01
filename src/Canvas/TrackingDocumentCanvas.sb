@@ -1,0 +1,36 @@
+module Pdf.Canvas
+
+import Sable.Drawing
+
+/// A document canvas that writes nothing: its elements draw into a
+/// `TrackingCanvas` of its kind. One of kind `.Semantic` is the first pass's,
+/// while the structure tree is gathered (#21, #43); one of kind `.Discard` is
+/// what layout tests generate to and what a document is measured with. Every
+/// call is a no-op.
+///
+/// ```sable
+/// let document = TrackingDocumentCanvas(kind: .Discard)
+/// document.beginDocument()
+/// document.beginPage(size: SizeF(width: 100, height: 100))
+/// assert(document.drawingCanvas.kind == CanvasKind.Discard)
+/// try! document.endPage()
+/// try! document.endDocument()
+/// ```
+public final class TrackingDocumentCanvas: DocumentCanvas {
+    let canvas: TrackingCanvas
+
+    /// A canvas of the kind, which is not `.Recording`.
+    public init(kind: CanvasKind) {
+        canvas = TrackingCanvas(kind: kind)
+    }
+
+    public var drawingCanvas: any DrawingCanvas => canvas
+
+    public fn beginDocument() { }
+
+    public fn endDocument() throws { }
+
+    public fn beginPage(size: SizeF) { }
+
+    public fn endPage() throws { }
+}

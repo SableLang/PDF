@@ -1,0 +1,24 @@
+module TrackingDocumentCanvasTests
+
+// TrackingDocumentCanvas: a tracking canvas of its kind, and no-ops.
+
+import Sable.Testing
+import Sable.Drawing
+import Pdf.Canvas
+
+@test(arguments: [CanvasKind.Semantic, .Discard])
+fn itDrawsIntoACanvasOfItsKindAndKeepsNothing(_ kind: CanvasKind) throws {
+    let document = TrackingDocumentCanvas(kind: kind)
+    document.beginDocument()
+    document.beginPage(size: SizeF(width: 10, height: 10))
+    var canvas = document.drawingCanvas
+    expect(canvas.kind == kind)
+    canvas.semanticNodeId = 4
+    canvas.drawRectangle(at: .zero, size: SizeF(width: 1, height: 1), paint: CanvasPaint(color: .red))
+    expect(canvas.semanticNodeId == 4 && canvas.snapshot().isEmpty)
+    try document.endPage()
+    try document.endDocument()
+    // The same canvas for the whole document.
+    canvas.translate(PointF(x: 1, y: 0))
+    expect(document.drawingCanvas.matrix == canvas.matrix)
+}

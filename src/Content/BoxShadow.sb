@@ -218,6 +218,26 @@ public struct BoxShadow: Sendable {
         return mask.gaussianBlurred(sigma: sigma, space: .Srgb)
     }
 
+    /// The coverage scaled by the colour's alpha: the soft mask of an image of
+    /// the colour (ISO 32000-2 11.6.5.3), which is how a blurred shadow is
+    /// drawn.
+    ///
+    /// ```sable
+    /// let faint = BoxShadow(box: RectF(x: 0, y: 0, width: 10, height: 10), color: Color.black.withAlpha(0.5), blur: 2)
+    /// assert(faint.mask(dpi: 72)[10, 10].value == 128 || faint.mask(dpi: 72)[10, 10].value == 127)
+    /// ```
+    public fn mask(dpi: F32 = 288) -> Image<L8> {
+        let full = coverage(dpi: dpi)
+        let alpha = ContentWriter.unit(color.a)
+        if alpha >= 1 {
+            return full
+        }
+
+        return Image(width: full.width, height: full.height) { x, y in
+            L8(value: U8((F32(full[x, y].value) * alpha).rounded(.ToNearestOrAwayFromZero)))
+        }
+    }
+
     static fn grown(_ radius: SizeF, by spread: F32, scale: F32) -> SizeF {
         if radius.width <= 0 || radius.height <= 0 {
             return .zero

@@ -21,10 +21,9 @@ import Pdf.Content.{ BoxShadow, CornerRadii }
 ///
 /// Every call is recorded with what it needs — the matrix in force, the
 /// paint, the shape — so a snapshot plays with no layout and no element.
-/// Recording allocates nothing per command once the room is reserved
-/// (`reserve`) and the canvas reused (`restart`), except for the shapes that
-/// are paths of their own: rounded rectangles, borders, SVG path data, the
-/// overflow stripes, and clips under a rotation.
+/// A command allocates nothing of its own, except for the shapes that are
+/// paths: rounded rectangles, borders, SVG path data, the overflow stripes,
+/// and clips under a rotation.
 ///
 /// A new layer takes the matrix of the layer it was switched from, and what
 /// `inheritance` says of the semantic node and the clip: by default neither,
@@ -51,15 +50,12 @@ public final class RecordingCanvas: DrawingCanvas {
     /// What a new layer takes from the one it was switched from.
     public let inheritance: LayerInheritance
 
-    // The layers, by ascending Z index; only the live ones are the page's.
+    // The layers, by ascending Z index.
     var layers: CanvasLayer[]
     var current: Int?
     var semantic: Int
     var spent: Bool
     var serial: Int
-    var room: Int
-    var verbRoom: Int
-    var pointRoom: Int
 
     /// A canvas for a page of the size, recording nothing until a Z index is
     /// set.
@@ -72,38 +68,10 @@ public final class RecordingCanvas: DrawingCanvas {
         semantic = 0
         spent = false
         serial = 0
-        room = 0
-        verbRoom = 0
-        pointRoom = 0
     }
 
     /// `.Recording`.
     public var kind: CanvasKind => .Recording
-
-    /// Room in every layer for that many commands, verbs and points
-    /// (`DrawRecorder.reserve`), so that recording allocates nothing until
-    /// it is used up.
-    public fn reserve(commands: Int, verbs: Int = 0, points: Int = 0) {
-        room = commands
-        verbRoom = verbs
-        pointRoom = points
-        for index in 0..<layers.count {
-            layers[index].recorder.reserve(commands: commands, verbs: verbs, points: points)
-        }
-    }
-
-    /// Forgets everything recorded, keeping the layers' room, for the next
-    /// page of the same size: no layer is current, the semantic node is 0,
-    /// and a snapshot taken before is not touched.
-    public fn restart() {
-        for index in 0..<layers.count {
-            layers[index].restart()
-        }
-
-        current = none
-        semantic = 0
-        spent = false
-    }
 
     // ---- Snapshots ----------------------------------------------------------
 
@@ -112,12 +80,10 @@ public final class RecordingCanvas: DrawingCanvas {
         spent = true
         var taken: LayerSnapshot[] = []
         for index in 0..<layers.count {
-            if layers[index].live {
-                layers[index].close()
-                var layer = LayerSnapshot(zIndex: layers[index].zIndex, list: layers[index].recorder.list, marks: layers[index].marks, images: layers[index].images, fonts: layers[index].fonts)
-                layer.document = layers[index].document
-                taken.append(layer)
-            }
+            layers[index].close()
+            var layer = LayerSnapshot(zIndex: layers[index].zIndex, list: layers[index].recorder.list, marks: layers[index].marks, images: layers[index].images, fonts: layers[index].fonts)
+            layer.document = layers[index].document
+            taken.append(layer)
         }
 
         return PageSnapshot(layers: taken)
@@ -180,10 +146,6 @@ public final class RecordingCanvas: DrawingCanvas {
             }
 
             let at = find(newValue)
-            if !layers[at].live {
-                revive(at)
-            }
-
             layers[at].matrix = carried
             current = at
         }
@@ -224,9 +186,7 @@ public final class RecordingCanvas: DrawingCanvas {
             precondition(newValue != CanvasMark.markerId, "\(newValue) is the marks' marker, not a semantic node")
             semantic = newValue
             for index in 0..<layers.count {
-                if layers[index].live {
-                    layers[index].semanticNodeId = newValue
-                }
+                layers[index].semanticNodeId = newValue
             }
         }
     }
@@ -368,10 +328,9 @@ public final class RecordingCanvas: DrawingCanvas {
     }
 
     /// The overflow stripes' colour: `Colors.Red.medium`.
-    public static var overflowColor: Color => .rgb(hex: 0xF44336)
+    public static var overflowColor: Color => Colors.Red.medium
 
-    /// How wide each overflow stripe is, and the gap after it, in points
-    /// [inferred, as `overflowColor`].
+    /// How wide each overflow stripe is, and the gap after it, in points.
     public static var overflowStripe: F32 => 4
 
     public fn drawOverflowArea(_ rect: RectF) {
@@ -526,12 +485,15 @@ public final class RecordingCanvas: DrawingCanvas {
             return index
         }
 
-        var recorder = DrawRecorder(clippedTo: RectF(x: 0, y: 0, width: width, height: height))
-        if room > 0 {
-            recorder.reserve(commands: room, verbs: verbRoom, points: pointRoom)
+        let recorder = DrawRecorder(clippedTo: RectF(x: 0, y: 0, width: width, height: height))
+        // With what it inherits from the current one.
+        var layer = CanvasLayer(zIndex: z, recorder: recorder)
+        layer.semanticNodeId = inheritance.semanticNode ? semantic : 0
+        if inheritance.clip, let from = current {
+            layer.clips.append(contentsOf: layers[from].clips)
         }
 
-        layers.insert(CanvasLayer(zIndex: z, recorder: recorder), at: index)
+        layers.insert(layer, at: index)
         if let from = current {
             if from >= index {
                 current = from + 1
@@ -539,18 +501,6 @@ public final class RecordingCanvas: DrawingCanvas {
         }
 
         return index
-    }
-
-    // The layer made live for this page, with what it inherits from the
-    // current one.
-    fn revive(_ at: Int) {
-        layers[at].live = true
-        layers[at].semanticNodeId = inheritance.semanticNode ? semantic : 0
-        if inheritance.clip {
-            if let from = current {
-                layers[at].clips.append(contentsOf: layers[from].clips)
-            }
-        }
     }
 }
 
@@ -578,7 +528,6 @@ struct CanvasClip {
 struct CanvasLayer {
     let zIndex: Int
     var recorder: DrawRecorder
-    var live: Bool
     var marks: CanvasMark[]
 
     // The table the pixels an SVG drew are in, where there was one.
@@ -605,7 +554,6 @@ struct CanvasLayer {
     init(zIndex: Int, recorder: DrawRecorder) {
         self.zIndex = zIndex
         self.recorder = recorder
-        live = false
         marks = []
         matrix = .identity
         saves = []
@@ -628,20 +576,6 @@ struct CanvasLayer {
     mutating fn name(_ table: FontTable) {
         fonts = table
         recorder.fonts = table.fonts
-    }
-
-    // Empty, for the next page, keeping the room.
-    mutating fn restart() {
-        recorder.restart()
-        live = false
-        marks.removeAll(keepingCapacity: true)
-        matrix = .identity
-        saves.removeAll(keepingCapacity: true)
-        clips.removeAll(keepingCapacity: true)
-        semanticNodeId = 0
-        marker = none
-        applied.removeAll(keepingCapacity: true)
-        transformed = none
     }
 
     // The recorder given the semantic node and the clips in force and the

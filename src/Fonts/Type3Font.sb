@@ -14,14 +14,24 @@ import Sable.Math.Geometry
 /// A font has codes of one byte, so a face has a font for each 256 glyphs.
 struct Type3Font {
     static fn write<W: Writer>(_ face: EmbeddedFace, into writer: CosWriter<W>) throws(FontEmbedError) {
+        // A tagged document requires one of each (Table 110); the face's fonts
+        // share it.
+        var descriptor = ObjectReference(number: 0)
+        do {
+            descriptor = try writer.reserve()
+            try writer.write(.Dictionary(FontDescriptor(face.font, name: FontDescriptor.postScriptName(of: face.font)).dictionary), as: descriptor)
+        } catch {
+            throw .Cos(error)
+        }
+
         for index in 0..<face.references.count {
             let start = index * 256
             let end = (start + 256).min(face.uses.count)
-            try write(face, face.uses[start..<end].toArray(), as: face.references[index], into: writer)
+            try write(face, face.uses[start..<end].toArray(), as: face.references[index], describedBy: descriptor, into: writer)
         }
     }
 
-    static fn write<W: Writer>(_ face: EmbeddedFace, _ uses: GlyphUse[], as reference: ObjectReference, into writer: CosWriter<W>) throws(FontEmbedError) {
+    static fn write<W: Writer>(_ face: EmbeddedFace, _ uses: GlyphUse[], as reference: ObjectReference, describedBy descriptor: ObjectReference, into writer: CosWriter<W>) throws(FontEmbedError) {
         let units = face.font.header.unitsPerEm
         let scale = units > 0 ? 1000 / F32(units) : 1
         var procedures = CosDictionary()
@@ -32,7 +42,7 @@ struct Type3Font {
             do {
                 outline = try face.font.outline(of: use.glyph).transformed(by: Matrix3x2(scale, 0, 0, scale, 0, 0))
             } catch {
-                throw .Font(error)
+                throw .Font(error, name: FontDescriptor.postScriptName(of: face.font))
             }
 
             var data: U8[] = []
@@ -46,7 +56,7 @@ struct Type3Font {
 
                 data = try content.finish()
             } catch {
-                throw .Content(error)
+                throw .Content(error, name: FontDescriptor.postScriptName(of: face.font))
             }
 
             let name = CosName("g\(use.glyph.value)")
@@ -77,6 +87,7 @@ struct Type3Font {
         dictionary.set(CosName("FirstChar"), .Integer(0))
         dictionary.set(CosName("LastChar"), .Integer((uses.count - 1) as I64))
         dictionary.set(CosName("Widths"), .Array(widths))
+        dictionary.set(.FontDescriptor, .Reference(descriptor))
         dictionary.set(.Resources, .Dictionary(CosDictionary()))
         do {
             let unicode = try writer.reserve()

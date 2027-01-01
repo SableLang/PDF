@@ -1,0 +1,41 @@
+module PageRecorderTests
+
+// PageRecorder: a page at a time, each on a canvas of its own, and the
+// document canvases that end one that was not begun.
+
+import Sable.Testing
+import Sable.Drawing
+import Sable.IO
+import Pdf.Canvas
+
+fn square(_ canvas: any DrawingCanvas) {
+    canvas.drawRectangle(at: .zero, size: SizeF(width: 5, height: 5), paint: CanvasPaint(color: .red))
+}
+
+@test
+fn eachPageIsRecordedByItself() {
+    let recorder = PageRecorder()
+    let canvas = recorder.canvas
+    square(canvas)
+    recorder.begin(size: SizeF(width: 20, height: 10))
+    square(canvas)
+    let first = recorder.end()
+    expect(first.layers.count == 1 && first.layers[0].list.count == 1)
+    // Between the pages nothing is kept.
+    square(canvas)
+    recorder.begin(size: SizeF(width: 30, height: 10))
+    expect(recorder.size == SizeF(width: 30, height: 10) && recorder.end().layers[0].list.isEmpty)
+}
+
+@test
+fn aPageThatWasNotBegunCannotBeEnded() {
+    expectPanic("endPage with no page begun") {
+        try! PdfDocumentCanvas(sink: MemoryStream()).endPage()
+    }
+    expectPanic("endPage with no page begun") {
+        try! ImageDocumentCanvas().endPage()
+    }
+    expectPanic("endPage with no page begun") {
+        try! SvgDocumentCanvas().endPage()
+    }
+}

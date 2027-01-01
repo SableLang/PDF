@@ -1,23 +1,41 @@
 module FontEmbedErrorTests
 
-// FontEmbedError: what it carries is said unchanged.
+// FontEmbedError: what it carries is said, and of which font.
 
 import Sable.Testing
 import Sable.Drawing
+import Sable.IO
 import Pdf.Content
 import Pdf.Cos
 import Pdf.Fonts
 
 @test
-fn whatWasThrownIsSaidUnchanged() {
+fn whatWasThrownIsSaidWithTheFont() {
     let cos = CosError.Invalid(what: "a number")
     expect(FontEmbedError.Cos(cos).description() == cos.description())
     let content = ContentError.UnbalancedMarkedContent(what: "EMC")
-    expect(FontEmbedError.Content(content).description() == content.description())
-    do {
-        _ = try Font([1, 2, 3])
-        fail("three bytes are a font")
-    } catch {
-        expect(FontEmbedError.Font(error).description() == error.description())
+    expect(FontEmbedError.Content(content, name: "Lato").description() == "The font 'Lato' cannot be embedded: \(content.description())")
+}
+
+@test
+fn aDamagedFontIsNamed() {
+    var bytes = (try! Font.load("tests/fonts/SableTestSans.ttf")).sfntData
+    let tag = "glyf".utf8.toArray()
+    let entry = (0..<Int(bytes[5])).map { 12 + $0 * 16 }.first { bytes[$0..<($0 + 4)].toArray() == tag }!
+    fn word(_ at: Int) -> Int {
+        return bytes[at..<(at + 4)].reduce(0) { $0 << 8 | Int($1) }
     }
+
+    let start = word(entry + 8)
+    let count = word(entry + 12)
+    bytes.replaceSubrange(start..<(start + count), with: U8[](repeating: 0xFF, count: count))
+    let font = try! Font(bytes)
+    let writer = CosWriter(sink: MemoryStream())
+    let embedder = FontEmbedder()
+    _ = try! embedder.show(font.glyph(for: 'A')!, of: embedder.face(font), text: "A", into: writer)
+    let error = expectThrows(FontEmbedError.self) {
+        try embedder.finish(into: writer)
+    }
+
+    expect(error?.description().hasPrefix("The font 'SableTestSans-Regular' cannot be embedded: ") == true, error?.description() ?? "none")
 }

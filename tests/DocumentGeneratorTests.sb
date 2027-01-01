@@ -19,6 +19,7 @@ import Sable.Concurrency
 import Sable.Drawing.{ Color, Paint, PointF, RectF, SizeF }
 import Sable.IO
 import Pdf.Canvas
+import Pdf.Content
 import Pdf.Layout
 
 // ---- A back end that keeps its pages ------------------------------------------
@@ -60,6 +61,9 @@ final class PagesCanvas: DocumentCanvas {
     var failEndPage: (any Error)? = none
     var failEndDocument = false
 
+    // How many pages are ended before one fails.
+    var goodPages = 0
+
     var drawingCanvas: any DrawingCanvas => proxy
 
     fn beginDocument() {
@@ -82,7 +86,7 @@ final class PagesCanvas: DocumentCanvas {
     }
 
     fn endPage() throws {
-        if let error = failEndPage {
+        if let error = failEndPage, pages.count >= goodPages {
             throw error
         }
 
@@ -510,7 +514,7 @@ fn anotherErrorRecordedWhileDrawingIsWrapped() {
     let probe = Probe()
     probe.failOnDraw = .Compose(message: "inner")
     let error = layoutError(probe)
-    expect(error?.description() == "An exception occurred during document drawing.")
+    expect(error?.description() == "Page 1 cannot be drawn: inner")
     expect(error?.source != none)
 }
 
@@ -532,7 +536,7 @@ fn anyOtherBackEndFailureIsADrawingError() {
     let canvas = PagesCanvas()
     canvas.failEndPage = Failure(reason: "the encoder broke")
     let error = layoutError(Probe(), canvas: canvas)
-    expect(error?.description() == "An exception occurred during document drawing.")
+    expect(error?.description().hasPrefix("Page 1 cannot be drawn: ") == true)
     expect((error?.source as? Failure)?.reason == "the encoder broke")
 }
 
@@ -541,7 +545,7 @@ fn aBackEndThatFailsToEndTheDocumentIsADrawingError() {
     let canvas = PagesCanvas()
     canvas.failEndDocument = true
     let error = layoutError(Probe(), canvas: canvas)
-    expect(error?.description() == "An exception occurred during document drawing.")
+    expect(error?.description().hasPrefix("The document cannot be written: ") == true)
 }
 
 @test
@@ -834,4 +838,14 @@ final class Once: Element, Stateful {
     fn restoreState(_ state: any Any) {
         isDrawn = state as! Bool
     }
+}
+
+@test
+fn theErrorOfABackEndNamesItsPage() {
+    let canvas = PagesCanvas()
+    canvas.failEndPage = ContentError.NestingTooDeep(depth: 29, limit: 28)
+    canvas.goodPages = 1
+    let error = layoutError(Page(width: 100, height: 60, headed(header: PageNumber(), body: Lines(12))), canvas: canvas)
+    expect(error?.description() == "Page 2 cannot be drawn: \(ContentError.NestingTooDeep(depth: 29, limit: 28).description())", error?.description() ?? "none")
+    expect(error?.source is ContentError)
 }

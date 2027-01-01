@@ -177,14 +177,10 @@ public final class RasterBackEnd {
                 canvas.fill(list.geometry.path(path), with: list.paint(at: paint), rule: rule)
             }
             case .StrokePath(let path, let paint, let index) => {
-                var stroke = list.stroke(at: index)
+                let stroke = list.stroke(at: index)
                 if stroke.width == 0 {
-                    let scale = RasterBackEnd.averageScale(canvas.transform)
-                    if !(scale > 0) {
-                        return
-                    }
-
-                    stroke.width = 1 / scale
+                    hairline(list.geometry.path(path), stroke, list.paint(at: paint), &canvas)
+                    return
                 }
 
                 canvas.stroke(list.geometry.path(path), stroke, with: list.paint(at: paint))
@@ -228,9 +224,105 @@ public final class RasterBackEnd {
         }
     }
 
-    /// How much the matrix scales an area, as a length: the square root of
-    /// its determinant's size.
-    static fn averageScale(_ m: Matrix3x2) -> F32 => (m.m11 * m.m22 - m.m12 * m.m21).abs().squareRoot()
+    // A stroke one device pixel wide whatever the matrix: of the path as it is
+    // placed on the device, its dashes measured before. The paint is placed by
+    // the matrix, so a matrix that has no inverse leaves only a colour.
+    fn hairline(_ path: Path2D, _ stroke: Stroke, _ paint: Paint, _ canvas: inout Canvas) {
+        let matrix = canvas.transform
+        var thin = stroke
+        thin.width = 1
+        thin.dash = []
+        let outline = RasterBackEnd.dashed(path, stroke).transformed(by: matrix).stroked(thin)
+        if case .Solid(_) = paint {
+            canvas.transform = .identity
+            canvas.fill(outline, with: paint)
+            canvas.transform = matrix
+        } else if let back = matrix.inverted() {
+            canvas.fill(outline.transformed(by: back), with: paint)
+        }
+    }
+
+    /// The path cut into the stroke's dashes, its curves made lines; whole
+    /// where it has none, where one is negative or none is above 0, and where
+    /// there would be more than 100,000, as `Stroke.dash` has it.
+    package static fn dashed(_ path: Path2D, _ stroke: Stroke) -> Path2D {
+        var lengths = stroke.dash
+        var total: F32 = 0
+        for length in lengths {
+            if !(length >= 0) || !length.isFinite {
+                return path
+            }
+
+            total += length
+        }
+
+        if !(total > 0) || !stroke.dashOffset.isFinite {
+            return path
+        }
+
+        if lengths.count % 2 != 0 {
+            lengths.append(contentsOf: stroke.dash)
+            total *= 2
+        }
+
+        // Where in the lengths each contour starts.
+        var first = 0
+        var into = stroke.dashOffset - (stroke.dashOffset / total).rounded(.Down) * total
+        while into >= lengths[first] && first < lengths.count - 1 {
+            into -= lengths[first]
+            first += 1
+        }
+
+        var made = Path2D()
+        var at = first
+        var left = lengths[first] - into
+        var start = PointF.zero
+        var from = PointF.zero
+        var cuts = 0
+        for step in path.flattened().steps {
+            var to = start
+            match step {
+                case .MoveTo(let point) => {
+                    start = point
+                    from = point
+                    at = first
+                    left = lengths[first] - into
+                    made.moveTo(point)
+                    continue
+                }
+                case .LineTo(let point) => to = point
+                default                 => { }
+            }
+
+            let length = ((to.x - from.x) * (to.x - from.x) + (to.y - from.y) * (to.y - from.y)).squareRoot()
+            var done: F32 = 0
+            while length - done > left {
+                done += left
+                let cut = PointF(x: from.x + (to.x - from.x) * done / length, y: from.y + (to.y - from.y) * done / length)
+                if at % 2 == 0 {
+                    made.lineTo(cut)
+                } else {
+                    made.moveTo(cut)
+                }
+
+                at = (at + 1) % lengths.count
+                left = lengths[at]
+                cuts += 1
+                if cuts > 100_000 {
+                    return path
+                }
+            }
+
+            left -= length - done
+            if at % 2 == 0 {
+                made.lineTo(to)
+            }
+
+            from = to
+        }
+
+        return made
+    }
 
     // ---- Images -------------------------------------------------------------
 

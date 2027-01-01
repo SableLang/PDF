@@ -160,9 +160,15 @@ extension ContentWriter {
         let pattern = ShadingPattern(gradient.shading, matrix: gradient.transform * currentTransform)
         let name = resources.name(for: .Reference(pattern.reference(in: &pool)), as: .Pattern)
         let before = wanted.fill
+        let edge = wanted.stroke
         setFillPattern(name, alpha: gradient.alpha ?? 1)
+        if wanted.mode == .Stroke || wanted.mode == .FillAndStroke {
+            setStrokePattern(name, alpha: gradient.alpha ?? 1)
+        }
+
         try showGlyphs(run)
         wanted.fill = before
+        wanted.stroke = edge
         if masked {
             endText()
             try restore()
@@ -228,7 +234,7 @@ extension ContentWriter {
     }
 
     /// The shadow (#17 §7): without blur, its path filled with its colour;
-    /// with one, its blurred coverage (`BoxShadow.coverage(dpi:)`) as the
+    /// with one, its blurred coverage (`BoxShadow.mask(dpi:)`) as the
     /// soft mask (`/SMask`, 11.6.5.3) of an image of one pixel of its colour,
     /// drawn over its extent. The colour's alpha scales the coverage. One that
     /// a negative spread leaves no width or height is not drawn.
@@ -257,18 +263,17 @@ extension ContentWriter {
             return
         }
 
-        let coverage = shadow.coverage(dpi: dpi)
-        let alpha = ContentWriter.unit(shadow.color.a)
-        var mask: U8[] = []
-        mask.reserveCapacity(coverage.width * coverage.height)
-        for y in 0..<coverage.height {
-            for value in coverage.row(y) {
-                mask.append(alpha >= 1 ? value.value : U8((F32(value.value) * alpha).rounded(.ToNearestOrAwayFromZero)))
+        let mask = shadow.mask(dpi: dpi)
+        var samples: U8[] = []
+        samples.reserveCapacity(mask.width * mask.height)
+        for y in 0..<mask.height {
+            for value in mask.row(y) {
+                samples.append(value.value)
             }
         }
 
         let colour = [ContentWriter.byte(shadow.color.r), ContentWriter.byte(shadow.color.g), ContentWriter.byte(shadow.color.b)]
-        let smask = pool.add(.Stream(ContentWriter.image(width: coverage.width, height: coverage.height, space: "DeviceGray", data: mask, smask: none)))
+        let smask = pool.add(.Stream(ContentWriter.image(width: mask.width, height: mask.height, space: "DeviceGray", data: samples, smask: none)))
         let image = pool.add(.Stream(ContentWriter.image(width: 1, height: 1, space: "DeviceRGB", data: colour, smask: smask)))
         usesTransparency = true
         let before = wanted.fill
@@ -399,25 +404,10 @@ extension ContentWriter {
 
     // ---- Numbers as objects -------------------------------------------------
 
-    // A number as an object: an integer where it is whole, otherwise the
-    // real of its shortest F32 digits, so that 0.1 is written 0.1 and not
-    // as the F64 nearest the F32.
-    static fn real(_ value: F32) -> CosObject {
-        if value == value.rounded(.TowardZero) && value >= -2147483648.0 && value < 2147483648.0 {
-            return .Integer(value as I64)
-        }
-
-        if let parsed = try? F64.parse("\(value)") {
-            return .Real(parsed)
-        }
-
-        return .Real(F64(value))
-    }
-
     static fn reals(_ values: F32[:]) -> CosArray {
         var array = CosArray()
         for value in values {
-            array.append(ContentWriter.real(value))
+            array.append(.real(value))
         }
 
         return array

@@ -32,7 +32,8 @@ public final class ContentMarking {
     /// artifact it was made under and its place in the order of drawing.
     public private(set) var marks: (owner: Int, order: Int)[] = []
 
-    // The numbered headings, in order, and where each was first drawn; and
+    // The numbered headings, in order, and where each is on the page it was
+    // first drawn on; and
     // the heading an element is, or is in.
     var headings: SemanticTreeNode[] = []
     var places: OutlineItem?[] = []
@@ -89,9 +90,16 @@ public final class ContentMarking {
 
     /// Drawing of the owner begins, which covers the area of the page.
     public fn begin(_ owner: Int, covering area: RectF, in content: ContentWriter) throws {
-        if let heading = headingOf[owner], places[heading] == none {
+        if let heading = headingOf[owner] {
             let node = headings[heading]
-            places[heading] = OutlineItem(level: node.type.headingLevel ?? 1, title: node.alt ?? "", page: page!, left: area.minX, top: height - area.minY)
+            let known = places[heading]
+            // Every piece of it on its first page counts, however it is cut
+            // into sequences.
+            if known == none || known!.page == page! {
+                let left = known.map { $0.left.minimum(area.minX) } ?? area.minX
+                let top = known.map { $0.top.maximum(height - area.minY) } ?? height - area.minY
+                places[heading] = OutlineItem(level: node.type.headingLevel ?? 1, title: node.alt ?? "", page: page!, left: left, top: top)
+            }
         }
 
         guard let elements = tree else {
@@ -103,10 +111,10 @@ public final class ContentMarking {
             if kind == .Background {
                 // Table 330 requires it.
                 properties?.set(.BBox, .Array(CosArray([
-                    LinkAnnotation.number(area.minX),
-                    LinkAnnotation.number(height - area.maxY),
-                    LinkAnnotation.number(area.maxX),
-                    LinkAnnotation.number(height - area.minY),
+                    .real(area.minX),
+                    .real(height - area.maxY),
+                    .real(area.maxX),
+                    .real(height - area.minY),
                 ])))
             }
 

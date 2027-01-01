@@ -1,7 +1,7 @@
 module Pdf.Svg
 
 import Pdf.Layout
-import Sable.Drawing.{ SvgDocument, SvgLength }
+import Sable.Drawing.{ SvgDocument, SvgError, SvgLength }
 import Sable.IO
 import Sable.Text
 
@@ -27,9 +27,6 @@ import Sable.Text
 /// ```
 @immutable
 public final class SvgImage: Sendable {
-    /// What is said of text that is no SVG.
-    package static let undecodable = "Cannot decode the provided SVG image."
-
     /// The document parsed.
     package let document: SvgDocument
 
@@ -41,27 +38,44 @@ public final class SvgImage: Sendable {
 
     static let next = Atomic<U64>(1)
 
-    init(bytes: U8[], folder: FilePath? = none) throws(DocumentError) {
+    init(_ document: SvgDocument, folder: FilePath?) {
         id = SvgImage.next.add(1)
         self.folder = folder
+        self.document = document
+    }
+
+    // What is said of an SVG that cannot be read, of the file if it is of one.
+    package static fn message(of error: SvgError, file: String? = none) -> String {
+        let named = file.map { " '\($0)'" } ?? ""
+        return "Cannot decode the provided SVG image\(named): \(error.description())"
+    }
+
+    /// The SVG of a text. One that is no SVG is an error that begins with
+    /// "Cannot decode the provided SVG image" and says what is wrong in it.
+    public static fn fromText(_ svg: String) throws(DocumentError) -> SvgImage {
         do {
-            document = try .parse(bytes: bytes)
+            return try parsed(svg.utf8Bytes())
         } catch {
-            throw .Compose(message: SvgImage.undecodable)
+            throw .Compose(message: message(of: error))
         }
     }
 
-    /// The SVG of a text. One that is no SVG is an error, "Cannot decode the
-    /// provided SVG image."
-    public static fn fromText(_ svg: String) throws(DocumentError) -> SvgImage {
-        return try SvgImage(bytes: svg.utf8Bytes())
+    // The SVG of the bytes, or what the parser says of them.
+    package static fn parsed(_ bytes: U8[], folder: FilePath? = none) throws(SvgError) -> SvgImage {
+        return SvgImage(try SvgDocument.parse(bytes: bytes), folder: folder)
     }
 
     /// The SVG of a file, looked for from the current directory and then from
     /// the application's. The pictures it names are looked for beside it first.
+    /// One that is no SVG is an error that names it.
     public static fn fromFile(_ path: some PathLike) throws(DocumentError) -> SvgImage {
         let file = try Image.find("\(path.filePath)")
-        return try SvgImage(bytes: try Image.read(file), folder: file.parent)
+        let bytes = try Image.read(file)
+        do {
+            return try parsed(bytes, folder: file.parent)
+        } catch {
+            throw .Compose(message: message(of: error, file: "\(path.filePath)"))
+        }
     }
 
     /// Its width over its height, 0 where it has no proportions of its own:

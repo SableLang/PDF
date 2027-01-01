@@ -19,7 +19,7 @@ sable bench TablesBench
 
 | Benchmark | What it measures |
 |---|---|
-| `canvas-record` | recording a page of 331 commands, and that it allocates nothing |
+| `canvas-record` | recording a page of 331 commands into a canvas of its own |
 | `text-massive` | a book of 170 KB as one text: breaking its paragraphs into lines, and paging it |
 | `text-many` | the same book with a text for each of its lines, in a column: what an element costs |
 | `images` | three photographs of 1500 × 2000 pixels at three sizes: decoding, resampling, encoding; and one of 4000 × 3000 drawn 5 × 4 cm large |

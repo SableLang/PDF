@@ -12,6 +12,7 @@ import Sable.Math.Geometry
 import Sable.IO
 import Anbu.Draw.{ DrawRecorder, DrawList, FontHandle, ImageHandle, ImageTable, PositionedGlyph }
 import Anbu.Draw as Draw
+import Anbu.Text.{ FontSynthesis }
 import Pdf.Cos
 import Pdf.Fonts.{ EmbeddedGlyph }
 import Pdf.Content
@@ -1010,4 +1011,35 @@ fn theTextOfAHiddenGlyphIsTheNextOnesOfItsCluster() {
     let text = String.fromUtf8Lossy(try! content.finish())
     expect(fonts.asked == ["x", "\u{E123}\u{301}", "y"])
     expect(text.contains("/Span<</ActualText<FEFFE1230301>>>BDC[<0042>]TJ EMC"), text)
+}
+
+// ---- Synthetic bold and italic (#367) ---------------------------------------------
+
+@test
+fn aSlantIsInTheTextMatrixAndABoldIsStroked() throws {
+    fn shown(_ synthesis: FontSynthesis, _ paint: Paint = .Solid(.red)) -> String {
+        let page = canvas()
+        var glyphs = run("AB".asSubstring, clusters: [0, 1], ids: [65, 66], font: FontHandle(1, synthesis: synthesis))
+        glyphs.paint = paint
+        page.drawGlyphRun(glyphs)
+        page.drawRectangle(at: .zero, size: SizeF(width: 5, height: 5), paint: CanvasPaint(color: .blue))
+        let writer = CosWriter(sink: MemoryStream())
+        let content = ContentWriter()
+        let back = PdfBackEnd(writer: writer, fonts: fakeFonts(writer))
+        for layer in page.snapshot().layers {
+            try! back.replay(layer.list, into: content, page: SizeF(width: 200, height: 100))
+        }
+
+        return String.fromUtf8Lossy(try! content.finish())
+    }
+
+    let plain = shown(.plain)
+    expect(plain.contains("1 0 0 -1 ") && !plain.contains(" Tr"), plain)
+    let slanted = shown(FontSynthesis(slant: 45))
+    expect(slanted.contains("1 0 1 -1 ") || slanted.contains("1 0 0.99999994 -1 "), slanted)
+    let bold = shown(FontSynthesis(thickens: true))
+    expect(bold.contains("2 Tr") && bold.contains("1 0 0 rg") && bold.contains("1 0 0 RG") && bold.contains(" w"), bold)
+    let blend = Paint.Linear(LinearGradient(from: .zero, to: PointF(x: 50, y: 0), stops: [GradientStop(0, .red), GradientStop(1, .blue)]))
+    let painted = shown(FontSynthesis(thickens: true), blend)
+    expect(painted.contains("2 Tr") && painted.contains(" scn") && painted.contains(" SCN"), painted)
 }

@@ -5,8 +5,8 @@ import Pdf.Cos
 import Sable.Drawing
 
 /// Why a font could not be embedded: what Sable's font reader threw making
-/// its subset or outlining a glyph, or what the writer threw, carried
-/// unchanged.
+/// its subset or outlining a glyph, with the font's PostScript name, or what
+/// the writer threw, each carried unchanged.
 ///
 /// ```sable
 /// import Pdf.Cos
@@ -16,10 +16,10 @@ import Sable.Drawing
 /// ```
 public union FontEmbedError: Error {
     /// What reading or subsetting the font threw.
-    Font(FontError)
+    Font(FontError, name: String)
 
     /// What writing a Type 3 font's glyph threw.
-    Content(ContentError)
+    Content(ContentError, name: String)
 
     /// What writing the font's objects threw.
     Cos(CosError)
@@ -27,9 +27,9 @@ public union FontEmbedError: Error {
     /// What went wrong, in a sentence.
     public fn description() -> String {
         return match self {
-            case .Font(let error)    => error.description()
-            case .Content(let error) => error.description()
-            case .Cos(let error)     => error.description()
+            case .Font(let error, let name)    => "The font '\(name)' cannot be embedded: \(error.description())"
+            case .Content(let error, let name) => "The font '\(name)' cannot be embedded: \(error.description())"
+            case .Cos(let error)               => error.description()
         }
     }
 }

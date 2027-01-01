@@ -437,22 +437,6 @@ fn theSameCallsGiveTheSameSnapshot() {
     expect(first.list == second.list)
 }
 
-@test
-fn restartForgetsThePageAndKeepsTheLayers() {
-    let canvas = page()
-    canvas.semanticNodeId = 3
-    canvas.zIndex = 4
-    square(canvas)
-    _ = canvas.snapshot()
-    canvas.restart()
-    expect(canvas.semanticNodeId == 0 && canvas.zIndex == 0)
-    canvas.zIndex = 0
-    square(canvas)
-    let page = canvas.snapshot()
-    // The layer of 4 is not used on this page, and is not on it.
-    expect(page.layers.count == 1 && page.layers[0].list.count == 1)
-}
-
 // ---- What is recorded ---------------------------------------------------------
 
 @test
@@ -670,8 +654,7 @@ let glyphs: PositionedGlyph[] = [
 /// A page of what elements draw most, 30 rows of it: a background, a
 /// hairline, a run of glyphs, an icon and a shadow, under a clip and a
 /// transform, in a structure element each, a footer in a layer of its own.
-/// What benches/canvas-record records, and what must allocate nothing once
-/// the canvas has its room.
+/// What benches/canvas-record records.
 fn mixed(_ canvas: RecordingCanvas) {
     let fill = CanvasPaint(color: .rgb(hex: 0xEEEEEE))
     let hairline = CanvasPaint(color: .rgb(hex: 0x999999), strokeWidth: 0.5)
@@ -706,19 +689,20 @@ fn mixedPage() -> PageSnapshot {
     return canvas.snapshot()
 }
 
+// What a page allocates is the room of its lists, which doubles as it is used
+// up, and nothing for each command.
 @test
-fn recordingAMixedPageAllocatesNothingOnceReserved() {
-    let canvas = RecordingCanvas(width: 595, height: 842)
-    canvas.reserve(commands: 512)
-    // The first page is what the room is for; the second is measured.
-    mixed(canvas)
-    canvas.restart()
+fn recordingAllocatesNothingForACommand() {
     let before = Runtime.allocationCount()
-    mixed(canvas)
+    let page = mixedPage()
     let made = Runtime.allocationCount() - before
-    expect(made == 0, "recording a page allocated \(made) time(s)")
-    let page = canvas.snapshot()
     expect(page.layers.count == 2 && page.layers[0].list.count == 30 * 11)
+    expect(made < 120, "recording a page of 331 commands allocated \(made) times")
+}
+
+@test
+fn theOverflowIsInTheRedOfThePalette() {
+    expect(RecordingCanvas.overflowColor == Colors.Red.medium)
 }
 
 // Everything a page holds, said as text: a list is not Sendable, and its

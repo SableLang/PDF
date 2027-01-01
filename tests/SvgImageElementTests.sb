@@ -64,7 +64,10 @@ fn aDynamicOneMayBeNothingOrWrong() {
     let nothing = DynamicSvgImage { _ in none }
     expect(drawn(nothing, 10, 10).isEmpty && nothing.pageContext.failure == none)
     let wrong = DynamicSvgImage { _ in "no svg" }
-    expect(drawn(wrong, 10, 10).isEmpty && wrong.pageContext.failure!.description() == "Cannot decode the provided SVG image.")
+    expect(drawn(wrong, 10, 10).isEmpty)
+    let failure = wrong.pageContext.failure!
+    let reason = failure.source!.description()
+    expect(failure.description() == "Cannot decode the provided SVG image: \(reason)" && !reason.contains("Cannot decode"))
 }
 
 @test
@@ -105,6 +108,6 @@ fn whatIsWrongIsRecorded() {
     }
 
     expect(messages("") == ["SVG content cannot be null or empty."])
-    expect(messages("no svg") == ["Cannot decode the provided SVG image."])
+    expect(messages("no svg")[0].hasPrefix("Cannot decode the provided SVG image: "))
     expect(messages("nowhere.SVG")[0].contains("nowhere.SVG"))
 }

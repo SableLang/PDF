@@ -187,7 +187,7 @@ public union PdfFunction: Sendable {
                 dictionary.set(.Domain, .Array(PdfFunction.numbers([0, 1])))
                 dictionary.set(CosName("C0"), .Array(PdfFunction.numbers(c0)))
                 dictionary.set(CosName("C1"), .Array(PdfFunction.numbers(c1)))
-                dictionary.set(.N, PdfFunction.number(exponent))
+                dictionary.set(.N, .real(exponent))
             }
             case .Stitching(let from, let to, let functions, let bounds, let encode) => {
                 var references = CosArray()
@@ -411,10 +411,6 @@ public union PdfFunction: Sendable {
         }
 
         return [ContentWriter.unit(color.r), ContentWriter.unit(color.g), ContentWriter.unit(color.b)]
-    }
-
-    static fn number(_ value: F32) -> CosObject {
-        return ContentWriter.real(value)
     }
 
     static fn numbers(_ values: F32[:]) -> CosArray {

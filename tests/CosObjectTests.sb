@@ -41,6 +41,19 @@ fn theAccessorsGiveTheValues() {
 }
 
 @test
+fn aNumberOf32BitsHasItsShortestDigits() {
+    expect(CosObject.real(0.1) == .Real(0.1) && CosObject.real(-2.3) == .Real(-2.3))
+    expect(CosObject.real(7) == .Integer(7) && CosObject.real(-2147483648) == .Integer(-2147483648))
+    expect(CosObject.real(2147483648) == .Real(2147483600))
+    guard case .Real(let nothing) = CosObject.real(.nan) else {
+        fail("NaN is no real")
+        return
+    }
+
+    expect(nothing.isNaN)
+}
+
+@test
 fn numbersAreIntegersOnlyWhenWholeAndWithin32Bits() {
     expect(CosObject.number(3) == .Integer(3))
     expect(CosObject.number(-2147483648) == .Integer(-2147483648))

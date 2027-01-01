@@ -94,7 +94,7 @@ fn thePredicateRunsInBothPasses() {
         return true
     }
 
-    _ = try! DocumentGenerator.renderDocument(root, to: DiscardDocumentCanvas())
+    _ = try! DocumentGenerator.renderDocument(root, to: TrackingDocumentCanvas(kind: .Discard))
     expect(calls.count >= 2)
 }
 
@@ -139,7 +139,7 @@ fn theSamePagesWithTheLayoutCache() {
 
     var options = GenerationOptions()
     options.enableCaching = true
-    let context = try! DocumentGenerator.renderDocument(root, to: DiscardDocumentCanvas(), options: options)
+    let context = try! DocumentGenerator.renderDocument(root, to: TrackingDocumentCanvas(kind: .Discard), options: options)
     expect(context.documentLength == 2)
     // Hidden in the first pass, it is drawn once on each page of the second.
     expect(header.drawn.count == 2)

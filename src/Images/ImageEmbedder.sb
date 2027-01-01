@@ -348,28 +348,27 @@ public final class ImageEmbedder {
         return embedded
     }
 
-    /// The colour where the coverage is full, and nothing where there is none
-    /// (a blurred shadow): an image of one pixel of it, whose soft mask is the
-    /// coverage scaled by the colour's alpha (11.6.5.3).
+    /// The colour seen as far as the mask lets it (a blurred shadow): an image
+    /// of one pixel of it, whose soft mask is the mask (11.6.5.3). The
+    /// colour's alpha is not looked at.
     ///
     /// ```sable
     /// let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions())
-    /// let coverage = Image<L8>(width: 30, height: 20, fill: L8(value: 128))
-    /// let image = try! ImageEmbedder().embed(coverage: coverage, color: Color.black, into: writer)
+    /// let mask = Image<L8>(width: 30, height: 20, fill: L8(value: 128))
+    /// let image = try! ImageEmbedder().embed(color: Color.black, mask: mask, into: writer)
     /// assert(image.width == 1 && image.height == 1 && image.softMask != none)
     /// ```
-    public fn embed<W: Writer>(coverage: Image<L8>, color: Color, into writer: CosWriter<W>) throws(ImageXObjectError) -> EmbeddedImage {
-        if coverage.width <= 0 || coverage.height <= 0 {
-            throw .Invalid(what: "a coverage of \(coverage.width) by \(coverage.height) pixels")
+    public fn embed<W: Writer>(color: Color, mask: Image<L8>, into writer: CosWriter<W>) throws(ImageXObjectError) -> EmbeddedImage {
+        if mask.width <= 0 || mask.height <= 0 {
+            throw .Invalid(what: "a mask of \(mask.width) by \(mask.height) pixels")
         }
 
-        try check(width: coverage.width, height: coverage.height, bytesPerPixel: 1)
-        let alpha = color.a < 1 ? (color.a > 0 ? color.a : 0) : 1
-        var mask: U8[] = []
-        mask.reserveCapacity(coverage.width * coverage.height)
-        for y in 0..<coverage.height {
-            for covered in coverage.row(y) {
-                mask.append(alpha >= 1 ? covered.value : U8((F32(covered.value) * alpha).rounded(.ToNearestOrAwayFromZero)))
+        try check(width: mask.width, height: mask.height, bytesPerPixel: 1)
+        var alpha: U8[] = []
+        alpha.reserveCapacity(mask.width * mask.height)
+        for y in 0..<mask.height {
+            for value in mask.row(y) {
+                alpha.append(value.value)
             }
         }
 
@@ -377,15 +376,15 @@ public final class ImageEmbedder {
         let samples = [sample.r, sample.g, sample.b]
         var key = Sha256()
         key.update([0x43])
-        key.update(ImageEmbedder.integers([coverage.width, coverage.height]))
+        key.update(ImageEmbedder.integers([mask.width, mask.height]))
         key.update(samples)
-        key.update(mask)
+        key.update(alpha)
         let digest = key.finalize()
         if let known = images[digest] {
             return known
         }
 
-        let maskReference = try writeSamples(ImageXObject(width: coverage.width, height: coverage.height, colorSpace: .DeviceGray), mask, into: writer)
+        let maskReference = try writeSamples(ImageXObject(width: mask.width, height: mask.height, colorSpace: .DeviceGray), alpha, into: writer)
         let reference = try writeSamples(ImageXObject(width: 1, height: 1, colorSpace: .DeviceRgb, softMask: maskReference), samples, into: writer)
         let embedded = EmbeddedImage(reference: reference, softMask: maskReference, width: 1, height: 1)
         imageCount += 1

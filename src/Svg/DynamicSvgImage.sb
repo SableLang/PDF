@@ -1,6 +1,7 @@
 module Pdf.Svg
 
 import Pdf.Layout
+import Sable.Text
 import Pdf.Text.{ DocumentFonts, TextStyle, TextStyleAware }
 
 /// An SVG made for the space it gets, all there is. Its source is called once
@@ -76,9 +77,9 @@ package final class DynamicSvgImage: Element, Stateful, PageContextAware, ImageA
         var image: SvgImage? = none
         if let text = source(available) {
             do {
-                image = try .fromText(text)
+                image = try .parsed(text.utf8Bytes())
             } catch {
-                pageContext.fail(.Drawing(message: SvgImage.undecodable, cause: error))
+                pageContext.fail(.Drawing(message: SvgImage.message(of: error), cause: error))
             }
         }
 

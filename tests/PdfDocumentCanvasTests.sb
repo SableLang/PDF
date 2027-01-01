@@ -17,6 +17,7 @@ import Anbu.Draw.{ DrawRecorder, FontHandle, ImageHandle, ImageTable, Positioned
 import Pdf.Cos
 import Pdf.Content
 import Pdf.Canvas
+import Pdf.Tagging.{ SemanticTreeNode }
 import Pdf.Conformance.{ ConformanceProfile }
 import Pdf.Testing
 import Sable.Text
@@ -472,7 +473,6 @@ fn aSectionMarkIsNoAnnotation() {
     expect(CanvasMark.Section(name: "a", position: PointF.zero).link == none)
     let link = CanvasMark.SectionLink(area: RectF(x: 0, y: 0, width: 1, height: 1), corners: [], name: "a", description: "to a").link!.dictionary(on: ObjectReference(number: 1), height: 10)
     expect(link.get(CosName("Contents"))!.stringValue!.textValue == "to a")
-    expect(PdfDocumentCanvas<MemoryStream>.destination(page: ObjectReference(number: 2), at: PointF(x: 0.5, y: 1.25), height: 10) == .Array(CosArray([.Reference(ObjectReference(number: 2)), .name("XYZ"), .Real(0.5), .Real(8.75), .Null])))
 }
 
 // ---- Beside another renderer ---------------------------------------------------
@@ -624,4 +624,61 @@ fn afterAPageThatFailsTheDocumentEndsWithNothingMore() {
     let written = pdf.sink.bytes.count
     try! pdf.endDocument()
     expect(pdf.sink.bytes.count == written && pdf.pageCount == 1)
+}
+
+@test
+fn aBlurredShadowGivesThePageAGroup() {
+    let pdf = PdfDocumentCanvas(sink: MemoryStream(), options: PdfDocumentOptions(compress: false))
+    pdf.beginPage(size: SizeF(width: 100, height: 100))
+    pdf.drawingCanvas.drawShadow(BoxShadow(box: RectF(x: 10, y: 10, width: 30, height: 20), color: .black, blur: 3))
+    try! pdf.endPage()
+    try! pdf.endDocument()
+    expect((try! CosDocument.parse(pdf.sink.bytes)).pages[0].dictionary.contains(CosName("Group")))
+}
+
+// What a canvas is not given the pixels or the font of is left out and counted,
+// under the same names on each (#373).
+@test
+fn whatIsSkippedIsCountedOnEveryCanvas() {
+    fn draw(_ document: any DocumentCanvas) {
+        document.beginDocument()
+        document.beginPage(size: SizeF(width: 50, height: 50))
+        let canvas = document.drawingCanvas
+        canvas.drawImage(ImageHandle(99, width: 4, height: 4), size: SizeF(width: 10, height: 10))
+        canvas.drawGlyphRun(CanvasGlyphRun(font: FontHandle(9), size: 10, glyphs: [PositionedGlyph(id: 3, at: PointF(x: 0, y: 10))], paint: .Solid(.black)))
+        try! document.endPage()
+        try! document.endDocument()
+    }
+
+    let pdf = PdfDocumentCanvas(sink: MemoryStream())
+    expect(pdf.skippedImages == 0 && pdf.skippedGlyphRuns == 0)
+    draw(pdf)
+    expect(pdf.skippedImages == 1 && pdf.skippedGlyphRuns == 1)
+    let image = ImageDocumentCanvas()
+    draw(image)
+    expect(image.skippedImages == 1 && image.skippedGlyphRuns == 1)
+    let svg = SvgDocumentCanvas()
+    draw(svg)
+    expect(svg.skippedImages == 1 && svg.skippedGlyphRuns == 1)
+}
+
+@test
+fn aLaterStructureTakesThePlaceOfTheOneBefore() {
+    fn heading(_ title: String) -> SemanticTreeNode {
+        let root = SemanticTreeNode(1, .Document)
+        root.addChild(SemanticTreeNode(2, .H1, alt: title))
+        return root
+    }
+
+    let document = PdfDocumentCanvas(sink: MemoryStream(), options: PdfDocumentOptions(compress: false))
+    try! document.setSemanticTree(heading("First"), isTagged: false)
+    try! document.setSemanticTree(heading("Second"), isTagged: false)
+    document.beginPage(size: SizeF(width: 50, height: 50))
+    var drawing = document.drawingCanvas
+    drawing.semanticNodeId = 2
+    drawing.drawRectangle(at: .zero, size: SizeF(width: 5, height: 5), paint: CanvasPaint(color: .red))
+    try! document.endPage()
+    try! document.endDocument()
+    let file = String.fromUtf8Lossy(document.sink.bytes)
+    expect(!file.contains("/Title(First)") && file.contains("/Title(Second)"))
 }

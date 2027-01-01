@@ -18,7 +18,10 @@ import Anbu.Draw.{ DrawRecorder, ImageResolver, SvgBackEnd }
 ///   size, as in the other back ends.
 /// - Ids begin with `p` and the page's number, so that the pages of a document
 ///   may be put in one HTML page.
-/// - Links, sections and semantic nodes write nothing.
+/// - Links and sections write nothing.
+/// - An image whose pixels cannot be found and a glyph run whose font the
+///   canvas does not have are left out, and counted in `skippedImages` and
+///   `skippedGlyphRuns`.
 ///
 /// ```sable
 /// let document = SvgDocumentCanvas()
@@ -38,24 +41,26 @@ public final class SvgDocumentCanvas: DocumentCanvas {
     public private(set) var pages: String[]
 
     var backEnd: SvgBackEnd
-    let proxy: ProxyCanvas
-    var recording: RecordingCanvas?
-    var size: SizeF
+    let recorder: PageRecorder
 
     /// A canvas that resolves images through the resolver.
     public init(images: (any ImageResolver)? = none, fonts: FontTable = FontTable()) {
         self.fonts = fonts
         self.pages = []
         self.backEnd = SvgBackEnd()
-        self.proxy = ProxyCanvas(target: TrackingCanvas(kind: .Discard))
-        self.recording = none
-        self.size = .zero
+        self.recorder = PageRecorder()
         backEnd.images = images
     }
 
     /// The canvas the elements draw into: one for the whole document,
     /// pointed at each page's recorder in turn.
-    public var drawingCanvas: any DrawingCanvas => proxy
+    public var drawingCanvas: any DrawingCanvas => recorder.canvas
+
+    /// How many glyph runs were left out, as their font is not in `fonts`.
+    public var skippedGlyphRuns: Int => backEnd.skippedGlyphRuns
+
+    /// How many images were left out, as their pixels could not be found.
+    public var skippedImages: Int => backEnd.skippedImages
 
     public fn beginDocument() { }
 
@@ -64,19 +69,12 @@ public final class SvgDocumentCanvas: DocumentCanvas {
     /// A page of the size begun: the drawing canvas points at a fresh
     /// recorder of it, at Z index 0.
     public fn beginPage(size: SizeF) {
-        self.size = size
-        let page = RecordingCanvas(width: size.width, height: size.height)
-        page.zIndex = 0
-        recording = page
-        proxy.target = page
+        recorder.begin(size: size)
     }
 
     /// The page written and kept.
     public fn endPage() throws {
-        // Ending a page that was not begun traps.
-        let page = recording!
-        recording = none
-        proxy.target = TrackingCanvas(kind: .Discard)
+        let snapshot = recorder.end()
         // Fonts are added as pages are laid out.
         if backEnd.fonts.count != fonts.fonts.count {
             backEnd.fonts = fonts.fonts
@@ -88,8 +86,7 @@ public final class SvgDocumentCanvas: DocumentCanvas {
         // Each layer is played by itself: a list of them all would have its
         // own handles for the images and the fonts of an SVG in one.
         let end = "</svg>"
-        var text = backEnd.render(DrawRecorder().list, width: size.width, height: size.height).trimmingSuffix(end)
-        let snapshot = page.snapshot()
+        var text = backEnd.render(DrawRecorder().list, width: recorder.size.width, height: recorder.size.height).trimmingSuffix(end)
         for layer in snapshot.layers {
             backEnd.write(layer.list, into: &text)
         }

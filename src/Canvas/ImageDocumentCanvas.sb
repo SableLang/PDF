@@ -52,9 +52,7 @@ public final class ImageDocumentCanvas: DocumentCanvas {
     /// Each page drawn so far, encoded, in order.
     public private(set) var images: U8[][]
 
-    let proxy: ProxyCanvas
-    var recording: RecordingCanvas?
-    var size: SizeF
+    let recorder: PageRecorder
 
     /// A canvas drawing at the resolution, encoding each page with `encode`
     /// (PNG by default). The resolution must be above 0 and finite: a page
@@ -74,14 +72,18 @@ public final class ImageDocumentCanvas: DocumentCanvas {
         self.fonts = fonts
         self.backEnd = RasterBackEnd(images: images)
         self.images = []
-        self.proxy = ProxyCanvas(target: TrackingCanvas(kind: .Discard))
-        self.recording = none
-        self.size = .zero
+        self.recorder = PageRecorder()
     }
 
     /// The canvas the elements draw into: one for the whole document,
     /// pointed at each page's recorder in turn.
-    public var drawingCanvas: any DrawingCanvas => proxy
+    public var drawingCanvas: any DrawingCanvas => recorder.canvas
+
+    /// How many glyph runs were left out, as their font is not in `fonts`.
+    public var skippedGlyphRuns: Int => backEnd.skippedGlyphRuns
+
+    /// How many images were left out, as their pixels could not be found.
+    public var skippedImages: Int => backEnd.skippedImages
 
     public fn beginDocument() { }
 
@@ -90,19 +92,13 @@ public final class ImageDocumentCanvas: DocumentCanvas {
     /// A page of the size begun: the drawing canvas points at a fresh
     /// recorder of it, at Z index 0.
     public fn beginPage(size: SizeF) {
-        self.size = size
-        let page = RecordingCanvas(width: size.width, height: size.height)
-        page.zIndex = 0
-        recording = page
-        proxy.target = page
+        recorder.begin(size: size)
     }
 
     /// The page drawn, encoded and kept.
     public fn endPage() throws {
-        // Ending a page that was not begun traps.
-        let page = recording!
-        recording = none
-        proxy.target = TrackingCanvas(kind: .Discard)
+        let snapshot = recorder.end()
+        let size = recorder.size
         let background = transparentBackground ? .transparent : Color.white
         // Fonts are added as pages are laid out.
         if backEnd.fonts.count != fonts.fonts.count {
@@ -114,7 +110,6 @@ public final class ImageDocumentCanvas: DocumentCanvas {
             throw ImageError.TooLarge(width: side.width, height: side.height)
         }
 
-        let snapshot = page.snapshot()
         let pixels = try backEnd.render(snapshot, size: size, dpi: rasterDpi, background: background)
         (backEnd.images as? DocumentImages)?.written(snapshot)
         images.append(encode(pixels))
