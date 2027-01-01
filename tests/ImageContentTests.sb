@@ -1,0 +1,32 @@
+module ImageContentTests
+
+// ImageContent: whether every pixel of an image is grey, and opaque.
+
+import Sable.Testing
+import Sable.Drawing
+import Pdf.Images
+
+// Pixels of the one kind but for the last.
+fn content(_ most: Rgba8, _ last: Rgba8) -> (Bool, Bool) {
+    let content = ImageContent(Image(width: 5, height: 4) { x, y in x == 4 && y == 3 ? last : most })
+    return (content.isGrey, content.isOpaque)
+}
+
+@test
+fn onePixelDecides() {
+    let grey = Rgba8(r: 9, g: 9, b: 9)
+    let faded = Rgba8(r: 9, g: 9, b: 9, a: 254)
+    let coloured = Rgba8(r: 9, g: 9, b: 10)
+    let both = Rgba8(r: 8, g: 9, b: 9, a: 0)
+    expect(content(grey, grey) == (true, true))
+    expect(content(grey, faded) == (true, false) && content(faded, grey) == (true, false))
+    expect(content(grey, coloured) == (false, true) && content(coloured, grey) == (false, true))
+    expect(content(grey, both) == (false, false) && content(both, grey) == (false, false))
+    expect(content(coloured, faded) == (false, false))
+}
+
+@test
+fn otherPixelsAreLookedAtAsColours() {
+    let content = ImageContent(Image(width: 2, height: 2, fill: L8(value: 3)))
+    expect(content.isGrey && content.isOpaque)
+}

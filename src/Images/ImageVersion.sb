@@ -30,17 +30,19 @@ package final class ImageVersion: Sendable {
     /// Its colour profile, or no bytes.
     package let iccProfile: U8[]
 
-    let decoded: Mutex<Image<Rgba8>?>
+    let decoded: Mutex<DecodedImage?>
 
-    /// The image of the file. A header that cannot be read, and a JPEG of a
-    /// kind Sable does not decode, are refused.
+    /// The image of the file. A header that cannot be read, a JPEG of a kind
+    /// Sable does not decode, and an image past the limits are refused: a
+    /// JPEG by its own components, since it may be embedded undecoded, any
+    /// other by what its pixels would take.
     package init(_ encoded: U8[]) throws(ImageError) {
         let info = try ImageInfo.read(encoded)
         if info.width <= 0 || info.height <= 0 {
             throw .Corrupt("an image of \(info.width) by \(info.height) pixels")
         }
 
-        try ImageLimits().check(width: info.width, height: info.height, bytesPerPixel: 4)
+        try ImageLimits().check(width: info.width, height: info.height, bytesPerPixel: info.jpeg?.components ?? 4)
         if let jpeg = info.jpeg, !jpeg.decodable {
             throw .Unsupported("a JPEG of a kind that is not decoded")
         }
@@ -59,7 +61,7 @@ package final class ImageVersion: Sendable {
         self.encoded = encoded
         self.info = info
         self.iccProfile = iccProfile
-        decoded = Mutex(pixels)
+        decoded = Mutex(pixels.map { DecodedImage.Pixels($0) })
     }
 
     /// Its size as shown, its EXIF orientation applied.
@@ -71,30 +73,71 @@ package final class ImageVersion: Sendable {
     }
 
     /// Whether its pixels are in memory.
-    package var holdsPixels: Bool => decoded.withLock { $0 != none }
+    package var holdsPixels: Bool {
+        get {
+            return decoded.withLock { known in
+                if case .Some(.Pixels(_)) = known {
+                    return true
+                }
+
+                return false
+            }
+        }
+    }
+
+    /// Whether it was decoded and could not be, which it is not again.
+    package var isBroken: Bool {
+        get {
+            return decoded.withLock { known in
+                if case .Some(.Broken(_)) = known {
+                    return true
+                }
+
+                return false
+            }
+        }
+    }
 
     /// Its pixels as `pixels()` has them, for a use of them that is the only
     /// one: those in memory where they are, and otherwise decoded and not
     /// kept. A photograph is many times as large so as its file is.
     package fn passingPixels() throws(ImageError) -> Image<Rgba8> {
-        if let known = decoded.withLock({ $0 }) {
-            return known
-        }
-
-        return try .decode(encoded, limits: ImageLimits(), applyOrientation: true)
+        return try decoding(keeps: false)
     }
 
     /// Its pixels, upright: the first frame's of an animation. They are kept,
     /// for what draws them.
     package fn pixels() throws(ImageError) -> Image<Rgba8> {
-        return try decoded.withLock { (kept: inout Image<Rgba8>?) throws(ImageError) in
-            if let known = kept {
-                return known
+        return try decoding(keeps: true)
+    }
+
+    // What is wrong with it is kept either way.
+    fn decoding(keeps: Bool) throws(ImageError) -> Image<Rgba8> {
+        return try decoded.withLock { (known: inout DecodedImage?) throws(ImageError) in
+            if let kept = known {
+                match kept {
+                    case .Pixels(let image) => return image
+                    case .Broken(let error) => throw error
+                }
             }
 
-            let made: Image<Rgba8> = try .decode(encoded, limits: ImageLimits(), applyOrientation: true)
-            kept = made
-            return made
+            do {
+                let made: Image<Rgba8> = try .decode(encoded, limits: ImageLimits(), applyOrientation: true)
+                if keeps {
+                    known = .Pixels(made)
+                }
+
+                return made
+            } catch {
+                known = .Broken(error)
+                throw error
+            }
         }
     }
+}
+
+// What decoding an image gave.
+union DecodedImage: Sendable {
+    Pixels(Image<Rgba8>)
+    Broken(ImageError)
 }

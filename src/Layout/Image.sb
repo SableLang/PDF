@@ -50,8 +50,18 @@ public final class Image: Sendable {
         do {
             return Image(try ImageVersion(bytes))
         } catch {
-            throw .Compose(message: Image.undecodable)
+            throw .Compose(message: Image.message(of: error))
         }
+    }
+
+    /// What is said of an image that could not be used: its size where that is
+    /// more than is allowed, and otherwise that it cannot be decoded.
+    package static fn message(of error: ImageError) -> String {
+        if case .TooLarge(let width, let height) = error {
+            return "The provided image of \(width) by \(height) pixels is too large."
+        }
+
+        return Image.undecodable
     }
 
     /// The image of a file, looked for from the current directory and then

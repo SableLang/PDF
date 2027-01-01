@@ -64,16 +64,12 @@ public union ImageColorSpace: Sendable {
     /// The space as an image dictionary's `/ColorSpace` holds it.
     public var object: CosObject {
         get {
-            if case .IccBased(let profile, _) = self {
-                return .Array(CosArray([.name("ICCBased"), .Reference(profile)]))
-            }
-
             return match self {
-                case .DeviceGray          => .name("DeviceGray")
-                case .DeviceRgb           => .name("DeviceRGB")
-                case .DeviceCmyk          => .name("DeviceCMYK")
-                case .IccBased(_, _)      => .Null
-                case .Other(let space, _) => space
+                case .DeviceGray               => .name("DeviceGray")
+                case .DeviceRgb                => .name("DeviceRGB")
+                case .DeviceCmyk               => .name("DeviceCMYK")
+                case .IccBased(let profile, _) => .Array(CosArray([.name("ICCBased"), .Reference(profile)]))
+                case .Other(let space, _)      => space
             }
         }
     }
@@ -82,11 +78,15 @@ public union ImageColorSpace: Sendable {
     /// resolved through the resolver: a device space by its name or as a
     /// one-element array, an ICC profile by its `/N`, any other by its
     /// family. A name that is no colour space, an ICC profile whose `/N` is
-    /// not 1, 3 or 4, or a `/DeviceN` of no names is
+    /// not 1, 3 or 4, or a family without its parameters is
     /// `ImageXObjectError.Invalid`.
     public static fn read(_ object: CosObject, resolver: (any CosResolver)? = none) throws(ImageXObjectError) -> ImageColorSpace {
         let resolved = object.resolved(resolver)
         if let name = resolved.nameValue {
+            if let missing = ImageColorSpace.parameters(of: name.text) {
+                throw .Invalid(what: missing.what)
+            }
+
             return try .family(name)
         }
 
@@ -95,12 +95,16 @@ public union ImageColorSpace: Sendable {
         }
 
         let text = family.text
+        if let parameters = ImageColorSpace.parameters(of: text), array.count <= parameters.count {
+            throw .Invalid(what: parameters.what)
+        }
+
         if text == "ICCBased" {
-            guard array.count >= 2, let profile = array[1].referenceValue, let stream = array[1].resolved(resolver).streamValue else {
+            guard let profile = array[1].referenceValue, let stream = array[1].resolved(resolver).streamValue else {
                 throw .Invalid(what: "an /ICCBased colour space without its profile stream")
             }
 
-            let count = stream.dictionary.int(.N, resolver: resolver) ?? 0
+            let count = try ImageXObject.integer(.N, of: stream.dictionary, "an ICC profile", resolver: resolver)
             if count != 1 && count != 3 && count != 4 {
                 throw .Invalid(what: "an ICC profile whose /N is \(count), not 1, 3 or 4")
             }
@@ -109,7 +113,7 @@ public union ImageColorSpace: Sendable {
         }
 
         if text == "DeviceN" {
-            guard array.count >= 2, let names = array[1].resolved(resolver).arrayValue, !names.isEmpty else {
+            guard let names = array[1].resolved(resolver).arrayValue, !names.isEmpty else {
                 throw .Invalid(what: "a /DeviceN colour space without its names")
             }
 
@@ -125,6 +129,19 @@ public union ImageColorSpace: Sendable {
         }
 
         return try .family(family)
+    }
+
+    // How many elements the array of a family has after its name, at least,
+    // and what is said where they are not there; none for a family without.
+    static fn parameters(of family: String) -> (count: Int, what: String)? {
+        return match family {
+            case "ICCBased"                   => (count: 1, what: "an /ICCBased colour space without its profile stream")
+            case "DeviceN"                    => (count: 1, what: "a /DeviceN colour space without its names")
+            case "Indexed" | "I"              => (count: 3, what: "an /Indexed colour space without its base, its highest index and its colours")
+            case "Separation"                 => (count: 3, what: "a /Separation colour space without its name, its alternate space and its tint function")
+            case "CalGray" | "CalRGB" | "Lab" => (count: 1, what: "a /\(family) colour space without its dictionary")
+            case _                            => none
+        }
     }
 
     // A space named alone: a device one, by its name or its abbreviation

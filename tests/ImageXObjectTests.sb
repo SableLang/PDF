@@ -93,10 +93,13 @@ fn invalidDictionariesAreRefused() {
     let cases = [
         (notImage, "an image XObject's /Subtype is not /Image"),
         (dictionary([("Width", .Integer(0)), ("Height", .Integer(2)), space, bits]), "an image of 0 by 2 samples"),
-        (dictionary([("Width", .Integer(2)), space, bits]), "an image of 2 by 0 samples"),
+        (dictionary([("Width", .Integer(2)), space, bits]), "an image XObject with no /Height"),
+        (dictionary([("Width", .name("wide")), ("Height", .Integer(2)), space, bits]), "an image XObject whose /Width is no integer"),
+        (dictionary([("Width", .Integer(2)), ("Height", .Integer(0)), space, bits]), "an image of 2 by 0 samples"),
         (sized([bits]), "an image XObject with no /ColorSpace"),
         (sized([space, ("BitsPerComponent", .Integer(3))]), "an image of 3 bits a component"),
-        (sized([space]), "an image of 0 bits a component"),
+        (sized([space]), "an image XObject with no /BitsPerComponent"),
+        (sized([space, bits, ("Decode", .Integer(1))]), "a /Decode that is no array"),
         (sized([("ImageMask", .Boolean(true)), bits]), "an image of 8 bits a component"),
         (sized([space, bits, ("Decode", .Array(.numbers([0, 1])))]), "a /Decode of 2 numbers for 3 component(s)"),
         (sized([space, bits, ("Decode", .Array(CosArray([.name("x")])))]), "a /Decode entry that is not a number"),
@@ -174,4 +177,26 @@ fn aJpeg2000ImageMaySayAnyDepth() throws {
 
     expect(try ImageXObject.read(entries([("BitsPerComponent", .Integer(12))])).bitsPerComponent == 8)
     expect(try ImageXObject.read(entries([("Decode", .Array(.numbers([0.0, 1])))])).decode.isEmpty)
+}
+
+// The limit is of bytes, as the components and the depth make them.
+@test
+fn theBytesOfTheSamplesAreLimited() throws {
+    fn square(_ side: I64, _ entries: (String, CosObject)[]) -> CosDictionary {
+        var all: (String, CosObject)[] = [("Width", .Integer(side)), ("Height", .Integer(side))]
+        all.append(contentsOf: entries)
+        return dictionary(all)
+    }
+
+    let tight = ImageLimits(maximumBytes: 10000)
+    let error = expectThrows(ImageXObjectError.self) {
+        _ = try ImageXObject.read(square(100, [("ColorSpace", .name("DeviceRGB")), ("BitsPerComponent", .Integer(8))]), limits: tight)
+    }
+
+    expect(error?.description() == "an image of 100 by 100 samples is past the limits")
+    expect(try ImageXObject.read(square(200, [("ImageMask", .Boolean(true))]), limits: tight).sampleLength == 5000)
+    let wide = ImageLimits(maximumWidth: .max, maximumHeight: .max, maximumBytes: .max)
+    expect(expectThrows(ImageXObjectError.self) {
+        _ = try ImageXObject.read(square(.max, [("ColorSpace", .name("DeviceRGB")), ("BitsPerComponent", .Integer(16))]), limits: wide)
+    } != none)
 }

@@ -1,13 +1,16 @@
 module Pdf.Images
 
 import Pdf.Cos
+import Sable.Text
 
 /// What an ICC profile's 128-byte header says that an `/ICCBased` colour
 /// space needs (ISO 32000-2 8.6.5.5; ICC.1 7.2): the colour space of the
-/// data it describes, so its `/N` and `/Alternate`, and the version of the
-/// specification it follows, which ISO 19005-2 6.2.4.2 bounds at 4.
+/// data it describes, so its `/N` and `/Alternate`, its class and its size,
+/// and the version of the specification it follows, which ISO 19005-2
+/// 6.2.4.2 bounds at 4.
 ///
-/// Only the header is read: the profile is embedded as it is. Four bytes
+/// Only the header is read: the profile is embedded as it is. Its first four
+/// bytes are its size, and those at 12 its class, as `mntr`. Four bytes
 /// at 16 name the space, `GRAY`, `RGB ` or `CMYK` (every other is not one
 /// an image of 1, 3 or 4 components can be in); the major version is byte
 /// 8 and the minor its next byte's high nibble; the signature `acsp` is at
@@ -39,11 +42,22 @@ public struct IccProfileHeader: Sendable {
     /// The minor version.
     public let minorVersion: Int
 
-    /// The header of a profile for so many components, of the version.
-    public init(components: Int, majorVersion: Int, minorVersion: Int = 0) {
+    /// What it is a profile of, in the four letters of ICC.1 7.2.7: `scnr` an
+    /// input device, `mntr` a display, `prtr` an output device, `spac` a
+    /// colour space, or one an image cannot have.
+    public let deviceClass: String
+
+    /// How many bytes the whole profile says it has.
+    public let size: Int
+
+    /// The header of a profile for so many components, of the version, a
+    /// display's that is no more than a header unless it is said otherwise.
+    public init(components: Int, majorVersion: Int, minorVersion: Int = 0, deviceClass: String = "mntr", size: Int = 128) {
         self.components = components
         self.majorVersion = majorVersion
         self.minorVersion = minorVersion
+        self.deviceClass = deviceClass
+        self.size = size
     }
 
     /// The device space of the same components: the profile's `/Alternate`.
@@ -76,6 +90,17 @@ public struct IccProfileHeader: Sendable {
             return none
         }
 
-        return IccProfileHeader(components: components, majorVersion: profile[8] as Int, minorVersion: (profile[9] >> 4) as Int)
+        var size = 0
+        for byte in profile[0..<4] {
+            size = size << 8 | Int(byte)
+        }
+
+        return IccProfileHeader(
+            components: components,
+            majorVersion: profile[8] as Int,
+            minorVersion: (profile[9] >> 4) as Int,
+            deviceClass: .fromUtf8Lossy(profile[12..<16]),
+            size: size,
+        )
     }
 }

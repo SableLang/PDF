@@ -111,6 +111,7 @@ fn aProfileGoesWithACopyItFits() {
     fn profile(_ space: String) -> U8[] {
         var bytes = U8[](repeating: 0, count: 132)
         bytes[3] = 132
+        bytes.replaceSubrange(12..<16, with: "mntr".utf8.toArray())
         bytes[8] = 2
         bytes.replaceSubrange(16..<20, with: space.utf8.toArray())
         bytes.replaceSubrange(36..<40, with: "acsp".utf8.toArray())
@@ -132,4 +133,45 @@ fn aCopyLeavesTheOriginalWithoutPixels() {
     expect(!original.holdsPixels)
     let kept = try! original.pixels()
     expect(original.holdsPixels && (try! original.passingPixels()) == kept)
+}
+
+@test
+fn aBrokenImageIsDecodedOnce() {
+    for passing in [true, false] {
+        let version = try! ImageVersion(Qoi.encode(picture(60, 60))[0..<40].toArray())
+        expect(!version.isBroken)
+        var said: String[] = []
+        for _ in 0..<2 {
+            do {
+                _ = passing ? try version.passingPixels() : try version.pixels()
+                fail("a broken body was decoded")
+            } catch {
+                said.append("\(error)")
+            }
+
+            expect(version.isBroken && !version.holdsPixels)
+        }
+
+        expect(said.count == 2 && said[0] == said[1])
+    }
+}
+
+// A JPEG may be embedded as it is, its pixels never in memory (#234).
+@test
+fn aVeryLargeJpegIsRefusedOnlyWhereItsPixelsAreAsked() {
+    var jpeg = Jpeg.encode(Image(width: 8, height: 8, fill: L8(value: 90)))
+    // The height and the width in the frame header (ITU-T T.81 B.2.2).
+    let frame = (0..<jpeg.count - 1).first { jpeg[$0] == 0xFF && jpeg[$0 + 1] == 0xC0 }!
+    jpeg.replaceSubrange((frame + 5)..<(frame + 9), with: [0x42, 0x68, 0x42, 0x68])
+    let version = try! ImageVersion(jpeg)
+    expect(version.size == ImageSize(width: 17000, height: 17000))
+    do {
+        _ = try version.pixels()
+        fail("decoded")
+    } catch {
+        expect(error.description().contains("17000 by 17000"), error.description())
+    }
+
+    jpeg.replaceSubrange((frame + 5)..<(frame + 9), with: [0xFF, 0xFF, 0xFF, 0xFF])
+    expect(message { () throws(ImageError) in try ImageVersion(jpeg) } != "none")
 }

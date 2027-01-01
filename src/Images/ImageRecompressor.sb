@@ -23,25 +23,17 @@ package enum ImageRecompressor {
             pixels = pixels.resized(to: Size(width: size.width, height: size.height), filter: .Mitchell, space: .Srgb)
         }
 
-        var grey = true
-        var opaque = true
-        for y in 0..<pixels.height {
-            for pixel in pixels.row(y) {
-                grey = grey && pixel.r == pixel.g && pixel.g == pixel.b
-                opaque = opaque && pixel.a == 255
-            }
-        }
-
+        let content = ImageContent(pixels)
         // A profile of another space than the copy's is of no use to it.
         let components = IccProfileHeader.read(original.iccProfile)?.components
-        let profile = components == 3 || (components == 1 && grey) ? original.iccProfile : []
-        if !opaque {
+        let profile = components == 3 || (components == 1 && content.isGrey) ? original.iccProfile : []
+        if !content.isOpaque {
             let png = Png.encode(pixels)
             return ImageVersion(png, info: try ImageInfo.read(png), iccProfile: profile, pixels: pixels)
         }
 
         var jpeg: U8[] = []
-        if grey && components != 3 {
+        if content.isGrey && components != 3 {
             jpeg = Jpeg.encode(pixels.converted(to: L8.self), quality: quality.jpegQuality, subsampling: quality.jpegSubsampling, iccProfile: profile)
         } else {
             jpeg = Jpeg.encode(pixels.converted(to: Rgb8.self), quality: quality.jpegQuality, subsampling: quality.jpegSubsampling, iccProfile: profile)

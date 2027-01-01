@@ -9,6 +9,8 @@ import Pdf.Images
 
 fn profile(_ space: String, major: U8 = 2, minor: U8 = 0x40, signature: String = "acsp", count: Int = 128) -> U8[] {
     var data = U8[](repeating: 0, count: count)
+    data.replaceSubrange(0..<4, with: [0, 0, 1, 0x20])
+    data.replaceSubrange(12..<16, with: "prtr".utf8.toArray())
     data[8] = major
     data[9] = minor
     let name = space.utf8.toArray()
@@ -24,7 +26,7 @@ fn profile(_ space: String, major: U8 = 2, minor: U8 = 0x40, signature: String =
 @test(arguments: [("GRAY", 1), ("RGB ", 3), ("CMYK", 4)])
 fn theSpaceGivesTheComponents(_ space: String, _ components: Int) {
     let header = IccProfileHeader.read(profile(space))
-    expect(header == IccProfileHeader(components: components, majorVersion: 2, minorVersion: 4))
+    expect(header == IccProfileHeader(components: components, majorVersion: 2, minorVersion: 4, deviceClass: "prtr", size: 288))
     expect(header!.alternate == ImageColorSpace.device(components: components)!)
 }
 

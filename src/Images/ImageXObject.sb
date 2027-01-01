@@ -116,20 +116,21 @@ public struct ImageXObject: Sendable {
     /// `/BitsPerComponent` of 1, 2, 4, 8 or 16 (1 for a stencil mask), a
     /// `/Decode` of two numbers a component, and an `/SMask` that is a
     /// reference. Of a JPEG 2000 image the bits are taken as 8 and the
-    /// `/Decode` is passed over, whatever they are. Anything else is `ImageXObjectError.Invalid`, and a size
-    /// past the limits `ImageXObjectError.TooLarge`.
+    /// `/Decode` is passed over, whatever they are. Anything else is
+    /// `ImageXObjectError.Invalid`, and a size past the limits, its samples
+    /// counted in bytes, `ImageXObjectError.TooLarge`.
     public static fn read(_ dictionary: CosDictionary, resolver: (any CosResolver)? = none, limits: ImageLimits = ImageLimits()) throws(ImageXObjectError) -> ImageXObject {
         if dictionary.name(.Subtype, resolver: resolver)?.text != "Image" {
             throw .Invalid(what: "an image XObject's /Subtype is not /Image")
         }
 
-        let width = dictionary.int(.Width, resolver: resolver) ?? 0
-        let height = dictionary.int(.Height, resolver: resolver) ?? 0
+        let width = try integer(.Width, of: dictionary, "an image XObject", resolver: resolver)
+        let height = try integer(.Height, of: dictionary, "an image XObject", resolver: resolver)
         if width <= 0 || height <= 0 {
             throw .Invalid(what: "an image of \(width) by \(height) samples")
         }
 
-        if width > limits.maximumWidth || height > limits.maximumHeight || limits.maximumBytes / width < height {
+        if width > limits.maximumWidth || height > limits.maximumHeight {
             throw .TooLarge(what: "an image of \(width) by \(height) samples")
         }
 
@@ -147,9 +148,9 @@ public struct ImageXObject: Sendable {
         // The depth of JPEG 2000 is in its data, and what is said of it here
         // is not to be heeded (ISO 32000-2 Table 87); nor is its /Decode, but
         // for a mask (7.4.9).
-        var bits = dictionary.int(.BitsPerComponent, resolver: resolver) ?? (isMask ? 1 : 0)
-        if isJpx {
-            bits = isMask ? 1 : 8
+        var bits = isMask ? 1 : 8
+        if !isJpx && (!isMask || dictionary.contains(.BitsPerComponent)) {
+            bits = try integer(.BitsPerComponent, of: dictionary, "an image XObject", resolver: resolver)
         }
 
         if isMask ? bits != 1 : (bits != 1 && bits != 2 && bits != 4 && bits != 8 && bits != 16) {
@@ -157,7 +158,18 @@ public struct ImageXObject: Sendable {
         }
 
         var image = ImageXObject(width: width, height: height, colorSpace: space, bitsPerComponent: bits, isImageMask: isMask)
-        if !isJpx || isMask, let array = dictionary.array(CosName("Decode"), resolver: resolver) {
+        // A JPEG 2000 image says in its data how many components it has: it is
+        // taken to have one.
+        let sample = image.components.max(other: 1) * bits
+        if width > (Int.max - 7) / sample || limits.maximumBytes / ((width * sample + 7) / 8) < height {
+            throw .TooLarge(what: "an image of \(width) by \(height) samples")
+        }
+
+        if !isJpx || isMask, let given = dictionary.resolved(CosName("Decode"), resolver: resolver), given != .Null {
+            guard let array = given.arrayValue else {
+                throw .Invalid(what: "a /Decode that is no array")
+            }
+
             guard let values = array.numberValues(resolver: resolver) else {
                 throw .Invalid(what: "a /Decode entry that is not a number")
             }
@@ -215,6 +227,17 @@ public struct ImageXObject: Sendable {
         }
 
         return data
+    }
+
+    // The integer a dictionary must have under the key, or what is wrong
+    // there, of the thing named.
+    static fn integer(_ key: CosName, of dictionary: CosDictionary, _ owner: String, resolver: (any CosResolver)?) throws(ImageXObjectError) -> Int {
+        if let value = dictionary.int(key, resolver: resolver) {
+            return value
+        }
+
+        let given = dictionary.resolved(key, resolver: resolver) ?? .Null
+        throw .Invalid(what: given == .Null ? "\(owner) with no /\(key.text)" : "\(owner) whose /\(key.text) is no integer")
     }
 
     // Whether the stream's filters include the one named.

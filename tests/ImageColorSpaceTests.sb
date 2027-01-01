@@ -58,6 +58,14 @@ fn anIccProfileIsReadThroughItsReference() throws {
     }
 
     expect(missing?.description() == "an /ICCBased colour space without its profile stream")
+    for (value, message) in [(CosObject.Null, "an ICC profile with no /N"), (.name("three"), "an ICC profile whose /N is no integer")] {
+        let stream = CosObject.Stream(CosStream(dictionary: CosDictionary([(.N, value)]), data: []))
+        let error = expectThrows(ImageXObjectError.self) {
+            _ = try ImageColorSpace.read(array([.name("ICCBased"), .Reference(reference)]), resolver: Objects(objects: [reference: stream]))
+        }
+
+        expect(error?.description() == message)
+    }
 }
 
 @test
@@ -85,6 +93,16 @@ fn whatIsNoColourSpaceIsRefused() {
         (.Integer(3), "a /ColorSpace that is neither a name nor an array starting with one"),
         (array([]), "a /ColorSpace that is neither a name nor an array starting with one"),
         (array([.name("DeviceN")]), "a /DeviceN colour space without its names"),
+        (array([.name("DeviceN"), .Null]), "a /DeviceN colour space without its names"),
+        (.name("DeviceN"), "a /DeviceN colour space without its names"),
+        (.name("ICCBased"), "an /ICCBased colour space without its profile stream"),
+        (array([.name("Indexed")]), "an /Indexed colour space without its base, its highest index and its colours"),
+        (array([.name("Indexed"), .name("DeviceRGB"), .Integer(1)]), "an /Indexed colour space without its base, its highest index and its colours"),
+        (array([.name("Separation"), .name("Spot")]), "a /Separation colour space without its name, its alternate space and its tint function"),
+        (array([.name("CalGray")]), "a /CalGray colour space without its dictionary"),
+        (array([.name("CalRGB")]), "a /CalRGB colour space without its dictionary"),
+        (.name("CalRGB"), "a /CalRGB colour space without its dictionary"),
+        (array([.name("Lab")]), "a /Lab colour space without its dictionary"),
         (array([.name("Nonsense")]), "/Nonsense is not an image's colour space"),
     ]
 

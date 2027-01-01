@@ -1,6 +1,7 @@
 module Pdf.Images
 
 import Pdf.Cos
+import Sable.Collections.{ Set }
 import Sable.Crypto
 import Sable.Drawing
 import Sable.IO
@@ -28,7 +29,8 @@ import Sable.IO
 /// reduced to 8.
 ///
 /// **ICC profiles** (8.6.5.5) are kept where their header's space has the
-/// image's components and their version is allowed: as `[/ICCBased s]`,
+/// image's components, their class is one of an image's, their size is that
+/// of the data and their version is allowed: as `[/ICCBased s]`,
 /// `s` with `/N` and `/Alternate`, shared by every image with the same
 /// profile. Otherwise the profile is dropped, with a warning, and the
 /// device space used.
@@ -66,8 +68,11 @@ public final class ImageEmbedder {
     public private(set) var imageCount: Int
 
     // What each distinct image was written as, by the SHA-256 of what was
-    // written for it; and each ICC profile's stream, by its bytes'.
+    // written for it, and of its file; and each ICC profile's stream, by its bytes'.
     var images: [Digest: EmbeddedImage]
+
+    // The warnings each was written with, which it is not given again.
+    var told: [Digest: Set<String>]
     var profiles: [Digest: ObjectReference]
 
     /// An embedder that has written nothing yet.
@@ -76,6 +81,7 @@ public final class ImageEmbedder {
         self.warnings = []
         self.imageCount = 0
         self.images = [:]
+        self.told = [:]
         self.profiles = [:]
     }
 
@@ -83,7 +89,8 @@ public final class ImageEmbedder {
     /// `embed(jpeg:into:)` does, any other format Sable reads decoded and
     /// embedded as `embed(_:iccProfile:into:)` does, with the ICC profile
     /// the file has. Bytes in no format Sable knows, and a file it cannot
-    /// decode or that is past the limits, are `ImageXObjectError.Image`.
+    /// decode, are `ImageXObjectError.Image`, and one past the limits is
+    /// `ImageXObjectError.TooLarge`. A file given again is known by its bytes.
     public fn embed<W: Writer>(file bytes: U8[:], into writer: CosWriter<W>) throws(ImageXObjectError) -> EmbeddedImage {
         guard let format = ImageFormat.detect(bytes) else {
             throw .Image(.UnknownFormat)
@@ -93,16 +100,42 @@ public final class ImageEmbedder {
             return try embed(jpeg: bytes, into: writer)
         }
 
+        let digest = ImageEmbedder.digest(ofFile: bytes)
+        if let known = images[digest] {
+            return known
+        }
+
         var profile: U8[] = []
         var image = Image(width: 1, height: 1, fill: Rgba8(r: 0, g: 0, b: 0))
         do {
             profile = try ImageInfo.read(bytes).iccProfile
             image = try .decode(bytes, limits: options.limits, applyOrientation: true)
         } catch {
-            throw .Image(error)
+            throw ImageEmbedder.failure(error)
         }
 
-        return try embed(image, iccProfile: profile, into: writer)
+        let embedded = try embed(image, iccProfile: profile, into: writer)
+        images[digest] = embedded
+        return embedded
+    }
+
+    /// What the file, in a format other than JPEG, was embedded as before.
+    package fn known(file bytes: U8[:]) -> EmbeddedImage? => images[ImageEmbedder.digest(ofFile: bytes)]
+
+    static fn digest(ofFile bytes: U8[:]) -> Digest {
+        var key = Sha256()
+        key.update([0x46])
+        key.update(bytes)
+        return key.finalize()
+    }
+
+    // What Sable's codecs threw, an image past the limits as that.
+    static fn failure(_ error: ImageError) -> ImageXObjectError {
+        if case .TooLarge(let width, let height) = error {
+            return .TooLarge(what: "an image of \(width) by \(height) pixels")
+        }
+
+        return .Image(error)
     }
 
     /// The JPEG's bytes embedded unchanged as `/DCTDecode`, with the
@@ -133,7 +166,7 @@ public final class ImageEmbedder {
         }
 
         guard let header = info.jpeg else {
-            throw .Invalid(what: "what is given as a JPEG and is none")
+            throw .Invalid(what: "the image is a \(info.format.fileExtension.uppercased()), not a JPEG: embed(file:into:) takes every format")
         }
 
         if let process = ImageEmbedder.undecodable(header) {
@@ -163,7 +196,8 @@ public final class ImageEmbedder {
             return known
         }
 
-        let profile = usableProfile(info.iccProfile, components: components)
+        let (profile, warning) = judged(info.iccProfile, components: components)
+        tell(warning, of: digest)
         if components == 4 && !options.deviceCmyk && profile == none {
             // No CMYK output intent to give device CMYK a meaning (ISO
             // 19005-2 6.2.4.3): Sable's decoder converts it, without colour
@@ -172,7 +206,7 @@ public final class ImageEmbedder {
             do {
                 decoded = try Jpeg.decode(bytes, limits: options.limits, applyOrientation: true) as Image<Rgb8>
             } catch {
-                throw .Image(error)
+                throw ImageEmbedder.failure(error)
             }
 
             let embedded = try embed(decoded, into: writer)
@@ -218,7 +252,8 @@ public final class ImageEmbedder {
     /// The pixels embedded as 8-bit samples, Flate-compressed: grey where
     /// every pixel is, else RGB, with the alpha as a soft mask unless every
     /// pixel is opaque. The ICC profile, if one is given and fits, is the
-    /// samples' colour space: an RGB profile keeps a grey image RGB. The
+    /// samples' colour space: an RGB profile that is kept keeps a grey image
+    /// RGB. The
     /// image must be at least a pixel each way, and within the limits.
     ///
     /// ```sable
@@ -243,27 +278,15 @@ public final class ImageEmbedder {
         try check(width: width, height: height, bytesPerPixel: 4)
         let image = source.unpremultiplied()
 
-        var grey = true
-        var opaque = true
-        for y in 0..<height {
-            for pixel in image.row(y) {
-                let rgba = pixel.rgba8
-                if rgba.r != rgba.g || rgba.g != rgba.b {
-                    grey = false
-                }
-
-                if rgba.a != 255 {
-                    opaque = false
-                }
-            }
-        }
-
-        var components = grey ? 1 : 3
-        if let header = IccProfileHeader.read(iccProfile), header.components == 3 {
+        let content = ImageContent(image)
+        let opaque = content.isOpaque
+        var components = content.isGrey ? 1 : 3
+        if IccProfileHeader.read(iccProfile)?.components == 3 && judged(iccProfile, components: 3).header != none {
             components = 3
         }
 
-        let profile = usableProfile(iccProfile, components: components)
+        // Against the components it is for, where it is not for these.
+        let (profile, warning) = judged(iccProfile, components: IccProfileHeader.read(iccProfile)?.components == 3 ? 3 : components)
         var samples: U8[] = []
         samples.reserveCapacity(width * height * components)
         var alpha: U8[] = []
@@ -298,6 +321,7 @@ public final class ImageEmbedder {
         }
 
         let digest = key.finalize()
+        tell(warning, of: digest)
         if let known = images[digest] {
             return known
         }
@@ -457,29 +481,48 @@ public final class ImageEmbedder {
     }
 
     // The profile's header, where the profile is one to keep for an image
-    // of so many components; none, with a warning for a profile given,
-    // otherwise.
-    fn usableProfile(_ profile: U8[:], components: Int) -> IccProfileHeader? {
+    // of so many components; none otherwise, with what is wrong with a
+    // profile that is given.
+    fn judged(_ profile: U8[:], components: Int) -> (header: IccProfileHeader?, warning: String?) {
         if profile.isEmpty {
-            return none
+            return (header: none, warning: none)
         }
 
         guard let header = IccProfileHeader.read(profile) else {
-            warnings.append("an ICC profile with no grey, RGB or CMYK header was dropped")
-            return none
+            return (header: none, warning: "an ICC profile with no grey, RGB or CMYK header was dropped")
         }
 
         if header.components != components {
-            warnings.append("an ICC profile of \(header.components) component(s) was dropped from an image of \(components)")
-            return none
+            return (header: none, warning: "an ICC profile of \(header.components) component(s) was dropped from an image of \(components)")
+        }
+
+        // The classes of ISO 32000-2 8.6.5.5.
+        if !["scnr", "mntr", "prtr", "spac"].contains(header.deviceClass) {
+            return (header: none, warning: "an ICC profile of the class '\(header.deviceClass)' was dropped: an image's is for a scanner, a display, a printer or a colour space")
+        }
+
+        if header.size != profile.count {
+            return (header: none, warning: "an ICC profile of \(profile.count) bytes was dropped: it says it has \(header.size)")
         }
 
         if let maximum = options.maximumIccVersion, header.majorVersion > maximum {
-            warnings.append("an ICC profile of version \(header.majorVersion) was dropped: no later than \(maximum) is allowed")
-            return none
+            return (header: none, warning: "an ICC profile of version \(header.majorVersion) was dropped: no later than \(maximum) is allowed")
         }
 
-        return header
+        return (header: header, warning: none)
+    }
+
+    // The warning kept, once for each image.
+    fn tell(_ warning: String?, of image: Digest) {
+        guard let text = warning else {
+            return
+        }
+
+        var known = told[image] ?? Set()
+        if known.insert(text) {
+            told[image] = known
+            warnings.append(text)
+        }
     }
 
     // The integers as eight bytes each, least significant first.

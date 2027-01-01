@@ -7,7 +7,7 @@ module ImageTests
 import Sable.Concurrency
 import Sable.IO
 import Sable.Testing
-import Sable.Drawing.{ Png, Jpeg, Rgba8 }
+import Sable.Drawing.{ Jpeg, Png, Qoi, Rgba8 }
 import Sable.Drawing as Drawing
 import Pdf.Images
 import Pdf.Layout
@@ -125,4 +125,12 @@ fn randomAndDamagedBytesNeverTrap() {
         readAnyBytes(data)
         readDamagedImages(at, byte)
     }
+}
+
+@test
+fn anImageTooLargeIsToldWithItsSize() {
+    var qoi = Qoi.encode(Drawing.Image(width: 1, height: 1, fill: Rgba8(r: 0, g: 0, b: 0)))
+    // The width and the height, after the signature.
+    qoi.replaceSubrange(4..<12, with: [0, 0, 0xFF, 0xFF, 0, 0, 0xFF, 0xFF])
+    expect(message { () throws(DocumentError) in try .fromBinaryData(qoi) } == "The provided image of 65535 by 65535 pixels is too large.")
 }
