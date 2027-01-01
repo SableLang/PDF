@@ -1,8 +1,8 @@
 module Pdf.Cos
 
 /// The limits a file is held to: those of ISO 32000-1 Annex C (`.Pdf`),
-/// or the stricter ones of ISO 19005-2 6.1.13 (`.PdfA`), which apply
-/// whenever PDF/A is on. A value past one is refused with
+/// the stricter ones of ISO 19005-2 6.1.13 (`.PdfA`), which apply
+/// whenever PDF/A is on, or those of a file copied (`.Copied`). A value past one is refused with
 /// `CosError.LimitExceeded`, rather than written into a file that does not
 /// conform.
 ///
@@ -69,7 +69,28 @@ public struct CosLimits: Sendable {
         maxCid: 65535
     }
 
-    /// The integer, if it is within 32 bits.
+    /// For writing what was read from a file: only what its syntax cannot
+    /// spell is refused. ISO 32000-2 sets no such limits, and a file that
+    /// reads without a warning is not to fail for a value nobody asked for.
+    /// What a page's content may hold is as in `.Pdf`.
+    ///
+    /// ```sable
+    /// var encoder = CosEncoder(limits: .Copied)
+    /// try! encoder.integer(20200101120000)
+    /// assert(encoder.text == "20200101120000")
+    /// ```
+    public static let Copied = CosLimits {
+        maxInteger: .max,
+        maxReal: 3.403e38,
+        maxNameLength: .max,
+        maxStringLength: none,
+        maxIndirectObjects: 2147483647,
+        maxGraphicsStateNesting: 28,
+        maxDeviceNColourants: none,
+        maxCid: 65535
+    }
+
+    /// The integer, if it is within the limit: 32 bits but in `.Copied`.
     public fn checkInteger(_ value: I64) throws(CosError) {
         if value > maxInteger || value < -maxInteger - 1 {
             throw .LimitExceeded(what: "integer", value: value as F64, limit: maxInteger as F64)

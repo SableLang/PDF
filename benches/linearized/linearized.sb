@@ -1,0 +1,66 @@
+module LinearizedBench
+
+// Pages that share one dictionary of resources, written linearised
+// (ISO 32000-1 Annex F, #147): what the pages share is walked once, not once
+// for each of them, so that twice the pages and resources are twice the work
+// but for the hint table, which names each object for each page.
+
+import Sable.IO
+import Sable.Testing
+import Pdf.Cos
+
+fn sharing(_ count: Int) -> CosDocument {
+    var document = CosDocument()
+    var fonts = CosDictionary()
+    for index in 0..<count {
+        fonts.set(CosName("F\(index)"), .Reference(document.add(.Integer(index as I64))))
+    }
+
+    let resources = document.add(.Dictionary(fonts))
+    let tree = ObjectReference(number: 1_000_000)
+    var kids = CosArray()
+    for _ in 0..<count {
+        var page = CosDictionary()
+        page.set(.Type, .Name(.Page))
+        page.set(.Parent, .Reference(tree))
+        page.set(.Resources, .Reference(resources))
+        page.set(.MediaBox, .Array(.numbers([0.0, 0, 595, 842])))
+        kids.append(.Reference(document.add(.Dictionary(page))))
+    }
+
+    var pages = CosDictionary()
+    pages.set(.Type, .Name(.Pages))
+    pages.set(.Kids, .Array(kids))
+    pages.set(.Count, .Integer(count as I64))
+    document.set(.Dictionary(pages), at: tree)
+    var catalog = CosDictionary()
+    catalog.set(.Type, .Name(.Catalog))
+    catalog.set(.Pages, .Reference(tree))
+    document.trailer.set(.Root, .Reference(document.add(.Dictionary(catalog))))
+    return document
+}
+
+fn measure(_ b: Bencher, _ count: Int) {
+    let document = sharing(count)
+    let length = b.iterate {
+        var output = MemoryStream()
+        try! document.writeLinearized(to: &output)
+        return output.bytes.count
+    }
+
+    b.itemsPerIteration = count
+    b.check("\(length) bytes")
+}
+
+/// 1,000 pages that share 1,000 fonts.
+@bench
+fn aThousandPagesOfAThousandFonts(_ b: Bencher) {
+    measure(b, 1_000)
+}
+
+/// 4,000 pages that share 4,000 fonts, 16 million entries of the hint table:
+/// close to the most there may be.
+@bench
+fn fourThousandPagesOfFourThousandFonts(_ b: Bencher) {
+    measure(b, 4_000)
+}

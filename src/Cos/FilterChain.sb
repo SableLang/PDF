@@ -423,7 +423,7 @@ struct FilterStage: Sendable {
             case .Flate     => predictor.decode(try FlateCodec.decode(data, budget: budget, report: &report), report: &report)
             case .RunLength => try RunLengthCodec.decode(data, budget: budget, report: &report)
             case .Dct       => try DctCodec.decode(data, colorTransform: colorTransform, budget: budget, report: &report)
-            case .Crypt     => try crypt(data, security, decrypting: true)
+            case .Crypt     => try decrypt(data, security, &report)
             case _          => throw .Unsupported("\(filter.name.text) is passed through, never decoded")
         }
     }
@@ -435,20 +435,34 @@ struct FilterStage: Sendable {
             case .Lzw       => LzwCodec.encode(predictor.encode(data), earlyChange: earlyChange)
             case .Flate     => FlateCodec.encode(predictor.encode(data), level: level)
             case .RunLength => RunLengthCodec.encode(data)
-            case .Crypt     => try crypt(data, security, decrypting: false)
+            case .Crypt     => try encrypt(data, security)
             case _          => throw .Unsupported("\(filter.name.text) cannot be encoded here")
         }
     }
 
-    fn crypt(_ data: U8[:], _ security: (any SecurityHandler)?, decrypting: Bool) throws(FilterError) -> U8[] {
+    fn decrypt(_ data: U8[:], _ security: (any SecurityHandler)?, _ report: inout FilterReport) throws(FilterError) -> U8[] {
         if cryptFilter == CosName("Identity") {
             return data.toArray()
         }
 
+        var warnings: FilterWarning[] = []
+        let decrypted = try handler(security).decrypt(data, cryptFilter: cryptFilter, warnings: &warnings)
+        for warning in warnings {
+            report.warn(warning.message)
+        }
+
+        return decrypted
+    }
+
+    fn encrypt(_ data: U8[:], _ security: (any SecurityHandler)?) throws(FilterError) -> U8[] {
+        return cryptFilter == CosName("Identity") ? data.toArray() : try handler(security).encrypt(data, cryptFilter: cryptFilter)
+    }
+
+    fn handler(_ security: (any SecurityHandler)?) throws(FilterError) -> any SecurityHandler {
         guard let security = security else {
             throw .Unsupported("the crypt filter /\(cryptFilter.text) needs the document's security handler")
         }
 
-        return decrypting ? try security.decrypt(data, cryptFilter: cryptFilter) : try security.encrypt(data, cryptFilter: cryptFilter)
+        return security
     }
 }

@@ -75,6 +75,14 @@ fn refuses(_ dictionary: CosDictionary, _ identifier: U8[], _ password: String?)
     }
 }
 
+extension SecurityHandler {
+    // The data decrypted, whatever is said of it.
+    fn decrypted(_ data: U8[], _ filter: CosName) throws(FilterError) -> U8[] {
+        var warnings: FilterWarning[] = []
+        return try decrypt(data, cryptFilter: filter, warnings: &warnings)
+    }
+}
+
 @test
 fn revision3OpensWithEitherPassword() {
     expect(opens(revision3(), id1(), "123456", owner: false))
@@ -211,9 +219,9 @@ fn revision6TakesAGivenFileKeyAndAnyUnicodePassword() throws {
     let encryption = try StandardSecurityHandler.standard(revision: .R6, userPassword: "pässwört ☃", ownerPassword: "Öwner", fileIdentifier: [1], fileKey: key)
     let opened = try StandardSecurityHandler.open(dictionary: encryption.dictionary, fileIdentifier: [1], password: "pässwört ☃")
     let secret = try encryption.securityHandler(for: ObjectReference(number: 3)).encrypt([1, 2, 3], cryptFilter: CosName("StdCF"))
-    expect(try opened.securityHandler(for: ObjectReference(number: 3)).decrypt(secret, cryptFilter: CosName("StdCF")) == [1, 2, 3])
+    expect(try opened.securityHandler(for: ObjectReference(number: 3)).decrypted(secret, CosName("StdCF")) == [1, 2, 3])
     // AES-256 uses the file key itself, whatever the object.
-    expect(try opened.securityHandler(for: ObjectReference(number: 4)).decrypt(secret, cryptFilter: CosName("StdCF")) == [1, 2, 3])
+    expect(try opened.securityHandler(for: ObjectReference(number: 4)).decrypted(secret, CosName("StdCF")) == [1, 2, 3])
 }
 
 @test
@@ -311,13 +319,13 @@ fn eachMethodEncryptsAndDecrypts() throws {
         let object = ObjectReference(number: 12, generation: 1)
         let secret = try encryption.securityHandler(for: object).encrypt(message, cryptFilter: encryption.streamFilter)
         expect(secret != message)
-        expect(try reader.securityHandler(for: object).decrypt(secret, cryptFilter: reader.streamFilter) == message)
+        expect(try reader.securityHandler(for: object).decrypted(secret, reader.streamFilter) == message)
         // The same data under the same object gives the same bytes.
         expect(try encryption.securityHandler(for: object).encrypt(message, cryptFilter: encryption.streamFilter) == secret)
         // /Identity passes the data through.
         expect(try encryption.securityHandler(for: object).encrypt(message, cryptFilter: CosName("Identity")) == message)
         expectThrows(FilterError.Unsupported("the encryption dictionary has no crypt filter /Nope")) {
-            _ = try encryption.securityHandler(for: object).decrypt(message, cryptFilter: CosName("Nope"))
+            _ = try encryption.securityHandler(for: object).decrypted(message, CosName("Nope"))
         }
     }
 }
@@ -327,24 +335,30 @@ fn aesDataThatIsDamaged() throws {
     let encryption = try StandardSecurityHandler.standard(revision: .R4, fileIdentifier: [1])
     let cipher = encryption.securityHandler(for: ObjectReference(number: 1))
     let filter = encryption.stringFilter
-    expect(try cipher.decrypt([], cryptFilter: filter) == [])
-    expect(try cipher.decrypt(U8[](repeating: 1, count: 16), cryptFilter: filter) == [])
+    expect(try cipher.decrypted([], filter) == [])
+    expect(try cipher.decrypted(U8[](repeating: 1, count: 16), filter) == [])
     expectThrows(FilterError.Corrupt(.Crypt, "AES data of 5 bytes is shorter than its 16-byte initialisation vector")) {
-        _ = try cipher.decrypt([1, 2, 3, 4, 5], cryptFilter: filter)
+        _ = try cipher.decrypted([1, 2, 3, 4, 5], filter)
     }
 
-    expectThrows(FilterError.Corrupt(.Crypt, "AES data of 40 bytes is not a whole number of 16-byte blocks")) {
-        _ = try cipher.decrypt(U8[](repeating: 1, count: 40), cryptFilter: filter)
-    }
+    // What is past the last whole block is left out, and said to be.
+    var warnings: FilterWarning[] = []
+    let whole = try cipher.decrypted(U8[](repeating: 1, count: 32), filter)
+    expect(try cipher.decrypt(U8[](repeating: 1, count: 40), cryptFilter: filter, warnings: &warnings) == whole)
+    expect(try cipher.decrypt(U8[](repeating: 1, count: 20), cryptFilter: filter, warnings: &warnings) == [])
+    expect(warnings.map { $0.description() } == [
+        "Crypt: AES data of 40 bytes is not a whole number of 16-byte blocks; the last 8 bytes are left out",
+        "Crypt: AES data of 20 bytes is not a whole number of 16-byte blocks; the last 4 bytes are left out",
+    ])
 
     // A block whose padding is wrong is kept whole.
-    expect((try cipher.decrypt(U8[](repeating: 1, count: 32), cryptFilter: filter)).count == 16)
+    expect((try cipher.decrypted(U8[](repeating: 1, count: 32), filter)).count == 16)
     // Random vectors differ each time, and still decrypt.
     let random = try StandardSecurityHandler.standard(revision: .R4, fileIdentifier: [1], random: true)
     let one = try random.securityHandler(for: ObjectReference(number: 1)).encrypt([9], cryptFilter: filter)
     let two = try random.securityHandler(for: ObjectReference(number: 1)).encrypt([9], cryptFilter: filter)
     expect(one != two)
-    expect(try cipher.decrypt(one, cryptFilter: filter) == [9])
+    expect(try cipher.decrypted(one, filter) == [9])
 }
 
 @test

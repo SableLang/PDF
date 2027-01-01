@@ -514,28 +514,38 @@ public final class CosWriter<W: Writer> {
         return parameters?.dictionaryValue?.name(CosName("Name")) ?? CosName("Identity")
     }
 
-    // `/Crypt` with `/Name /Identity` put first in the stream's chain.
+    // `/Crypt` with `/Name /Identity` put first in the stream's chain, in
+    // place of a crypt filter it begins with. `/Filter` and `/DecodeParms`
+    // may each be an array or its one element, whichever the other is.
     static fn prependIdentity(to dictionary: inout CosDictionary) {
+        var names = CosWriter.elements(dictionary.get(.Filter))
+        var given = CosWriter.elements(dictionary.get(.DecodeParms))
+        if names.first?.nameValue == CosName("Crypt") {
+            names.remove(at: 0)
+            if !given.isEmpty {
+                given.remove(at: 0)
+            }
+        }
+
         var identity = CosDictionary()
         identity.set(CosName("Name"), .name("Identity"))
         var filters = CosArray([.name("Crypt")])
         var parameters = CosArray([.Dictionary(identity)])
-        if let filter = dictionary.get(.Filter) {
-            let given = dictionary.get(.DecodeParms) ?? .Null
-            if let list = filter.arrayValue {
-                let givenList = given.arrayValue ?? CosArray()
-                for i in 0..<list.count {
-                    filters.append(list[i])
-                    parameters.append(i < givenList.count ? givenList[i] : .Null)
-                }
-            } else {
-                filters.append(filter)
-                parameters.append(given)
-            }
+        for i in 0..<names.count {
+            filters.append(names[i])
+            parameters.append(i < given.count ? given[i] : .Null)
         }
 
         dictionary.set(.Filter, .Array(filters))
         dictionary.set(.DecodeParms, .Array(parameters))
+    }
+
+    static fn elements(_ value: CosObject?) -> CosObject[] {
+        guard let value = value, value != .Null else {
+            return []
+        }
+
+        return value.arrayValue?.elements ?? [value]
     }
 
     // The fewest bytes that hold the value, at least one.
@@ -602,15 +612,15 @@ public final class CosWriter<W: Writer> {
     // need a cross-reference stream to list them (7.5.7).
     fn start() throws(CosError) {
         if !started {
-            if options.crossReference == .Stream && options.version < .V1_5 {
-                throw .Invalid(what: "a cross-reference stream needs PDF 1.5 or later, not \(options.version.text)")
+            if options.crossReference == .Stream && options.headerVersion < .V1_5 {
+                throw .Invalid(what: "a cross-reference stream needs PDF 1.5 or later, not \(options.headerVersion.text)")
             }
 
             if options.objectStreams && options.crossReference != .Stream {
                 throw .Invalid(what: "object streams need a cross-reference stream")
             }
 
-            var version = options.version
+            var version = options.headerVersion
             if let security = options.security {
                 if let identifier = options.fileIdentifier, identifier != security.fileIdentifier {
                     throw .Invalid(what: "the file identifier differs from the one the security handler's keys are made with")

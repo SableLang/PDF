@@ -9,7 +9,7 @@ module Pdf.Cos
 ///
 /// ```sable
 /// let options = CosWriteOptions(compress: false, limits: CosLimits.PdfA)
-/// assert(options.version == .V1_7)
+/// assert(options.version == none)
 /// assert(options.compressionLevel == 3)
 /// assert(!options.compress && options.limits == CosLimits.PdfA)
 /// assert(options.crossReference == .Table && !options.objectStreams)
@@ -19,9 +19,10 @@ module Pdf.Cos
 /// ```
 @derive(Debug)
 public struct CosWriteOptions: Sendable {
-    /// The version the header names: 1.7 unless a document operation keeps
-    /// its input's.
-    public var version: PdfVersion
+    /// The version the header names, or none for the document's own, as
+    /// `CosDocument.version` has it; `CosWriter`, which has no document,
+    /// then takes 1.7.
+    public var version: PdfVersion?
 
     /// Whether streams that follow the setting are compressed with
     /// `/FlateDecode`: on by default.
@@ -43,13 +44,19 @@ public struct CosWriteOptions: Sendable {
     /// How the cross-reference section is written: by default a stream
     /// when the file is compressed and its version is 1.5 or later
     /// (7.5.8), the table otherwise.
-    public var crossReference: CrossReferenceForm
+    public var crossReference: CrossReferenceForm {
+        get => givenForm ?? (compress && headerVersion >= .V1_5 ? .Stream : .Table)
+        set { givenForm = newValue }
+    }
 
     /// Whether objects that may be are packed into object streams (7.5.7):
     /// by default, whenever the cross-reference section is a stream and
     /// the file is compressed. They need a cross-reference stream, and are
     /// always compressed.
-    public var objectStreams: Bool
+    public var objectStreams: Bool {
+        get => givenObjectStreams ?? (compress && crossReference == .Stream)
+        set { givenObjectStreams = newValue }
+    }
 
     /// The security handler the file is encrypted with (7.6), or none:
     /// `Pdf.Security`'s `StandardSecurityHandler`. Its file identifier is
@@ -57,16 +64,34 @@ public struct CosWriteOptions: Sendable {
     /// header's.
     public var security: (any DocumentSecurity)?
 
+    // What was given of the two whose defaults follow the version.
+    var givenForm: CrossReferenceForm?
+    var givenObjectStreams: Bool?
+
     /// The options, each given or its default.
-    public init(version: PdfVersion = .V1_7, compress: Bool = true, compressionLevel: Int = 3, fileIdentifier: U8[]? = none, limits: CosLimits = CosLimits.Pdf, crossReference: CrossReferenceForm? = none, objectStreams: Bool? = none, security: (any DocumentSecurity)? = none) {
+    public init(version: PdfVersion? = none, compress: Bool = true, compressionLevel: Int = 3, fileIdentifier: U8[]? = none, limits: CosLimits = CosLimits.Pdf, crossReference: CrossReferenceForm? = none, objectStreams: Bool? = none, security: (any DocumentSecurity)? = none) {
         self.version = version
         self.compress = compress
         self.compressionLevel = compressionLevel
         self.fileIdentifier = fileIdentifier
         self.limits = limits
-        let form = crossReference ?? (compress && version >= .V1_5 ? .Stream : .Table)
-        self.crossReference = form
-        self.objectStreams = objectStreams ?? (compress && form == .Stream)
         self.security = security
+        self.givenForm = crossReference
+        self.givenObjectStreams = objectStreams
+    }
+
+    var headerVersion: PdfVersion => version ?? .V1_7
+
+    // The options for a document of the version, unless they give one: 1.5 at
+    // least where they ask for what came with it.
+    fn forDocument(of version: PdfVersion) -> CosWriteOptions {
+        if self.version != none {
+            return self
+        }
+
+        var options = self
+        let asksForStreams = givenForm == .Stream || givenObjectStreams == true
+        options.version = asksForStreams && version < .V1_5 ? .V1_5 : version
+        return options
     }
 }

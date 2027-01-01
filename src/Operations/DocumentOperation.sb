@@ -517,7 +517,7 @@ public final class DocumentOperation {
     static fn bytes(of document: CosDocument, _ security: (any DocumentSecurity)?, isLinearized: Bool = false) throws(DocumentOperationError) -> U8[] {
         var output = MemoryStream()
         do {
-            let options = CosWriteOptions(version: document.version, security: security)
+            let options = CosWriteOptions(limits: .Copied, security: security)
             if isLinearized {
                 try document.writeLinearized(to: &output, options: options)
             } else {

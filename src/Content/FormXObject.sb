@@ -127,7 +127,7 @@ public struct FormXObject: Sendable {
             joined.append(contentsOf: data)
         }
 
-        let bounds = FormXObject.rectangle(page.cropBox ?? page.mediaBox) ?? FormXObject.rectangle(page.mediaBox) ?? RectF(x: 0, y: 0, width: 612, height: 792)
+        let bounds = FormXObject.rectangle(page.cropBox ?? page.mediaBox, resolver: document) ?? FormXObject.rectangle(page.mediaBox, resolver: document) ?? RectF(x: 0, y: 0, width: 612, height: 792)
         return FormXObject(
             bounds: bounds,
             content: FormXObject.balanced(joined),
@@ -231,24 +231,19 @@ public struct FormXObject: Sendable {
         return result
     }
 
-    // A box array as a rectangle, its corners in either order (7.9.5), or
-    // none where it is not four numbers.
-    static fn rectangle(_ box: CosArray) -> RectF? {
-        if box.count != 4 {
+    /// A box array as a rectangle, its corners in either order (ISO 32000-2
+    /// 7.9.5), or none where it is not four numbers or has no area.
+    package static fn rectangle(_ box: CosArray, resolver: (any CosResolver)? = none) -> RectF? {
+        guard let sides = box.numberValues(resolver: resolver)?.map({ F32($0) }), sides.count == 4 else {
             return none
         }
 
-        var values: F32[] = []
-        for element in box.elements {
-            guard let number = element.numberValue else {
-                return none
-            }
-
-            values.append(F32(number))
+        let width = (sides[2] - sides[0]).abs()
+        let height = (sides[3] - sides[1]).abs()
+        if width == 0 || height == 0 || !width.isFinite || !height.isFinite {
+            return none
         }
 
-        let left = values[0].minimum(values[2])
-        let bottom = values[1].minimum(values[3])
-        return RectF(x: left, y: bottom, width: (values[2] - values[0]).abs(), height: (values[3] - values[1]).abs())
+        return RectF(x: sides[0].minimum(sides[2]), y: sides[1].minimum(sides[3]), width: width, height: height)
     }
 }

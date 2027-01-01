@@ -359,3 +359,78 @@ fn aRebuiltFileKeepsWhatAnyOfItsTrailersSays() throws {
         expect("\(error)".contains("Encrypted"), "\(error)")
     }
 }
+
+@test
+fn aPageThatIsAReferenceIsWrittenWhole() {
+    let text = "%PDF-1.7\n" + object(1, "<</Type/Catalog/Pages 2 0 R>>") + object(2, "<</Type/Pages/Kids[3 0 R 5 0 R 8 0 R]/Count 3>>")
+        + object(3, "4 0 R") + object(4, "<</Type/Page/Parent 2 0 R/MediaBox[0 0 6 0 R 7 0 R]>>") + object(5, "<</Type/Page/Parent 2 0 R/MediaBox[0 0 50 50]/Annots[<</P 4 0 R>>]>>")
+        + object(6, "100") + object(7, "200") + object(8, "9 0 R") + object(9, "10 0 R") + object(10, "<</Type/Page/Parent 2 0 R/MediaBox[0 0 6 0 R 70]>>") + "trailer\n<</Root 1 0 R>>\n%%EOF\n"
+    let document = try! CosDocument.parse(text.utf8.toArray())
+    let bytes = linearized(document)
+    check(bytes)
+    let read = try! CosDocument.parse(bytes)
+    expect(read.warnings.isEmpty, "\(read.warnings)")
+    expect(read.pages.map { $0.mediaBox.numberValues(resolver: read)! } == [[0, 0, 100, 200], [0, 0, 50, 50], [0, 0, 100, 70]])
+}
+
+// So many pages with one dictionary of so many fonts.
+fn sharing(_ pages: Int, _ fonts: Int) -> CosDocument {
+    var document = CosDocument()
+    var entries = CosDictionary()
+    for index in 0..<fonts {
+        entries.set(CosName("F\(index)"), .Reference(document.add(.Integer(index as I64))))
+    }
+
+    let resources = document.add(.Dictionary(entries))
+    let tree = ObjectReference(number: 1_000_000)
+    var kids = CosArray()
+    for _ in 0..<pages {
+        var page = CosDictionary()
+        page.set(.Type, .name("Page"))
+        page.set(.Parent, .Reference(tree))
+        page.set(.Resources, .Reference(resources))
+        page.set(.MediaBox, .numbers4())
+        kids.append(.Reference(document.add(.Dictionary(page))))
+    }
+
+    var root = CosDictionary()
+    root.set(.Type, .name("Pages"))
+    root.set(.Count, .Integer(pages as I64))
+    root.set(.Kids, .Array(kids))
+    document.set(.Dictionary(root), at: tree)
+    var catalog = CosDictionary()
+    catalog.set(.Type, .Name(.Catalog))
+    catalog.set(.Pages, .Reference(tree))
+    document.trailer.set(.Root, .Reference(document.add(.Dictionary(catalog))))
+    return document
+}
+
+extension CosObject {
+    static fn numbers4() -> CosObject => .Array(.numbers([0.0, 0, 9, 9]))
+}
+
+@test
+fn everyPageNamesWhatItShares() {
+    let bytes = linearized(sharing(60, 50))
+    check(bytes)
+    let read = try! CosDocument.parse(bytes)
+    let parameters = read.objects.values.compactMap { $0.dictionaryValue }.first { $0.contains(CosName("Linearized")) }!
+    let stream = read.resolve(ObjectReference(number: number(at: parameters.array(CosName("H"))![0].intValue!, bytes)!))!.streamValue!
+    let tables = HintTables.decode(try! stream.decodedData(), sharedAt: stream.dictionary.int(CosName("S"))!, pageCount: 60)!
+    expect(tables.pages[0].shared.isEmpty)
+    for page in tables.pages[1..<60] {
+        // The dictionary and its fonts, each once.
+        expect(page.shared.sorted() == (1...51).toArray())
+    }
+}
+
+@test
+fn whatPagesShareIsBounded() {
+    // 5,000 pages of 5,000 fonts would have 25 million entries.
+    var output = MemoryStream()
+    let thrown = expectThrows(CosError.self, "") {
+        try sharing(5_000, 5_000).writeLinearized(to: &output)
+    }
+
+    expect(thrown!.description().hasPrefix("objects that the pages of a linearised file share"), "\(thrown!.description())")
+}

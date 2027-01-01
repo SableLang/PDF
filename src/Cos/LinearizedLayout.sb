@@ -1,6 +1,5 @@
 module Pdf.Cos
 
-import Sable.Collections.{ Set }
 import Sable.IO
 
 // Where each object of a document goes in a linearised file (ISO 32000-1
@@ -30,8 +29,20 @@ struct LinearizedLayout {
     // they are in.
     var outline: ObjectReference[] = []
 
-    // What each page needs, the page first.
-    var needed: ObjectReference[][] = []
+    // What each page needs: its own objects, itself first; and which of `sets`
+    // the objects it shares with others are, one list for all the pages that
+    // refer to the same ones.
+    var own: ObjectReference[][] = []
+    var sets: ObjectReference[][] = []
+    var setOf: Int[] = []
+
+    // How many objects the page offset hint table may name, over all its
+    // pages: it names each object a page shares once for each page (Table
+    // F.4), which a small file can make as many as it likes.
+    static var maxShared: Int => 1 << 24
+
+    // How many references may be followed to find them.
+    static var maxSteps: Int => 1 << 28
 
     init(_ document: CosDocument) throws(CosError) {
         guard let root = document.trailer.get(.Root)?.referenceValue, let catalog = document.objects[root]?.dictionaryValue else {
@@ -53,13 +64,6 @@ struct LinearizedLayout {
             throw .Invalid(what: "a linearised file needs a page")
         }
 
-        // No page is reached but as itself, nor the catalog at all.
-        var stops = Set<ObjectReference>()
-        stops.insert(root)
-        for page in pages {
-            stops.insert(page)
-        }
-
         var opened: CosObject[] = []
         var outlines: CosObject[] = []
         var remaining = [catalog.get(.Pages) ?? .Null]
@@ -76,81 +80,124 @@ struct LinearizedLayout {
             remaining.append(info)
         }
 
-        // How many pages need each object.
-        var uses: [ObjectReference: Int] = [:]
-        for page in pages {
-            var dictionary = document.objects[page]!.dictionaryValue ?? CosDictionary()
-            dictionary.remove(.Parent)
-            var reached = [page]
-            reached.append(contentsOf: LinearizedLayout.reached(from: [.Dictionary(dictionary)], document, stops))
-            for reference in reached {
-                uses[reference] = (uses[reference] ?? 0) + 1
-            }
+        var graph = ObjectGraph(document, root: root, pages: pages)
+        let outlineStarts = graph.targets(of: outlines)
+        let openedStarts = graph.targets(of: opened)
+        let remainingStarts = graph.targets(of: remaining)
+        graph.complete()
 
-            needed.append(reached)
+        // The page that needs each object, or -2 where more than one does: an
+        // object is walked from the first page that comes by it, and once more
+        // when a second does, everything it needs being shared as well.
+        var owners = Int[](repeating: -1, count: graph.references.count)
+        for page in 0..<pages.count {
+            var queue = [page + 1]
+            owners[page + 1] = page
+            while let place = queue.popLast() {
+                for target in graph.edges[place] {
+                    if owners[target] == -1 {
+                        owners[target] = page
+                        queue.append(target)
+                    } else if owners[target] >= 0 && owners[target] != page {
+                        LinearizedLayout.share(target, graph, &owners)
+                    }
+                }
+            }
         }
 
         // Each object to one part, the first here that wants it.
-        var taken = Set<ObjectReference>()
-        let outlined = LinearizedLayout.reached(from: outlines, document, stops)
-        let elsewhere = LinearizedLayout.reached(from: remaining, document, stops)
-        let start = LinearizedLayout.reached(from: opened, document, stops)
-        taken.insert(root)
+        var taken = Bool[](repeating: false, count: graph.references.count)
+        let outlined = graph.reached(from: outlineStarts)
+        let elsewhere = graph.reached(from: remainingStarts)
+        let start = graph.reached(from: openedStarts)
+        taken[0] = true
         opening.append(root)
         // Its own, whichever page needs them too.
-        LinearizedLayout.take(outlined, &taken, into: &outline)
-        LinearizedLayout.take(start, &taken, into: &opening)
-        LinearizedLayout.take(needed[0], &taken, into: &first)
+        LinearizedLayout.take(outlined, graph, &taken, into: &outline)
+        LinearizedLayout.take(start, graph, &taken, into: &opening)
+        LinearizedLayout.take(graph.reached(from: [1]), graph, &taken, into: &first)
         if isOutlineShown {
             first.append(contentsOf: outline)
         }
 
-        for index in 1..<pages.count {
-            var own: ObjectReference[] = []
-            LinearizedLayout.take(needed[index].filter { uses[$0] == 1 }, &taken, into: &own)
-            others.append(own)
+        var known = Dictionary<Int[], Int>()
+        var found: Int[][] = []
+        var named = 0
+        for page in 1..<pages.count {
+            let (mine, entries) = LinearizedLayout.own(page, graph, owners)
+            own.append(mine.map { graph.references[$0] })
+            var part: ObjectReference[] = []
+            LinearizedLayout.take(mine, graph, &taken, into: &part)
+            others.append(part)
+            if known[entries] == none {
+                known[entries] = found.count
+                found.append(graph.reached(from: entries))
+            }
+
+            setOf.append(known[entries]!)
+            named += found[known[entries]!].count
+            if named > LinearizedLayout.maxShared || graph.steps > LinearizedLayout.maxSteps {
+                throw .LimitExceeded(what: "objects that the pages of a linearised file share", value: named.max(other: LinearizedLayout.maxShared + 1) as F64, limit: LinearizedLayout.maxShared as F64)
+            }
         }
 
-        for index in 1..<pages.count {
-            LinearizedLayout.take(needed[index].filter { uses[$0]! > 1 }, &taken, into: &shared)
+        for list in found {
+            LinearizedLayout.take(list, graph, &taken, into: &shared)
+            sets.append(list.map { graph.references[$0] })
         }
 
-        LinearizedLayout.take(elsewhere, &taken, into: &rest)
+        LinearizedLayout.take(elsewhere, graph, &taken, into: &rest)
         if !isOutlineShown {
             rest.append(contentsOf: outline)
         }
     }
 
-    static fn take(_ references: ObjectReference[], _ taken: inout Set<ObjectReference>, into part: inout ObjectReference[]) {
-        for reference in references {
-            if taken.insert(reference) {
-                part.append(reference)
+    static fn take(_ places: Int[], _ graph: ObjectGraph, _ taken: inout Bool[], into part: inout ObjectReference[]) {
+        for place in places {
+            if !taken[place] {
+                taken[place] = true
+                part.append(graph.references[place])
             }
         }
     }
 
-    // What the objects refer to, and what that does, breadth first, without
-    // the objects to stop at.
-    static fn reached(from objects: CosObject[], _ document: CosDocument, _ stops: Set<ObjectReference>) -> ObjectReference[] {
-        var numbers: [ObjectReference: Int] = [:]
-        var order: ObjectReference[] = []
-        for object in objects {
-            CosDocument.reach(object, depth: 0, objects: document.objects, numbers: &numbers, order: &order)
+    // The object, and everything it needs, is needed by more than one page.
+    static fn share(_ place: Int, _ graph: ObjectGraph, _ owners: inout Int[]) {
+        var queue = [place]
+        owners[place] = -2
+        while let next = queue.popLast() {
+            for target in graph.edges[next] {
+                if owners[target] != -2 {
+                    owners[target] = -2
+                    queue.append(target)
+                }
+            }
         }
+    }
 
-        var kept: ObjectReference[] = []
+    // The objects only this page needs, itself first, and those shared with
+    // others that they refer to, in order.
+    static fn own(_ page: Int, _ graph: ObjectGraph, _ owners: Int[]) -> (Int[], Int[]) {
+        var order = [page + 1]
+        var seen = [page + 1: true]
+        var entries: Int[] = []
         var next = 0
         while next < order.count {
-            let reference = order[next]
-            if !stops.contains(reference), let object = document.objects[reference] {
-                kept.append(reference)
-                CosDocument.reach(object, depth: 0, objects: document.objects, numbers: &numbers, order: &order)
+            for target in graph.edges[order[next]] {
+                if seen[target] == none {
+                    seen[target] = true
+                    if owners[target] == page {
+                        order.append(target)
+                    } else {
+                        entries.append(target)
+                    }
+                }
             }
 
             next += 1
         }
 
-        return kept
+        return (order, entries)
     }
 
     // ---- The file -----------------------------------------------------------
@@ -159,7 +206,7 @@ struct LinearizedLayout {
     // which gives their lengths; then what goes among them, each of a length
     // known before what it says.
     fn written(_ options: CosWriteOptions) throws(CosError) -> U8[] {
-        var settings = document.withIdentifier(options)
+        var settings = document.settings(options)
         settings.crossReference = .Table
         settings.objectStreams = false
 
@@ -230,9 +277,10 @@ struct LinearizedLayout {
 
         // The hint stream, whose offsets are as if it were not there.
         let tables = hintTables(numbers, writer, front, firstEnd: firstEnd)
-        var hintStream = CosStream(data: tables.encoded)
-        hintStream.dictionary.set(CosName("S"), .Integer(tables.pageTableLength as I64))
-        if let at = tables.outlineTableOffset {
+        let (encoded, sharedAt, outlineAt) = tables.encode()
+        var hintStream = CosStream(data: encoded)
+        hintStream.dictionary.set(CosName("S"), .Integer(sharedAt as I64))
+        if let at = outlineAt {
             hintStream.dictionary.set(CosName("O"), .Integer(at as I64))
         }
 
@@ -262,7 +310,7 @@ struct LinearizedLayout {
             hintLength: hintBytes.count,
             firstPage: numbers[first[0]]!,
             firstEnd: firstEnd + front + hintBytes.count,
-            pageCount: needed.count,
+            pageCount: others.count + 1,
             // The end of line before the first entry, as Acrobat has it.
             mainTable: table + tableHead.utf8.count - 1,
         )
@@ -288,12 +336,18 @@ struct LinearizedLayout {
     }
 
     fn write(_ reference: ObjectReference, _ numbers: [ObjectReference: Int], _ settings: CosWriteOptions, to writer: CosWriter<MemoryStream>) throws(CosError) {
-        let object = reference == root ? document.catalogObject(root, settings) : document.objects[reference]!
+        let object = document.written(reference, root: root, settings)
         try writer.write(try CosDocument.renumbered(object, depth: 0, numbers: numbers), as: ObjectReference(number: numbers[reference]!))
     }
 
     fn offset(_ reference: ObjectReference, _ numbers: [ObjectReference: Int], _ writer: CosWriter<MemoryStream>) -> Int {
         return writer.entries[numbers[reference]! - 1]!.fields.1
+    }
+
+    static fn joined(_ first: Int[], _ second: Int[]) -> Int[] {
+        var all = first
+        all.append(contentsOf: second)
+        return all
     }
 
     // `front` is how much goes before the first object.
@@ -318,13 +372,17 @@ struct LinearizedLayout {
 
         let start = offset(first[0], numbers, writer)
         var pages = [HintTables.Page(objectCount: first.count, length: firstEnd - start, shared: [])]
+        let shares = sets.map { $0.compactMap { places[$0] } }
         for index in 0..<others.count {
+            // What only this page needs is in a part that is shared where
+            // the outline needs it too.
+            let mine = own[index].compactMap { places[$0] }
             var length = 0
             for reference in others[index] {
                 length += lengths[reference]!
             }
 
-            pages.append(HintTables.Page(objectCount: others[index].count, length: length, shared: needed[index + 1].compactMap { places[$0] }))
+            pages.append(HintTables.Page(objectCount: others[index].count, length: length, shared: mine.isEmpty ? shares[setOf[index]] : LinearizedLayout.joined(mine, shares[setOf[index]])))
         }
 
         var run: HintTables.Run? = none

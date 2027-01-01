@@ -10,6 +10,9 @@ import Sable.Text
 // not closed ends where the data does. Nothing here recurses.
 struct CosLexer {
     let data: U8[]
+
+    // Where reading ends: where the data does, or before.
+    let limit: Int
     var position: Int
     var warnings: ParseWarning[]
 
@@ -19,15 +22,16 @@ struct CosLexer {
     // The object being read, for the warnings, or none.
     var objectNumber: Int?
 
-    init(_ data: U8[], position: Int = 0, objectNumber: Int? = none) {
+    init(_ data: U8[], position: Int = 0, objectNumber: Int? = none, end: Int? = none) {
         self.data = data
+        self.limit = end ?? data.count
         self.position = position
         self.warnings = []
         self.dropped = 0
         self.objectNumber = objectNumber
     }
 
-    var atEnd: Bool => position >= data.count
+    var atEnd: Bool => position >= limit
 
     // Where the lexer is, and how many warnings it has, to come back to.
     var mark: (Int, Int, Int) => (position, warnings.count, dropped)
@@ -93,12 +97,12 @@ struct CosLexer {
 
     // White space and comments (7.2.4) skipped.
     mutating fn skipSpace() {
-        while position < data.count {
+        while position < limit {
             let byte = data[position]
             if CosLexer.isSpace(byte) {
                 position += 1
             } else if byte == 0x25 {
-                while position < data.count && data[position] != 0x0A && data[position] != 0x0D {
+                while position < limit && data[position] != 0x0A && data[position] != 0x0D {
                     position += 1
                 }
             } else {
@@ -111,7 +115,7 @@ struct CosLexer {
     // character.
     fn holds(_ text: String, at offset: Int) -> Bool {
         let bytes = text.utf8.toArray()
-        if offset < 0 || offset + bytes.count > data.count {
+        if offset < 0 || offset + bytes.count > limit {
             return false
         }
 
@@ -125,13 +129,13 @@ struct CosLexer {
         }
 
         let after = offset + bytes.count
-        return after >= data.count || !CosLexer.isRegular(data[after])
+        return after >= limit || !CosLexer.isRegular(data[after])
     }
 
     // The next token, after white space and comments.
     mutating fn next() -> CosToken {
         skipSpace()
-        if position >= data.count {
+        if position >= limit {
             return .End
         }
 
@@ -161,7 +165,7 @@ struct CosLexer {
                 return .Stray(byte)
             }
             case 0x3C => {
-                if position + 1 < data.count && data[position + 1] == 0x3C {
+                if position + 1 < limit && data[position + 1] == 0x3C {
                     position += 2
                     return .DictionaryStart
                 }
@@ -169,7 +173,7 @@ struct CosLexer {
                 return .String(hexadecimal())
             }
             case 0x3E => {
-                if position + 1 < data.count && data[position + 1] == 0x3E {
+                if position + 1 < limit && data[position + 1] == 0x3E {
                     position += 2
                     return .DictionaryEnd
                 }
@@ -178,7 +182,7 @@ struct CosLexer {
                 return .Stray(byte)
             }
             case _ => {
-                while position < data.count && CosLexer.isRegular(data[position]) {
+                while position < limit && CosLexer.isRegular(data[position]) {
                     position += 1
                 }
 
@@ -280,10 +284,10 @@ struct CosLexer {
             k += 1
         }
 
-        let limit = CosLimits.Pdf.maxReal
+        let most = CosLimits.Pdf.maxReal
         if whole.count > 39 {
             warn("the real \(String.fromUtf8Lossy(data[start..<end])) is past what PDF's reals hold; read as the largest", at: start)
-            return .Real(negative ? -limit : limit)
+            return .Real(negative ? -most : most)
         }
 
         var text: U8[] = []
@@ -305,9 +309,9 @@ struct CosLexer {
         }
 
         let value = (try? F64.parse(String.fromUtf8Lossy(text))) ?? 0
-        if value > limit || value < -limit {
+        if value > most || value < -most {
             warn("the real \(String.fromUtf8Lossy(data[start..<end])) is past what PDF's reals hold; read as the largest", at: start)
-            return .Real(negative ? -limit : limit)
+            return .Real(negative ? -most : most)
         }
 
         return .Real(value)
@@ -319,10 +323,10 @@ struct CosLexer {
     mutating fn name() -> CosName {
         position += 1
         var bytes: U8[] = []
-        while position < data.count && CosLexer.isRegular(data[position]) {
+        while position < limit && CosLexer.isRegular(data[position]) {
             let byte = data[position]
             if byte == 0x23 {
-                if position + 2 < data.count, let high = CosLexer.hexValue(data[position + 1]), let low = CosLexer.hexValue(data[position + 2]), high * 16 + low != 0 {
+                if position + 2 < limit, let high = CosLexer.hexValue(data[position + 1]), let low = CosLexer.hexValue(data[position + 2]), high * 16 + low != 0 {
                     bytes.append(high * 16 + low)
                     position += 3
                     continue
@@ -348,7 +352,7 @@ struct CosLexer {
         position += 1
         var bytes: U8[] = []
         var nesting = 1
-        while position < data.count {
+        while position < limit {
             let byte = data[position]
             position += 1
             match byte {
@@ -365,14 +369,14 @@ struct CosLexer {
                     bytes.append(byte)
                 }
                 case 0x0D => {
-                    if position < data.count && data[position] == 0x0A {
+                    if position < limit && data[position] == 0x0A {
                         position += 1
                     }
 
                     bytes.append(0x0A)
                 }
                 case 0x5C => {
-                    if position >= data.count {
+                    if position >= limit {
                         break
                     }
 
@@ -385,7 +389,7 @@ struct CosLexer {
                         case 0x62 => bytes.append(0x08)
                         case 0x66 => bytes.append(0x0C)
                         case 0x0D => {
-                            if position < data.count && data[position] == 0x0A {
+                            if position < limit && data[position] == 0x0A {
                                 position += 1
                             }
                         }
@@ -393,7 +397,7 @@ struct CosLexer {
                         case _ where escaped >= 0x30 && escaped <= 0x37 => {
                             var value = (escaped - 0x30) as Int
                             var count = 1
-                            while count < 3 && position < data.count && data[position] >= 0x30 && data[position] <= 0x37 {
+                            while count < 3 && position < limit && data[position] >= 0x30 && data[position] <= 0x37 {
                                 value = value * 8 + (data[position] - 0x30) as Int
                                 position += 1
                                 count += 1
@@ -421,7 +425,7 @@ struct CosLexer {
         var bytes: U8[] = []
         var high: U8? = none
         var warned = false
-        while position < data.count {
+        while position < limit {
             let byte = data[position]
             position += 1
             if byte == 0x3E {

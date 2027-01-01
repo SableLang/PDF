@@ -91,3 +91,13 @@ fn thePresetsDifferOnlyWhereIso19005IsStricter() {
     expect(relaxed == CosLimits.Pdf)
     expect(CosLimits.Pdf != CosLimits.PdfA)
 }
+
+@test
+fn aFileCopiedIsHeldToItsSyntaxAlone() {
+    let limits = CosLimits.Copied
+    try! limits.checkInteger(.max)
+    try! limits.checkInteger(.min)
+    try! limits.checkNameLength(100_000)
+    try! limits.checkStringLength(100_000)
+    limitHit("real") { try limits.checkReal(1e39) }
+}

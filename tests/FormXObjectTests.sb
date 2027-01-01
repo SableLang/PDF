@@ -215,3 +215,19 @@ fn oneStreamNamedManyTimesIsHeldToOneLimit() {
     let few = page(contents: .Array(CosArray([small, small])))
     expect((try! FormXObject.fromPage(few, in: document)).content.count > 2 << 20)
 }
+
+@test
+fn aBoxIsReadThroughReferences() {
+    var document = CosDocument()
+    let width = document.add(.Integer(200))
+    let box = CosArray([.Integer(0), .Integer(0), .Reference(width), .Integer(100)])
+    var dictionary = CosDictionary()
+    dictionary.set(.Type, .name("Page"))
+    let view = PageView(reference: none, dictionary: dictionary, resources: none, mediaBox: box, cropBox: none, rotate: 0)
+    expect(try! FormXObject.fromPage(view, in: document).bounds == RectF(x: 0, y: 0, width: 200, height: 100))
+    // Corners in the other order; no area, or none that an F32 holds.
+    expect(FormXObject.rectangle(.numbers([30.0, 40, 10, 20])) == RectF(x: 10, y: 20, width: 20, height: 20))
+    expect(FormXObject.rectangle(.numbers([30.0, 40, 30, 20])) == none)
+    expect(FormXObject.rectangle(.numbers([-3.4e38, 0, 3.4e38, 20])) == none)
+    expect(FormXObject.rectangle(.numbers([0.0, 0, 10])) == none)
+}

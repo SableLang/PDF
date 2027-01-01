@@ -79,10 +79,7 @@ public final class PdfInspector {
     }
 
     static fn inspect(_ view: PageView, in document: CosDocument, file: String, line: Int) -> InspectedPage {
-        var box: F64[] = []
-        for element in view.mediaBox.elements {
-            box.append(element.resolved(document).numberValue ?? 0)
-        }
+        let box = view.mediaBox.numberValues(resolver: document) ?? []
 
         var fonts: String[] = []
         var maps: [String: TextMap] = [:]
@@ -152,7 +149,7 @@ public final class PdfInspector {
                 continue
             }
 
-            let rect = (annotation.array(CosName("Rect"), resolver: document)?.elements ?? []).map { $0.resolved(document).numberValue ?? 0 }
+            let rect = annotation.array(CosName("Rect"), resolver: document)?.numberValues(resolver: document) ?? []
             let action = annotation.dictionary(CosName("A"), resolver: document)
             var uri: String? = none
             if let address = action?.string(CosName("URI"), resolver: document) {

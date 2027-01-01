@@ -1,0 +1,145 @@
+module Pdf.Cos
+
+// What the objects of a document refer to, each object a place in an array:
+// for `LinearizedLayout`, which asks it for every page. Each object is read
+// for its references once.
+//
+// A walk does not go through a stop, the catalog or a page: what leads to a
+// page does not need it. A page's own references leave its /Parent out,
+// which leads to every other page. Where a page's object is itself a
+// reference, the objects it leads to are the page's, and stops as well.
+struct ObjectGraph {
+    let document: CosDocument
+
+    // The objects in the order they were found, the catalog first, then the
+    // pages, and where each is.
+    var references: ObjectReference[] = []
+    var places: [ObjectReference: Int] = [:]
+
+    // How many of them are stops, which are the first.
+    var stopCount: Int = 0
+
+    // What each refers to, each once, without the stops; none for the
+    // catalog.
+    var edges: Int[][] = []
+
+    // The last walk that came by each object, and how many there were.
+    var seen: Int[] = []
+    var walks: Int = 0
+
+    // How many objects and references the walks came by.
+    var steps: Int = 0
+
+    init(_ document: CosDocument, root: ObjectReference, pages: ObjectReference[]) {
+        self.document = document
+        _ = place(of: root)
+        for page in pages {
+            _ = place(of: page)
+        }
+
+        let lastPage = references.count - 1
+        var behind: Int[][] = [[]]
+        for page in pages {
+            var found: Int[] = []
+            var object = document.objects[page]!
+            while found.count < 32, case .Reference(let reference) = object, let next = document.objects[reference] {
+                guard let place = place(of: reference), place > lastPage, !found.contains(place) else {
+                    break
+                }
+
+                found.append(place)
+                object = next
+            }
+
+            behind.append(found)
+        }
+
+        stopCount = references.count
+        for place in 0..<stopCount {
+            edges.append(place <= lastPage ? behind[place] : [])
+        }
+    }
+
+    // What every object refers to found, once the objects to walk from, by
+    // `targets(of:)`, are all there.
+    mutating fn complete() {
+        for place in 1..<stopCount {
+            var object = document.objects[references[place]]!
+            if var dictionary = object.dictionaryValue {
+                dictionary.remove(.Parent)
+                object = .Dictionary(dictionary)
+            }
+
+            let found = targets(of: [object])
+            edges[place].append(contentsOf: found)
+        }
+
+        while edges.count < references.count {
+            edges.append(targets(of: [document.objects[references[edges.count]]!]))
+        }
+    }
+
+    // The object's place, one given it if it has none; or none where it does
+    // not exist.
+    mutating fn place(of reference: ObjectReference) -> Int? {
+        if let place = places[reference] {
+            return place
+        }
+
+        if document.objects[reference] == none {
+            return none
+        }
+
+        let place = references.count
+        places[reference] = place
+        references.append(reference)
+        seen.append(0)
+        return place
+    }
+
+    // What the objects refer to, each once, without the stops.
+    mutating fn targets(of objects: CosObject[]) -> Int[] {
+        var numbers: [ObjectReference: Int] = [:]
+        var order: ObjectReference[] = []
+        for object in objects {
+            CosDocument.reach(object, depth: 0, objects: document.objects, numbers: &numbers, order: &order)
+        }
+
+        var found: Int[] = []
+        for reference in order {
+            if let place = place(of: reference), place >= stopCount {
+                found.append(place)
+            }
+        }
+
+        return found
+    }
+
+    // The objects, and everything they need, breadth first.
+    mutating fn reached(from starts: Int[]) -> Int[] {
+        walks += 1
+        var order: Int[] = []
+        for start in starts {
+            if seen[start] != walks {
+                seen[start] = walks
+                order.append(start)
+            }
+        }
+
+        var next = 0
+        while next < order.count {
+            let targets = edges[order[next]]
+            for target in targets {
+                if seen[target] != walks {
+                    seen[target] = walks
+                    order.append(target)
+                }
+            }
+
+            steps += 1 + targets.count
+            next += 1
+        }
+
+        return order
+    }
+}

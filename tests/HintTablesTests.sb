@@ -12,7 +12,7 @@ fn tables(_ pages: HintTables.Page[], _ shared: Int[], first: Int = 1) -> HintTa
 
 @test
 fn theTablesAreAsTheStandardLaysThemOut() {
-    let written = tables([HintTables.Page(objectCount: 3, length: 100, shared: []), HintTables.Page(objectCount: 1, length: 107, shared: [0, 2])], [10, 11, 13]).encoded
+    let written = tables([HintTables.Page(objectCount: 3, length: 100, shared: []), HintTables.Page(objectCount: 1, length: 107, shared: [0, 2])], [10, 11, 13]).encode().bytes
     let pageTable: U8[] = [
         0, 0, 0, 1, 0, 0, 0x12, 0x34, 0, 2, // the fewest objects, the first page, bits for a count
         0, 0, 0, 100, 0, 3, // the shortest page, bits for a length
@@ -37,15 +37,15 @@ fn whatIsWrittenIsRead() {
         tables([page, page, page], []),
         tables([page, HintTables.Page(objectCount: 90, length: 70_000, shared: [0, 1]), page], [5, 900]),
     ] {
-        expect(HintTables.decode(given.encoded, sharedAt: given.pageTableLength, pageCount: given.pages.count) == given)
+        let (bytes, at, _) = given.encode()
+        expect(HintTables.decode(bytes, sharedAt: at, pageCount: given.pages.count) == given)
     }
 }
 
 @test
 fn whatIsNoTableIsNone() {
     let given = tables([HintTables.Page(objectCount: 1, length: 9, shared: [0])], [9])
-    let bytes = given.encoded
-    let at = given.pageTableLength
+    let (bytes, at, _) = given.encode()
     expect(HintTables.decode(bytes, sharedAt: -1, pageCount: 1) == none)
     expect(HintTables.decode(bytes, sharedAt: bytes.count + 1, pageCount: 1) == none)
     expect(HintTables.decode(bytes, sharedAt: at, pageCount: 0) == none)
@@ -58,16 +58,16 @@ fn whatIsNoTableIsNone() {
 @test
 fn theOutlinesTableComesLast() {
     var given = tables([HintTables.Page(objectCount: 1, length: 9, shared: [])], [9])
-    expect(given.outlineTableOffset == none)
-    let before = given.encoded
+    let (before, _, without) = given.encode()
+    expect(without == none)
     given.outline = HintTables.Run(firstNumber: 5, firstOffset: 0x1234, objectCount: 2, length: 300)
-    let at = require(given.outlineTableOffset)
-    let bytes = given.encoded
+    let (bytes, sharedAt, outlineAt) = given.encode()
+    let at = require(outlineAt)
     expect(at == before.count && bytes[0..<at].toArray() == before)
     let run: U8[] = [0, 0, 0, 5, 0, 0, 0x12, 0x34, 0, 0, 0, 2, 0, 0, 1, 44]
     expect(bytes[at..<bytes.count].toArray() == run)
-    expect(HintTables.decode(bytes, sharedAt: given.pageTableLength, outlineAt: at, pageCount: 1) == given)
+    expect(HintTables.decode(bytes, sharedAt: sharedAt, outlineAt: at, pageCount: 1) == given)
     for wrong in [-1, at + 1, bytes.count + 1] {
-        expect(HintTables.decode(bytes, sharedAt: given.pageTableLength, outlineAt: wrong, pageCount: 1) == none)
+        expect(HintTables.decode(bytes, sharedAt: sharedAt, outlineAt: wrong, pageCount: 1) == none)
     }
 }

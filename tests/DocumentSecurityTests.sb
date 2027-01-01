@@ -590,3 +590,145 @@ fn anEmbeddedFileIsEncryptedWithItsOwnFilter() throws {
     let stream = require(read.catalog?.stream(CosName("Extra"), resolver: read))
     expect(String.fromUtf8Lossy(try stream.decodedData()) == "Secret attachment")
 }
+
+// What the file is written as, its `startxref` broken.
+fn unplaced(_ file: U8[]) -> U8[] {
+    let at = file.count - 40
+    var damaged = file[0..<at].toArray()
+    damaged.append(contentsOf: replaced(file[at..<file.count].toArray(), "startxref", "startxxxx"))
+    return damaged
+}
+
+@test
+fn anEncryptedFileWithObjectStreamsIsRepaired() throws {
+    for (encryption, password) in try handlers() {
+        let name = encryption.debugDescription()
+        let file = try write(document(), CosWriteOptions(security: encryption))
+        let whole = try CosDocument.parse(file, password: password)
+        let read = try CosDocument.parse(unplaced(file), password: password)
+        expect(read.warnings.contains { $0.message.contains("rebuilt from its objects") }, name)
+        expect(read.pages.count == 1 && read.isEncrypted, name)
+        expect(read.info == whole.info && read.catalog == whole.catalog, name)
+    }
+}
+
+@test
+fn anUpdateThatLostItsEncryptionIsStillEncrypted() throws {
+    let (encryption, _) = try handlers()[0]
+    var file = try write(document(), CosWriteOptions(compress: false, security: encryption))
+    let whole = try CosDocument.parse(file, password: "user")
+    let text = String.fromUtf8Lossy(file)
+    let previous = text.split("startxref\n").last!.split("\n").first!
+    let root = text.split("/Root ").last!.split(" ").first!
+    let at = file.count
+    file.append(utf8: "90 0 obj\n42\nendobj\n")
+    let table = file.count
+    let digits = "\(at)"
+    file.append(utf8: "xref\n90 1\n\("0".repeated(10 - digits.utf8.count))\(digits) 00000 n\r\ntrailer\n<</Size 91/Root \(root) 0 R/Prev \(previous)>>\nstartxref\n\(table)\n%%EOF\n")
+    let read = try CosDocument.parse(file, password: "user")
+    expect(read.isEncrypted && read.info == whole.info && read.resolve(ObjectReference(number: 90)) == .Integer(42))
+    expect(read.warnings.count == 1 && read.warnings[0].message.hasPrefix("the newest trailer has no /Encrypt"), "\(read.warnings)")
+    expectThrows(saying: CosParseError.InvalidPassword.description()) { _ = try CosDocument.parse(file, password: "wrong") }
+    expectThrows(saying: CosParseError.Encrypted.description()) { _ = try CosDocument.parse(file) }
+}
+
+@test
+fn aHandlerIsOpenedAfterTheSecondRepair() throws {
+    // A cross-reference section before the encrypted file's trailer whose
+    // /Root is no dictionary.
+    let (encryption, _) = try handlers()[0]
+    var file = try write(document(), CosWriteOptions(compress: false, security: encryption))
+    let whole = try CosDocument.parse(file, password: "user")
+    let at = file.count
+    file.append(utf8: "90 0 obj\n42\nendobj\n")
+    let table = file.count
+    let digits = "\(at)"
+    file.append(utf8: "xref\n90 1\n\("0".repeated(10 - digits.utf8.count))\(digits) 00000 n\r\ntrailer\n<</Size 91/Root 90 0 R>>\nstartxref\n\(table)\n%%EOF\n")
+    let read = try CosDocument.parse(file, password: "user")
+    expect(read.isEncrypted && read.security != none && read.info == whole.info && read.pages.count == 1)
+    // The encryption dictionary is not among the document's objects.
+    expect(!read.objects.values.contains { $0.dictionaryValue?.name(.Filter) == CosName("Standard") })
+}
+
+// The file of one stream in the clear whose chain is of its own crypt filter.
+@test(arguments: ["/Filter 50 0 R", "/Filter[51 0 R]", "/Filter 50 0 R/DecodeParms 52 0 R", "/Filter[51 0 R]/DecodeParms[53 0 R]", "/Filter/Crypt/DecodeParms 53 0 R", "/Filter[/Crypt]"])
+fn aCryptFilterIsFoundThroughReferences(_ chain: String) throws {
+    let (encryption, _) = try handlers()[2]
+    var file = try write(document(), CosWriteOptions(compress: false, security: encryption))
+    let text = String.fromUtf8Lossy(file)
+    let previous = text.split("startxref\n").last!.split("\n").first!
+    let trailer = text.split("trailer\n<<").last!.split(">>\nstartxref").first!
+    let plain = "0123456789abcdef0123456789abcdef"
+    var rows = ""
+    for (number, body) in [(50, "[/Crypt]"), (51, "/Crypt"), (52, "[53 0 R]"), (53, "<</Name 54 0 R>>"), (54, "/Identity"), (55, "<<\(chain)/Length 32>>\nstream\n\(plain)\nendstream")] {
+        let digits = "\(file.count)"
+        rows += "\("0".repeated(10 - digits.utf8.count))\(digits) 00000 n\r\n"
+        file.append(utf8: "\(number) 0 obj\n\(body)\nendobj\n")
+    }
+
+    let table = file.count
+    file.append(utf8: "xref\n50 6\n\(rows)trailer\n<<\(trailer)/Prev \(previous)>>\nstartxref\n\(table)\n%%EOF\n")
+    let read = try CosDocument.parse(file, password: "user")
+    let stream = read.resolve(ObjectReference(number: 55))!.streamValue!
+    expect(stream.data == plain.utf8.toArray() && !stream.dictionary.contains(.Filter), chain)
+    expect(read.warnings.isEmpty, "\(read.warnings)")
+}
+
+@test
+fn metadataLeftInTheClearKeepsItsChainInEveryForm() throws {
+    var parameters = CosDictionary()
+    parameters.set(CosName("Predictor"), .Integer(12))
+    parameters.set(CosName("Columns"), .Integer(3))
+    let text = "<x:xmp/>1".utf8.toArray()
+    let encoded = try FilterChain([.Flate], parameters: [parameters]).encode(text)
+    var identity = CosDictionary()
+    identity.set(CosName("Name"), .name("Identity"))
+    let flate = CosObject.Name(.FlateDecode)
+    let given = CosObject.Dictionary(parameters)
+    let encryption = try StandardSecurityHandler.standard(revision: .R4, userPassword: "user", encryptMetadata: false, fileIdentifier: identifier())
+    for (index, (filter, parms)) in [
+        (flate, given),
+        (flate, CosObject.Array(CosArray([given]))),
+        (.Array(CosArray([flate])), given),
+        (.Array(CosArray([flate])), .Array(CosArray([given]))),
+        (.Array(CosArray([.name("Crypt"), flate])), .Array(CosArray([.Dictionary(identity), given]))),
+    ].enumerated() {
+        for isIndirect in [false, true] {
+            var made = document()
+            let reference = made.catalog!.get(.Metadata)!.referenceValue!
+            var dictionary = made.resolve(reference)!.streamValue!.dictionary
+            dictionary.set(.Filter, isIndirect ? .Reference(made.add(filter)) : filter)
+            dictionary.set(.DecodeParms, isIndirect ? .Reference(made.add(parms)) : parms)
+            made.set(.Stream(CosStream(dictionary: dictionary, data: encoded, state: .Encoded)), at: reference)
+            let file = try write(made, CosWriteOptions(security: encryption))
+            let read = try CosDocument.parse(file, password: "user")
+            let stream = read.catalog!.stream(.Metadata, resolver: read)!
+            expect(try stream.decodedData(resolver: read) == text, "form \(index), indirect \(isIndirect)")
+        }
+    }
+}
+
+@test
+fn dataThatIsNoWholeNumberOfBlocksIsReadAsFarAsItIs() throws {
+    let encryption = try StandardSecurityHandler.standard(revision: .R6, userPassword: "user", fileIdentifier: identifier())
+    let object = ObjectReference(number: 55)
+    let text = "A text of more than two blocks of AES data."
+    let whole = try encryption.securityHandler(for: object).encrypt(text.utf8.toArray(), cryptFilter: encryption.streamFilter)
+    var longer = whole
+    longer.append(0x0A)
+    for (data, expected) in [(longer, text), (whole[0..<whole.count - 8].toArray(), String(text.prefix(32)))] {
+        var file = try write(document(), CosWriteOptions(compress: false, security: encryption))
+        let written = String.fromUtf8Lossy(file)
+        let previous = written.split("startxref\n").last!.split("\n").first!
+        let trailer = written.split("trailer\n<<").last!.split(">>\nstartxref").first!
+        let digits = "\(file.count)"
+        file.append(utf8: "55 0 obj\n<</Length \(data.count)>>\nstream\n")
+        file.append(contentsOf: data)
+        file.append(utf8: "\nendstream\nendobj\n")
+        let table = file.count
+        file.append(utf8: "xref\n55 1\n\("0".repeated(10 - digits.utf8.count))\(digits) 00000 n\r\ntrailer\n<<\(trailer)/Prev \(previous)>>\nstartxref\n\(table)\n%%EOF\n")
+        let read = try CosDocument.parse(file, password: "user")
+        expect(read.resolve(object)!.streamValue!.data == expected.utf8.toArray())
+        expect(read.warnings.count == 1 && read.warnings[0].message.contains("is not a whole number of 16-byte blocks"), "\(read.warnings)")
+    }
+}

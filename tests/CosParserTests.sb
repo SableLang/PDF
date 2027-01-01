@@ -842,6 +842,44 @@ fn literalAndHexadecimalStringsNotClosedEndWithTheData() throws {
     expect(try CosDocument.parse(hexadecimal).catalog != none)
 }
 
+@test
+fn aCommentAfterTooShortALengthIsTheStreamsData() throws {
+    let document = try CosDocument.parse(withObject3("3 0 obj\n<</Length 4>>\nstream\nq Q\n% kept?\nendstream\nendobj\n"))
+    expect(document.resolve(reference(3))!.streamValue!.data == bytes("q Q\n% kept?"))
+    expect(messages(document).contains("/Length is 4, but endstream is not there; the data runs to endstream"))
+}
+
+// A file whose object stream says how it is read through references.
+fn referringObjectStream() -> Builder {
+    var builder = Builder(header: "%PDF-1.5\n")
+    let (contents, first) = objectStream([(1, catalog), (2, pages), (3, page)])
+    let encoded = try! FilterChain([.AsciiHex]).encode(contents)
+    builder.stream(5, "/Type/ObjStm/N 6 0 R/First 7 0 R/Filter 8 0 R/DecodeParms 9 0 R", encoded)
+    builder.object(6, "3")
+    builder.object(7, "\(first)")
+    builder.object(8, "[/ASCIIHexDecode]")
+    builder.object(9, "[null]")
+    builder.stream(4, "", bytes("0 0 m 1 1 l S"))
+    return builder
+}
+
+@test
+fn anObjectStreamsEntriesMayBeReferences() throws {
+    var builder = referringObjectStream()
+    let at = builder.data.count
+    var entries = [(0, 0, 65535), (2, 5, 0), (2, 5, 1), (2, 5, 2)]
+    for number in 4...9 {
+        entries.append((1, builder.offsets[number]!, 0))
+    }
+
+    entries.append((1, at, 0))
+    builder.xrefStream(10, entries, trailer: "/Size 11/Root 1 0 R")
+    let document = try CosDocument.parse(builder.data, options: strict())
+    expect(document.warnings.isEmpty && document.pages.count == 1, "\(messages(document))")
+    // And where the file is repaired.
+    expect(try CosDocument.parse(referringObjectStream().data).pages.count == 1)
+}
+
 // MARK: Repair
 
 @test
@@ -919,6 +957,101 @@ fn repairReadsObjectStreamsAndCrossReferenceStreamDictionaries() throws {
     let document = try CosDocument.parse(builder.data)
     expect(document.pages.count == 1)
     expect(document.fileIdentifier != none)
+}
+
+@test
+fn theLaterDefinitionWinsInARepair() throws {
+    let (contents, first) = objectStream([(6, "(new)")])
+    for isLast in [true, false] {
+        var builder = Builder()
+        builder.object(1, catalog)
+        builder.object(2, "<</Type/Pages/Kids[]/Count 0>>")
+        if isLast {
+            builder.object(6, "(old)")
+        }
+
+        builder.stream(7, "/Type/ObjStm/N 1/First \(first)", contents)
+        if !isLast {
+            builder.object(6, "(old)")
+        }
+
+        builder.raw("trailer\n<</Root 1 0 R>>\n%%EOF\n")
+        let document = try CosDocument.parse(builder.data)
+        expect(document.resolve(reference(6))?.stringValue?.textValue == (isLast ? "new" : "old"))
+    }
+}
+
+@test
+fn repairSkipsAnAttachedFileOfIndirectLength() throws {
+    // What is attached has a stream, objects of the document's numbers, and a
+    // length of its own under the number of the document's.
+    let attached = "%PDF-1.7\n9 0 obj\n<</Length 3>>\nstream\nq Q\nendstream\nendobj\n7 0 obj\n3\nendobj\n1 0 obj\n<</Type/Catalog/Pages 2 0 R/Inner true>>\nendobj\ntrailer\n<</Root 1 0 R/Inner true>>\n"
+    for isAfter in [true, false] {
+        var builder = Builder()
+        builder.object(1, catalog)
+        builder.object(2, "<</Type/Pages/Kids[]/Count 0>>")
+        if !isAfter {
+            builder.object(7, "\(attached.utf8.count)")
+        }
+
+        builder.raw("4 0 obj\n<</Type/EmbeddedFile/Length 7 0 R>>\nstream\n\(attached)\nendstream\nendobj\n")
+        if isAfter {
+            builder.object(7, "\(attached.utf8.count)")
+        }
+
+        builder.raw("trailer\n<</Root 1 0 R>>\n%%EOF\n")
+        let document = try CosDocument.parse(builder.data)
+        expect(document.catalog?.contains(CosName("Inner")) == false)
+        expect(!document.trailer.contains(CosName("Inner")) && document.resolve(reference(9)) == none)
+        expect(document.resolve(reference(4))!.streamValue!.data == bytes(attached))
+    }
+}
+
+@test
+fn aStringNotClosedHidesNothingAfterIt() throws {
+    let rest = "1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[]/Count 0>>\nendobj\ntrailer\n<</Root 1 0 R>>\n"
+    let document = try CosDocument.parse(bytes("%PDF-1.7\n3 0 obj\n(never closed\nendobj\n" + rest))
+    expect(document.catalog != none && document.objects.count == 3)
+    expect(document.resolve(reference(3))?.stringValue?.textValue == "never closed\n")
+    // In a trailer too.
+    expect(try CosDocument.parse(bytes("%PDF-1.7\ntrailer\n<</X (never closed\n>>\n" + rest)).trailer.contains(CosName.Root))
+}
+
+@test
+fn stringsNotClosedAreReadInLinearTime() throws {
+    // Each runs to the end of the file: 2 MB read 40,000 times, unless they
+    // are bounded.
+    var file = bytes("%PDF-1.7\n")
+    for number in 10..<40_010 {
+        file.append(utf8: "\(number) 0 obj\n(never closed, and on\nendobj\ntrailer (no\n")
+    }
+
+    file.append(utf8: "1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[]/Count 0>>\nendobj\n")
+    let document = try CosDocument.parse(file)
+    expect(document.catalog != none && document.objects.count == 40_002)
+    expect(document.resolve(reference(40_009))?.stringValue?.textValue == "never closed, and on\n")
+    // With no endobj, nothing says where one ends.
+    var open = bytes("%PDF-1.7\n1 0 obj\n<</Type/Catalog>>\nendobj\n")
+    for number in 10..<40_010 {
+        open.append(utf8: "\(number) 0 obj (")
+    }
+
+    expect(try CosDocument.parse(open).catalog != none)
+}
+
+@test
+fn encryptionFoundByTheSecondRepairIsNotPassedOver() throws {
+    // The cross-reference section's own trailer leads to no catalog, and the
+    // one after it is of an encrypted file.
+    var builder = Builder()
+    builder.object(1, "<</Type/Catalog/Pages 2 0 R>>")
+    builder.object(2, "<</Type/Pages/Kids[]/Count 0>>")
+    builder.object(3, "42")
+    builder.fullTable(trailer: "/Size 4/Root 3 0 R")
+    builder.raw("trailer\n<</Root 1 0 R/Encrypt<</Filter/Standard/V 2/R 3>>>>\n")
+    expectThrows(saying: CosParseError.Encrypted.description()) {
+        _ = try CosDocument.parse(builder.data)
+    }
 }
 
 @test

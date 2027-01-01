@@ -154,13 +154,8 @@ public struct ImageXObject: Sendable {
 
         var image = ImageXObject(width: width, height: height, colorSpace: space, bitsPerComponent: bits, isImageMask: isMask)
         if let array = dictionary.array(CosName("Decode"), resolver: resolver) {
-            var values: F64[] = []
-            for element in array.elements {
-                guard let value = element.resolved(resolver).numberValue else {
-                    throw .Invalid(what: "a /Decode entry that is not a number")
-                }
-
-                values.append(value)
+            guard let values = array.numberValues(resolver: resolver) else {
+                throw .Invalid(what: "a /Decode entry that is not a number")
             }
 
             if image.components != 0 && values.count != 2 * image.components {

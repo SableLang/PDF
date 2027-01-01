@@ -11,7 +11,8 @@ module Pdf.Cos
 /// ```sable
 /// let page = HintTables.Page(objectCount: 2, length: 300, shared: [1])
 /// let tables = HintTables(firstPageOffset: 700, pages: [page, page], firstSharedNumber: 9, firstSharedOffset: 1300, firstPageShared: 1, sharedLengths: [40, 50])
-/// assert(HintTables.decode(tables.encoded, sharedAt: tables.pageTableLength, pageCount: 2) == tables)
+/// let (bytes, sharedAt, _) = tables.encode()
+/// assert(HintTables.decode(bytes, sharedAt: sharedAt, pageCount: 2) == tables)
 /// ```
 @derive(Equatable, Debug)
 package struct HintTables {
@@ -88,28 +89,24 @@ package struct HintTables {
     }
 
     /// The tables, the page offset table first (Tables F.3 and F.4), then the
-    /// shared object table (Tables F.5 and F.6), then the outline's.
-    package var encoded: U8[] {
-        get {
-            var bits = pageTable
-            bits.bytes.append(contentsOf: sharedTable.bytes)
-            if let run = outline {
-                bits.left = 0
-                for value in [run.firstNumber, run.firstOffset, run.objectCount, run.length] {
-                    bits.write(value, 32)
-                }
+    /// shared object table (Tables F.5 and F.6), then the outline's; where
+    /// the second begins, the hint stream's `/S`; and where the outline's
+    /// does, its `/O`, or none with no outline. Each is built once.
+    package fn encode() -> (bytes: U8[], sharedAt: Int, outlineAt: Int?) {
+        var bits = pageTable
+        let sharedAt = bits.bytes.count
+        bits.bytes.append(contentsOf: sharedTable.bytes)
+        var outlineAt: Int? = none
+        if let run = outline {
+            outlineAt = bits.bytes.count
+            bits.left = 0
+            for value in [run.firstNumber, run.firstOffset, run.objectCount, run.length] {
+                bits.write(value, 32)
             }
-
-            return bits.bytes
         }
+
+        return (bytes: bits.bytes, sharedAt: sharedAt, outlineAt: outlineAt)
     }
-
-    /// How long the page offset table is: the hint stream's `/S`.
-    package var pageTableLength: Int => pageTable.bytes.count
-
-    /// Where the outline's table begins: the hint stream's `/O`, or none
-    /// with no outline.
-    package var outlineTableOffset: Int? => outline == none ? none : pageTable.bytes.count + sharedTable.bytes.count
 
     var pageTable: HintBitWriter {
         get {
@@ -129,12 +126,13 @@ package struct HintTables {
             bits.write(counts.map { $0 - fewest }, countBits)
             bits.write(lengths.map { $0 - shortest }, lengthBits)
             bits.write(shares, shareBits)
-            var identifiers: Int[] = []
             for page in pages {
-                identifiers.append(contentsOf: page.shared)
+                for place in page.shared {
+                    bits.write(place, sharedBits)
+                }
             }
 
-            bits.write(identifiers, sharedBits)
+            bits.left = 0
             bits.write(lengths.map { $0 - shortest }, lengthBits)
             return bits
         }
@@ -240,19 +238,18 @@ struct HintBitWriter {
     var left = 0
 
     mutating fn write(_ value: Int, _ width: Int) {
-        var bit = width - 1
-        while bit >= 0 {
+        var rest = width
+        while rest > 0 {
             if left == 0 {
                 bytes.append(0)
                 left = 8
             }
 
-            left -= 1
-            if ((value >> bit) & 1) == 1 {
-                bytes[bytes.count - 1] |= (1 as U8) << left
-            }
-
-            bit -= 1
+            // As many as the last byte has room for.
+            let taken = rest.min(other: left)
+            rest -= taken
+            left -= taken
+            bytes[bytes.count - 1] |= ((value >> rest) & ((1 << taken) - 1)) as U8 << left
         }
     }
 

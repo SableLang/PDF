@@ -232,3 +232,61 @@ fn aDirectInformationDictionaryIsMadeAnObject() throws {
         expect(read.info?.string(.Title)?.textValue == "Kept" && read.pages.count == 3)
     }
 }
+
+@test
+fn aNumberInUseIsNeverGivenOutAgain() {
+    var document = CosDocument()
+    document.set(.text("first"), at: ObjectReference(number: 7))
+    let added = document.add(.text("second"))
+    expect(added.number == 8 && document.objects.count == 2)
+    document.remove(added)
+    expect(document.add(.text("third")).number == 9)
+}
+
+@test
+fn anAttributeThatIsNullDoesNotHideTheInherited() {
+    var document = tree()
+    document.set(dictionary([("Type", .name("Page")), ("Parent", reference(2)), ("MediaBox", reference(99)), ("Rotate", reference(98)), ("Resources", reference(97))]), at: ObjectReference(number: 3))
+    let page = document.pages[0]
+    expect(page.mediaBox == .numbers([0.0, 0, 612, 792]))
+    expect(page.rotate == 90)
+    expect(page.resources != none)
+}
+
+@test(arguments: [PdfVersion.V1_4, .V1_7, .V2_0])
+fn theVersionIsKept(_ version: PdfVersion) throws {
+    var document = tree()
+    document.version = version
+    for _ in 1...2 {
+        var sink = MemoryStream()
+        try document.write(to: &sink)
+        document = try .parse(sink.bytes)
+        expect(document.version == version && document.warnings.isEmpty)
+        sink = MemoryStream()
+        try document.writeLinearized(to: &sink)
+        expect(try CosDocument.parse(sink.bytes).version == version)
+    }
+
+    expect(try written(document, options: CosWriteOptions(version: .V1_6, compress: false)).hasPrefix("%PDF-1.6"))
+}
+
+@test
+fn anOlderDocumentIsRaisedToWhatIsAskedOfIt() throws {
+    var document = tree()
+    document.version = .V1_3
+    expect(try written(document, options: CosWriteOptions(crossReference: .Stream)).hasPrefix("%PDF-1.5"))
+    expect(try written(document, options: CosWriteOptions(objectStreams: true)).hasPrefix("%PDF-1.5"))
+}
+
+@test
+fn whatReadsWithoutAWarningCanBeWritten() throws {
+    let name = "K".repeated(128)
+    let file = "%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[]/Count 0/Stamp 20200101120000/\(name) 1>>\nendobj\ntrailer\n<</Root 1 0 R>>\n%%EOF\n"
+    let document = try CosDocument.parse(file.utf8.toArray())
+    expectThrows(CosError.self, "") { _ = try written(document) }
+    var sink = MemoryStream()
+    try document.write(to: &sink, options: CosWriteOptions(compress: false, limits: .Copied))
+    expect(String.fromUtf8Lossy(sink.bytes).contains("/Stamp 20200101120000/\(name) 1"))
+    let again = try CosDocument.parse(sink.bytes)
+    expect(again.warnings.isEmpty && again.resolve(ObjectReference(number: 2))?.dictionaryValue?.get(CosName(name)) == .Integer(1))
+}

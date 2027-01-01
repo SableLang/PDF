@@ -24,6 +24,7 @@ sable bench TablesBench
 | `text-many` | the same book with a text for each of its lines, in a column: what an element costs |
 | `images` | three photographs of 1500 × 2000 pixels at three sizes: decoding, resampling, encoding; and one of 4000 × 3000 drawn 5 × 4 cm large |
 | `object-streams` | writing a tagged document of 100 pages with object streams |
+| `linearized` | writing 1,000 pages that share 1,000 fonts linearised, and 4,000 that share 4,000 |
 | `tables` | 1,000 rows of 8 columns with a header on every page and cells over two rows; 200 rows of 50 columns |
 
 `book/` is not a benchmark but what they share: the book, the settings and
@@ -55,6 +56,13 @@ measured (#8).
 |---|---|---|
 | `ObjectStreamsBench.aHundredTaggedPages` | 2.8 ms | 100 |
 | `ImagesBench.aLargePhotographDrawnSmall` | 197 ms | 1 |
+
+2027-01-01, the same machine, Sable 0.30.0:
+
+| Benchmark | Time | Pages |
+|---|---|---|
+| `LinearizedBench.aThousandPagesOfAThousandFonts` | 12 ms | 1,000 |
+| `LinearizedBench.fourThousandPagesOfFourThousandFonts` | 182 ms | 4,000 |
 
 ## Sizes
 

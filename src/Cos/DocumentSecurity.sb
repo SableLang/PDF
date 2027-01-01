@@ -17,7 +17,7 @@ module Pdf.Cos
 /// ```sable
 /// // A handler that XORs, for the example; Pdf.Security's is the real one.
 /// struct Flip: SecurityHandler {
-///     fn decrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[] {
+///     fn decrypt(_ data: U8[:], cryptFilter: CosName, warnings: inout FilterWarning[]) throws(FilterError) -> U8[] {
 ///         var result: U8[] = []
 ///         for byte in data {
 ///             result.append(byte ^ 0xFF)
@@ -27,7 +27,8 @@ module Pdf.Cos
 ///     }
 ///
 ///     fn encrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[] {
-///         return try decrypt(data, cryptFilter: cryptFilter)
+///         var warnings: FilterWarning[] = []
+///         return try decrypt(data, cryptFilter: cryptFilter, warnings: &warnings)
 ///     }
 /// }
 ///

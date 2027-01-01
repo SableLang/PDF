@@ -11,7 +11,7 @@ module Pdf.Cos
 ///
 /// ```sable
 /// struct Inverting: SecurityHandler {
-///     fn decrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[] {
+///     fn decrypt(_ data: U8[:], cryptFilter: CosName, warnings: inout FilterWarning[]) throws(FilterError) -> U8[] {
 ///         var result: U8[] = []
 ///         for byte in data {
 ///             result.append(~byte)
@@ -21,7 +21,8 @@ module Pdf.Cos
 ///     }
 ///
 ///     fn encrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[] {
-///         return try decrypt(data, cryptFilter: cryptFilter)
+///         var warnings: FilterWarning[] = []
+///         return try decrypt(data, cryptFilter: cryptFilter, warnings: &warnings)
 ///     }
 /// }
 ///
@@ -31,8 +32,10 @@ module Pdf.Cos
 /// assert(try! chain.decode([0xFF, 0xFE], security: Inverting()) == [0, 1])
 /// ```
 public protocol SecurityHandler {
-    /// The data decrypted with the named crypt filter.
-    fn decrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[]
+    /// The data decrypted with the named crypt filter. Data that is not
+    /// whole is decrypted as far as it is, with a warning that says what was
+    /// left out.
+    fn decrypt(_ data: U8[:], cryptFilter: CosName, warnings: inout FilterWarning[]) throws(FilterError) -> U8[]
 
     /// The data encrypted with the named crypt filter.
     fn encrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[]

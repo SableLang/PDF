@@ -34,3 +34,14 @@ fn arraysCompareByElements() {
     expect(CosArray([.Integer(1)]) == CosArray([.Integer(1)]))
     expect(CosArray([.Integer(1)]) != CosArray([.Real(1)]))
 }
+
+@test
+fn numbersAreReadBackThroughReferences() {
+    var document = CosDocument()
+    let width = document.add(.Integer(200))
+    let box = CosArray([.Integer(0), .Real(-1.5), .Reference(width)])
+    expect(box.numberValues(resolver: document)! == [0, -1.5, 200])
+    expect(box.numberValues() == none)
+    expect(CosArray([.Integer(1), .Null]).numberValues(resolver: document) == none)
+    expect(CosArray().numberValues()!.isEmpty)
+}

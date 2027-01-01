@@ -20,12 +20,12 @@ struct ObjectCipher: SecurityHandler {
     let filters: (CosName, CryptFilter)[]
     let random: Bool
 
-    fn decrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[] {
+    fn decrypt(_ data: U8[:], cryptFilter: CosName, warnings: inout FilterWarning[]) throws(FilterError) -> U8[] {
         return match try method(cryptFilter) {
             case .None  => data.toArray()
             case .Rc4   => StandardAlgorithms.rc4(key: StandardAlgorithms.objectKey(fileKey: fileKey, object: object, aes: false), data)
-            case .AesV2 => try ObjectCipher.aesDecrypt(data, key: StandardAlgorithms.objectKey(fileKey: fileKey, object: object, aes: true))
-            case .AesV3 => try ObjectCipher.aesDecrypt(data, key: fileKey)
+            case .AesV2 => try ObjectCipher.aesDecrypt(data, key: StandardAlgorithms.objectKey(fileKey: fileKey, object: object, aes: true), &warnings)
+            case .AesV3 => try ObjectCipher.aesDecrypt(data, key: fileKey, &warnings)
         }
     }
 
@@ -72,8 +72,8 @@ struct ObjectCipher: SecurityHandler {
 
     // The vector and the blocks after it decrypted. No data at all, or the
     // vector alone, is empty; a final block whose padding is wrong is kept
-    // whole, as readers keep it.
-    static fn aesDecrypt(_ data: U8[:], key: U8[:]) throws(FilterError) -> U8[] {
+    // whole, as readers keep it, and one that is not whole is left out.
+    static fn aesDecrypt(_ data: U8[:], key: U8[:], _ warnings: inout FilterWarning[]) throws(FilterError) -> U8[] {
         if data.count <= 16 {
             if data.isEmpty || data.count == 16 {
                 return []
@@ -82,12 +82,16 @@ struct ObjectCipher: SecurityHandler {
             throw .Corrupt(.Crypt, "AES data of \(data.count) bytes is shorter than its 16-byte initialisation vector")
         }
 
-        if data.count % 16 != 0 {
-            throw .Corrupt(.Crypt, "AES data of \(data.count) bytes is not a whole number of 16-byte blocks")
+        let rest = data.count % 16
+        if rest != 0 {
+            warnings.append(FilterWarning(filter: .Crypt, message: "AES data of \(data.count) bytes is not a whole number of 16-byte blocks; the last \(rest) bytes are left out"))
+            if data.count < 32 {
+                return []
+            }
         }
 
         let cipher = try! Hazmat.AesCbc(key: SymmetricKey(key))
-        var blocks = data[16..<data.count].toArray()
+        var blocks = data[16..<data.count - rest].toArray()
         try! cipher.decrypt(inPlace: &blocks, iv: data[0..<16])
         let pad = blocks[blocks.count - 1] as Int
         if pad < 1 || pad > 16 {

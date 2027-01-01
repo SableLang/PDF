@@ -143,31 +143,12 @@ struct PageLayers {
     // its crop box, else its media box.
     static fn box(_ page: PageView, in document: CosDocument) -> RectF {
         for given in [page.dictionary.array(CosName("TrimBox"), resolver: document), page.cropBox, page.mediaBox] {
-            if let box = given, let rectangle = PageLayers.rectangle(box, document) {
+            if let box = given, let rectangle = FormXObject.rectangle(box, resolver: document) {
                 return rectangle
             }
         }
 
         return RectF(x: 0, y: 0, width: 612, height: 792)
-    }
-
-    static fn rectangle(_ box: CosArray, _ document: CosDocument) -> RectF? {
-        var sides: F32[] = []
-        for side in box.elements {
-            guard let number = side.resolved(document).numberValue else {
-                return none
-            }
-
-            sides.append(F32(number))
-        }
-
-        if sides.count != 4 || sides[0] == sides[2] || sides[1] == sides[3] {
-            return none
-        }
-
-        let left = sides[0].minimum(sides[2])
-        let bottom = sides[1].minimum(sides[3])
-        return RectF(x: left, y: bottom, width: (sides[2] - sides[0]).abs(), height: (sides[3] - sides[1]).abs())
     }
 
     // The width and the height of a box on a page turned so.

@@ -31,6 +31,26 @@ public struct CosArray: Sendable {
         return CosArray(elements)
     }
 
+    /// The elements as numbers, each followed through references, or none
+    /// where one is no number: what `numbers(_:)` makes, read back.
+    ///
+    /// ```sable
+    /// assert(CosArray.numbers([0.0, 0, 595.5, 842]).numberValues()! == [0, 0, 595.5, 842])
+    /// assert(CosArray([.Integer(1), .name("A")]).numberValues() == none)
+    /// ```
+    public fn numberValues(resolver: (any CosResolver)? = none) -> F64[]? {
+        var values: F64[] = []
+        for element in elements {
+            guard let value = element.resolved(resolver).numberValue else {
+                return none
+            }
+
+            values.append(value)
+        }
+
+        return values
+    }
+
     /// How many elements there are.
     public var count: Int => elements.count
 

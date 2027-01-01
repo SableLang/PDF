@@ -8,7 +8,7 @@ import Pdf.Cos
 @test
 fn itHasDefaults() {
     let options = CosWriteOptions()
-    expect(options.version == .V1_7)
+    expect(options.version == none)
     expect(options.compress)
     expect(options.compressionLevel == 3)
     expect(options.fileIdentifier == none)
@@ -55,4 +55,17 @@ fn eachCanBeGiven() {
 @test
 fn optionsDescribeThemselves() {
     expect("\(CosWriteOptions(compress: false):?)".contains("compress: false"))
+}
+
+@test
+fn whatTheVersionDecidesFollowsIt() {
+    var options = CosWriteOptions()
+    options.version = .V1_4
+    expect(options.crossReference == .Table && !options.objectStreams)
+    options.version = .V2_0
+    expect(options.crossReference == .Stream && options.objectStreams)
+    options.crossReference = .Table
+    expect(!options.objectStreams)
+    options.objectStreams = true
+    expect(options.objectStreams)
 }
