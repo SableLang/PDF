@@ -121,6 +121,16 @@ fn aFullTableWithoutClearKeepsTwelveBitCodes() throws {
 fn theDataMayEndWithoutEod() throws {
     expect(try lzw().decode(pack([256, 72, 73])) == [72, 73])
     expect(try lzw().decode([]) == [])
+    let cut: U8[][] = [pack([256, 72, 73]), []]
+    for data in cut {
+        var warnings: FilterWarning[] = []
+        expect(try lzw().decode(data, warnings: &warnings) == (data.isEmpty ? [] : [72, 73]))
+        expect(warnings.map { $0.description() } == ["LZWDecode: the data ends without the end-of-data code 257"])
+    }
+
+    var warnings: FilterWarning[] = []
+    _ = try lzw().decode(pack([256, 72, 73, 257]), warnings: &warnings)
+    expect(warnings.isEmpty)
 }
 
 @test

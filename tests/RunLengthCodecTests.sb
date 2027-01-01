@@ -69,3 +69,25 @@ fn itIsBoundedByTheLimits() {
         _ = try chain().decode([127], limits: FilterLimits(maximumLength: 10))
     }
 }
+
+@test
+fn aPairBesideALiteralIsInIt() throws {
+    expect(try chain().encode([1, 2, 2, 3]) == [3, 1, 2, 2, 3, 128])
+    expect(try chain().encode([2, 2, 3]) == [255, 2, 0, 3, 128])
+    expect(try chain().encode([1, 2, 2, 2]) == [0, 1, 254, 2, 128])
+}
+
+// At most a length for each 128 bytes, and the end.
+@test
+fn nothingGrowsByMoreThanItsLengths() throws {
+    for pattern in [[1, 2, 2], [2, 2, 1], [1, 1, 2, 2], [1, 2, 2, 2], [1, 2, 3, 3, 4, 4, 4]] {
+        var data: U8[] = []
+        while data.count < 3000 {
+            data.append(contentsOf: pattern.map { $0 as U8 })
+        }
+
+        let encoded = try chain().encode(data)
+        expect(encoded.count <= data.count + (data.count + 127) / 128 + 1, "\(pattern): \(encoded.count) of \(data.count)")
+        expect(try chain().decode(encoded) == data)
+    }
+}

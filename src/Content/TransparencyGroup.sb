@@ -50,14 +50,14 @@ public struct TransparencyGroup: Sendable {
     /// assert(TransparencyGroup.read(CosDictionary(), resolver: CosDocument()) == none)
     /// ```
     public static fn read(_ dictionary: CosDictionary, resolver: any CosResolver) -> TransparencyGroup? {
-        if dictionary.name(CosName("S"), resolver: resolver)?.text != "Transparency" {
+        if dictionary.name(.S, resolver: resolver)?.text != "Transparency" {
             return none
         }
 
         return TransparencyGroup(
             colorSpace: dictionary.get(CosName("CS")),
             isolated: dictionary.bool(CosName("I"), resolver: resolver) ?? false,
-            knockout: dictionary.bool(CosName("K"), resolver: resolver) ?? false,
+            knockout: dictionary.bool(.K, resolver: resolver) ?? false,
         )
     }
 
@@ -68,8 +68,8 @@ public struct TransparencyGroup: Sendable {
     public var dictionary: CosDictionary {
         get {
             var dictionary = CosDictionary()
-            dictionary.set(.Type, .name("Group"))
-            dictionary.set(CosName("S"), .name("Transparency"))
+            dictionary.set(.Type, .Name(.Group))
+            dictionary.set(.S, .name("Transparency"))
             if let space = colorSpace {
                 dictionary.set(CosName("CS"), space)
             }
@@ -79,7 +79,7 @@ public struct TransparencyGroup: Sendable {
             }
 
             if knockout {
-                dictionary.set(CosName("K"), .Boolean(true))
+                dictionary.set(.K, .Boolean(true))
             }
 
             return dictionary

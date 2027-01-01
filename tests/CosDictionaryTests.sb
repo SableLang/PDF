@@ -144,3 +144,29 @@ fn aDictionaryOfManyKeysFindsAndKeepsEach() throws {
     expect(many.count == 100_000 && !many.contains(CosName("K3")) && many.int(CosName("K4")) == 4)
     expect(many.int(CosName("K99999")) == 1 && many.int(CosName("New")) == 2 && many.key(at: 3) == CosName("K4"))
 }
+
+@test
+fn aDictionaryIsMadeOfItsEntries() {
+    let dictionary = CosDictionary([(.Type, .name("Page")), (.Count, .Integer(1)), (.Rotate, .Null), (.Type, .name("Pages"))])
+    expect(dictionary.keys == [.Type, .Count])
+    expect(dictionary.name(.Type) == .Pages)
+    expect(CosDictionary([(.Count, .Integer(1)), (.Count, .Null)]).isEmpty)
+}
+
+@test
+fn goingThroughItGivesEachEntryInOrder() {
+    var dictionary = CosDictionary()
+    for index in 0..<40 {
+        dictionary.set(CosName("K\(index)"), .Integer(index as I64))
+    }
+
+    var seen = 0
+    for (key, value) in dictionary {
+        expect(key.text == "K\(seen)" && value == .Integer(seen as I64))
+        seen += 1
+    }
+
+    expect(seen == 40 && dictionary.underestimatedCount == 40)
+    var empty = CosDictionary().makeIterator()
+    expect(empty.next() == none)
+}

@@ -52,6 +52,22 @@ fn eachCanBeGiven() {
     expect(options.compress)
 }
 
+// What follows from another option follows it when it is changed later.
+@test
+fn anOptionChangedIsAsOneGiven() {
+    var compressed = CosWriteOptions()
+    compressed.compress = false
+    expect("\(compressed:?)" == "\(CosWriteOptions(compress: false):?)")
+    expect(compressed.crossReference == .Table && !compressed.objectStreams)
+    var old = CosWriteOptions()
+    old.version = .V1_4
+    expect(old.crossReference == .Table && !old.objectStreams)
+    var limited = CosWriteOptions()
+    limited.limits = .PdfA
+    limited.compressionLevel = 9
+    expect("\(limited:?)" == "\(CosWriteOptions(compressionLevel: 9, limits: .PdfA):?)")
+}
+
 @test
 fn optionsDescribeThemselves() {
     expect("\(CosWriteOptions(compress: false):?)".contains("compress: false"))

@@ -11,7 +11,7 @@ import Pdf.Cos
 fn theDefaultsRepairAndHoldToAnnexC() {
     let options = ParseOptions()
     expect(options.repair)
-    expect(options.maximumDepth == 500)
+    expect(options.maximumDepth == 256)
     expect(options.maximumObjects == 8388607)
     expect(options.filterLimits == FilterLimits())
 }
@@ -76,23 +76,23 @@ fn depth(of document: CosDocument) -> Int {
 
 @test
 fn anObjectAsDeepAsAnyMayBeIsReadAndWritten() {
-    let options = ParseOptions(maximumDepth: 500)
+    let options = ParseOptions(maximumDepth: 256)
     // On threads of small stacks: a main thread has 8 MiB, or 1 on Windows.
-    let read = Thread.spawn(stackSize: 1 << 20) { depth(of: try! CosDocument.parse(nested(500), options: options)) }
-    expect(read.join() == 500)
+    let read = Thread.spawn(stackSize: 1 << 20) { depth(of: try! CosDocument.parse(nested(256), options: options)) }
+    expect(read.join() == 256)
     let written = Thread.spawn(stackSize: 2 << 20) {
         var sink = MemoryStream()
-        try! CosDocument.parse(nested(500), options: options).write(to: &sink, options: CosWriteOptions(compress: false, objectStreams: false))
+        try! CosDocument.parse(nested(256), options: options).write(to: &sink, options: CosWriteOptions(compress: false, objectStreams: false))
         return depth(of: try! CosDocument.parse(sink.bytes, options: options))
     }
 
-    expect(written.join() == 500)
-    expect(depth(of: try! CosDocument.parse(nested(501), options: options)) == 0)
+    expect(written.join() == 256)
+    expect(depth(of: try! CosDocument.parse(nested(257), options: options)) == 0)
 }
 
 // One past either end ends the program, so only what is allowed is made.
 @test
 fn theLimitsReachFromNoneToTheMost() {
     expect(ParseOptions(maximumDepth: 0, maximumObjects: 0).maximumObjects == 0)
-    expect(ParseOptions(maximumDepth: 500).maximumDepth < CosEncoder.maximumDepth)
+    expect(ParseOptions(maximumDepth: 256).maximumDepth < CosEncoder.maximumDepth)
 }

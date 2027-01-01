@@ -53,8 +53,9 @@ struct RunLengthCodec {
         return output
     }
 
-    // Runs of 2 to 128 equal bytes as repeats, the rest as literals of up
-    // to 128, then 128.
+    // Runs of 3 to 128 equal bytes as repeats, the rest as literals of up
+    // to 128, then 128. A run of 2 is a repeat only where no literal is open:
+    // to end one for it would save nothing and cost the next one's length.
     static fn encode(_ input: U8[:]) -> U8[] {
         var output: U8[] = []
         output.reserveCapacity(input.count + input.count / 128 + 2)
@@ -66,7 +67,7 @@ struct RunLengthCodec {
                 run += 1
             }
 
-            if run >= 2 {
+            if run > 2 || (run == 2 && literal == 0) {
                 flush(input, from: i - literal, count: literal, into: &output)
                 literal = 0
                 output.append((257 - run) as U8)

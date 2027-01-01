@@ -61,33 +61,9 @@ fn indirectObjectsAreAtMost8388607() {
 }
 
 @test
-fn graphicsStatesNestAtMost28Deep() {
-    for limits in [CosLimits.Pdf, CosLimits.PdfA] {
-        try! limits.checkGraphicsStateNesting(28)
-        limitHit("graphics state nesting is 29, past the limit of 28") { try limits.checkGraphicsStateNesting(29) }
-    }
-}
-
-@test
-fn deviceNHasAtMost32ColourantsForPdfA() {
-    try! CosLimits.Pdf.checkColourants(64)
-    try! CosLimits.PdfA.checkColourants(32)
-    limitHit("DeviceN colourant count is 33, past the limit of 32") { try CosLimits.PdfA.checkColourants(33) }
-}
-
-@test
-fn cidsAreAtMost65535() {
-    for limits in [CosLimits.Pdf, CosLimits.PdfA] {
-        try! limits.checkCid(65535)
-        limitHit("CID is 65536, past the limit of 65535") { try limits.checkCid(65536) }
-    }
-}
-
-@test
 fn thePresetsDifferOnlyWhereIso19005IsStricter() {
     var relaxed = CosLimits.PdfA
     relaxed.maxStringLength = none
-    relaxed.maxDeviceNColourants = none
     expect(relaxed == CosLimits.Pdf)
     expect(CosLimits.Pdf != CosLimits.PdfA)
 }

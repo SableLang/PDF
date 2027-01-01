@@ -86,8 +86,8 @@ final class ObjectImporter {
 
     fn renamed(_ dictionary: CosDictionary, depth: Int, into target: inout CosDocument, waiting: inout ObjectReference[]) -> CosDictionary {
         var copy = CosDictionary()
-        for position in 0..<dictionary.count {
-            copy.set(dictionary.key(at: position), renamed(dictionary.value(at: position), depth: depth + 1, into: &target, waiting: &waiting))
+        for (key, value) in dictionary {
+            copy.set(key, renamed(value, depth: depth + 1, into: &target, waiting: &waiting))
         }
 
         return copy
@@ -98,6 +98,6 @@ final class ObjectImporter {
             return false
         }
 
-        return type == .Page || type == .Pages || type == .Catalog || type == CosName("StructTreeRoot") || type == CosName("StructElem")
+        return type == .Page || type == .Pages || type == .Catalog || type == .StructTreeRoot || type == CosName("StructElem")
     }
 }

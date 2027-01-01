@@ -65,8 +65,10 @@ fn aMissingOrBrokenEndIsAWarning() throws {
     ("9jzqo^~>", "z inside a group, at 2"),
     ("9jqo^v~>", "the byte 118 at 5 is no base-85 digit"),
     ("s8W-\"~>", "a group past 2^32 - 1, at 0"),
-    ("9jqo^9~>", "a final group of one character"),
-    ("uuu~>", "a final group past 2^32 - 1"),
+    ("!!!!! uu\n\n\n\nuuu~>", "a group past 2^32 - 1, at 6"),
+    ("9jqo^\n u\nuu~>", "a final group past 2^32 - 1, at 7"),
+    ("9jqo^9~>", "a final group of one character, at 5"),
+    ("uuu~>", "a final group past 2^32 - 1, at 0"),
 ])
 fn damageIsCorrupt(_ text: String, _ what: String) {
     expectThrows(FilterError.Corrupt(.Ascii85, what)) {

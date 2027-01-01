@@ -853,8 +853,8 @@ public final class PdfBackEnd<W: Writer> {
 
         if !text.isEmpty {
             var properties = CosDictionary()
-            properties.set(CosName("ActualText"), .text(text))
-            try content.beginMarkedContent(CosName("Span"), properties: properties)
+            properties.set(.ActualText, .text(text))
+            try content.beginMarkedContent(.Span, properties: properties)
         }
 
         let pixel = size / F32(picture.ppem)
@@ -1021,8 +1021,8 @@ public final class PdfBackEnd<W: Writer> {
 
     fn renumbered(_ dictionary: CosDictionary, depth: Int) throws(CosError) -> CosDictionary {
         var result = CosDictionary()
-        for position in 0..<dictionary.count {
-            result.set(dictionary.key(at: position), try renumbered(dictionary.value(at: position), depth: depth + 1))
+        for (key, value) in dictionary {
+            result.set(key, try renumbered(value, depth: depth + 1))
         }
 
         return result

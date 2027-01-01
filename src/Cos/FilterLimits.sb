@@ -1,7 +1,5 @@
 module Pdf.Cos
 
-import Sable.IO.Compression
-
 /// How large a stream may decode to, since a PDF is untrusted input and a
 /// few kilobytes of Flate or LZW can decode to gigabytes. A stream's
 /// decoded bytes, after any filter of its chain, may be no more than
@@ -48,10 +46,5 @@ public struct FilterLimits: Sendable {
         }
 
         return byRatio < maximumLength ? byRatio : maximumLength
-    }
-
-    /// The same, as what `Sable.IO.Compression` decodes with.
-    public fn decompressionLimits(encodedLength: Int) -> DecompressionLimits {
-        return DecompressionLimits(maximumLength: maximumDecodedLength(encodedLength: encodedLength))
     }
 }

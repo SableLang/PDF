@@ -97,7 +97,7 @@ public struct FormXObject: Sendable {
     public static fn fromPage(_ page: PageView, in document: CosDocument) throws(ContentError) -> FormXObject {
         let joined = try joinedContent(of: page, in: document)
         var group: TransparencyGroup? = none
-        if let given = page.dictionary.dictionary(CosName("Group"), resolver: document) {
+        if let given = page.dictionary.dictionary(.Group, resolver: document) {
             group = .read(given, resolver: document)
             group?.isolated = true
         }
@@ -159,16 +159,16 @@ public struct FormXObject: Sendable {
     public var stream: CosStream {
         get {
             var dictionary = CosDictionary()
-            dictionary.set(.Type, .name("XObject"))
+            dictionary.set(.Type, .Name(.XObject))
             dictionary.set(.Subtype, .name("Form"))
-            dictionary.set(CosName("BBox"), .Array(ContentWriter.box(bounds)))
+            dictionary.set(.BBox, .Array(ContentWriter.box(bounds)))
             if !ContentWriter.isIdentity(matrix) {
-                dictionary.set(CosName("Matrix"), .Array(ContentWriter.matrixArray(matrix)))
+                dictionary.set(.Matrix, .Array(ContentWriter.matrixArray(matrix)))
             }
 
             dictionary.set(.Resources, .Dictionary(resources))
             if let attributes = group {
-                dictionary.set(CosName("Group"), .Dictionary(attributes.dictionary))
+                dictionary.set(.Group, .Dictionary(attributes.dictionary))
             }
 
             return CosStream(dictionary: dictionary, data: content)

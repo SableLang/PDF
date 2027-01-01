@@ -312,8 +312,8 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
         }
 
         var dictionary = CosDictionary()
-        dictionary.set(.Type, .name("Page"))
-        dictionary.set(CosName("Parent"), .Reference(parent))
+        dictionary.set(.Type, .Name(.Page))
+        dictionary.set(.Parent, .Reference(parent))
         dictionary.set(.MediaBox, .Array(CosArray([LinkAnnotation.number(0), LinkAnnotation.number(0), LinkAnnotation.number(size.width), LinkAnnotation.number(size.height)])))
         dictionary.set(.Resources, resources)
         dictionary.set(.Contents, .Reference(contents))
@@ -321,22 +321,22 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
             // Whether each leads anywhere is known at the document's end.
             let reference = try writer.reserve()
             waiting.append((annotations: reference, links: links))
-            dictionary.set(CosName("Annots"), .Reference(reference))
+            dictionary.set(.Annots, .Reference(reference))
         } else if !links.isEmpty {
-            dictionary.set(CosName("Annots"), .Array(try writeAnnotations(links)))
+            dictionary.set(.Annots, .Array(try writeAnnotations(links)))
         }
 
         if let key = structParents {
-            dictionary.set(CosName("StructParents"), .Integer(key as I64))
+            dictionary.set(.StructParents, .Integer(key as I64))
         }
 
         if marking?.tree != none && !links.isEmpty {
             // In the order of the structure (ISO 14289-1 7.18.3).
-            dictionary.set(CosName("Tabs"), .name("S"))
+            dictionary.set(CosName("Tabs"), .Name(.S))
         }
 
         if content.usesTransparency {
-            dictionary.set(CosName("Group"), .Dictionary(TransparencyGroup.page.dictionary))
+            dictionary.set(.Group, .Dictionary(TransparencyGroup.page.dictionary))
         }
 
         try writer.write(.Dictionary(dictionary), as: pageReference)
@@ -376,43 +376,43 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
         }
 
         var tree = CosDictionary()
-        tree.set(.Type, .name("Pages"))
+        tree.set(.Type, .Name(.Pages))
         tree.set(.Kids, .Array(kids))
         tree.set(.Count, .Integer(pages.count as I64))
         try writer.write(.Dictionary(tree), as: parent)
 
         var catalog = CosDictionary()
-        catalog.set(.Type, .name("Catalog"))
+        catalog.set(.Type, .Name(.Catalog))
         catalog.set(.Pages, .Reference(parent))
         var names = CosDictionary()
         if !destinations.isEmpty {
-            names.set(CosName("Dests"), .Dictionary(namedDestinations))
+            names.set(.Dests, .Dictionary(namedDestinations))
         }
 
         let files = try EmbeddedFiles.write(options.attachments, to: writer)
         if !files.tree.isEmpty {
-            names.set(CosName("EmbeddedFiles"), .Dictionary(files.tree.dictionary))
+            names.set(.EmbeddedFiles, .Dictionary(files.tree.dictionary))
         }
 
         if !files.associated.isEmpty {
-            catalog.set(CosName("AF"), .Array(files.associated))
+            catalog.set(.AF, .Array(files.associated))
         }
 
         if !names.isEmpty {
-            catalog.set(CosName("Names"), .Dictionary(names))
+            catalog.set(.Names, .Dictionary(names))
         }
 
         if let marks = marking {
             let outline = marks.outline
             if !outline.isEmpty {
-                catalog.set(CosName("Outlines"), .Reference(try outline.write(to: writer)))
+                catalog.set(.Outlines, .Reference(try outline.write(to: writer)))
             }
 
             if let elements = marks.tree {
                 var information = CosDictionary()
-                information.set(CosName("Marked"), .Boolean(true))
-                catalog.set(CosName("MarkInfo"), .Dictionary(information))
-                catalog.set(CosName("StructTreeRoot"), .Reference(try elements.write(to: writer)))
+                information.set(.Marked, .Boolean(true))
+                catalog.set(.MarkInfo, .Dictionary(information))
+                catalog.set(.StructTreeRoot, .Reference(try elements.write(to: writer)))
             }
         }
 
@@ -438,7 +438,7 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
 
         let writer = back!.writer
         if let language = information.language {
-            catalog.set(CosName("Lang"), .text(language))
+            catalog.set(.Lang, .text(language))
         }
 
         if options.profile.isPdfUa {
@@ -457,8 +457,8 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
         }
 
         var dictionary = CosDictionary()
-        dictionary.set(.Type, .name("Metadata"))
-        dictionary.set(.Subtype, .name("XML"))
+        dictionary.set(.Type, .Name(.Metadata))
+        dictionary.set(.Subtype, .Name(.XML))
         let metadata = try writer.reserve()
         // Never compressed: a tool that knows nothing of PDF finds it (ISO
         // 19005-2 6.6.2.1).

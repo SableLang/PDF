@@ -6,16 +6,15 @@ module Pdf.Cos
 /// `CosError.LimitExceeded`, rather than written into a file that does not
 /// conform.
 ///
-/// The writer checks integers, reals, names, strings and the count of
-/// indirect objects; the content stream writer (#16) checks the nesting of
-/// `q`, colour spaces their colourants, and fonts their CIDs, through the
-/// `check` methods here.
+/// `CosEncoder` checks integers, reals, names and strings, and `CosWriter`
+/// the count of indirect objects, through the `check` methods here;
+/// `ContentWriter` holds the nesting of `q` to `maxGraphicsStateNesting`.
 ///
 /// ```sable
 /// assert(CosLimits.Pdf.maxStringLength == none)
 /// assert(CosLimits.PdfA.maxStringLength == 32767)
-/// assert((try? CosLimits.PdfA.checkColourants(33)) == none)
-/// try! CosLimits.Pdf.checkColourants(33)
+/// assert((try? CosLimits.PdfA.checkStringLength(32768)) == none)
+/// try! CosLimits.Pdf.checkStringLength(32768)
 /// ```
 @derive(Equatable, Debug)
 public struct CosLimits: Sendable {
@@ -38,13 +37,6 @@ public struct CosLimits: Sendable {
     /// The deepest nesting of `q` and `Q`: 28.
     public var maxGraphicsStateNesting: Int
 
-    /// The most colourants of a DeviceN colour space: none enforced by
-    /// ISO 32000-1, 32 by ISO 19005-2.
-    public var maxDeviceNColourants: Int?
-
-    /// The largest CID: 65,535.
-    public var maxCid: Int
-
     /// ISO 32000-1 Annex C's.
     public static let Pdf = CosLimits {
         maxInteger: 2147483647,
@@ -52,9 +44,7 @@ public struct CosLimits: Sendable {
         maxNameLength: 127,
         maxStringLength: none,
         maxIndirectObjects: 8388607,
-        maxGraphicsStateNesting: 28,
-        maxDeviceNColourants: none,
-        maxCid: 65535
+        maxGraphicsStateNesting: 28
     }
 
     /// ISO 19005-2 6.1.13's, for PDF/A-2 and -3.
@@ -64,9 +54,7 @@ public struct CosLimits: Sendable {
         maxNameLength: 127,
         maxStringLength: 32767,
         maxIndirectObjects: 8388607,
-        maxGraphicsStateNesting: 28,
-        maxDeviceNColourants: 32,
-        maxCid: 65535
+        maxGraphicsStateNesting: 28
     }
 
     /// For writing what was read from a file: only what its syntax cannot
@@ -85,9 +73,7 @@ public struct CosLimits: Sendable {
         maxNameLength: .max,
         maxStringLength: none,
         maxIndirectObjects: 2147483647,
-        maxGraphicsStateNesting: 28,
-        maxDeviceNColourants: none,
-        maxCid: 65535
+        maxGraphicsStateNesting: 28
     }
 
     /// The integer, if it is within the limit: 32 bits but in `.Copied`.
@@ -126,28 +112,6 @@ public struct CosLimits: Sendable {
     public fn checkIndirectObjects(_ count: Int) throws(CosError) {
         if count > maxIndirectObjects {
             throw .LimitExceeded(what: "indirect object count", value: count as F64, limit: maxIndirectObjects as F64)
-        }
-    }
-
-    /// `q` nested so deep, if it is not too deep.
-    public fn checkGraphicsStateNesting(_ depth: Int) throws(CosError) {
-        if depth > maxGraphicsStateNesting {
-            throw .LimitExceeded(what: "graphics state nesting", value: depth as F64, limit: maxGraphicsStateNesting as F64)
-        }
-    }
-
-    /// A DeviceN colour space of so many colourants, if they are not too
-    /// many.
-    public fn checkColourants(_ count: Int) throws(CosError) {
-        if let limit = maxDeviceNColourants, count > limit {
-            throw .LimitExceeded(what: "DeviceN colourant count", value: count as F64, limit: limit as F64)
-        }
-    }
-
-    /// The CID, if it is not too large.
-    public fn checkCid(_ cid: Int) throws(CosError) {
-        if cid > maxCid {
-            throw .LimitExceeded(what: "CID", value: cid as F64, limit: maxCid as F64)
         }
     }
 }

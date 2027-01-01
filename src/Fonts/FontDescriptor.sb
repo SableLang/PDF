@@ -32,7 +32,7 @@ public struct FontDescriptor: Sendable {
         let scaled: (Int) -> CosObject = { value in .Integer(GlyphWidths.scaled(value, unitsPerEm: units) as I64) }
         let flags = FontDescriptor.flags(of: font)
         var dictionary = CosDictionary()
-        dictionary.set(.Type, .name("FontDescriptor"))
+        dictionary.set(.Type, .Name(.FontDescriptor))
         dictionary.set(CosName("FontName"), .name(name))
         if !font.family.isEmpty {
             dictionary.set(CosName("FontFamily"), .text(font.family))
@@ -48,7 +48,7 @@ public struct FontDescriptor: Sendable {
         dictionary.set(CosName("FontWeight"), .Integer(weight as I64))
         dictionary.set(CosName("Flags"), .Integer(flags as I64))
         let header = font.header
-        dictionary.set(CosName("FontBBox"), .Array(CosArray([scaled(header.xMin), scaled(header.yMin), scaled(header.xMax), scaled(header.yMax)])))
+        dictionary.set(.FontBBox, .Array(CosArray([scaled(header.xMin), scaled(header.yMin), scaled(header.xMax), scaled(header.yMax)])))
         dictionary.set(CosName("ItalicAngle"), .number(F64(font.italicAngle)))
         dictionary.set(CosName("Ascent"), scaled(font.metrics.ascender))
         dictionary.set(CosName("Descent"), scaled(font.metrics.descender))

@@ -63,9 +63,9 @@ public enum EmbeddedFiles {
             return false
         }
 
-        var names = catalog.dictionary(CosName("Names"), resolver: document) ?? CosDictionary()
-        var tree = names.dictionary(CosName("EmbeddedFiles"), resolver: document).map { NameTree($0, resolver: document) } ?? NameTree()
-        var associated = catalog.array(CosName("AF"), resolver: document)?.elements ?? []
+        var names = catalog.dictionary(.Names, resolver: document) ?? CosDictionary()
+        var tree = names.dictionary(.EmbeddedFiles, resolver: document).map { NameTree($0, resolver: document) } ?? NameTree()
+        var associated = catalog.array(.AF, resolver: document)?.elements ?? []
         let known = tree.names.filter { $0.textValue == file.key }
         if !known.isEmpty && !replace {
             return false
@@ -83,12 +83,12 @@ public enum EmbeddedFiles {
             associated.append(specification)
         }
 
-        names.set(CosName("EmbeddedFiles"), .Dictionary(tree.dictionary))
-        catalog.set(CosName("Names"), .Dictionary(names))
+        names.set(.EmbeddedFiles, .Dictionary(tree.dictionary))
+        catalog.set(.Names, .Dictionary(names))
         if associated.isEmpty {
-            catalog.remove(CosName("AF"))
+            catalog.remove(.AF)
         } else {
-            catalog.set(CosName("AF"), .Array(CosArray(associated)))
+            catalog.set(.AF, .Array(CosArray(associated)))
         }
 
         document.set(.Dictionary(catalog), at: root)
@@ -134,18 +134,18 @@ public enum EmbeddedFiles {
 
     // The files of the tree that name a stream.
     static fn entries(of document: CosDocument) -> EmbeddedFileEntry[] {
-        guard let root = document.catalog?.dictionary(CosName("Names"), resolver: document)?.dictionary(CosName("EmbeddedFiles"), resolver: document) else {
+        guard let root = document.catalog?.dictionary(.Names, resolver: document)?.dictionary(.EmbeddedFiles, resolver: document) else {
             return []
         }
 
         let tree = NameTree(root, resolver: document)
         var found: EmbeddedFileEntry[] = []
         for index in 0..<tree.names.count {
-            guard let specification = tree.values[index].resolved(document).dictionaryValue, let streams = specification.dictionary(CosName("EF"), resolver: document) else {
+            guard let specification = tree.values[index].resolved(document).dictionaryValue, let streams = specification.dictionary(.EF, resolver: document) else {
                 continue
             }
 
-            for name in [CosName("UF"), .F] {
+            for name in [CosName.UF, .F] {
                 if let object = streams.get(name), object.resolved(document).streamValue != none {
                     found.append(EmbeddedFileEntry(key: tree.names[index].textValue, specification: specification, stream: object))
                     break
@@ -173,8 +173,8 @@ public enum EmbeddedFiles {
 
             let key = entry.key
             let specification = entry.specification
-            let name = (specification.string(CosName("UF"), resolver: document) ?? specification.string(.F, resolver: document))?.textValue ?? key
-            let parameters = stream.dictionary.dictionary(CosName("Params"), resolver: document)
+            let name = (specification.string(.UF, resolver: document) ?? specification.string(.F, resolver: document))?.textValue ?? key
+            let parameters = stream.dictionary.dictionary(.Params, resolver: document)
             files.append(EmbeddedFile(
                 fileName: name,
                 data: data,
@@ -182,8 +182,8 @@ public enum EmbeddedFiles {
                 creationDate: date(parameters?.string(.CreationDate, resolver: document)),
                 key: key,
                 mimeType: stream.dictionary.name(.Subtype, resolver: document)?.text,
-                description: specification.string(CosName("Desc"), resolver: document)?.textValue,
-                relationship: specification.name(CosName("AFRelationship"), resolver: document).flatMap { AttachmentRelationship.named($0.text) }
+                description: specification.string(.Desc, resolver: document)?.textValue,
+                relationship: specification.name(.AFRelationship, resolver: document).flatMap { AttachmentRelationship.named($0.text) }
             ))
         }
 

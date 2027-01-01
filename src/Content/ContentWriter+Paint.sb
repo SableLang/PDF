@@ -357,14 +357,14 @@ extension ContentWriter {
     // An image XObject of 8-bit samples (8.9.5), always compressed.
     static fn image(width: Int, height: Int, space: String, data: U8[], smask: ObjectReference?) -> CosStream {
         var dictionary = CosDictionary()
-        dictionary.set(.Type, .name("XObject"))
+        dictionary.set(.Type, .Name(.XObject))
         dictionary.set(.Subtype, .name("Image"))
-        dictionary.set(CosName("Width"), .Integer(width as I64))
-        dictionary.set(CosName("Height"), .Integer(height as I64))
+        dictionary.set(.Width, .Integer(width as I64))
+        dictionary.set(.Height, .Integer(height as I64))
         dictionary.set(.ColorSpace, .name(space))
-        dictionary.set(CosName("BitsPerComponent"), .Integer(8))
+        dictionary.set(.BitsPerComponent, .Integer(8))
         if let mask = smask {
-            dictionary.set(CosName("SMask"), .Reference(mask))
+            dictionary.set(.SMask, .Reference(mask))
         }
 
         return CosStream(dictionary: dictionary, data: data, compression: .Always)

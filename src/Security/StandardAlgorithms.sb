@@ -274,21 +274,29 @@ package struct StandardAlgorithms {
         return try! cipher.encrypt(block)
     }
 
-    // Algorithm 13 (7.6.4.4.12): whether `/Perms` decrypts to "adb" at
+    // Algorithm 13 (7.6.4.4.12): none where `/Perms` decrypts to "adb" at
     // bytes 9 to 11 with the permissions and `/EncryptMetadata` the
-    // dictionary states.
-    package static fn permsAgree(_ perms: U8[:], fileKey: U8[:], permissions: I32, encryptMetadata: Bool) -> Bool {
+    // dictionary states, and otherwise what is wrong and what is used.
+    package static fn permsFault(_ perms: U8[:], fileKey: U8[:], permissions: I32, encryptMetadata: Bool) -> String? {
+        if perms.isEmpty {
+            return "has no /Perms; /P is used"
+        }
+
         if perms.count < 16 {
-            return false
+            return "has a /Perms that is not valid; /P is used"
         }
 
         let cipher = try! Hazmat.AesEcb(key: SymmetricKey(fileKey))
         let block = try! cipher.decrypt(perms[0..<16])
         if block[9] != 0x61 || block[10] != 0x64 || block[11] != 0x62 {
-            return false
+            return "has a /Perms that is not valid; /P is used"
         }
 
-        return block[0..<4] == StandardAlgorithms.littleEndian(permissions)[0..<4] && block[8] == (encryptMetadata ? 0x54 : 0x46)
+        if block[0..<4] != StandardAlgorithms.littleEndian(permissions)[0..<4] {
+            return "has a /Perms that states other permissions than /P; /P is used"
+        }
+
+        return block[8] == (encryptMetadata ? 0x54 : 0x46) ? none : "has a /Perms that states another /EncryptMetadata; that of the dictionary is used"
     }
 
     // 32 bytes encrypted or decrypted with AES-256-CBC, the vector zero and

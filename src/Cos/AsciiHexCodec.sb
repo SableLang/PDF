@@ -19,8 +19,8 @@ struct AsciiHexCodec {
                 break
             }
 
-            if !isWhiteSpace(byte) {
-                if !isHexDigit(byte) {
+            if !PdfByte.isSpace(byte) {
+                if PdfByte.hexValue(byte) == none {
                     report.fail("the byte \(byte) at \(i) is no hexadecimal digit")
                     break
                 }
@@ -57,14 +57,5 @@ struct AsciiHexCodec {
         Hex.encode(input, into: &buffer, uppercase: true)
         buffer.writeU8(0x3E)
         return buffer.takeBytes()
-    }
-
-    // NUL, tab, line feed, form feed, carriage return and space (7.2.3).
-    static fn isWhiteSpace(_ byte: U8) -> Bool {
-        return byte == 0x20 || byte == 0x0A || byte == 0x0D || byte == 0x09 || byte == 0x0C || byte == 0x00
-    }
-
-    static fn isHexDigit(_ byte: U8) -> Bool {
-        return (byte >= 0x30 && byte <= 0x39) || (byte >= 0x41 && byte <= 0x46) || (byte >= 0x61 && byte <= 0x66)
     }
 }

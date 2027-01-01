@@ -187,9 +187,34 @@ fn aDocumentWithoutARootIsRefused() {
 
     var dangling = CosDocument()
     dangling.trailer.set(.Root, reference(3))
-    expectThrows(saying: "the trailer has no /Root") {
-        _ = try written(dangling)
+    var number = CosDocument()
+    number.trailer.set(.Root, .Reference(number.add(.Integer(5))))
+    var direct = CosDocument()
+    direct.trailer.set(.Root, dictionary([("Type", .name("Catalog"))]))
+    for (document, message) in [
+        (dangling, "the trailer's /Root is object 3, which does not exist"),
+        (number, "the trailer's /Root is object 1, which is not a dictionary"),
+        (direct, "the trailer's /Root is not a reference"),
+    ] {
+        expectThrows(saying: message) {
+            _ = try written(document)
+        }
+
+        expectThrows(saying: message) {
+            var output = MemoryStream()
+            try document.writeLinearized(to: &output)
+        }
     }
+}
+
+// What another entry of the trailer leads to goes with the entry.
+@test
+fn whatOnlyAnotherTrailerEntryNamesIsLeftOut() throws {
+    var document = tree()
+    document.trailer.set(.Root, reference(1))
+    let plain = try written(document)
+    document.trailer.set(CosName("Extra"), .Reference(document.add(.String(CosString(bytes: "a large attachment".utf8.toArray())))))
+    expect(try written(document) == plain)
 }
 
 @test
@@ -202,8 +227,9 @@ fn anObjectNestedTooDeepIsRefused() {
     }
 
     var document = CosDocument()
-    document.trailer.set(.Root, .Reference(document.add(nested)))
-    expectThrows(saying: "an object is nested deeper than 512") {
+    document.set(dictionary([("A", .Integer(1))]), at: ObjectReference(number: 9))
+    document.trailer.set(.Root, .Reference(document.add(dictionary([("Deep", nested)]))))
+    expectThrows(saying: "object 10: an object is nested deeper than 272") {
         _ = try written(document)
     }
 }
@@ -212,7 +238,7 @@ fn anObjectNestedTooDeepIsRefused() {
 fn aStreamInsideADictionaryIsRefused() {
     var document = CosDocument()
     document.trailer.set(.Root, .Reference(document.add(dictionary([("S", .Stream(CosStream(data: [])))]))))
-    expectThrows(saying: "a stream can only be an indirect object") {
+    expectThrows(saying: "object 1, /S: a stream can only be an indirect object") {
         _ = try written(document)
     }
 }
@@ -318,4 +344,29 @@ fn anIdentifierOfReferencesIsKept() throws {
     var sink = MemoryStream()
     try document.write(to: &sink, options: CosWriteOptions(compress: false))
     expect(try CosDocument.parse(sink.bytes).fileIdentifier!.0 == [0xAB, 0xCD])
+}
+
+// By the number the document has it under, not the file's.
+@test
+fn whatCannotBeWrittenIsNamedByItsPlace() {
+    var document = tree()
+    document.trailer.set(.Root, reference(1))
+    document.set(dictionary([("Type", .name("Catalog")), ("Pages", reference(2)), ("Extra", reference(12))]), at: ObjectReference(number: 1))
+    for (object, message) in [
+        (dictionary([("Stamp", .Integer(20200101120000))]), "object 12, /Stamp: integer is 20200101120000, past the limit of 2147483647"),
+        (dictionary([("A", dictionary([("B", .Array(CosArray([.Real(.nan)])))]))]), "object 12, /A/B: a number is NaN or infinite, which PDF cannot write"),
+        (dictionary([("N".repeated(128), .Integer(1))]), "object 12, /\("N".repeated(32))…: name length is 128, past the limit of 127"),
+        (.Stream(CosStream(dictionary: CosDictionary([(CosName("S"), .Real(.infinity))]), data: [])), "object 12, /S: a number is NaN or infinite, which PDF cannot write"),
+        (.Integer(20200101120000), "object 12: integer is 20200101120000, past the limit of 2147483647"),
+    ] {
+        document.set(object, at: ObjectReference(number: 12))
+        expectThrows(saying: message) {
+            _ = try written(document)
+        }
+
+        expectThrows(saying: message) {
+            var output = MemoryStream()
+            try document.writeLinearized(to: &output)
+        }
+    }
 }

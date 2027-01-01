@@ -758,7 +758,7 @@ fn aStreamWithAMissingEndobjIsTolerated() throws {
 fn anObjectOfAnotherNumberIsReadWithAWarning() throws {
     let document = try CosDocument.parse(withObject3("9 1 obj\n(three)\nendobj\n"), options: strict())
     expect(document.resolve(reference(3)) == .String(CosString(bytes: bytes("three"))))
-    expect(messages(document) == ["the object at offset \(document.warnings[0].offset) is 9 1, not 3 0 as the cross-reference data says; read as 3 0"])
+    expect(messages(document) == ["the object at offset \(require(document.warnings[0].offset)) is 9 1, not 3 0 as the cross-reference data says; read as 3 0"])
 }
 
 @test(arguments: [
@@ -798,17 +798,17 @@ fn streamAfterNoDictionaryIsDropped() throws {
 }
 
 @test
-fn nestingIsBoundedAt500() throws {
+fn nestingIsBoundedAt256() throws {
     var deep = ""
     var i = 0
-    while i < 499 {
+    while i < 255 {
         deep += "["
         i += 1
     }
 
     deep += "1"
     i = 0
-    while i < 499 {
+    while i < 255 {
         deep += "]"
         i += 1
     }
@@ -819,7 +819,7 @@ fn nestingIsBoundedAt500() throws {
 
     let tooDeep = try CosDocument.parse(withObject3("3 0 obj\n[<<\(deep)>>]\nendobj\n"), options: strict())
     expect(tooDeep.resolve(reference(3)) == .Null)
-    expect(messages(tooDeep) == ["arrays and dictionaries nest deeper than 500; the object is read as null"])
+    expect(messages(tooDeep) == ["arrays and dictionaries nest deeper than 256; the object is read as null"])
     expect(tooDeep.resolve(reference(4)) == .String(CosString(bytes: bytes("after"))))
 
     let shallow = try CosDocument.parse(withObject3("3 0 obj\n[[[1]]]\nendobj\n"), options: ParseOptions(repair: false, maximumDepth: 2))
@@ -1205,7 +1205,7 @@ fn aWrongCountIsCorrected() {
         "<</Type/Page/Parent 2 0 R>>",
     ])
     expect(messages(document) == ["/Count is 7, but 2 pages are under the node; corrected"])
-    expect(document.warnings[0].objectNumber == 2)
+    expect(document.warnings[0].description() == "object 2: /Count is 7, but 2 pages are under the node; corrected")
     expect(document.resolve(reference(2))?.dictionaryValue?.int(CosName.Count) == 2)
     expect(document.pages.count == 2)
 }
@@ -1775,4 +1775,44 @@ fn theHighestNumberIsReadFromATableAndAStream() throws {
         let document = try CosDocument.parse(builder.data, options: strict())
         expect(document.resolve(reference(2147483647))?.stringValue?.textValue == "last", "\(messages(document))")
     }
+}
+
+// Nothing else names a direct node, so there is no object to correct.
+@test
+fn aDirectNodesCountIsLeft() {
+    let document = tree(["<</Type/Catalog/Pages<</Type/Pages/Kids[2 0 R]/Count 7/MediaBox[0 0 100 100]>>>>", "<</Type/Page>>"])
+    expect(messages(document) == ["/Count is 7, but 1 pages are under the node; left so, as the node is no object of its own"])
+    expect(document.pages.count == 1)
+}
+
+// Nine entries as `9 0 n`, which are fewer bytes than two of 20.
+@test
+fn aTableOfShortEntriesIsRead() throws {
+    var builder = Builder()
+    for number in 1...8 {
+        builder.object(number, number == 1 ? "<</Type/Catalog/Pages 2 0 R>>" : (number == 2 ? "<</Type/Pages/Kids[]/Count 0>>" : "\(number)"))
+    }
+
+    let at = builder.data.count
+    builder.raw("xref\n0 9\n0 1 f\n")
+    for number in 1...8 {
+        builder.raw("\(builder.offsets[number]!) 0 n\n")
+    }
+
+    builder.raw("trailer<</Size 9/Root 1 0 R>>startxref \(at)")
+    let document = try CosDocument.parse(builder.data, options: strict())
+    expect(document.objects.count == 8 && document.resolve(reference(8)) == .Integer(8))
+}
+
+// What is wrong in an object stream's data is at no offset of the file.
+@test
+fn aWarningOfAnObjectStreamsDataNamesTheStream() throws {
+    var builder = Builder()
+    builder.object(1, "<</Type/Catalog/Pages 2 0 R/Extra 3 0 R>>")
+    let (data, first) = objectStream([(2, "<</Type/Pages/Kids[]/Count 0>>"), (3, "[1 ) 2]")])
+    builder.stream(4, "/Type/ObjStm/N 2/First \(first)", data)
+    builder.xrefStream(5, [(0, 0, 65535), (1, builder.offsets[1]!, 0), (2, 4, 0), (2, 4, 1), (1, builder.offsets[4]!, 0), (1, builder.data.count, 0)], trailer: "/Size 6/Root 1 0 R")
+    let document = try CosDocument.parse(builder.data, options: strict())
+    expect(document.warnings.map { $0.description() } == ["object 3: ')' in an array is no object; dropped (at \(first + 33) of the data of object stream 4)"])
+    expect(document.warnings[0].offset == none)
 }

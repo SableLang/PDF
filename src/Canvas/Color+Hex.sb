@@ -1,5 +1,6 @@
 module Pdf.Canvas
 
+import Pdf.Cos
 import Sable.Drawing
 
 // Hex text and integers for Sable.Drawing's Color, which is this library's
@@ -108,7 +109,7 @@ extension Color {
         var value: U32 = 0
         var index = start
         while index < bytes.count {
-            guard let digit = hexDigit(bytes[index]) else {
+            guard let digit = PdfByte.hexValue(bytes[index]).map({ U32($0) }) else {
                 throw .InvalidFormat(text)
             }
 
@@ -137,21 +138,4 @@ extension Color {
             return "#\(value:08X)"
         }
     }
-}
-
-// The value of an ASCII hex digit, in either case; none for any other byte.
-fn hexDigit(_ byte: U8) -> U32? {
-    if byte >= 0x30 && byte <= 0x39 {
-        return U32(byte - 0x30)
-    }
-
-    if byte >= 0x41 && byte <= 0x46 {
-        return U32(byte - 0x41 + 10)
-    }
-
-    if byte >= 0x61 && byte <= 0x66 {
-        return U32(byte - 0x61 + 10)
-    }
-
-    return none
 }

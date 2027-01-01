@@ -81,8 +81,10 @@ public struct StandardSecurityHandler: DocumentSecurity {
     /// dictionary names another.
     public let embeddedFileFilter: CosName
 
-    /// What opening the file read past: a `/Perms` that disagrees with
-    /// `/P` (Algorithm 13).
+    /// What opening the file read past: a `/Perms` that is missing, not
+    /// valid or disagrees with the dictionary (Algorithm 13), and a crypt
+    /// filter that cannot be read and that `/StmF`, `/StrF` and `/EFF` do not
+    /// name.
     public let warnings: String[]
 
     // /V, and the dictionary's strings.
@@ -110,7 +112,9 @@ public struct StandardSecurityHandler: DocumentSecurity {
     /// open it can lift its restrictions.
     ///
     /// `encryptMetadata: false` leaves the metadata stream readable, from
-    /// revision 4. `fileKey` gives revision 6's file key, 32 bytes; without
+    /// revision 4. Revision 2 states four permissions, and each of the others
+    /// goes with one of them: to refuse one without the one it goes with is
+    /// `SecurityError.Unsupported`. `fileKey` gives revision 6's file key, 32 bytes; without
     /// it, it is derived, or random with `random`.
     ///
     /// ```sable
@@ -127,6 +131,19 @@ public struct StandardSecurityHandler: DocumentSecurity {
 
         if revision == .R2 && !encryptMetadata {
             throw .Unsupported("revision 2 always encrypts the metadata; leaving it unencrypted needs revision 4 or 6")
+        }
+
+        if revision == .R2 {
+            for (name, isAllowed, broader, isBroaderAllowed) in [
+                ("fillingForms", permissions.fillingForms, "annotation", permissions.annotation),
+                ("accessibility", permissions.accessibility, "contentExtraction", permissions.contentExtraction),
+                ("assembly", permissions.assembly, "modification", permissions.modification),
+                ("highQualityPrinting", permissions.highQualityPrinting, "printing", permissions.printing),
+            ] {
+                if !isAllowed && isBroaderAllowed {
+                    throw .Unsupported("revision 2 cannot refuse \(name) and allow \(broader); that needs revision 4 or 6")
+                }
+            }
         }
 
         let bits = permissions.value(revision: revision)
@@ -221,9 +238,11 @@ public struct StandardSecurityHandler: DocumentSecurity {
     /// A wrong password is `SecurityError.InvalidPassword`; a handler other
     /// than `/Standard`, a `/V` or `/R` not published, or a crypt filter
     /// method not known is `Unsupported`; a dictionary that lacks what its
-    /// revision needs is `Corrupt`. A `/Perms` that disagrees with `/P` is
+    /// revision needs, or whose crypt filters' methods are of another, is
+    /// `Corrupt`. A `/Perms` that is missing or disagrees with `/P` is
     /// a warning: the file opens, with `/P`'s permissions, as Acrobat and
-    /// qpdf open it.
+    /// qpdf open it. So is a crypt filter that cannot be read, where
+    /// `/StmF`, `/StrF` and `/EFF` name others.
     ///
     /// ```sable
     /// var dictionary = CosDictionary()
@@ -236,8 +255,8 @@ public struct StandardSecurityHandler: DocumentSecurity {
     /// }
     /// ```
     public static fn open(dictionary: CosDictionary, fileIdentifier: U8[], password: String? = none) throws(SecurityError) -> StandardSecurityHandler {
-        let filterName = dictionary.name(.Filter) ?? CosName("Standard")
-        if filterName != CosName("Standard") {
+        let filterName = dictionary.name(.Filter) ?? CosName.Standard
+        if filterName != .Standard {
             throw .Unsupported("the security handler /\(filterName.text)")
         }
 
@@ -268,7 +287,7 @@ public struct StandardSecurityHandler: DocumentSecurity {
             throw .Corrupt("/V \(algorithm) does not go with /R \(number)")
         }
 
-        guard let pValue = dictionary.int(CosName("P")) else {
+        guard let pValue = dictionary.int(.P) else {
             throw .Corrupt("/P is missing")
         }
 
@@ -284,7 +303,8 @@ public struct StandardSecurityHandler: DocumentSecurity {
                 throw .Corrupt("/Length \(stated) is not 40 to 128 bits in steps of 8")
             }
 
-            length = stated / 8
+            // Revision 2 has 5 bytes whatever is stated (Algorithm 2).
+            length = revision == .R2 ? 5 : stated / 8
         } else if algorithm == 4 {
             length = 16
         } else if algorithm == 5 {
@@ -298,22 +318,33 @@ public struct StandardSecurityHandler: DocumentSecurity {
         var stringFilter = standardName
         var streamFilter = standardName
         var embeddedFileFilter = standardName
+        var warnings: String[] = []
         if algorithm >= 4 {
-            if let table = dictionary.dictionary(CosName("CF")) {
-                for i in 0..<table.count {
-                    guard let entry = table.value(at: i).dictionaryValue else {
-                        throw .Corrupt("the crypt filter /\(table.key(at: i).text) is not a dictionary")
-                    }
+            stringFilter = dictionary.name(CosName("StrF")) ?? CosName.Identity
+            streamFilter = dictionary.name(CosName("StmF")) ?? CosName.Identity
+            embeddedFileFilter = dictionary.name(CosName("EFF")) ?? streamFilter
+            let used = [stringFilter, streamFilter, embeddedFileFilter]
+            if let table = dictionary.dictionary(.CF) {
+                for (name, entry) in table {
+                    do {
+                        let filter = try StandardSecurityHandler.filter(entry, named: name, defaultLength: length)
+                        if used.contains(name) && !StandardSecurityHandler.goes(filter.method, with: revision) {
+                            throw .Corrupt("the crypt filter /\(name.text) is \(filter.method.name.text), which does not go with /R \(number)")
+                        }
 
-                    filters.append((table.key(at: i), try CryptFilter.read(entry, defaultLength: length)))
+                        filters.append((name, filter))
+                    } catch {
+                        if used.contains(name) {
+                            throw error
+                        }
+
+                        warnings.append("\(error.description()); nothing is encrypted with it by default, and it is left out")
+                    }
                 }
             }
 
-            stringFilter = dictionary.name(CosName("StrF")) ?? CosName("Identity")
-            streamFilter = dictionary.name(CosName("StmF")) ?? CosName("Identity")
-            embeddedFileFilter = dictionary.name(CosName("EFF")) ?? streamFilter
-            for name in [stringFilter, streamFilter, embeddedFileFilter] {
-                if name != CosName("Identity") && !StandardSecurityHandler.has(filters, name) {
+            for name in used {
+                if name != .Identity && !StandardSecurityHandler.has(filters, name) {
                     throw .Corrupt("the crypt filter /\(name.text) is not in /CF")
                 }
             }
@@ -329,7 +360,7 @@ public struct StandardSecurityHandler: DocumentSecurity {
         if revision >= .R5 {
             ownerEncrypted = try StandardSecurityHandler.string(dictionary, "OE", at: 32)
             userEncrypted = try StandardSecurityHandler.string(dictionary, "UE", at: 32)
-            perms = (dictionary.string(CosName("Perms"))?.bytes) ?? []
+            perms = (dictionary.string(.Perms)?.bytes) ?? []
             for candidate in StandardSecurityHandler.candidates(unicode: text) {
                 found = StandardAlgorithms.fileKey(password: candidate, owner: owner, user: user, ownerEncrypted: ownerEncrypted, userEncrypted: userEncrypted, revision: revision)
                 if found != none {
@@ -355,9 +386,8 @@ public struct StandardSecurityHandler: DocumentSecurity {
             throw .InvalidPassword
         }
 
-        var warnings: String[] = []
-        if revision >= .R5 && !StandardAlgorithms.permsAgree(perms, fileKey: key, permissions: bits, encryptMetadata: encryptMetadata) {
-            warnings.append("the encryption dictionary's /Perms does not agree with /P and /EncryptMetadata; /P is used")
+        if revision >= .R5, let fault = StandardAlgorithms.permsFault(perms, fileKey: key, permissions: bits, encryptMetadata: encryptMetadata) {
+            warnings.append("the encryption dictionary \(fault)")
         }
 
         return StandardSecurityHandler { revision: revision, keyLength: length, permissions: .read(bits, revision: revision), permissionBits: bits, encryptsMetadata: encryptMetadata, fileIdentifier: fileIdentifier, isOwner: isOwner, cryptFilters: filters, stringFilter: stringFilter, streamFilter: streamFilter, embeddedFileFilter: embeddedFileFilter, warnings: warnings, algorithm: algorithm, owner: owner, user: user, ownerEncrypted: ownerEncrypted, userEncrypted: userEncrypted, perms: perms, fileKey: key, random: false }
@@ -376,6 +406,33 @@ public struct StandardSecurityHandler: DocumentSecurity {
         }
 
         return value.bytes[0..<length].toArray()
+    }
+
+    // An entry of /CF, its errors with its name.
+    static fn filter(_ value: CosObject, named name: CosName, defaultLength: Int) throws(SecurityError) -> CryptFilter {
+        guard let entry = value.dictionaryValue else {
+            throw .Corrupt("the crypt filter /\(name.text) is not a dictionary")
+        }
+
+        do {
+            return try .read(entry, defaultLength: defaultLength)
+        } catch {
+            match error {
+                case .Corrupt(let what)     => throw .Corrupt("\(what), in /\(name.text)")
+                case .Unsupported(let what) => throw .Unsupported("\(what), in /\(name.text)")
+                case _                      => throw error
+            }
+        }
+    }
+
+    // Whether the method takes the file key a revision has: of 16 bytes at
+    // the most up to 4, of 32 from 5.
+    static fn goes(_ method: CryptMethod, with revision: SecurityRevision) -> Bool {
+        return match method {
+            case .None        => true
+            case .Rc4, .AesV2 => revision <= .R4
+            case .AesV3       => revision >= .R5
+        }
     }
 
     static fn has(_ filters: (CosName, CryptFilter)[], _ name: CosName) -> Bool {
@@ -443,20 +500,20 @@ public struct StandardSecurityHandler: DocumentSecurity {
     public var dictionary: CosDictionary {
         get {
             var dictionary = CosDictionary()
-            dictionary.set(.Filter, .name("Standard"))
+            dictionary.set(.Filter, .Name(.Standard))
             dictionary.set(CosName("V"), .Integer(algorithm as I64))
             dictionary.set(.Length, .Integer((keyLength * 8) as I64))
             dictionary.set(CosName("R"), .Integer(revision.number as I64))
-            dictionary.set(CosName("O"), .String(.binary(owner)))
+            dictionary.set(.O, .String(.binary(owner)))
             dictionary.set(CosName("U"), .String(.binary(user)))
             if revision >= .R5 {
                 dictionary.set(CosName("OE"), .String(.binary(ownerEncrypted)))
                 dictionary.set(CosName("UE"), .String(.binary(userEncrypted)))
             }
 
-            dictionary.set(CosName("P"), .Integer(permissionBits as I64))
+            dictionary.set(.P, .Integer(permissionBits as I64))
             if revision >= .R5 {
-                dictionary.set(CosName("Perms"), .String(.binary(perms)))
+                dictionary.set(.Perms, .String(.binary(perms)))
             }
 
             if algorithm >= 4 {
@@ -469,7 +526,7 @@ public struct StandardSecurityHandler: DocumentSecurity {
                     table.set(name, .Dictionary(filter.dictionary))
                 }
 
-                dictionary.set(CosName("CF"), .Dictionary(table))
+                dictionary.set(.CF, .Dictionary(table))
                 dictionary.set(CosName("StmF"), .Name(streamFilter))
                 dictionary.set(CosName("StrF"), .Name(stringFilter))
                 if embeddedFileFilter != streamFilter {

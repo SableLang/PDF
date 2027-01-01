@@ -12,9 +12,9 @@ struct Destinations {
 
     init(_ document: CosDocument) {
         self.document = document
-        let names = document.catalog?.dictionary(CosName("Names"), resolver: document)?.dictionary(CosName("Dests"), resolver: document)
+        let names = document.catalog?.dictionary(.Names, resolver: document)?.dictionary(.Dests, resolver: document)
         self.tree = names.map { NameTree($0, resolver: document) } ?? NameTree()
-        self.dictionary = document.catalog?.dictionary(CosName("Dests"), resolver: document) ?? CosDictionary()
+        self.dictionary = document.catalog?.dictionary(.Dests, resolver: document) ?? CosDictionary()
     }
 
     // The destination in full, `[page /Fit …]`, of one given so or by name.
@@ -30,25 +30,25 @@ struct Destinations {
         }
 
         let found = named?.resolved(document)
-        return found?.arrayValue ?? found?.dictionaryValue?.array(CosName("D"), resolver: document)
+        return found?.arrayValue ?? found?.dictionaryValue?.array(.D, resolver: document)
     }
 
     // What a link, an outline item or an opening action leads to within the
     // document; none for any other.
     fn target(of dictionary: CosDictionary) -> CosArray? {
-        if let given = dictionary.get(CosName("Dest")) {
+        if let given = dictionary.get(.Dest) {
             return explicit(given)
         }
 
-        return target(ofAction: dictionary.dictionary(CosName("A"), resolver: document))
+        return target(ofAction: dictionary.dictionary(.A, resolver: document))
     }
 
     fn target(ofAction action: CosDictionary?) -> CosArray? {
-        guard let goto = action, goto.name(CosName("S"), resolver: document) == CosName("GoTo") else {
+        guard let goto = action, goto.name(.S, resolver: document) == .GoTo else {
             return none
         }
 
-        return explicit(goto.get(CosName("D")))
+        return explicit(goto.get(.D))
     }
 
     // The page a destination is on.

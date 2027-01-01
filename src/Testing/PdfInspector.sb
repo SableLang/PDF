@@ -95,9 +95,9 @@ public final class PdfInspector {
         var images: String[] = []
         if let resources = view.resources {
             if let entries = resources.dictionary(.Font, resolver: document) {
-                for key in entries.keys {
+                for (key, value) in entries {
                     names.append(key.text)
-                    if let font = textFont(entries.get(key), in: document) {
+                    if let font = textFont(value, in: document) {
                         shown[key.text] = font
                     }
                 }
@@ -157,13 +157,13 @@ public final class PdfInspector {
 
         fontsRead += 1
         var read = PageTextFont()
-        if let within = font.array(CosName("DescendantFonts"), resolver: document)?.elements.first?.resolved(document).dictionaryValue {
+        if let within = font.array(.DescendantFonts, resolver: document)?.elements.first?.resolved(document).dictionaryValue {
             read.isComposite = true
             read.widths = PdfInspector.widths(within, document)
             read.defaultWidth = PdfInspector.defaultWidth(within, document)
         }
 
-        if let stream = font.resolved(CosName("ToUnicode"), resolver: document)?.streamValue, let data = try? stream.decodedData(resolver: document) {
+        if let stream = font.resolved(.ToUnicode, resolver: document)?.streamValue, let data = try? stream.decodedData(resolver: document) {
             read.map = TextMap(.fromUtf8Lossy(data))
         }
 
@@ -176,19 +176,19 @@ public final class PdfInspector {
 
     static fn links(_ view: PageView, _ document: CosDocument) -> InspectedLink[] {
         var links: InspectedLink[] = []
-        for element in view.dictionary.array(CosName("Annots"), resolver: document)?.elements ?? [] {
+        for element in view.dictionary.array(.Annots, resolver: document)?.elements ?? [] {
             guard let annotation = element.resolved(document).dictionaryValue, annotation.name(.Subtype, resolver: document)?.text == "Link" else {
                 continue
             }
 
-            let rect = annotation.array(CosName("Rect"), resolver: document)?.numberValues(resolver: document) ?? []
-            let action = annotation.dictionary(CosName("A"), resolver: document)
+            let rect = annotation.array(.Rect, resolver: document)?.numberValues(resolver: document) ?? []
+            let action = annotation.dictionary(.A, resolver: document)
             var uri: String? = none
-            if let address = action?.string(CosName("URI"), resolver: document) {
+            if let address = action?.string(.URI, resolver: document) {
                 uri = .fromUtf8Lossy(address.bytes)
             }
 
-            let goal = annotation.resolved(CosName("Dest"), resolver: document) ?? action?.resolved(CosName("D"), resolver: document)
+            let goal = annotation.resolved(.Dest, resolver: document) ?? action?.resolved(.D, resolver: document)
             links.append(InspectedLink(rect: rect, uri: uri, destination: goal?.stringValue?.textValue ?? goal?.nameValue?.text))
         }
 

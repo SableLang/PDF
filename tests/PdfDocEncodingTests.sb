@@ -68,3 +68,11 @@ fn textIsEncodedAndDecoded() {
     expect(PdfDocEncoding.decode(bytes) == text)
     expect(PdfDocEncoding.decode([0x41, 0x7F, 0x42]) == "A\u{FFFD}B")
 }
+
+@test
+fn everyCodeIsReadAsItsCharacter() {
+    for code in 0..<256 {
+        let character = PdfDocEncoding.character(code as U8) ?? '\u{FFFD}'
+        expect(PdfDocEncoding.decode([code as U8]) == "\(character)", "\(code)")
+    }
+}

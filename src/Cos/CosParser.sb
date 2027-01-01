@@ -134,14 +134,20 @@ final class CosParser: CosResolver {
         self.endobjs = none
     }
 
-    fn warn(_ message: String, at offset: Int, object: Int? = none) {
+    fn warn(_ message: String, at offset: Int?, object: Int? = none) {
         keep(ParseWarning(offset: offset, objectNumber: object, message: message))
     }
 
-    fn absorb(_ lexer: CosLexer) {
+    // The lexer's warnings kept; of what an object stream decodes to, with
+    // the stream's number, as their offsets are not the file's.
+    fn absorb(_ lexer: CosLexer, in stream: Int? = none) {
         if !scanning {
             for warning in lexer.warnings {
-                keep(warning)
+                if let number = stream {
+                    keep(ParseWarning(offset: none, objectNumber: warning.objectNumber, message: "\(warning.message) (at \(warning.offset ?? 0) of the data of object stream \(number))"))
+                } else {
+                    keep(warning)
+                }
             }
 
             dropped += lexer.dropped
@@ -200,7 +206,7 @@ final class CosParser: CosResolver {
                 throw .NoCatalog
             }
 
-            try rebuild(because: "/Root names no dictionary", at: 0)
+            try rebuild(because: "/Root names no dictionary", at: none)
             if security == none, let encrypt = trailer.get(.Encrypt) {
                 try openSecurity(encrypt)
             }
@@ -221,7 +227,7 @@ final class CosParser: CosResolver {
                     document.version = version
                 }
             } else {
-                warn("the catalog's /Version /\(name.text) is no version of PDF; ignored", at: 0)
+                warn("the catalog's /Version /\(name.text) is no version of PDF; ignored", at: none)
             }
         }
 
@@ -241,7 +247,7 @@ final class CosParser: CosResolver {
         }
 
         if dropped > 0 {
-            warnings.append(ParseWarning(offset: 0, message: "\(dropped) more warnings were left out"))
+            warnings.append(ParseWarning(offset: none, message: "\(dropped) more warnings were left out"))
         }
 
         document.security = security
@@ -263,7 +269,7 @@ final class CosParser: CosResolver {
         }
 
         var dictionary = resolve(encrypt).dictionaryValue ?? CosDictionary()
-        if let value = dictionary.get(.Filter), let name = resolve(value).nameValue, name != CosName("Standard") {
+        if let value = dictionary.get(.Filter), let name = resolve(value).nameValue, name != .Standard {
             throw .UnsupportedSecurityHandler(name: name.text)
         }
 
@@ -272,30 +278,30 @@ final class CosParser: CosResolver {
         }
 
         dictionary = resolvedEntries(dictionary)
-        if let table = dictionary.dictionary(CosName("CF")) {
+        if let table = dictionary.dictionary(.CF) {
             var filters = CosDictionary()
-            for i in 0..<table.count {
-                var entry = resolve(table.value(at: i))
+            for (name, value) in table {
+                var entry = resolve(value)
                 if let crypt = entry.dictionaryValue {
                     entry = .Dictionary(resolvedEntries(crypt))
                 }
 
-                filters.set(table.key(at: i), entry)
+                filters.set(name, entry)
             }
 
-            dictionary.set(CosName("CF"), .Dictionary(filters))
+            dictionary.set(.CF, .Dictionary(filters))
         }
 
         var identifier: U8[] = []
         if let array = resolve(trailer.get(.ID) ?? .Null).arrayValue, !array.isEmpty, let first = resolve(array[0]).stringValue {
             identifier = first.bytes
         } else {
-            warn("the file is encrypted and has no /ID; its first string is taken as empty", at: 0)
+            warn("the file is encrypted and has no /ID; its first string is taken as empty", at: none)
         }
 
         let opened = try opener.open(dictionary, fileIdentifier: identifier)
         for message in opened.warnings {
-            warn(message, at: 0, object: encryptNumber >= 0 ? encryptNumber : none)
+            warn(message, at: none, object: encryptNumber >= 0 ? encryptNumber : none)
         }
 
         security = opened
@@ -304,8 +310,8 @@ final class CosParser: CosResolver {
 
     fn resolvedEntries(_ dictionary: CosDictionary) -> CosDictionary {
         var result = CosDictionary()
-        for i in 0..<dictionary.count {
-            result.set(dictionary.key(at: i), resolve(dictionary.value(at: i)))
+        for (key, value) in dictionary {
+            result.set(key, resolve(value))
         }
 
         return result
@@ -325,32 +331,32 @@ final class CosParser: CosResolver {
 
         let cipher = security.securityHandler(for: ObjectReference(number: number, generation: generation))
         if case .Stream(var stream) = object {
-            if stream.dictionary.name(.Type) == CosName("XRef") {
+            if stream.dictionary.name(.Type) == .XRef {
                 return object
             }
 
-            stream.dictionary = decryptedStrings(stream.dictionary, cipher, security, number)
+            stream.dictionary = decryptedStrings(.Dictionary(stream.dictionary), cipher, security, number).dictionaryValue!
             var told: FilterWarning[] = []
             var cryptFilter = security.streamFilter
             if stream.dictionary.name(.Type) == .Metadata && !security.encryptsMetadata {
-                cryptFilter = CosName("Identity")
-            } else if stream.dictionary.name(.Type) == CosName("EmbeddedFile") {
+                cryptFilter = .Identity
+            } else if stream.dictionary.name(.Type) == .EmbeddedFile {
                 cryptFilter = security.embeddedFileFilter
             }
 
-            if let (name, rest, parameters) = ownCryptFilter(stream.dictionary) {
-                cryptFilter = name
-                stream.dictionary.set(.Filter, rest)
-                stream.dictionary.set(.DecodeParms, parameters)
+            if let own = OwnCryptFilter.of(stream.dictionary, resolver: self) {
+                cryptFilter = own.name
+                stream.dictionary.set(.Filter, own.filter)
+                stream.dictionary.set(.DecodeParms, own.parameters)
             }
 
             do {
                 stream.data = try cipher.decrypt(stream.data, cryptFilter: cryptFilter, warnings: &told)
                 for warning in told {
-                    warn("the stream is not whole: \(warning.description())", at: 0, object: number)
+                    warn("the stream is not whole: \(warning.description())", at: none, object: number)
                 }
             } catch {
-                warn("the stream could not be decrypted: \(error.description()); read as empty", at: 0, object: number)
+                warn("the stream could not be decrypted: \(error.description()); read as empty", at: none, object: number)
                 stream.data = []
             }
 
@@ -361,98 +367,22 @@ final class CosParser: CosResolver {
         return decryptedStrings(object, cipher, security, number)
     }
 
+    // No change here throws: what does not decrypt is read as empty.
     fn decryptedStrings(_ object: CosObject, _ cipher: any SecurityHandler, _ security: any DocumentSecurity, _ number: Int) -> CosObject {
-        if case .String(let string) = object {
+        return try! object.changingStrings { string in
             var told: FilterWarning[] = []
             do {
                 let bytes = try cipher.decrypt(string.bytes, cryptFilter: security.stringFilter, warnings: &told)
                 for warning in told {
-                    warn("a string is not whole: \(warning.description())", at: 0, object: number)
+                    self.warn("a string is not whole: \(warning.description())", at: none, object: number)
                 }
 
-                return .String(CosString(bytes: bytes))
+                return CosString(bytes: bytes)
             } catch {
-                warn("a string could not be decrypted: \(error.description()); read as empty", at: 0, object: number)
-                return .String(CosString(bytes: []))
+                self.warn("a string could not be decrypted: \(error.description()); read as empty", at: none, object: number)
+                return CosString(bytes: [])
             }
         }
-
-        if case .Array(var array) = object {
-            for i in 0..<array.count {
-                array.elements[i] = decryptedStrings(array.elements[i], cipher, security, number)
-            }
-
-            return .Array(array)
-        }
-
-        if case .Dictionary(let dictionary) = object {
-            return .Dictionary(decryptedStrings(dictionary, cipher, security, number))
-        }
-
-        return object
-    }
-
-    fn decryptedStrings(_ dictionary: CosDictionary, _ cipher: any SecurityHandler, _ security: any DocumentSecurity, _ number: Int) -> CosDictionary {
-        // A signature's /Contents is never encrypted (7.6.2).
-        let signature = dictionary.contains(CosName("ByteRange"))
-        var result = CosDictionary()
-        for i in 0..<dictionary.count {
-            let key = dictionary.key(at: i)
-            let value = dictionary.value(at: i)
-            result.set(key, signature && key == .Contents ? value : decryptedStrings(value, cipher, security, number))
-        }
-
-        return result
-    }
-
-    // The stream's own crypt filter, if its chain begins with one
-    // (7.4.10): its name (/Identity by default), and /Filter and
-    // /DecodeParms without it.
-    fn ownCryptFilter(_ dictionary: CosDictionary) -> (CosName, CosObject, CosObject)? {
-        let crypt = CosName("Crypt")
-        let filter = resolve(dictionary.get(.Filter) ?? .Null)
-        let parameters = resolve(dictionary.get(.DecodeParms) ?? .Null)
-        var restFilters = CosObject.Null
-        if let filters = filter.arrayValue {
-            if filters.isEmpty || resolve(filters[0]).nameValue != crypt {
-                return none
-            }
-
-            let rest = CosParser.dropFirst(filters)
-            restFilters = rest.isEmpty ? .Null : .Array(rest)
-        } else if filter.nameValue != crypt {
-            return none
-        }
-
-        var first = parameters
-        var restParameters = CosObject.Null
-        if let list = parameters.arrayValue {
-            first = list.isEmpty ? .Null : resolve(list[0])
-            let rest = CosParser.dropFirst(list)
-            restParameters = CosParser.allNull(rest) ? .Null : .Array(rest)
-        }
-
-        let name = resolve(first.dictionaryValue?.get(CosName("Name")) ?? .Null).nameValue ?? CosName("Identity")
-        return (name, restFilters, restParameters)
-    }
-
-    static fn dropFirst(_ array: CosArray) -> CosArray {
-        var rest = CosArray()
-        for element in array.elements.dropFirst(1) {
-            rest.append(element)
-        }
-
-        return rest
-    }
-
-    static fn allNull(_ array: CosArray) -> Bool {
-        for element in array.elements {
-            if element != .Null {
-                return false
-            }
-        }
-
-        return true
     }
 
     // The header (7.5.2): `%PDF-` and a version, within the first 1,024
@@ -471,7 +401,7 @@ final class CosParser: CosResolver {
         }
 
         var end = at + 5
-        while end < data.count && end < at + 8 && (CosLexer.isDigit(data[end]) || data[end] == 0x2E) {
+        while end < data.count && end < at + 8 && (PdfByte.isDigit(data[end]) || data[end] == 0x2E) {
             end += 1
         }
 
@@ -602,7 +532,8 @@ final class CosParser: CosResolver {
 
             // An entry is 20 bytes; 18 is the least a damaged one can be.
             var count = stated as Int
-            let room = (data.count - lexer.position) / 18
+            // The shortest entry `tableEntry` reads is `0 0 n`.
+            let room = (data.count - lexer.position) / 5 + 1
             if count > room {
                 count = room
             }
@@ -668,7 +599,7 @@ final class CosParser: CosResolver {
         }
 
         absorb(lexer)
-        if let stream = trailer.get(CosName("XRefStm")) {
+        if let stream = trailer.get(.XRefStm) {
             var hidden: XrefSection? = none
             if let offset = stream.intValue, offset >= 0, offset < data.count {
                 hidden = try readStream(at: offset)
@@ -715,7 +646,7 @@ final class CosParser: CosResolver {
         var i = start
         var offset = 0
         var digits = 0
-        while i < data.count && CosLexer.isDigit(data[i]) && digits < 18 {
+        while i < data.count && PdfByte.isDigit(data[i]) && digits < 18 {
             offset = offset * 10 + (data[i] - 0x30) as Int
             digits += 1
             i += 1
@@ -731,7 +662,7 @@ final class CosParser: CosResolver {
 
         var generation = 0
         digits = 0
-        while i < data.count && CosLexer.isDigit(data[i]) && digits < 10 {
+        while i < data.count && PdfByte.isDigit(data[i]) && digits < 10 {
             generation = generation * 10 + (data[i] - 0x30) as Int
             digits += 1
             i += 1
@@ -772,12 +703,12 @@ final class CosParser: CosResolver {
         }
 
         let dictionary = stream.dictionary
-        guard let widths = dictionary.array(CosName("W")), widths.count == 3 else {
+        guard let widths = dictionary.array(.W), widths.count == 3 else {
             warn("a cross-reference stream has no /W of three widths", at: offset, object: number)
             return none
         }
 
-        if dictionary.name(.Type) != CosName("XRef") {
+        if dictionary.name(.Type) != .XRef {
             warn("a cross-reference stream is not of /Type /XRef", at: offset, object: number)
         }
 
@@ -794,7 +725,7 @@ final class CosParser: CosResolver {
 
         let size = dictionary.int(.Size) ?? 0
         var index: (Int, Int)[] = []
-        if let array = dictionary.array(CosName("Index")) {
+        if let array = dictionary.array(.Index) {
             var i = 0
             while i + 1 < array.count {
                 if let first = array[i].intValue, let count = array[i + 1].intValue, first >= 0, count >= 0 {
@@ -880,7 +811,7 @@ final class CosParser: CosResolver {
     // A stream's data decoded leniently: what the filters made before any
     // damage, with a warning; nothing, with a warning, if they could not
     // run at all.
-    fn decode(_ stream: CosStream, at offset: Int, object: Int, resolver: (any CosResolver)? = none) -> U8[] {
+    fn decode(_ stream: CosStream, at offset: Int?, object: Int, resolver: (any CosResolver)? = none) -> U8[] {
         var filterWarnings: FilterWarning[] = []
         do {
             let chain = try FilterChain(dictionary: stream.dictionary, resolver: resolver)
@@ -963,7 +894,7 @@ final class CosParser: CosResolver {
     // the /Root, /Info, /ID and /Encrypt it lacks from the others, the last
     // first (a linearised file's last one has none of them); or, where none
     // has a /Root, the last catalog found.
-    fn rebuild(because reason: String, at offset: Int) throws(CosParseError) {
+    fn rebuild(because reason: String, at offset: Int?) throws(CosParseError) {
         warn("the cross-reference data is damaged (\(reason)); the file was rebuilt from its objects", at: offset)
         repaired = true
         xref = [:]
@@ -978,6 +909,7 @@ final class CosParser: CosResolver {
         var streamTrailers: CosDictionary[] = []
         var streams: Int[] = []
         var catalogs: Int[] = []
+        let word = "trailer".utf8.toArray()
         var found = 0
         var runs = 0
         var trailerRuns = 0
@@ -986,7 +918,7 @@ final class CosParser: CosResolver {
         var i = 0
         while i + 3 <= data.count {
             let byte = data[i]
-            if byte == 0x6F && data[i + 1] == 0x62 && data[i + 2] == 0x6A && (i + 3 == data.count || !CosLexer.isRegular(data[i + 3])) {
+            if byte == 0x6F && data[i + 1] == 0x62 && data[i + 2] == 0x6A && (i + 3 == data.count || !PdfByte.isRegular(data[i + 3])) {
                 if let (start, number, generation) = CosParser.objectBefore(data, keyword: i), number > 0, number <= CosParser.maxNumber {
                     if let (object, end) = scanned(at: start, from: i + 3, runs: &runs) {
                         if xref[number] == none {
@@ -999,10 +931,10 @@ final class CosParser: CosResolver {
 
                         xref[number] = .InUse(offset: start, generation: generation)
                         let type = object.dictionaryValue?.name(.Type)
-                        if type == CosName("XRef") && object.streamValue != none {
+                        if type == .XRef && object.streamValue != none {
                             streamTrailers.append(object.dictionaryValue!)
                             structural[number] = true
-                        } else if type == CosName("ObjStm") && object.streamValue != none {
+                        } else if type == .ObjStm && object.streamValue != none {
                             streams.append(number)
                         } else if type == .Catalog {
                             catalogs.append(number)
@@ -1017,7 +949,7 @@ final class CosParser: CosResolver {
                 continue
             }
 
-            if byte == 0x74 && CosParser.holds(data, "trailer", at: i) && (i == 0 || !CosLexer.isRegular(data[i - 1])) {
+            if byte == 0x74 && CosLexer.holds(data, word, at: i, to: data.count) && (i == 0 || !PdfByte.isRegular(data[i - 1])) {
                 i += 7
                 if trailerRuns >= CosParser.maxRuns {
                     continue
@@ -1116,7 +1048,7 @@ final class CosParser: CosResolver {
                     throw .NoCatalog
                 }
 
-                warn("no trailer names the catalog; object \(catalog.number) of /Type /Catalog is taken", at: 0, object: catalog.number)
+                warn("no trailer names the catalog; object \(catalog.number) of /Type /Catalog is taken", at: none, object: catalog.number)
                 trailer.set(.Root, .Reference(catalog))
             }
         }
@@ -1207,19 +1139,19 @@ final class CosParser: CosResolver {
         for keyword in findAll("obj".utf8.toArray(), in: data) {
             var i = keyword + 3
             let most = i + 16
-            while i < data.count && i < most && CosLexer.isSpace(data[i]) {
+            while i < data.count && i < most && PdfByte.isSpace(data[i]) {
                 i += 1
             }
 
             var value = 0
             var digits = 0
-            while i < data.count && CosLexer.isDigit(data[i]) && digits < 11 {
+            while i < data.count && PdfByte.isDigit(data[i]) && digits < 11 {
                 value = value * 10 + (data[i] - 0x30) as Int
                 digits += 1
                 i += 1
             }
 
-            if digits == 0 || digits > 10 || (i < data.count && CosLexer.isRegular(data[i])) {
+            if digits == 0 || digits > 10 || (i < data.count && PdfByte.isRegular(data[i])) {
                 continue
             }
 
@@ -1242,7 +1174,7 @@ final class CosParser: CosResolver {
     static fn objectBefore(_ data: U8[], keyword: Int) -> (Int, Int, Int)? {
         var i = keyword - 1
         var spaces = 0
-        while i >= 0 && CosLexer.isSpace(data[i]) && spaces < 16 {
+        while i >= 0 && PdfByte.isSpace(data[i]) && spaces < 16 {
             i -= 1
             spaces += 1
         }
@@ -1254,7 +1186,7 @@ final class CosParser: CosResolver {
         var generation = 0
         var scale = 1
         var digits = 0
-        while i >= 0 && CosLexer.isDigit(data[i]) && digits < 6 {
+        while i >= 0 && PdfByte.isDigit(data[i]) && digits < 6 {
             generation += (data[i] - 0x30) as Int * scale
             scale *= 10
             digits += 1
@@ -1266,7 +1198,7 @@ final class CosParser: CosResolver {
         }
 
         spaces = 0
-        while i >= 0 && CosLexer.isSpace(data[i]) && spaces < 16 {
+        while i >= 0 && PdfByte.isSpace(data[i]) && spaces < 16 {
             i -= 1
             spaces += 1
         }
@@ -1278,14 +1210,14 @@ final class CosParser: CosResolver {
         var number = 0
         scale = 1
         digits = 0
-        while i >= 0 && CosLexer.isDigit(data[i]) && digits < 10 {
+        while i >= 0 && PdfByte.isDigit(data[i]) && digits < 10 {
             number += (data[i] - 0x30) as Int * scale
             scale *= 10
             digits += 1
             i -= 1
         }
 
-        if digits == 0 || (i >= 0 && CosLexer.isRegular(data[i])) {
+        if digits == 0 || (i >= 0 && PdfByte.isRegular(data[i])) {
             return none
         }
 
@@ -1324,7 +1256,7 @@ final class CosParser: CosResolver {
             try checkHeld()
             if let stream = object.streamValue {
                 let type = stream.dictionary.name(.Type)
-                if type == CosName("XRef") || type == CosName("ObjStm") {
+                if type == .XRef || type == .ObjStm {
                     structural[number] = true
                 }
             }
@@ -1354,7 +1286,7 @@ final class CosParser: CosResolver {
         objectStreams = [:]
 
         var cleaned = trailer
-        for key in [.Prev, CosName("XRefStm")] {
+        for key in [.Prev, CosName.XRefStm] {
             cleaned.remove(key)
         }
 
@@ -1364,8 +1296,8 @@ final class CosParser: CosResolver {
             cleaned.remove(.Encrypt)
         }
 
-        if cleaned.name(.Type) == CosName("XRef") {
-            for key in [.Type, CosName("W"), CosName("Index"), .Length, .Filter, .DecodeParms, .DL] {
+        if cleaned.name(.Type) == .XRef {
+            for key in [.Type, CosName.W, CosName.Index, .Length, .Filter, .DecodeParms, .DL] {
                 cleaned.remove(key)
             }
         }
@@ -1420,12 +1352,12 @@ final class CosParser: CosResolver {
         }
 
         if loading[number] != none {
-            warn("object \(number) is needed to read itself; read as null", at: 0, object: number)
+            warn("object \(number) is needed to read itself; read as null", at: none, object: number)
             return .Null
         }
 
         if chain >= CosParser.maxChain {
-            warn("references lead more than \(CosParser.maxChain) objects deep; object \(number) read as null", at: 0, object: number)
+            warn("references lead more than \(CosParser.maxChain) objects deep; object \(number) read as null", at: none, object: number)
             return .Null
         }
 
@@ -1615,11 +1547,11 @@ final class CosParser: CosResolver {
     fn endstream(after offset: Int) -> Int? {
         var at = offset
         let most = (offset + CosParser.maxPadding).min(other: data.count)
-        while at < most && CosLexer.isSpace(data[at]) {
+        while at < most && PdfByte.isSpace(data[at]) {
             at += 1
         }
 
-        return CosParser.holds(data, "endstream", at: at) ? at : none
+        return CosLexer.holds(data, "endstream".utf8.toArray(), at: at, to: data.count) ? at : none
     }
 
     // The first `endstream` at or after the offset, or none.
@@ -1783,19 +1715,19 @@ final class CosParser: CosResolver {
             let valueMark = lexer.mark
             let next = lexer.next()
             if next == .DictionaryEnd {
-                lexer.warn("the key /\(key.text) has no value; dropped", at: mark.0)
+                lexer.warn("the key /\(CosLexer.quoted(key.bytes)) has no value; dropped", at: mark.0)
                 return CosParser.dictionary(entries)
             }
 
             if CosParser.ends(next) {
                 lexer.reset(valueMark)
-                lexer.warn("the key /\(key.text) has no value; dropped", at: mark.0)
+                lexer.warn("the key /\(CosLexer.quoted(key.bytes)) has no value; dropped", at: mark.0)
                 lexer.warn("a dictionary is not closed", at: start)
                 return CosParser.dictionary(entries)
             }
 
             guard let value = object(from: next, &lexer, depth: depth, at: valueMark.0) else {
-                lexer.warn("the key /\(key.text) has \(CosParser.describe(next)) for a value, which is no object; dropped", at: valueMark.0)
+                lexer.warn("the key /\(CosLexer.quoted(key.bytes)) has \(CosParser.describe(next)) for a value, which is no object; dropped", at: valueMark.0)
                 continue
             }
 
@@ -1804,7 +1736,7 @@ final class CosParser: CosResolver {
             }
 
             if let place = places[key] {
-                lexer.warn("the key /\(key.text) is given twice; the last value is kept", at: mark.0)
+                lexer.warn("the key /\(CosLexer.quoted(key.bytes)) is given twice; the last value is kept", at: mark.0)
                 entries[place].value = value
             } else {
                 places[key] = entries.count
@@ -1844,33 +1776,33 @@ final class CosParser: CosResolver {
         structural[number] = true
         let object = load(number)
         guard let stream = object.streamValue else {
-            warn("object \(number) is named as an object stream, but is no stream", at: 0, object: number)
+            warn("object \(number) is named as an object stream, but is no stream", at: none, object: number)
             return none
         }
 
         // Any of its entries may be a reference (7.3.10), unlike those of a
         // cross-reference stream.
         let dictionary = stream.dictionary
-        guard let count = dictionary.int(CosName("N"), resolver: self), let first = dictionary.int(CosName("First"), resolver: self), count >= 0, first >= 0 else {
-            warn("an object stream has no /N or /First", at: 0, object: number)
+        guard let count = dictionary.int(.N, resolver: self), let first = dictionary.int(.First, resolver: self), count >= 0, first >= 0 else {
+            warn("an object stream has no /N or /First", at: none, object: number)
             return none
         }
 
-        let decoded = decode(stream, at: 0, object: number, resolver: self)
+        let decoded = decode(stream, at: none, object: number, resolver: self)
         var contents = ObjectStreamData { data: decoded, order: [], offsets: [:] }
         var lexer = CosLexer(decoded, objectNumber: number)
         var stated = count
         // Each pair is at least four bytes: `1 0 `.
         let room = decoded.count / 4 + 1
         if stated > room {
-            warn("an object stream states \(count) objects where its data has room for \(room)", at: 0, object: number)
+            warn("an object stream states \(count) objects where its data has room for \(room)", at: none, object: number)
             stated = room
         }
 
         var i = 0
         while i < stated {
             guard case .Integer(let member) = lexer.next(), case .Integer(let offset) = lexer.next(), member >= 0, offset >= 0 else {
-                warn("an object stream's index ends after \(i) of its \(count) objects", at: 0, object: number)
+                warn("an object stream's index ends after \(i) of its \(count) objects", at: none, object: number)
                 break
             }
 
@@ -1881,13 +1813,13 @@ final class CosParser: CosResolver {
                     contents.offsets[member as Int] = at
                 }
             } else {
-                warn("object \(member) is past the end of its object stream", at: 0, object: number)
+                warn("object \(member) is past the end of its object stream", at: none, object: number)
             }
 
             i += 1
         }
 
-        absorb(lexer)
+        absorb(lexer, in: number)
         // What object streams decode to together is held to the limit one
         // stream as large as the file is.
         if decodedStreams[number] == none {
@@ -1917,7 +1849,7 @@ final class CosParser: CosResolver {
         }
 
         guard let at = offset else {
-            warn("object \(number) is not in object stream \(stream); read as null", at: 0, object: number)
+            warn("object \(number) is not in object stream \(stream); read as null", at: none, object: number)
             return .Null
         }
 
@@ -1927,9 +1859,9 @@ final class CosParser: CosResolver {
         if tooDeep {
             tooDeep = false
             object = .Null
-            warn("arrays and dictionaries nest deeper than \(options.maximumDepth); the object is read as null", at: 0, object: number)
+            warn("arrays and dictionaries nest deeper than \(options.maximumDepth); the object is read as null", at: none, object: number)
         } else {
-            absorb(lexer)
+            absorb(lexer, in: stream)
         }
 
         held += lexer.position - at
@@ -1957,25 +1889,6 @@ final class CosParser: CosResolver {
         }
 
         return false
-    }
-
-    static fn holds(_ data: U8[], _ text: String, at offset: Int) -> Bool {
-        let bytes = text.utf8.toArray()
-        if offset < 0 || offset + bytes.count > data.count {
-            return false
-        }
-
-        var i = 0
-        while i < bytes.count {
-            if data[offset + i] != bytes[i] {
-                return false
-            }
-
-            i += 1
-        }
-
-        let end = offset + bytes.count
-        return end == data.count || !CosLexer.isRegular(data[end])
     }
 
     // The first offset in [from, to) where the pattern starts, or none.

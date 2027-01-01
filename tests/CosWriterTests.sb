@@ -418,7 +418,7 @@ fn nothingIsWrittenAfterFinish() {
 fn aStreamInsideAnObjectIsRefused() {
     let writer = CosWriter(sink: MemoryStream())
     let root = try! writer.reserve()
-    expectThrows(saying: "a stream can only be an indirect object") {
+    expectThrows(saying: "object 1: a stream can only be an indirect object") {
         try writer.write(.Array(CosArray([.Stream(CosStream(data: []))])), as: root)
     }
 }
@@ -502,19 +502,19 @@ fn pdfAAllowsAt8388607Objects() {
 fn pdfALimitsApplyToEveryObjectWritten() {
     let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false, limits: .PdfA))
     let root = try! writer.reserve()
-    expectThrows(saying: "string length is 40000, past the limit of 32767") {
+    expectThrows(saying: "object 1: string length is 40000, past the limit of 32767") {
         try writer.write(.String(CosString(bytes: U8[](repeating: 0x41, count: 40000))), as: root)
     }
 
-    expectThrows(saying: "integer is 4294967296, past the limit of 2147483647") {
+    expectThrows(saying: "object 1: integer is 4294967296, past the limit of 2147483647") {
         try writer.write(.Integer(4294967296), as: root)
     }
 
-    expectThrows(saying: "real is 1e+39, past the limit of 3.403e+38") {
+    expectThrows(saying: "object 1: real is 1e+39, past the limit of 3.403e+38") {
         try writer.write(.Real(1e39), as: root)
     }
 
-    expectThrows(saying: "name length is 200, past the limit of 127") {
+    expectThrows(saying: "object 1: name length is 200, past the limit of 127") {
         try writer.write(.Name(CosName(bytes: U8[](repeating: 0x41, count: 200))), as: root)
     }
 
@@ -1160,7 +1160,7 @@ fn anObjectNestedWithoutEndIsRefused() throws {
         deep = .Array(CosArray([deep]))
     }
 
-    let message = "an object is nested deeper than 512"
+    let message = "object 1: an object is nested deeper than 272"
     let writer = CosWriter(sink: MemoryStream())
     let reference = try writer.reserve()
     expectThrows(saying: message) {
@@ -1169,7 +1169,7 @@ fn anObjectNestedWithoutEndIsRefused() throws {
 
     var dictionary = CosDictionary()
     dictionary.set(CosName("A"), deep)
-    expectThrows(saying: message) {
+    expectThrows(saying: "object 1, /A: an object is nested deeper than 272") {
         try writer.writeStream(CosStream(dictionary: dictionary, data: []), as: reference)
     }
 
@@ -1217,4 +1217,35 @@ fn theTrailerNamesOnlyWhatIsInTheFile() throws {
     }
 
     try writer.finish(root: root, info: none)
+}
+
+// Counts what it is given and keeps none of it, and fails past a limit.
+struct Counting: Writer {
+    var sizes: Int[] = []
+    var most: Int = .max
+
+    mutating fn write(_ bytes: U8[:]) throws(IoError) {
+        if bytes.count > most {
+            throw .Failed(path: "the disk is full")
+        }
+
+        sizes.append(bytes.count)
+    }
+
+    mutating fn flush() throws(IoError) { }
+}
+
+@test
+fn aLargeStreamGoesToTheSinkInOnePieceAfterWhatIsHeld() throws {
+    let writer = CosWriter(sink: Counting(), options: CosWriteOptions(compress: false))
+    let big = try writer.reserve()
+    try writer.writeStream(CosStream(data: U8[](repeating: 0x41, count: 1 << 20)), as: big)
+    expect(writer.sink.sizes.count == 2 && writer.sink.sizes[1] == 1 << 20)
+    try writer.finish(root: big, info: none)
+    expect(writer.sink.sizes.reduce(0) { $0 + $1 } == writer.bytesWritten)
+
+    let failing = CosWriter(sink: Counting(most: 1000), options: CosWriteOptions(compress: false))
+    let reference = try failing.reserve()
+    expect((try? failing.writeStream(CosStream(data: U8[](repeating: 0x41, count: 1 << 20)), as: reference)) == none)
+    expect(failing.sink.sizes.count == 1 && failing.bytesWritten == failing.sink.sizes[0])
 }

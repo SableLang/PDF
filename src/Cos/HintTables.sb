@@ -205,6 +205,11 @@ package struct HintTables {
                 needed.append(reader.read(header[10]))
             }
 
+            // Here, since every page may claim as many as there are.
+            if reader.isPast {
+                return none
+            }
+
             pages.append(Page(objectCount: counts[index] + header[0], length: lengths[index] + header[3], shared: needed))
         }
 

@@ -40,7 +40,7 @@ struct ObjectCipher: SecurityHandler {
 
     // The method of the named filter; `/Identity` is none (7.6.5).
     fn method(_ name: CosName) throws(FilterError) -> CryptMethod {
-        if name == CosName("Identity") {
+        if name == .Identity {
             return .None
         }
 
@@ -58,15 +58,23 @@ struct ObjectCipher: SecurityHandler {
         if random {
             iv = SecureRandom.bytes(16)
         } else {
-            var message = StandardAlgorithms.littleEndian(object.number as I32)
-            message.append(contentsOf: StandardAlgorithms.littleEndian(object.generation as I32))
-            message.append(contentsOf: data)
-            iv = Hmac<Sha256>.authenticationCode(for: message, using: SymmetricKey(key)).bytes[0..<16].toArray()
+            var code = Hmac<Sha256>(key: SymmetricKey(key))
+            code.update(StandardAlgorithms.littleEndian(object.number as I32))
+            code.update(StandardAlgorithms.littleEndian(object.generation as I32))
+            code.update(data)
+            iv = code.finalize().bytes[0..<16].toArray()
         }
 
+        // Padded and encrypted where it is returned, since a stream may be
+        // as large as the memory for one more copy of it.
+        let pad = 16 - data.count % 16
+        var result: U8[] = []
+        result.reserveCapacity(16 + data.count + pad)
+        result.append(contentsOf: iv)
+        result.append(contentsOf: data)
+        result.append(repeating: pad as U8, count: pad)
         let cipher = try! Hazmat.AesCbc(key: SymmetricKey(key))
-        var result = iv
-        result.append(contentsOf: try! cipher.encrypt(data, iv: iv, padding: .Pkcs7))
+        try! cipher.encrypt(inPlace: &result[16..<result.count], iv: iv)
         return result
     }
 

@@ -161,15 +161,15 @@ fn perms() {
 
     let perms = StandardAlgorithms.perms(permissions: -1084, encryptMetadata: true, fileKey: fileKey, filler: [1, 2, 3, 4])
     expect(perms == hex("a2ddd759d82450e8e16a29ef66b72303"))
-    expect(StandardAlgorithms.permsAgree(perms, fileKey: fileKey, permissions: -1084, encryptMetadata: true))
-    expect(!StandardAlgorithms.permsAgree(perms, fileKey: fileKey, permissions: -4, encryptMetadata: true))
-    expect(!StandardAlgorithms.permsAgree(perms, fileKey: fileKey, permissions: -1084, encryptMetadata: false))
-    expect(!StandardAlgorithms.permsAgree(perms[0..<8], fileKey: fileKey, permissions: -1084, encryptMetadata: true))
+    expect(StandardAlgorithms.permsFault(perms, fileKey: fileKey, permissions: -1084, encryptMetadata: true) == none)
+    expect(StandardAlgorithms.permsFault(perms, fileKey: fileKey, permissions: -4, encryptMetadata: true)?.contains("states other permissions than /P") == true)
+    expect(StandardAlgorithms.permsFault(perms, fileKey: fileKey, permissions: -1084, encryptMetadata: false)?.contains("states another /EncryptMetadata") == true)
+    expect(StandardAlgorithms.permsFault(perms[0..<8], fileKey: fileKey, permissions: -1084, encryptMetadata: true)?.contains("is not valid") == true)
     // pdf.js's /Perms of revision 6, under its key, holds /P -4 (where its
     // dictionary says -1084).
-    expect(StandardAlgorithms.permsAgree(hex("6cad0fa0eb4d86574d3ecbb5e058c937"), fileKey: key6(), permissions: -4, encryptMetadata: true))
-    expect(!StandardAlgorithms.permsAgree(hex("6cad0fa0eb4d86574d3ecbb5e058c937"), fileKey: key6(), permissions: -1084, encryptMetadata: true))
-    expect(!StandardAlgorithms.permsAgree(hex("6cad0fa0eb4d86574d3ecbb5e058c938"), fileKey: key6(), permissions: -4, encryptMetadata: true))
+    expect(StandardAlgorithms.permsFault(hex("6cad0fa0eb4d86574d3ecbb5e058c937"), fileKey: key6(), permissions: -4, encryptMetadata: true) == none)
+    expect(StandardAlgorithms.permsFault(hex("6cad0fa0eb4d86574d3ecbb5e058c937"), fileKey: key6(), permissions: -1084, encryptMetadata: true)?.contains("states other permissions than /P") == true)
+    expect(StandardAlgorithms.permsFault(hex("6cad0fa0eb4d86574d3ecbb5e058c938"), fileKey: key6(), permissions: -4, encryptMetadata: true)?.contains("is not valid") == true)
 }
 
 @test

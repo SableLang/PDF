@@ -56,8 +56,8 @@ struct PageAssembler {
             var page = PageAssembler.complete(view)
             page.remove(.Parent)
             page.remove(CosName("B"))
-            let annotations = view.dictionary.array(CosName("Annots"), resolver: documents[choice.document])?.elements ?? []
-            page.remove(CosName("Annots"))
+            let annotations = view.dictionary.array(.Annots, resolver: documents[choice.document])?.elements ?? []
+            page.remove(.Annots)
             var kept: CosObject[] = []
             if choice.document == 0 {
                 for annotation in annotations {
@@ -70,10 +70,10 @@ struct PageAssembler {
 
                 if !made[index].isFirst {
                     // The structure knows the first of the two.
-                    page.remove(CosName("StructParents"))
+                    page.remove(.StructParents)
                 }
             } else {
-                page.remove(CosName("StructParents"))
+                page.remove(.StructParents)
                 page = importers[choice.document].copy(.Dictionary(page), into: &target).dictionaryValue!
                 for annotation in annotations {
                     if let copy = foreign(annotation, page: made[index].reference, destinations[choice.document], importers[choice.document], into: &target) {
@@ -83,7 +83,7 @@ struct PageAssembler {
             }
 
             if !kept.isEmpty {
-                page.set(CosName("Annots"), .Array(CosArray(kept)))
+                page.set(.Annots, .Array(CosArray(kept)))
             }
 
             if let resources = view.resources, !view.dictionary.contains(.Resources) {
@@ -144,8 +144,8 @@ struct PageAssembler {
             return .Null
         }
 
-        dictionary.set(CosName("P"), .Reference(page))
-        dictionary.remove(CosName("StructParent"))
+        dictionary.set(.P, .Reference(page))
+        dictionary.remove(.StructParent)
         return .Reference(target.add(.Dictionary(dictionary)))
     }
 
@@ -158,24 +158,24 @@ struct PageAssembler {
             return none
         }
 
-        let action = dictionary.dictionary(CosName("A"), resolver: source)
-        let isWithin = dictionary.contains(CosName("Dest")) || action?.name(CosName("S"), resolver: source) == CosName("GoTo")
+        let action = dictionary.dictionary(.A, resolver: source)
+        let isWithin = dictionary.contains(.Dest) || action?.name(.S, resolver: source) == .GoTo
         if kind == CosName("Link") && isWithin {
             guard let destination = destinations.target(of: dictionary), let there = Destinations.page(destination), importer.copies[there] != none else {
                 return none
             }
 
-            dictionary.set(CosName("Dest"), .Array(destination))
-            dictionary.remove(CosName("A"))
+            dictionary.set(.Dest, .Array(destination))
+            dictionary.remove(.A)
         }
 
-        dictionary.remove(CosName("StructParent"))
-        dictionary.remove(CosName("P"))
+        dictionary.remove(.StructParent)
+        dictionary.remove(.P)
         guard var copy = importer.copy(.Dictionary(dictionary), into: &target).dictionaryValue else {
             return none
         }
 
-        copy.set(CosName("P"), .Reference(page))
+        copy.set(.P, .Reference(page))
         // One others refer to, as a comment and its window do, stays the one.
         // On a page taken twice it is another the second time.
         guard let reference = annotation.referenceValue, importer.placed.insert(reference) else {

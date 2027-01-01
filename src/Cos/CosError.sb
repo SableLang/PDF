@@ -36,6 +36,12 @@ public union CosError: Error {
     /// written twice or under a number not reserved, a write after `finish()`.
     Invalid(what: String)
 
+    /// One of the others, and where it was met: the number of the object being
+    /// written, where it is known, and the keys that lead to the value in it,
+    /// as `/Resources/Font`. A document written has its own numbers here, not
+    /// those the file gives its objects.
+    At(object: Int?, path: String, cause: CosError)
+
     /// What the sink threw, as it threw it. Nothing is written after it.
     Sink(IoError)
 
@@ -47,8 +53,37 @@ public union CosError: Error {
             case .UnwrittenObject(let number)                   => "object \(number) was reserved and never written"
             case .StreamNotIndirect                             => "a stream can only be an indirect object"
             case .Invalid(let what)                             => what
+            case .At(let object, let path, let cause)           => "\(CosError.place(object, path)): \(cause.description())"
             case .Sink(let error)                               => error.description()
         }
+    }
+
+    static fn place(_ object: Int?, _ path: String) -> String {
+        guard let number = object else {
+            return path
+        }
+
+        return path.isEmpty ? "object \(number)" : "object \(number), \(path)"
+    }
+
+    // The error, met in the value of the key or in the key itself.
+    fn under(_ key: CosName) -> CosError {
+        let name = "/\(CosLexer.quoted(key.bytes))"
+        if case .At(let object, let path, let cause) = self {
+            // The outer keys alone where hundreds lead to it.
+            return .At(object: object, path: name + (path.utf8.count > 200 ? "/…" : path), cause: cause)
+        }
+
+        return .At(object: none, path: name, cause: self)
+    }
+
+    // The error, met in the object.
+    fn inObject(_ number: Int) -> CosError {
+        if case .At(_, let path, let cause) = self {
+            return .At(object: number, path: path, cause: cause)
+        }
+
+        return .At(object: number, path: "", cause: self)
     }
 
     // A whole number as an integer, any other as Sable writes it.

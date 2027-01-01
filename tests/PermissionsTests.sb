@@ -45,3 +45,10 @@ fn bitsAreReadUnsigned() {
     let nothing = Permissions.read(0, revision: .R3)
     expect(!nothing.printing && !nothing.modification && !nothing.contentExtraction && !nothing.annotation && !nothing.fillingForms && !nothing.accessibility && !nothing.assembly && !nothing.highQualityPrinting)
 }
+
+@test
+fn readOnlyAllowsNothingButAccessibility() {
+    let permissions = Permissions.readOnly
+    expect(permissions.value(revision: .R6) == -3392)
+    expect(permissions.accessibility && !permissions.printing && !permissions.fillingForms && !permissions.assembly)
+}

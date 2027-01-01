@@ -162,18 +162,18 @@ public final class EmbeddedFace {
             info.set(CosName("Ordering"), .text(system.ordering))
             info.set(CosName("Supplement"), .Integer(system.supplement as I64))
             var cid = CosDictionary()
-            cid.set(.Type, .name("Font"))
+            cid.set(.Type, .Name(.Font))
             cid.set(.Subtype, .name(format == .TrueType ? "CIDFontType2" : "CIDFontType0"))
-            cid.set(CosName("BaseFont"), .name(name))
+            cid.set(.BaseFont, .name(name))
             cid.set(CosName("CIDSystemInfo"), .Dictionary(info))
-            cid.set(CosName("FontDescriptor"), .Reference(descriptor))
-            cid.set(CosName("DW"), .Integer(widths.defaultWidth as I64))
+            cid.set(.FontDescriptor, .Reference(descriptor))
+            cid.set(.DW, .Integer(widths.defaultWidth as I64))
             if !widths.array.isEmpty {
-                cid.set(CosName("W"), .Array(widths.array))
+                cid.set(.W, .Array(widths.array))
             }
 
             if format == .TrueType {
-                cid.set(CosName("CIDToGIDMap"), .name("Identity"))
+                cid.set(CosName("CIDToGIDMap"), .Name(.Identity))
             }
 
             try writer.write(.Dictionary(cid), as: descendant)
@@ -181,13 +181,13 @@ public final class EmbeddedFace {
             try writer.writeStream(CosStream(data: map.data), as: unicode)
 
             var type0 = CosDictionary()
-            type0.set(.Type, .name("Font"))
+            type0.set(.Type, .Name(.Font))
             type0.set(.Subtype, .name("Type0"))
             // A CIDFontType0's name has its encoding's after it (9.7.6.2).
-            type0.set(CosName("BaseFont"), .name(format == .TrueType ? name : "\(name)-Identity-H"))
-            type0.set(CosName("Encoding"), .name("Identity-H"))
-            type0.set(CosName("DescendantFonts"), .Array(CosArray([.Reference(descendant)])))
-            type0.set(CosName("ToUnicode"), .Reference(unicode))
+            type0.set(.BaseFont, .name(format == .TrueType ? name : "\(name)-Identity-H"))
+            type0.set(.Encoding, .name("Identity-H"))
+            type0.set(.DescendantFonts, .Array(CosArray([.Reference(descendant)])))
+            type0.set(.ToUnicode, .Reference(unicode))
             try writer.write(.Dictionary(type0), as: references[0])
         } catch {
             throw .Cos(error)

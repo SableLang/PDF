@@ -182,10 +182,14 @@ public final class CosWriter<W: Writer> {
         // Encoded first, so that an object refused leaves nothing written.
         var encoder = CosEncoder(limits: options.limits)
         let packed = inObjectStream && options.objectStreams
-        if !packed && encrypting, let security = options.security {
-            try encoder.object(try CosWriter.encrypted(object, security.securityHandler(for: reference), security.stringFilter, depth: 0))
-        } else {
-            try encoder.object(object)
+        do {
+            if !packed && encrypting, let security = options.security {
+                try encoder.object(try CosWriter.encrypted(object, security.securityHandler(for: reference), security.stringFilter))
+            } else {
+                try encoder.object(object)
+            }
+        } catch {
+            throw error.inObject(reference.number)
         }
 
         if packed {
@@ -246,31 +250,38 @@ public final class CosWriter<W: Writer> {
 
         if encrypting, let security = options.security {
             let cipher = security.securityHandler(for: reference)
-            if case .Dictionary(let strings) = try CosWriter.encrypted(.Dictionary(dictionary), cipher, security.stringFilter, depth: 0) {
-                dictionary = strings
+            do {
+                dictionary = try CosWriter.encrypted(.Dictionary(dictionary), cipher, security.stringFilter).dictionaryValue!
+            } catch {
+                throw error.inObject(reference.number)
             }
 
             var cryptFilter = security.streamFilter
             if dictionary.name(.Type) == .Metadata && !security.encryptsMetadata {
                 CosWriter.prependIdentity(to: &dictionary)
-                cryptFilter = CosName("Identity")
-            } else if let name = CosWriter.ownCryptFilter(dictionary) {
+                cryptFilter = .Identity
+            } else if let name = OwnCryptFilter.of(dictionary)?.name {
                 cryptFilter = name
-            } else if dictionary.name(.Type) == CosName("EmbeddedFile") {
+            } else if dictionary.name(.Type) == .EmbeddedFile {
                 cryptFilter = security.embeddedFileFilter
             }
 
             do {
                 data = try cipher.encrypt(data, cryptFilter: cryptFilter)
             } catch {
-                throw .Invalid(what: "object \(reference.number)'s stream could not be encrypted: \(error.description())")
+                throw CosError.Invalid(what: "the stream could not be encrypted: \(error.description())").inObject(reference.number)
             }
         }
 
         dictionary.set(.Length, .Integer(data.count as I64))
 
         var encoder = CosEncoder(limits: options.limits)
-        try encoder.dictionary(dictionary)
+        do {
+            try encoder.dictionary(dictionary)
+        } catch {
+            throw error.inObject(reference.number)
+        }
+
         encoder.raw("\nstream\n".utf8.toArray())
         try begin(reference)
         try emit(encoder.bytes)
@@ -417,13 +428,13 @@ public final class CosWriter<W: Writer> {
         }
 
         var dictionary = CosDictionary()
-        dictionary.set(.Type, .name("XRef"))
+        dictionary.set(.Type, .Name(.XRef))
         addTrailer(into: &dictionary, size: all.count, root: root, info: info, encrypt: encrypt)
-        dictionary.set(CosName("W"), .Array(CosArray([.Integer(widths[0] as I64), .Integer(widths[1] as I64), .Integer(widths[2] as I64)])))
+        dictionary.set(.W, .Array(CosArray([.Integer(widths[0] as I64), .Integer(widths[1] as I64), .Integer(widths[2] as I64)])))
 
         var parameters = CosDictionary()
-        parameters.set(CosName("Predictor"), .Integer(12))
-        parameters.set(CosName("Columns"), .Integer(columns as I64))
+        parameters.set(.Predictor, .Integer(12))
+        parameters.set(.Columns, .Integer(columns as I64))
         var encoded: U8[] = []
         do {
             let chain = try FilterChain([.Flate], parameters: [parameters])
@@ -464,77 +475,28 @@ public final class CosWriter<W: Writer> {
         trailer.set(.ID, .Array(CosArray([.String(.binary(permanent)), .String(.binary(identifier))])))
     }
 
-    // The object with every string encrypted by the handler, to the depth
-    // the encoder allows.
-    static fn encrypted(_ object: CosObject, _ cipher: any SecurityHandler, _ filter: CosName, depth: Int) throws(CosError) -> CosObject {
-        try CosEncoder.checkDepth(depth)
-
-        match object {
-            case .String(let string) => {
-                do {
-                    return .String(CosString(bytes: try cipher.encrypt(string.bytes, cryptFilter: filter)))
-                } catch {
-                    throw .Invalid(what: "a string could not be encrypted: \(error.description())")
-                }
+    // The object with every string encrypted by the handler.
+    static fn encrypted(_ object: CosObject, _ cipher: any SecurityHandler, _ filter: CosName) throws(CosError) -> CosObject {
+        return try object.changingStrings { string throws(CosError) in
+            do {
+                return CosString(bytes: try cipher.encrypt(string.bytes, cryptFilter: filter))
+            } catch {
+                throw .Invalid(what: "a string could not be encrypted: \(error.description())")
             }
-            case .Array(var array) => {
-                for i in 0..<array.count {
-                    array.elements[i] = try CosWriter.encrypted(array.elements[i], cipher, filter, depth: depth + 1)
-                }
-
-                return .Array(array)
-            }
-            case .Dictionary(let dictionary) => {
-                // A signature's /Contents is never encrypted (7.6.2).
-                let signature = dictionary.contains(CosName("ByteRange"))
-                var result = CosDictionary()
-                for i in 0..<dictionary.count {
-                    let key = dictionary.key(at: i)
-                    let value = dictionary.value(at: i)
-                    result.set(key, signature && key == .Contents ? value : try CosWriter.encrypted(value, cipher, filter, depth: depth + 1))
-                }
-
-                return .Dictionary(result)
-            }
-            case _ => return object
         }
-    }
-
-    // The name of the stream's own crypt filter (7.4.10), when its chain
-    // begins with one: /Identity unless its parameters name another.
-    static fn ownCryptFilter(_ dictionary: CosDictionary) -> CosName? {
-        let crypt = CosName("Crypt")
-        var parameters: CosObject? = none
-        if dictionary.name(.Filter) == crypt {
-            parameters = dictionary.get(.DecodeParms)
-        } else if let filters = dictionary.array(.Filter), !filters.isEmpty, filters[0].nameValue == crypt {
-            parameters = dictionary.get(.DecodeParms)
-            if let list = parameters?.arrayValue {
-                parameters = !list.isEmpty ? list[0] : none
-            }
-        } else {
-            return none
-        }
-
-        return parameters?.dictionaryValue?.name(CosName("Name")) ?? CosName("Identity")
     }
 
     // `/Crypt` with `/Name /Identity` put first in the stream's chain, in
     // place of a crypt filter it begins with. `/Filter` and `/DecodeParms`
     // may each be an array or its one element, whichever the other is.
     static fn prependIdentity(to dictionary: inout CosDictionary) {
-        var names = CosWriter.elements(dictionary.get(.Filter))
-        var given = CosWriter.elements(dictionary.get(.DecodeParms))
-        if names.first?.nameValue == CosName("Crypt") {
-            names.remove(at: 0)
-            if !given.isEmpty {
-                given.remove(at: 0)
-            }
-        }
+        let own = OwnCryptFilter.of(dictionary)
+        let names = CosWriter.elements(own?.filter ?? dictionary.get(.Filter))
+        let given = CosWriter.elements(own?.parameters ?? dictionary.get(.DecodeParms))
 
         var identity = CosDictionary()
-        identity.set(CosName("Name"), .name("Identity"))
-        var filters = CosArray([.name("Crypt")])
+        identity.set(.Name, .Name(.Identity))
+        var filters = CosArray([.Name(.Crypt)])
         var parameters = CosArray([.Dictionary(identity)])
         for i in 0..<names.count {
             filters.append(names[i])
@@ -670,10 +632,17 @@ public final class CosWriter<W: Writer> {
         try emit("\(reference.number) 0 obj\n".utf8.toArray())
     }
 
-    // Bytes added to what is written, given to the sink a chunk at a time.
+    // Bytes added to what is written, given to the sink a chunk at a time; so
+    // many as are a chunk themselves, a stream's data, without another copy.
     fn emit(_ bytes: U8[:], hashed: Bool = true) throws(CosError) {
         if hashed {
             digest.update(bytes)
+        }
+
+        if bytes.count >= CosWriter.chunk {
+            try give()
+            try give(bytes)
+            return
         }
 
         pending.append(contentsOf: bytes)
@@ -689,6 +658,10 @@ public final class CosWriter<W: Writer> {
 
         let bytes = pending
         pending.removeAll(keepingCapacity: true)
+        try give(bytes)
+    }
+
+    fn give(_ bytes: U8[:]) throws(CosError) {
         do {
             try sink.write(bytes)
         } catch {

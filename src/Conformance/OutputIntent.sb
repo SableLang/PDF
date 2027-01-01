@@ -18,14 +18,14 @@ public enum OutputIntent {
     /// ```
     public static fn write<W: Writer>(to writer: CosWriter<W>) throws(CosError) -> CosDictionary {
         var stream = CosDictionary()
-        stream.set(CosName("N"), .Integer(3))
-        stream.set(CosName("Alternate"), .name("DeviceRGB"))
+        stream.set(.N, .Integer(3))
+        stream.set(.Alternate, .name("DeviceRGB"))
         let profile = try writer.reserve()
         try writer.write(.Stream(CosStream(dictionary: stream, data: SrgbProfile.bytes, compression: .Always)), as: profile)
 
         var intent = CosDictionary()
         intent.set(.Type, .name("OutputIntent"))
-        intent.set(CosName("S"), .name("GTS_PDFA1"))
+        intent.set(.S, .name("GTS_PDFA1"))
         intent.set(CosName("OutputConditionIdentifier"), .text(SrgbProfile.name))
         intent.set(CosName("RegistryName"), .text("http://www.color.org"))
         intent.set(.Info, .text(SrgbProfile.name))

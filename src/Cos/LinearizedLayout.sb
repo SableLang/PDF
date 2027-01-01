@@ -45,16 +45,15 @@ struct LinearizedLayout {
     static var maxSteps: Int => 1 << 28
 
     init(_ document: CosDocument) throws(CosError) {
-        guard let root = document.trailer.get(.Root)?.referenceValue, let catalog = document.objects[root]?.dictionaryValue else {
-            throw .Invalid(what: "the trailer has no /Root")
-        }
+        let root = try document.rootReference()
+        let catalog = document.objects[root]!.dictionaryValue!
 
         self.document = document
         self.root = root
         var pages: ObjectReference[] = []
         for page in document.pages {
             guard let reference = page.reference else {
-                throw .Invalid(what: "a linearised file needs every page to be an indirect object")
+                throw .Invalid(what: "page \(pages.count + 1) is a direct object; a linearised file needs every page to be an indirect object")
             }
 
             pages.append(reference)
@@ -68,11 +67,11 @@ struct LinearizedLayout {
         var outlines: CosObject[] = []
         var remaining = [catalog.get(.Pages) ?? .Null]
         let isOutlineShown = catalog.name(CosName("PageMode"), resolver: document) == CosName("UseOutlines")
-        for position in 0..<catalog.count {
-            match catalog.key(at: position).text {
-                case "ViewerPreferences", "PageMode", "Threads", "OpenAction", "AcroForm" => opened.append(catalog.value(at: position))
-                case "Outlines"                                                           => outlines.append(catalog.value(at: position))
-                case _                                                                    => remaining.append(catalog.value(at: position))
+        for (key, value) in catalog {
+            match key.text {
+                case "ViewerPreferences", "PageMode", "Threads", "OpenAction", "AcroForm" => opened.append(value)
+                case "Outlines"                                                           => outlines.append(value)
+                case _                                                                    => remaining.append(value)
             }
         }
 
@@ -279,9 +278,9 @@ struct LinearizedLayout {
         let tables = hintTables(numbers, writer, front, firstEnd: firstEnd)
         let (encoded, sharedAt, outlineAt) = try tables.encode()
         var hintStream = CosStream(data: encoded)
-        hintStream.dictionary.set(CosName("S"), .Integer(sharedAt as I64))
+        hintStream.dictionary.set(.S, .Integer(sharedAt as I64))
         if let at = outlineAt {
-            hintStream.dictionary.set(CosName("O"), .Integer(at as I64))
+            hintStream.dictionary.set(.O, .Integer(at as I64))
         }
 
         let hintWriter = try LinearizedLayout.writer(count, settings)
@@ -336,8 +335,7 @@ struct LinearizedLayout {
     }
 
     fn write(_ reference: ObjectReference, _ numbers: [ObjectReference: Int], _ settings: CosWriteOptions, to writer: CosWriter<MemoryStream>) throws(CosError) {
-        let object = document.written(reference, root: root, settings)
-        try writer.write(try CosDocument.renumbered(object, depth: 0, numbers: numbers), as: ObjectReference(number: numbers[reference]!))
+        try document.write(reference, root: root, settings, numbers: numbers, to: writer)
     }
 
     fn offset(_ reference: ObjectReference, _ numbers: [ObjectReference: Int], _ writer: CosWriter<MemoryStream>) -> Int {

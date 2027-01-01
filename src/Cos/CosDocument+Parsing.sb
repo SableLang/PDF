@@ -91,13 +91,13 @@ extension CosDocument {
     /// several, or none.
     public var adobeExtensionLevel: Int? {
         get {
-            guard let stated = catalog?.dictionary(.Extensions, resolver: self)?.get(CosName("ADBE"))?.resolved(self) else {
+            guard let stated = catalog?.dictionary(.Extensions, resolver: self)?.get(.ADBE)?.resolved(self) else {
                 return none
             }
 
             var highest: Int? = none
             for each in stated.arrayValue?.elements ?? [stated] {
-                if let level = each.resolved(self).dictionaryValue?.int(CosName("ExtensionLevel"), resolver: self) {
+                if let level = each.resolved(self).dictionaryValue?.int(.ExtensionLevel, resolver: self) {
                     highest = level.max(other: highest ?? level)
                 }
             }

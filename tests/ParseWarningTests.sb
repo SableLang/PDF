@@ -19,6 +19,8 @@ fn aWarningAboutNoObjectSaysOnlyWhere() {
     let warning = ParseWarning(offset: 0, message: "7 bytes come before the %PDF- header")
     expect(warning.objectNumber == none)
     expect(warning.description() == "offset 0: 7 bytes come before the %PDF- header")
+    expect(ParseWarning(offset: none, objectNumber: 5, message: "the page has no /MediaBox").description() == "object 5: the page has no /MediaBox")
+    expect(ParseWarning(offset: none, message: "3 more warnings were left out").description() == "3 more warnings were left out")
 }
 
 @test
@@ -35,5 +37,5 @@ fn aParsedFileGivesItsWarningsWithTheirObjects() throws {
     let duplicate = document.warnings[document.warnings.count - 1]
     expect(duplicate.objectNumber == 2)
     expect(duplicate.message == "the key /Kids is given twice; the last value is kept")
-    expect(file.utf8.toArray()[duplicate.offset] == 0x2F)
+    expect(file.utf8.toArray()[require(duplicate.offset)] == 0x2F)
 }

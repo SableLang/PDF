@@ -156,9 +156,9 @@ public final class StructureTree {
         }
 
         var dictionary = CosDictionary()
-        dictionary.set(.Type, .name("StructTreeRoot"))
-        dictionary.set(CosName("K"), .Reference(references[0]!))
-        dictionary.set(CosName("ParentTree"), .Reference(try parentTree(references, to: writer)))
+        dictionary.set(.Type, .Name(.StructTreeRoot))
+        dictionary.set(.K, .Reference(references[0]!))
+        dictionary.set(.ParentTree, .Reference(try parentTree(references, to: writer)))
         dictionary.set(CosName("ParentTreeNextKey"), .Integer(entries.count as I64))
         var names: (id: Int, element: ObjectReference)[] = []
         for place in 0..<nodes.count {
@@ -178,8 +178,8 @@ public final class StructureTree {
             }
 
             var tree = CosDictionary()
-            tree.set(CosName("Names"), .Array(pairs))
-            dictionary.set(CosName("IDTree"), .Dictionary(tree))
+            tree.set(.Names, .Array(pairs))
+            dictionary.set(.IDTree, .Dictionary(tree))
         }
 
         try writer.write(.Dictionary(dictionary), as: root)
@@ -232,8 +232,8 @@ public final class StructureTree {
         let node = nodes[place]
         var dictionary = CosDictionary()
         dictionary.set(.Type, .name("StructElem"))
-        dictionary.set(CosName("S"), .name(node.type.name))
-        dictionary.set(CosName("P"), .Reference(parent))
+        dictionary.set(.S, .name(node.type.name))
+        dictionary.set(.P, .Reference(parent))
         if named {
             dictionary.set(.ID, StructureTree.identifier(node.nodeId))
         }
@@ -243,16 +243,16 @@ public final class StructureTree {
         }
 
         if let language = node.lang {
-            dictionary.set(CosName("Lang"), .text(language))
+            dictionary.set(.Lang, .text(language))
         }
 
         if let attributes = attributes(of: node) {
-            dictionary.set(CosName("A"), attributes)
+            dictionary.set(.A, attributes)
         }
 
         let own = content[place]
         if let start = own.first {
-            dictionary.set(CosName("Pg"), .Reference(start.page))
+            dictionary.set(.Pg, .Reference(start.page))
         }
 
         var kids = CosArray()
@@ -272,9 +272,9 @@ public final class StructureTree {
         }
 
         if kids.count == 1 {
-            dictionary.set(CosName("K"), kids[0])
+            dictionary.set(.K, kids[0])
         } else if !kids.isEmpty {
-            dictionary.set(CosName("K"), .Array(kids))
+            dictionary.set(.K, .Array(kids))
         }
 
         return dictionary
@@ -285,7 +285,7 @@ public final class StructureTree {
         var lists = CosArray()
         for owner in [AttributeOwner.Layout, .List, .Table] {
             var list = CosDictionary()
-            list.set(CosName("O"), .name(owner.name))
+            list.set(.O, .name(owner.name))
             for attribute in node.attributes {
                 if attribute.owner != owner {
                     continue
@@ -328,7 +328,7 @@ public final class StructureTree {
         }
 
         var tree = CosDictionary()
-        tree.set(CosName("Nums"), .Array(numbers))
+        tree.set(.Nums, .Array(numbers))
         let reference = try writer.reserve()
         try writer.write(.Dictionary(tree), as: reference)
         return reference
@@ -358,15 +358,15 @@ struct StructureContent {
 
                 var dictionary = CosDictionary()
                 dictionary.set(.Type, .name("MCR"))
-                dictionary.set(CosName("Pg"), .Reference(page))
-                dictionary.set(CosName("MCID"), .Integer(mcid as I64))
+                dictionary.set(.Pg, .Reference(page))
+                dictionary.set(.MCID, .Integer(mcid as I64))
                 return .Dictionary(dictionary)
             }
             case .Annotation(let annotation) => {
                 var dictionary = CosDictionary()
                 dictionary.set(.Type, .name("OBJR"))
-                dictionary.set(CosName("Pg"), .Reference(page))
-                dictionary.set(CosName("Obj"), .Reference(annotation))
+                dictionary.set(.Pg, .Reference(page))
+                dictionary.set(.Obj, .Reference(annotation))
                 return .Dictionary(dictionary)
             }
         }

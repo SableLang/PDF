@@ -176,31 +176,27 @@ public struct ContentParser: Sendable {
 // The bytes of a stream, read token by token (7.2, 7.3).
 struct ContentReader {
     let data: U8[]
-    var position: Int
+
+    // What reads the names, the strings and the numbers, as those of a file.
+    var lexer: CosLexer
+
+    var position: Int {
+        get => lexer.position
+        set { lexer.position = newValue }
+    }
 
     init(_ data: U8[:]) {
-        self.data = data.toArray()
-        self.position = 0
+        let bytes = data.toArray()
+        self.data = bytes
+        self.lexer = CosLexer(bytes)
     }
 
     var atEnd: Bool => position >= data.count
 
     static var maxDepth: Int => 32
 
-    // White space and comments (7.2.3, 7.2.4).
     mutating fn skipSpace() {
-        while position < data.count {
-            let byte = data[position]
-            if ContentReader.isSpace(byte) {
-                position += 1
-            } else if byte == 0x25 {
-                while position < data.count && data[position] != 0x0A && data[position] != 0x0D {
-                    position += 1
-                }
-            } else {
-                return
-            }
-        }
+        lexer.skipSpace()
     }
 
     // The next token: an operand appended, or an operator returned.
@@ -215,7 +211,7 @@ struct ContentReader {
             throw .Malformed(what: "unexpected '>'", offset: start)
         }
 
-        if ContentReader.isRegular(byte) && !ContentReader.startsNumber(byte) {
+        if PdfByte.isRegular(byte) && !PdfByte.isNumeric(byte) {
             let word = regularRun()
             match word {
                 case "true"  => operands.append(.Boolean(true))
@@ -246,7 +242,7 @@ struct ContentReader {
         let start = position
         let byte = data[position]
         match byte {
-            case 0x2F => return .Name(name())
+            case 0x2F => return .Name(lexer.name())
             case 0x28 => return .String(try literal())
             case 0x5B => {
                 position += 1
@@ -273,11 +269,11 @@ struct ContentReader {
                 return .String(try hexadecimal())
             }
             case _ => {
-                if ContentReader.startsNumber(byte) {
+                if PdfByte.isNumeric(byte) {
                     return number()
                 }
 
-                if ContentReader.isRegular(byte) {
+                if PdfByte.isRegular(byte) {
                     let word = regularRun()
                     match word {
                         case "true"  => return .Boolean(true)
@@ -322,7 +318,7 @@ struct ContentReader {
             }
 
             if byte != 0x2F {
-                if let keyword = closing, ContentReader.isRegular(byte) {
+                if let keyword = closing, PdfByte.isRegular(byte) {
                     let at = position
                     let word = regularRun()
                     if word == keyword {
@@ -335,174 +331,59 @@ struct ContentReader {
                 throw .Malformed(what: "a dictionary key is not a name", offset: position)
             }
 
-            let key = name()
+            let key = lexer.name()
             let value = try object(depth: depth + 1)
             dictionary.set(key, value)
         }
     }
 
-    // A name (7.3.5), its #xx escapes decoded.
-    mutating fn name() -> CosName {
-        position += 1
-        var bytes: U8[] = []
-        while position < data.count && ContentReader.isRegular(data[position]) {
-            let byte = data[position]
-            if byte == 0x23 && position + 2 < data.count, let high = ContentReader.hexValue(data[position + 1]), let low = ContentReader.hexValue(data[position + 2]) {
-                bytes.append(high * 16 + low)
-                position += 3
-            } else {
-                bytes.append(byte)
-                position += 1
-            }
-        }
-
-        return CosName(bytes: bytes)
-    }
-
-    // A literal string (7.3.4.2): balanced parentheses, escapes, and an end
-    // of line of any kind read as LF.
+    // A literal string (7.3.4.2); one that is not closed is malformed.
     mutating fn literal() throws(ContentError) -> CosString {
         let start = position
-        position += 1
-        var bytes: U8[] = []
-        var nesting = 1
-        while position < data.count {
-            let byte = data[position]
-            position += 1
-            match byte {
-                case 0x28 => {
-                    nesting += 1
-                    bytes.append(byte)
-                }
-                case 0x29 => {
-                    nesting -= 1
-                    if nesting == 0 {
-                        return CosString(bytes: bytes, form: .Literal)
-                    }
-
-                    bytes.append(byte)
-                }
-                case 0x0D => {
-                    if position < data.count && data[position] == 0x0A {
-                        position += 1
-                    }
-
-                    bytes.append(0x0A)
-                }
-                case 0x5C => {
-                    if position >= data.count {
-                        break
-                    }
-
-                    let escaped = data[position]
-                    position += 1
-                    match escaped {
-                        case 0x6E => bytes.append(0x0A)
-                        case 0x72 => bytes.append(0x0D)
-                        case 0x74 => bytes.append(0x09)
-                        case 0x62 => bytes.append(0x08)
-                        case 0x66 => bytes.append(0x0C)
-                        case 0x0D => {
-                            if position < data.count && data[position] == 0x0A {
-                                position += 1
-                            }
-                        }
-                        case 0x0A => { }
-                        case _ where escaped >= 0x30 && escaped <= 0x37 => {
-                            var value = Int(escaped - 0x30)
-                            var digits = 1
-                            while digits < 3 && position < data.count && data[position] >= 0x30 && data[position] <= 0x37 {
-                                value = value * 8 + Int(data[position] - 0x30)
-                                position += 1
-                                digits += 1
-                            }
-
-                            bytes.append(U8(value & 0xFF))
-                        }
-                        case _ => bytes.append(escaped)
-                    }
-                }
-                case _ => bytes.append(byte)
-            }
+        lexer.warnings = []
+        let string = lexer.literal()
+        if !lexer.warnings.isEmpty {
+            throw .Malformed(what: "a string is not closed", offset: start)
         }
 
-        throw .Malformed(what: "a string is not closed", offset: start)
+        return string
     }
 
-    // A hexadecimal string (7.3.4.3): white space skipped, an odd last
-    // digit followed by 0.
+    // A hexadecimal string (7.3.4.3); one that is not closed, or that holds
+    // what is no digit, is malformed.
     mutating fn hexadecimal() throws(ContentError) -> CosString {
         let start = position
-        position += 1
-        var bytes: U8[] = []
-        var high: U8? = none
-        while position < data.count {
-            let byte = data[position]
-            position += 1
-            if byte == 0x3E {
-                if let digit = high {
-                    bytes.append(digit * 16)
-                }
+        lexer.warnings = []
+        let string = lexer.hexadecimal()
+        guard let warning = lexer.warnings.first else {
+            return string
+        }
 
-                return CosString(bytes: bytes, form: .Hexadecimal)
-            }
-
-            if ContentReader.isSpace(byte) {
-                continue
-            }
-
-            guard let value = ContentReader.hexValue(byte) else {
-                throw .Malformed(what: "'\(String.fromUtf8Lossy([byte]))' in a hexadecimal string", offset: position - 1)
-            }
-
-            if let digit = high {
-                bytes.append(digit * 16 + value)
-                high = none
-            } else {
-                high = value
-            }
+        if let offset = warning.offset, offset > start {
+            throw .Malformed(what: "'\(String.fromUtf8Lossy([data[offset]]))' in a hexadecimal string", offset: offset)
         }
 
         throw .Malformed(what: "a hexadecimal string is not closed", offset: start)
     }
 
-    // A number (7.3.3): an integer without a point, a real with one. Digits
-    // past what an I64 holds make a real; a run that is no number (`1.2.3`,
-    // `--1`) is read as far as it is one, as readers do, and 0 if not at all.
+    // A number (7.3.3). One with something else behind it (`12abc`) is read as
+    // far as it is digits, signs and a point, as readers do.
     mutating fn number() -> CosObject {
-        let word = regularRun()
-        var negative = false
-        var digits: U8[] = []
-        var fraction: U8[] = []
-        var point = false
-        var index = 0
-        for byte in word.utf8 {
-            if index == 0 && (byte == 0x2B || byte == 0x2D) {
-                negative = byte == 0x2D
-            } else if byte == 0x2E && !point {
-                point = true
-            } else if byte >= 0x30 && byte <= 0x39 {
-                if point {
-                    fraction.append(byte)
-                } else {
-                    digits.append(byte)
-                }
-            } else {
-                break
-            }
-
-            index += 1
+        let start = position
+        while position < data.count && PdfByte.isRegular(data[position]) {
+            position += 1
         }
 
-        if !point && !digits.isEmpty && digits.count <= 18 {
-            let value = (try? I64.parse(String.fromUtf8Lossy(digits))) ?? 0
-            return .Integer(negative ? -value : value)
+        var end = start
+        while end < position && PdfByte.isNumeric(data[end]) {
+            end += 1
         }
 
-        let whole = digits.isEmpty ? "0" : .fromUtf8Lossy(digits)
-        let part = fraction.isEmpty ? "0" : .fromUtf8Lossy(fraction)
-        let text = "\(negative ? "-" : "")\(whole).\(part)"
-        return .Real((try? F64.parse(text)) ?? 0)
+        return match lexer.number(from: start, to: end) {
+            case .Some(.Integer(let value)) => .Integer(value)
+            case .Some(.Real(let value))    => .Real(value)
+            case _                          => .Integer(0)
+        }
     }
 
     // The inline image after `BI` (8.9.7): its dictionary up to `ID`, one
@@ -510,7 +391,7 @@ struct ContentReader {
     mutating fn inlineImage(at start: Int) throws(ContentError) -> CosObject[] {
         let given = try dictionary(depth: 0, closing: "ID")
         let image = ContentReader.expanded(given)
-        if position < data.count && ContentReader.isSpace(data[position]) {
+        if position < data.count && PdfByte.isSpace(data[position]) {
             position += 1
         }
 
@@ -521,7 +402,7 @@ struct ContentReader {
             }
 
             var after = begin + length
-            while after < data.count && ContentReader.isSpace(data[after]) {
+            while after < data.count && PdfByte.isSpace(data[after]) {
                 after += 1
             }
 
@@ -533,9 +414,9 @@ struct ContentReader {
 
         var at = begin
         while at + 1 < data.count {
-            if (at == begin || ContentReader.isSpace(data[at - 1])) && isEndImage(at: at) {
+            if (at == begin || PdfByte.isSpace(data[at - 1])) && isEndImage(at: at) {
                 var end = at
-                if end > begin && ContentReader.isSpace(data[end - 1]) {
+                if end > begin && PdfByte.isSpace(data[end - 1]) {
                     end -= 1
                 }
 
@@ -556,7 +437,7 @@ struct ContentReader {
             return false
         }
 
-        return offset + 2 >= data.count || !ContentReader.isRegular(data[offset + 2])
+        return offset + 2 >= data.count || !PdfByte.isRegular(data[offset + 2])
     }
 
     // The bytes of an unfiltered image's data (8.9.5): rows of width ×
@@ -567,13 +448,13 @@ struct ContentReader {
             return none
         }
 
-        guard let width = image.int(CosName("Width")), let height = image.int(CosName("Height")) else {
+        guard let width = image.int(.Width), let height = image.int(.Height) else {
             return none
         }
 
         var components = 1
-        var bits = image.int(CosName("BitsPerComponent")) ?? 1
-        if image.bool(CosName("ImageMask")) == true {
+        var bits = image.int(.BitsPerComponent) ?? 1
+        if image.bool(.ImageMask) == true {
             bits = 1
         } else if let space = image.name(.ColorSpace) {
             match space.text {
@@ -597,9 +478,7 @@ struct ContentReader {
     // Tables 91 and 92).
     static fn expanded(_ image: CosDictionary) -> CosDictionary {
         var result = CosDictionary()
-        for index in 0..<image.count {
-            let key = image.key(at: index)
-            let value = image.value(at: index)
+        for (key, value) in image {
             result.set(CosName(ContentReader.longKey(key.text)), ContentReader.longValue(value))
         }
 
@@ -657,40 +536,10 @@ struct ContentReader {
     // A run of regular characters, as text.
     mutating fn regularRun() -> String {
         let start = position
-        while position < data.count && ContentReader.isRegular(data[position]) {
+        while position < data.count && PdfByte.isRegular(data[position]) {
             position += 1
         }
 
         return .fromUtf8Lossy(data[start..<position])
-    }
-
-    // White space (7.2.3, Table 1).
-    static fn isSpace(_ byte: U8) -> Bool {
-        return byte == 0x00 || byte == 0x09 || byte == 0x0A || byte == 0x0C || byte == 0x0D || byte == 0x20
-    }
-
-    // Neither white space nor a delimiter (7.2.2).
-    static fn isRegular(_ byte: U8) -> Bool {
-        return !ContentReader.isSpace(byte) && byte != 0x28 && byte != 0x29 && byte != 0x3C && byte != 0x3E && byte != 0x5B && byte != 0x5D && byte != 0x7B && byte != 0x7D && byte != 0x2F && byte != 0x25
-    }
-
-    static fn startsNumber(_ byte: U8) -> Bool {
-        return (byte >= 0x30 && byte <= 0x39) || byte == 0x2B || byte == 0x2D || byte == 0x2E
-    }
-
-    static fn hexValue(_ byte: U8) -> U8? {
-        if byte >= 0x30 && byte <= 0x39 {
-            return byte - 0x30
-        }
-
-        if byte >= 0x41 && byte <= 0x46 {
-            return byte - 0x41 + 10
-        }
-
-        if byte >= 0x61 && byte <= 0x66 {
-            return byte - 0x61 + 10
-        }
-
-        return none
     }
 }

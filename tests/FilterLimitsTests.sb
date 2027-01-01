@@ -3,7 +3,6 @@ module FilterLimitsTests
 // FilterLimits: 1 GiB, and 1,000 to one past 64 MiB, by default.
 
 import Sable.Testing
-import Sable.IO.Compression
 import Pdf.Cos
 
 @test
@@ -34,13 +33,4 @@ fn unlimitedNeverOverflows() {
     expect(limits.maximumDecodedLength(encodedLength: 0) == Int.max)
     expect(limits.maximumDecodedLength(encodedLength: 1 << 40) == Int.max)
     expect(FilterLimits(maximumRatio: Int.max).maximumDecodedLength(encodedLength: 3) == 1 << 30)
-}
-
-@test
-fn theyAreGivenToSableAsDecompressionLimits() {
-    let limits = FilterLimits(maximumLength: 500).decompressionLimits(encodedLength: 10)
-    expect(limits.maximumLength == 500)
-    expectThrows(CompressionError.LimitExceeded) {
-        _ = try Zlib.decompress(Zlib.compress(U8[](repeating: 0, count: 501)), limits: limits)
-    }
 }

@@ -39,3 +39,15 @@ fn aDateIsReadAsWritten() {
         expect(try! OffsetDateTime.parseRfc3339(PdfDate.xmp(date)) == date)
     }
 }
+
+// What the forms cannot say is left out of both alike.
+@test(arguments: [
+    (12000, -3661, "D:99990102030405-01'01'", "9999-01-02T03:04:05-01:01"),
+    (2026, -59, "D:20260102030405Z", "2026-01-02T03:04:05Z"),
+    (2026, 19_859, "D:20260102030405+05'30'", "2026-01-02T03:04:05+05:30"),
+])
+fn bothFormsSayTheSame(_ year: Int, _ offset: Int, _ pdf: String, _ xmp: String) {
+    let date = OffsetDateTime.of(year: year, month: 1, day: 2, hour: 3, minute: 4, second: 5, offset: UtcOffset.of(seconds: offset)!)!
+    expect(CosString.date(date).textValue == pdf)
+    expect(PdfDate.xmp(date) == xmp)
+}

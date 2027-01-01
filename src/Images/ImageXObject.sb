@@ -91,21 +91,21 @@ public struct ImageXObject: Sendable {
     /// Its entries set in the dictionary, in the order above; entries it
     /// leaves at their default are removed.
     public fn write(to dictionary: inout CosDictionary) {
-        dictionary.set(.Type, .name("XObject"))
+        dictionary.set(.Type, .Name(.XObject))
         dictionary.set(.Subtype, .name("Image"))
-        dictionary.set(CosName("Width"), .Integer(width as I64))
-        dictionary.set(CosName("Height"), .Integer(height as I64))
+        dictionary.set(.Width, .Integer(width as I64))
+        dictionary.set(.Height, .Integer(height as I64))
         if let space = colorSpace, !isImageMask {
-            dictionary.set(CosName("ColorSpace"), space.object)
+            dictionary.set(.ColorSpace, space.object)
         } else {
-            dictionary.remove(CosName("ColorSpace"))
+            dictionary.remove(.ColorSpace)
         }
 
-        dictionary.set(CosName("BitsPerComponent"), .Integer(bitsPerComponent as I64))
+        dictionary.set(.BitsPerComponent, .Integer(bitsPerComponent as I64))
         dictionary.set(CosName("Decode"), decode.isEmpty ? .Null : .Array(.numbers(decode)))
-        dictionary.set(CosName("ImageMask"), isImageMask ? .Boolean(true) : .Null)
+        dictionary.set(.ImageMask, isImageMask ? .Boolean(true) : .Null)
         dictionary.set(CosName("Mask"), mask ?? .Null)
-        dictionary.set(CosName("SMask"), softMask == none ? .Null : .Reference(softMask!))
+        dictionary.set(.SMask, softMask == none ? .Null : .Reference(softMask!))
         dictionary.set(CosName("Interpolate"), interpolate ? .Boolean(true) : .Null)
         dictionary.set(CosName("Intent"), intent == none ? .Null : .Name(intent!))
     }
@@ -123,8 +123,8 @@ public struct ImageXObject: Sendable {
             throw .Invalid(what: "an image XObject's /Subtype is not /Image")
         }
 
-        let width = dictionary.int(CosName("Width"), resolver: resolver) ?? 0
-        let height = dictionary.int(CosName("Height"), resolver: resolver) ?? 0
+        let width = dictionary.int(.Width, resolver: resolver) ?? 0
+        let height = dictionary.int(.Height, resolver: resolver) ?? 0
         if width <= 0 || height <= 0 {
             throw .Invalid(what: "an image of \(width) by \(height) samples")
         }
@@ -133,11 +133,11 @@ public struct ImageXObject: Sendable {
             throw .TooLarge(what: "an image of \(width) by \(height) samples")
         }
 
-        let isMask = dictionary.bool(CosName("ImageMask"), resolver: resolver) ?? false
+        let isMask = dictionary.bool(.ImageMask, resolver: resolver) ?? false
         let isJpx = ImageXObject.filtered(dictionary, by: "JPXDecode", resolver: resolver)
         var space: ImageColorSpace? = none
         if !isMask {
-            if let object = dictionary.get(CosName("ColorSpace")) {
+            if let object = dictionary.get(.ColorSpace) {
                 space = try .read(object, resolver: resolver)
             } else if !isJpx {
                 throw .Invalid(what: "an image XObject with no /ColorSpace")
@@ -147,7 +147,7 @@ public struct ImageXObject: Sendable {
         // The depth of JPEG 2000 is in its data, and what is said of it here
         // is not to be heeded (ISO 32000-2 Table 87); nor is its /Decode, but
         // for a mask (7.4.9).
-        var bits = dictionary.int(CosName("BitsPerComponent"), resolver: resolver) ?? (isMask ? 1 : 0)
+        var bits = dictionary.int(.BitsPerComponent, resolver: resolver) ?? (isMask ? 1 : 0)
         if isJpx {
             bits = isMask ? 1 : 8
         }
@@ -169,7 +169,7 @@ public struct ImageXObject: Sendable {
             image.decode = values
         }
 
-        if let object = dictionary.get(CosName("SMask")) {
+        if let object = dictionary.get(.SMask) {
             guard let reference = object.referenceValue else {
                 throw .Invalid(what: "an /SMask that is not a reference to a stream")
             }

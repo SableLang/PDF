@@ -96,3 +96,19 @@ fn whatDoesNotFitIn32BitsIsRefused() throws {
         }
     }
 }
+
+// Every page claims 65,535 of the shared objects, which the first two take all
+// the data for: read on, it would be 300 million of them.
+@test
+fn aTablePastItsDataIsLeftAtOnce() {
+    let pages = 5_000
+    var data: U8[] = [
+        0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 0, 1, 0, 0, 0, 1,
+    ]
+    data.append(repeating: 0xFF, count: pages * 2)
+    data.append(repeating: 0, count: 10_000)
+    let at = data.count
+    data.append(contentsOf: [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0])
+    expect(HintTables.decode(data, sharedAt: at, pageCount: pages) == none)
+}

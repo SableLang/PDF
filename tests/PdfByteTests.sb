@@ -1,0 +1,32 @@
+module PdfByteTests
+
+// PdfByte: each of the 256 bytes as ISO 32000-2 7.2.3 and 7.3.3 have it.
+
+import Sable.Testing
+import Pdf.Cos
+
+@test
+fn everyByteIsOfItsKind() {
+    let spaces: U8[] = [0x00, 0x09, 0x0A, 0x0C, 0x0D, 0x20]
+    let delimiters = "()<>[]{}/%".utf8.toArray()
+    let digits = "0123456789".utf8.toArray()
+    for value in 0..<256 {
+        let byte = value as U8
+        expect(PdfByte.isSpace(byte) == spaces.contains(byte), "\(value)")
+        expect(PdfByte.isDelimiter(byte) == delimiters.contains(byte), "\(value)")
+        expect(PdfByte.isRegular(byte) == (!spaces.contains(byte) && !delimiters.contains(byte)), "\(value)")
+        expect(PdfByte.isDigit(byte) == digits.contains(byte), "\(value)")
+        expect(PdfByte.isNumeric(byte) == (digits.contains(byte) || "+-.".utf8.toArray().contains(byte)), "\(value)")
+    }
+}
+
+@test
+fn everyHexadecimalDigitHasItsValue() {
+    let lower = "0123456789abcdef".utf8.toArray()
+    let upper = "0123456789ABCDEF".utf8.toArray()
+    for value in 0..<256 {
+        let byte = value as U8
+        let expected = lower.firstIndex(of: byte) ?? upper.firstIndex(of: byte)
+        expect(PdfByte.hexValue(byte).map { Int($0) } == expected, "\(value)")
+    }
+}

@@ -14,7 +14,7 @@ import Sable.Text
 /// assert(PdfDocEncoding.encode("Ω") == none)
 /// assert(PdfDocEncoding.decode([0x93, 0x6E, 0x65]) == "ﬁne")
 /// ```
-public struct PdfDocEncoding {
+public enum PdfDocEncoding {
     // The characters of 0x18 to 0x1F and of 0x80 to 0xA0 (Table D.2): the
     // only codes that are not their Latin-1 character, besides those that
     // are undefined.
@@ -92,9 +92,21 @@ public struct PdfDocEncoding {
     /// read as U+FFFD.
     public static fn decode(_ bytes: U8[:]) -> String {
         var text: U8[] = []
+        text.reserveCapacity(bytes.count + bytes.count / 8)
         for byte in bytes {
-            let character = PdfDocEncoding.character(byte) ?? '\u{FFFD}'
-            text.append(utf8: "\(character)")
+            let known = PdfDocEncoding.codePoint(Int(byte))
+            // None is past U+FFFF: three bytes of UTF-8 at the most.
+            let value = known < 0 ? 0xFFFD : known
+            if value < 0x80 {
+                text.append(value as U8)
+            } else if value < 0x800 {
+                text.append((0xC0 | value >> 6) as U8)
+                text.append((0x80 | (value & 0x3F)) as U8)
+            } else {
+                text.append((0xE0 | value >> 12) as U8)
+                text.append((0x80 | (value >> 6 & 0x3F)) as U8)
+                text.append((0x80 | (value & 0x3F)) as U8)
+            }
         }
 
         return .fromUtf8Lossy(text)

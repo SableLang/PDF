@@ -102,7 +102,7 @@ public final class ContentMarking {
             var properties = kind.properties
             if kind == .Background {
                 // Table 330 requires it.
-                properties?.set(CosName("BBox"), .Array(CosArray([
+                properties?.set(.BBox, .Array(CosArray([
                     LinkAnnotation.number(area.minX),
                     LinkAnnotation.number(height - area.maxY),
                     LinkAnnotation.number(area.maxX),
@@ -110,13 +110,13 @@ public final class ContentMarking {
                 ])))
             }
 
-            try content.beginMarkedContent(CosName("Artifact"), properties: properties)
+            try content.beginMarkedContent(.Artifact, properties: properties)
             return
         }
 
         let given = elements.addContent(owner: owner)
         var properties = CosDictionary()
-        properties.set(CosName("MCID"), .Integer(given.mcid as I64))
+        properties.set(.MCID, .Integer(given.mcid as I64))
         try content.beginMarkedContent(CosName(given.type.name), properties: properties)
     }
 

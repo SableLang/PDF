@@ -181,10 +181,10 @@ public union PdfFunction: Sendable {
         match self {
             case .Exponential(let c0, let c1, let exponent) => {
                 dictionary.set(CosName("FunctionType"), .Integer(2))
-                dictionary.set(CosName("Domain"), .Array(PdfFunction.numbers([0, 1])))
+                dictionary.set(.Domain, .Array(PdfFunction.numbers([0, 1])))
                 dictionary.set(CosName("C0"), .Array(PdfFunction.numbers(c0)))
                 dictionary.set(CosName("C1"), .Array(PdfFunction.numbers(c1)))
-                dictionary.set(CosName("N"), PdfFunction.number(exponent))
+                dictionary.set(.N, PdfFunction.number(exponent))
             }
             case .Stitching(let from, let to, let functions, let bounds, let encode) => {
                 var references = CosArray()
@@ -193,7 +193,7 @@ public union PdfFunction: Sendable {
                 }
 
                 dictionary.set(CosName("FunctionType"), .Integer(3))
-                dictionary.set(CosName("Domain"), .Array(PdfFunction.numbers([from, to])))
+                dictionary.set(.Domain, .Array(PdfFunction.numbers([from, to])))
                 dictionary.set(CosName("Functions"), .Array(references))
                 dictionary.set(CosName("Bounds"), .Array(PdfFunction.numbers(bounds)))
                 dictionary.set(CosName("Encode"), .Array(PdfFunction.numbers(encode)))

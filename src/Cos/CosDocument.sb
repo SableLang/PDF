@@ -11,21 +11,15 @@ import Sable.IO
 /// import Sable.Text
 ///
 /// var document = CosDocument()
-/// var page = CosDictionary()
-/// page.set(CosName.Type, .name("Page"))
-/// let pageReference = document.add(.Dictionary(page))
-///
-/// var pages = CosDictionary()
-/// pages.set(CosName.Type, .name("Pages"))
-/// pages.set(CosName.Kids, .Array(CosArray([.Reference(pageReference)])))
-/// pages.set(CosName.Count, .Integer(1))
-/// pages.set(CosName.MediaBox, .Array(CosArray.numbers([0.0, 0, 612, 792])))
-/// let pagesReference = document.add(.Dictionary(pages))
-///
-/// var catalog = CosDictionary()
-/// catalog.set(CosName.Type, .name("Catalog"))
-/// catalog.set(CosName.Pages, .Reference(pagesReference))
-/// document.trailer.set(CosName.Root, .Reference(document.add(.Dictionary(catalog))))
+/// let page = document.add(.Dictionary(CosDictionary([(.Type, .name("Page"))])))
+/// let pages = document.add(.Dictionary(CosDictionary([
+///     (.Type, .name("Pages")),
+///     (.Kids, .Array(CosArray([.Reference(page)]))),
+///     (.Count, .Integer(1)),
+///     (.MediaBox, .Array(.numbers([0.0, 0, 612, 792]))),
+/// ])))
+/// let catalog = document.add(.Dictionary(CosDictionary([(.Type, .name("Catalog")), (.Pages, .Reference(pages))])))
+/// document.trailer.set(CosName.Root, .Reference(catalog))
 ///
 /// let leaves = document.pages
 /// assert(leaves.count == 1)
@@ -121,6 +115,9 @@ public struct CosDocument: CosResolver, Sendable {
     /// once: a node reached a second time (a loop, or a page in two places)
     /// is skipped, as qpdf skips it, and so is what is deeper. The parser
     /// warns of each when it reads the file.
+    ///
+    /// Each use walks the tree anew, since the objects may have changed: a
+    /// loop keeps the result in a `let` and looks at that.
     public var pages: PageView[] {
         get {
             var warnings: ParseWarning[] = []
@@ -150,13 +147,13 @@ public struct CosDocument: CosResolver, Sendable {
         let reference = node.referenceValue
         let number = reference?.number
         if depth > 256 {
-            warnings.append(ParseWarning(offset: 0, objectNumber: number, message: "the page tree is deeper than 256; what is below is skipped"))
+            warnings.append(ParseWarning(offset: none, objectNumber: number, message: "the page tree is deeper than 256; what is below is skipped"))
             return 0
         }
 
         if let reference = reference {
             if seen[reference] != none {
-                warnings.append(ParseWarning(offset: 0, objectNumber: number, message: "the page tree reaches object \(reference.number) a second time; skipped"))
+                warnings.append(ParseWarning(offset: none, objectNumber: number, message: "the page tree reaches object \(reference.number) a second time; skipped"))
                 return 0
             }
 
@@ -164,7 +161,7 @@ public struct CosDocument: CosResolver, Sendable {
         }
 
         guard let dictionary = node.resolved(self).dictionaryValue else {
-            warnings.append(ParseWarning(offset: 0, objectNumber: number, message: "a node of the page tree is no dictionary; skipped"))
+            warnings.append(ParseWarning(offset: none, objectNumber: number, message: "a node of the page tree is no dictionary; skipped"))
             return 0
         }
 
@@ -189,7 +186,7 @@ public struct CosDocument: CosResolver, Sendable {
             let stated = dictionary.get(.Count)?.resolved(self)
             if stated?.intValue != count {
                 let said = CosDocument.said(stated)
-                warnings.append(ParseWarning(offset: 0, objectNumber: number, message: "/Count is \(said), but \(count) pages are under the node; corrected"))
+                warnings.append(ParseWarning(offset: none, objectNumber: number, message: "/Count is \(said), but \(count) pages are under the node; \(reference == none ? "left so, as the node is no object of its own" : "corrected")"))
                 if let reference = reference {
                     corrections.append((reference, count))
                 }
@@ -200,7 +197,7 @@ public struct CosDocument: CosResolver, Sendable {
 
         var mediaBox = attributes.array(.MediaBox, resolver: self)
         if mediaBox == none {
-            warnings.append(ParseWarning(offset: 0, objectNumber: number, message: "the page has no /MediaBox; US Letter is taken"))
+            warnings.append(ParseWarning(offset: none, objectNumber: number, message: "the page has no /MediaBox; US Letter is taken"))
             mediaBox = PageView.letter
         }
 
@@ -212,7 +209,7 @@ public struct CosDocument: CosResolver, Sendable {
                 rotate = Int(real)
             }
 
-            warnings.append(ParseWarning(offset: 0, objectNumber: number, message: "/Rotate is \(CosDocument.said(value)), which is no integer; \(rotate) is taken"))
+            warnings.append(ParseWarning(offset: none, objectNumber: number, message: "/Rotate is \(CosDocument.said(value)), which is no integer; \(rotate) is taken"))
         }
 
         views.append(PageView(reference: reference, dictionary: dictionary, resources: attributes.dictionary(.Resources, resolver: self), resourcesReference: attributes.get(.Resources)?.referenceValue, mediaBox: mediaBox!, cropBox: attributes.array(.CropBox, resolver: self), rotate: rotate))
@@ -230,14 +227,16 @@ public struct CosDocument: CosResolver, Sendable {
     }
 
     /// The document written whole through a `CosWriter`, its objects
-    /// numbered 1 to n in the order a walk from the trailer first reaches
-    /// them, as qpdf does: objects nothing reaches are left out, and a
-    /// reference to an object that does not exist is written `null`.
+    /// numbered 1 to n in the order a walk from the trailer's `/Root` and then
+    /// its `/Info` first reaches them, as qpdf does: objects nothing reaches
+    /// are left out, and a reference to an object that does not exist is
+    /// written `null`.
     ///
     /// The trailer's `/Root` and `/Info` are written, an `/Info` that is a
     /// dictionary itself as an object (7.5.5 has it indirect); the first string of
     /// its `/ID` is kept as the permanent identifier unless the options give
-    /// one (14.4). `/Root` must name a dictionary.
+    /// one (14.4). `/Root` must name a dictionary. Any other entry of the
+    /// trailer is dropped, and so is what only it leads to.
     ///
     /// With a security handler in the options, the file is encrypted with
     /// it (7.6), and `/ID`'s first string is the handler's; one whose
@@ -251,14 +250,13 @@ public struct CosDocument: CosResolver, Sendable {
             return
         }
 
-        guard let root = trailer.get(.Root)?.referenceValue, objects[root] != none else {
-            throw .Invalid(what: "the trailer has no /Root")
-        }
+        let root = try rootReference()
 
         // Numbers in the order the walk reaches each object, breadth first.
         var numbers: [ObjectReference: Int] = [:]
         var order: ObjectReference[] = []
-        CosDocument.reach(.Dictionary(trailer), depth: 0, objects: objects, numbers: &numbers, order: &order)
+        CosDocument.reach(.Reference(root), depth: 0, objects: objects, numbers: &numbers, order: &order)
+        CosDocument.reach(trailer.get(.Info) ?? .Null, depth: 0, objects: objects, numbers: &numbers, order: &order)
         var next = 0
         while next < order.count {
             if let object = objects[order[next]] {
@@ -276,8 +274,7 @@ public struct CosDocument: CosResolver, Sendable {
 
         var i = 0
         while i < order.count {
-            let object = try CosDocument.renumbered(written(order[i], root: root, settings), depth: 0, numbers: numbers)
-            try writer.write(object, as: ObjectReference(number: i + 1))
+            try write(order[i], root: root, settings, numbers: numbers, to: writer)
             i += 1
         }
 
@@ -288,6 +285,48 @@ public struct CosDocument: CosResolver, Sendable {
 
         try writer.finish(root: ObjectReference(number: numbers[root]!), info: info)
         sink = writer.sink
+    }
+
+    // The object written under its new number, and what is wrong with it told
+    // with its own.
+    fn write<W: Writer>(_ reference: ObjectReference, root: ObjectReference, _ settings: CosWriteOptions, numbers: [ObjectReference: Int], to writer: CosWriter<W>) throws(CosError) {
+        var object = written(reference, root: root, settings)
+        do {
+            object = try CosDocument.renumbered(object, depth: 0, numbers: numbers)
+        } catch {
+            throw error.inObject(reference.number)
+        }
+
+        do {
+            try writer.write(object, as: ObjectReference(number: numbers[reference]!))
+        } catch {
+            guard case .At(_, _, _) = error else {
+                throw error
+            }
+
+            throw error.inObject(reference.number)
+        }
+    }
+
+    // The object `/Root` names, a dictionary, or what is wrong with it.
+    fn rootReference() throws(CosError) -> ObjectReference {
+        guard let value = trailer.get(.Root) else {
+            throw .Invalid(what: "the trailer has no /Root")
+        }
+
+        guard let root = value.referenceValue else {
+            throw .Invalid(what: "the trailer's /Root is not a reference")
+        }
+
+        guard let object = objects[root] else {
+            throw .Invalid(what: "the trailer's /Root is object \(root.number), which does not exist")
+        }
+
+        if case .Dictionary(_) = object {
+            return root
+        }
+
+        throw .Invalid(what: "the trailer's /Root is object \(root.number), which is not a dictionary")
     }
 
     // The document with an `/Info` that is a dictionary in the trailer made
@@ -356,13 +395,13 @@ public struct CosDocument: CosResolver, Sendable {
             if (adobeExtensionLevel ?? 0) < level {
                 var stated = CosDictionary()
                 stated.set(CosName("BaseVersion"), .name("1.7"))
-                stated.set(CosName("ExtensionLevel"), .Integer(level as I64))
+                stated.set(.ExtensionLevel, .Integer(level as I64))
                 // Where several are stated (PDF 2.0), one more.
-                if var several = extensions.array(CosName("ADBE"), resolver: self) {
+                if var several = extensions.array(.ADBE, resolver: self) {
                     several.append(.Dictionary(stated))
-                    extensions.set(CosName("ADBE"), .Array(several))
+                    extensions.set(.ADBE, .Array(several))
                 } else {
-                    extensions.set(CosName("ADBE"), .Dictionary(stated))
+                    extensions.set(.ADBE, .Dictionary(stated))
                 }
 
                 dictionary.set(.Extensions, .Dictionary(extensions))

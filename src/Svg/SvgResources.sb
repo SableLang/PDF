@@ -1,5 +1,6 @@
 module Pdf.Svg
 
+import Pdf.Cos
 import Pdf.Layout.{ ResourcePath }
 import Sable.IO
 import Sable.Text
@@ -96,7 +97,7 @@ package enum SvgResources {
         var at = 0
         while at < given.count {
             if given[at] == 0x25 {
-                guard at + 2 < given.count, let high = digit(given[at + 1]), let low = digit(given[at + 2]) else {
+                guard at + 2 < given.count, let high = PdfByte.hexValue(given[at + 1]), let low = PdfByte.hexValue(given[at + 2]) else {
                     return none
                 }
 
@@ -109,14 +110,5 @@ package enum SvgResources {
         }
 
         return try? .fromUtf8(bytes)
-    }
-
-    static fn digit(_ byte: U8) -> U8? {
-        return match byte {
-            case 0x30...0x39 => byte - 0x30
-            case 0x41...0x46 => byte - 0x37
-            case 0x61...0x66 => byte - 0x57
-            default          => none
-        }
     }
 }

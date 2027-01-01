@@ -456,3 +456,18 @@ fn aCompressionLevelZlibHasNoneOfIsRefused(_ level: Int) throws {
         _ = try writer.reserve()
     }
 }
+
+// Named before the other filter has run, in whichever order they are.
+@test
+fn aChainThatCannotEncodeSaysSo() throws {
+    expect(try FilterChain([.Ascii85, .Flate]).canEncode)
+    expect(try FilterChain([]).canEncode)
+    let chains: StandardFilter[][] = [[.Dct], [.Dct, .Flate], [.Ascii85, .Dct]]
+    for filters in chains {
+        let chain = try FilterChain(filters)
+        expect(chain.canDecode && !chain.canEncode)
+        expectThrows(FilterError.Unsupported("DCTDecode cannot be encoded here")) {
+            _ = try chain.encode([1, 2, 3])
+        }
+    }
+}

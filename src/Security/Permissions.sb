@@ -16,10 +16,12 @@ module Pdf.Security
 /// let everything = Permissions()
 /// assert(everything.value(revision: .R4) == -4)
 ///
-/// let readOnly = Permissions(printing: false, modification: false, contentExtraction: false, annotation: false, fillingForms: false, assembly: false, highQualityPrinting: false)
+/// // Nothing but filling in forms.
+/// var forms = Permissions.readOnly
+/// forms.fillingForms = true
 /// // Bits 7, 8 and 13 to 32 are 1; bit 10, accessibility, stays.
-/// assert(readOnly.value(revision: .R6) == -3904 + 512)
-/// assert(Permissions.read(readOnly.value(revision: .R6), revision: .R6) == readOnly)
+/// assert(Permissions.readOnly.value(revision: .R6) == -3904 + 512)
+/// assert(Permissions.read(forms.value(revision: .R6), revision: .R6) == forms)
 /// ```
 @derive(Equatable, Hashable, Debug)
 public struct Permissions: Sendable {
@@ -50,6 +52,10 @@ public struct Permissions: Sendable {
 
     /// Bit 12: printing at full quality.
     public var highQualityPrinting: Bool
+
+    /// Nothing allowed but accessibility, which readers always allow: what
+    /// else is to be is set on it.
+    public static let readOnly = Permissions(printing: false, modification: false, contentExtraction: false, annotation: false, fillingForms: false, assembly: false, highQualityPrinting: false)
 
     /// The permissions, each allowed unless it is said otherwise.
     public init(printing: Bool = true, modification: Bool = true, contentExtraction: Bool = true, annotation: Bool = true, fillingForms: Bool = true, accessibility: Bool = true, assembly: Bool = true, highQualityPrinting: Bool = true) {

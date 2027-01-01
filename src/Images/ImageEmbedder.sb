@@ -198,7 +198,7 @@ public final class ImageEmbedder {
         dictionary.set(.Filter, .Name(.DCTDecode))
         if components == 3 && header.adobeTransform == none && header.color == .Rgb {
             var parameters = CosDictionary()
-            parameters.set(CosName("ColorTransform"), .Integer(0))
+            parameters.set(.ColorTransform, .Integer(0))
             dictionary.set(.DecodeParms, .Dictionary(parameters))
         }
 
@@ -379,12 +379,12 @@ public final class ImageEmbedder {
         var parameters: CosDictionary? = none
         if options.predictor {
             var predictor = CosDictionary()
-            predictor.set(CosName("Predictor"), .Integer(15))
+            predictor.set(.Predictor, .Integer(15))
             if image.components != 1 {
                 predictor.set(CosName("Colors"), .Integer(image.components as I64))
             }
 
-            predictor.set(CosName("Columns"), .Integer(image.width as I64))
+            predictor.set(.Columns, .Integer(image.width as I64))
             parameters = predictor
         }
 
@@ -399,8 +399,8 @@ public final class ImageEmbedder {
         }
 
         var dictionary = CosDictionary()
-        dictionary.set(CosName("N"), .Integer(components as I64))
-        dictionary.set(CosName("Alternate"), ImageColorSpace.device(components: components)!.object)
+        dictionary.set(.N, .Integer(components as I64))
+        dictionary.set(.Alternate, ImageColorSpace.device(components: components)!.object)
         let reference = try writeFlate(dictionary, profile, parameters: none, into: writer)
         profiles[digest] = reference
         return reference

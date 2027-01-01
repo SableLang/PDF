@@ -45,8 +45,8 @@ extension PdfInspector {
     }
 
     static fn font(_ font: CosDictionary, _ kind: String, _ read: CosDocument) -> InspectedFont {
-        let base = font.name(CosName("BaseFont"), resolver: read)?.text ?? ""
-        guard let within = font.array(CosName("DescendantFonts"), resolver: read)?.elements.first?.resolved(read).dictionaryValue else {
+        let base = font.name(.BaseFont, resolver: read)?.text ?? ""
+        guard let within = font.array(.DescendantFonts, resolver: read)?.elements.first?.resolved(read).dictionaryValue else {
             return InspectedFont(baseFont: base, subtype: kind, isEmbedded: kind == "Type3" || hasProgram(font, read), glyphCount: glyphCount(font, read))
         }
 
@@ -54,7 +54,7 @@ extension PdfInspector {
     }
 
     static fn hasProgram(_ font: CosDictionary, _ read: CosDocument) -> Bool {
-        guard let descriptor = font.dictionary(CosName("FontDescriptor"), resolver: read) else {
+        guard let descriptor = font.dictionary(.FontDescriptor, resolver: read) else {
             return false
         }
 
@@ -65,11 +65,11 @@ extension PdfInspector {
     // TrueType or OpenType one (ISO/IEC 14496-22 5.2.6), or a Type 3 font's
     // procedures (9.6.4).
     static fn glyphCount(_ font: CosDictionary, _ read: CosDocument) -> Int? {
-        if let procedures = font.dictionary(CosName("CharProcs"), resolver: read) {
+        if let procedures = font.dictionary(.CharProcs, resolver: read) {
             return procedures.count
         }
 
-        guard let descriptor = font.dictionary(CosName("FontDescriptor"), resolver: read) else {
+        guard let descriptor = font.dictionary(.FontDescriptor, resolver: read) else {
             return none
         }
 
@@ -110,7 +110,7 @@ extension PdfInspector {
     // there are CIDs: a range of three numbers may name them all.
     static fn widths(_ font: CosDictionary, _ read: CosDocument) -> [Int: F64] {
         var widths: [Int: F64] = [:]
-        let parts = (font.array(CosName("W"), resolver: read)?.elements ?? []).map { $0.resolved(read) }
+        let parts = (font.array(.W, resolver: read)?.elements ?? []).map { $0.resolved(read) }
         var at = 0
         var given = 0
         while at + 1 < parts.count && given <= 0xFFFF {
@@ -148,7 +148,7 @@ extension PdfInspector {
     }
 
     static fn defaultWidth(_ font: CosDictionary, _ read: CosDocument) -> F64 {
-        return font.resolved(CosName("DW"), resolver: read)?.numberValue ?? 1000
+        return font.resolved(.DW, resolver: read)?.numberValue ?? 1000
     }
 
     /// The images, in the order of their numbers in the file, soft masks
@@ -162,7 +162,7 @@ extension PdfInspector {
             var masks = Set<ObjectReference>()
             let objects = ordered(read)
             for object in objects {
-                if let mask = object.streamValue?.dictionary.get(CosName("SMask"))?.referenceValue {
+                if let mask = object.streamValue?.dictionary.get(.SMask)?.referenceValue {
                     masks.insert(mask)
                 }
             }
@@ -179,11 +179,11 @@ extension PdfInspector {
 
                 let space = image.resolved(.ColorSpace, resolver: read)
                 found.append(InspectedImage(
-                    width: image.int(CosName("Width"), resolver: read) ?? 0,
-                    height: image.int(CosName("Height"), resolver: read) ?? 0,
+                    width: image.int(.Width, resolver: read) ?? 0,
+                    height: image.int(.Height, resolver: read) ?? 0,
                     colorSpace: space?.nameValue?.text ?? space?.arrayValue?.elements.first?.resolved(read).nameValue?.text ?? "",
                     filters: names(image.resolved(.Filter, resolver: read), read),
-                    hasSoftMask: image.contains(CosName("SMask"))
+                    hasSoftMask: image.contains(.SMask)
                 ))
             }
 
@@ -196,7 +196,7 @@ extension PdfInspector {
     /// An element that several lead to is only where it is met first.
     public var structureTree: InspectedStructure? {
         get {
-            guard let read = document, let root = read.catalog?.dictionary(CosName("StructTreeRoot"), resolver: read) else {
+            guard let read = document, let root = read.catalog?.dictionary(.StructTreeRoot, resolver: read) else {
                 return none
             }
 
@@ -210,7 +210,7 @@ extension PdfInspector {
     fn structures(_ parent: CosDictionary, _ read: CosDocument, depth: Int, _ seen: inout Set<ObjectReference>) -> (InspectedStructure[], Int) {
         var children: InspectedStructure[] = []
         var content = 0
-        guard let given = parent.get(CosName("K")), depth < 200 else {
+        guard let given = parent.get(.K), depth < 200 else {
             return ([], 0)
         }
 
@@ -229,7 +229,7 @@ extension PdfInspector {
                 continue
             }
 
-            guard let element = kid.resolved(read).dictionaryValue, let type = element.name(CosName("S"), resolver: read)?.text else {
+            guard let element = kid.resolved(read).dictionaryValue, let type = element.name(.S, resolver: read)?.text else {
                 // An MCID, an MCR or an OBJR.
                 content += 1
                 continue
@@ -244,7 +244,7 @@ extension PdfInspector {
     }
 
     static fn attributes(_ element: CosDictionary, _ read: CosDocument) -> (String, String, String)[] {
-        guard let attribute = element.resolved(CosName("A"), resolver: read) else {
+        guard let attribute = element.resolved(.A, resolver: read) else {
             return []
         }
 
@@ -254,7 +254,7 @@ extension PdfInspector {
                 continue
             }
 
-            let owner = set.name(CosName("O"), resolver: read)?.text ?? ""
+            let owner = set.name(.O, resolver: read)?.text ?? ""
             for key in set.keys {
                 if key.text != "O" {
                     found.append((owner, key.text, written(set.resolved(key, resolver: read) ?? .Null, read)))
@@ -299,7 +299,7 @@ extension PdfInspector {
     /// each once, however many lead to it.
     public var outline: (Int, String)[] {
         get {
-            guard let read = document, let root = read.catalog?.dictionary(CosName("Outlines"), resolver: read) else {
+            guard let read = document, let root = read.catalog?.dictionary(.Outlines, resolver: read) else {
                 return []
             }
 
@@ -307,7 +307,7 @@ extension PdfInspector {
             // What is still to be gone through: an item, and its depth.
             var waiting: (CosObject, Int)[] = []
             var seen = Set<ObjectReference>()
-            if let first = root.get(CosName("First")) {
+            if let first = root.get(.First) {
                 waiting.append((first, 0))
             }
 
@@ -321,11 +321,11 @@ extension PdfInspector {
                 }
 
                 items.append((depth, item.string(.Title, resolver: read)?.textValue ?? ""))
-                if let after = item.get(CosName("Next")) {
+                if let after = item.get(.Next) {
                     waiting.append((after, depth))
                 }
 
-                if let first = item.get(CosName("First")) {
+                if let first = item.get(.First) {
                     waiting.append((first, depth + 1))
                 }
             }

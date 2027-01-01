@@ -1,0 +1,31 @@
+module Pdf.Cos
+
+/// Goes through a `CosDictionary`: each key with its value, in the order they
+/// were first set.
+///
+/// ```sable
+/// let sizes = CosDictionary([(CosName("Width"), .Integer(3)), (CosName("Height"), .Integer(4))])
+/// var total = 0
+/// for (_, value) in sizes {
+///     total += value.intValue ?? 0
+/// }
+///
+/// assert(total == 7)
+/// ```
+public struct CosDictionaryIterator: Iterator {
+    public alias Element = (CosName, CosObject)
+
+    let entries: CosDictionary.Entry[]
+    var position: Int
+
+    /// The next key and its value, or none when all were given.
+    public mutating fn next() -> (CosName, CosObject)? {
+        if position >= entries.count {
+            return none
+        }
+
+        let entry = entries[position]
+        position += 1
+        return (entry.key, entry.value)
+    }
+}

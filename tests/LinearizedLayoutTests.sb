@@ -434,3 +434,13 @@ fn whatPagesShareIsBounded() {
 
     expect(thrown!.description().hasPrefix("objects that the pages of a linearised file share"), "\(thrown!.description())")
 }
+
+@test
+fn aDirectPageIsNamedByItsNumber() {
+    let text = "%PDF-1.7\n" + object(1, "<</Type/Catalog/Pages 2 0 R>>") + object(2, "<</Type/Pages/Count 2/Kids[3 0 R<</Type/Page/MediaBox[0 0 9 9]>>]>>") + object(3, "<</Type/Page/MediaBox[0 0 9 9]>>") + "trailer\n<</Root 1 0 R>>\n"
+    let document = try! CosDocument.parse(text.utf8.toArray())
+    expectThrows(saying: "page 2 is a direct object; a linearised file needs every page to be an indirect object") {
+        var output = MemoryStream()
+        try document.writeLinearized(to: &output)
+    }
+}

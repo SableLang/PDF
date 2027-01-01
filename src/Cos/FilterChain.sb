@@ -106,7 +106,7 @@ public struct FilterChain: Sendable {
         var parametersValue = dictionary.resolved(.DecodeParms, resolver: resolver)
         if inlineImage {
             if filterValue == none {
-                filterValue = dictionary.resolved(CosName("F"), resolver: resolver)
+                filterValue = dictionary.resolved(.F, resolver: resolver)
             }
 
             if parametersValue == none {
@@ -214,6 +214,16 @@ public struct FilterChain: Sendable {
         }
     }
 
+    /// Whether the library can encode by the chain: false when it has DCT,
+    /// CCITT fax, JBIG2 or JPEG 2000.
+    ///
+    /// ```sable
+    /// assert(try! FilterChain([.Ascii85, .Flate]).canEncode)
+    /// let jpeg = try! FilterChain([.Dct])
+    /// assert(jpeg.canDecode && !jpeg.canEncode)
+    /// ```
+    public var canEncode: Bool => stages.allSatisfy { $0.filter.canEncode }
+
     /// The data decoded, strictly: damage is `FilterError.Corrupt`; lesser
     /// faults are let pass.
     public fn decode(_ encoded: U8[:], limits: FilterLimits = FilterLimits(), security: (any SecurityHandler)? = none) throws(FilterError) -> U8[] {
@@ -244,6 +254,13 @@ public struct FilterChain: Sendable {
     public fn encode(_ decoded: U8[:], compressionLevel: Int = 3, security: (any SecurityHandler)? = none) throws(FilterError) -> U8[] {
         if compressionLevel < 0 || compressionLevel > 9 {
             throw .BadParameters("a compression level of \(compressionLevel), not 0 to 9")
+        }
+
+        // Before any has run, whose work would be for nothing.
+        for stage in stages {
+            if !stage.filter.canEncode {
+                throw .Unsupported("\(stage.filter.name.text) cannot be encoded here")
+            }
         }
 
         var data = decoded.toArray()
@@ -359,7 +376,7 @@ struct FilterStage: Sendable {
         var predictor = Predictor.identity
         var earlyChange = true
         var colorTransform: Int? = none
-        var cryptFilter = CosName("Identity")
+        var cryptFilter = CosName.Identity
         if let parameters = parameters {
             match filter {
                 case .Lzw, .Flate => {
@@ -374,7 +391,7 @@ struct FilterStage: Sendable {
                     }
                 }
                 case .Dct => {
-                    if parameters.contains(CosName("ColorTransform")) {
+                    if parameters.contains(.ColorTransform) {
                         let transform = try Predictor.integer(parameters, "ColorTransform", 1, resolver)
                         if transform != 0 && transform != 1 {
                             throw .BadParameters("/ColorTransform \(transform) is neither 0 nor 1")
@@ -402,7 +419,7 @@ struct FilterStage: Sendable {
                     }
                 }
                 case .Crypt => {
-                    if let value = parameters.resolved(CosName("Name"), resolver: resolver), value != .Null {
+                    if let value = parameters.resolved(.Name, resolver: resolver), value != .Null {
                         guard let name = value.nameValue else {
                             throw .BadParameters("/Name is not a name")
                         }
@@ -446,12 +463,23 @@ struct FilterStage: Sendable {
     }
 
     fn decrypt(_ data: U8[:], _ security: (any SecurityHandler)?, _ report: inout FilterReport) throws(FilterError) -> U8[] {
-        if cryptFilter == CosName("Identity") {
+        if cryptFilter == .Identity {
             return data.toArray()
         }
 
         var warnings: FilterWarning[] = []
-        let decrypted = try handler(security).decrypt(data, cryptFilter: cryptFilter, warnings: &warnings)
+        let cipher = try handler(security)
+        var decrypted: U8[] = []
+        do {
+            decrypted = try cipher.decrypt(data, cryptFilter: cryptFilter, warnings: &warnings)
+        } catch {
+            guard case .Corrupt(_, let what) = error else {
+                throw error
+            }
+
+            report.fail(what)
+        }
+
         for warning in warnings {
             report.warn(warning.message)
         }
@@ -460,7 +488,7 @@ struct FilterStage: Sendable {
     }
 
     fn encrypt(_ data: U8[:], _ security: (any SecurityHandler)?) throws(FilterError) -> U8[] {
-        return cryptFilter == CosName("Identity") ? data.toArray() : try handler(security).encrypt(data, cryptFilter: cryptFilter)
+        return cryptFilter == .Identity ? data.toArray() : try handler(security).encrypt(data, cryptFilter: cryptFilter)
     }
 
     fn handler(_ security: (any SecurityHandler)?) throws(FilterError) -> any SecurityHandler {

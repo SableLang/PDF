@@ -11,14 +11,14 @@ import Pdf.Cos
 /// The parser's are what a broken file gives.
 ///
 /// ```sable
-/// let error = ContentError.NestingTooDeep(depth: 29)
+/// let error = ContentError.NestingTooDeep(depth: 29, limit: 28)
 /// assert(error.description() == "q is nested 29 deep, past the limit of 28")
 /// assert(ContentError.from(CosError.NonFiniteNumber).description() == ContentError.NonFiniteNumber.description())
 /// ```
 public union ContentError: Error {
     /// `q` nested deeper than ISO 32000-2 Annex C allows (28; ISO 19005-2
     /// 6.1.13 makes it binding).
-    NestingTooDeep(depth: Int)
+    NestingTooDeep(depth: Int, limit: Int)
 
     /// A marked-content sequence (`BMC`/`BDC` … `EMC`) left open, closed
     /// with none open, or crossing a `q`/`Q` or `BT`/`ET` boundary
@@ -66,15 +66,15 @@ public union ContentError: Error {
     /// What went wrong, in a sentence.
     public fn description() -> String {
         return match self {
-            case .NestingTooDeep(let depth)         => "q is nested \(depth) deep, past the limit of 28"
-            case .UnbalancedMarkedContent(let what) => "marked content is unbalanced: \(what)"
-            case .UnbalancedSaveRestore(let what)   => "q and Q are unbalanced: \(what)"
-            case .TextObjectNotClosed               => "a text object is not closed"
-            case .NonFiniteNumber                   => "a number is NaN or infinite, which PDF cannot write"
-            case .Malformed(let what, let offset)   => "\(what) at offset \(offset)"
-            case .Cos(let error)                    => error.description()
-            case .Filter(let error)                 => error.description()
-            case .Unsupported(let what)             => "\(what) cannot be written as content"
+            case .NestingTooDeep(let depth, let limit) => "q is nested \(depth) deep, past the limit of \(limit)"
+            case .UnbalancedMarkedContent(let what)    => "marked content is unbalanced: \(what)"
+            case .UnbalancedSaveRestore(let what)      => "q and Q are unbalanced: \(what)"
+            case .TextObjectNotClosed                  => "a text object is not closed"
+            case .NonFiniteNumber                      => "a number is NaN or infinite, which PDF cannot write"
+            case .Malformed(let what, let offset)      => "\(what) at offset \(offset)"
+            case .Cos(let error)                       => error.description()
+            case .Filter(let error)                    => error.description()
+            case .Unsupported(let what)                => "\(what) cannot be written as content"
         }
     }
 }

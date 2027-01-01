@@ -36,9 +36,9 @@ public struct ContentOperation: Sendable {
         if operatorName == "BI" && operands.count == 2 {
             if let dictionary = operands[0].dictionaryValue, let data = operands[1].stringValue {
                 encoder.keyword("BI")
-                for index in 0..<dictionary.count {
-                    try encoder.name(dictionary.key(at: index))
-                    try encoder.object(dictionary.value(at: index))
+                for (key, value) in dictionary {
+                    try encoder.name(key)
+                    try encoder.object(value)
                 }
 
                 encoder.keyword("ID")

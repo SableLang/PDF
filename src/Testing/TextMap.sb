@@ -230,7 +230,7 @@ struct TextMapReader {
         var found: U8[] = []
         var high: U8? = none
         while at < bytes.count && bytes[at] != 0x3E {
-            if let digit = TextMapReader.digit(bytes[at]) {
+            if let digit = PdfByte.hexValue(bytes[at]) {
                 if let first = high {
                     found.append(first * 16 + digit)
                     high = none
@@ -263,16 +263,6 @@ struct TextMapReader {
 
             at += 1
         }
-    }
-
-    static fn digit(_ byte: U8) -> U8? {
-        if byte >= 0x30 && byte <= 0x39 {
-            return byte - 0x30
-        }
-
-        // Either case of a letter.
-        let letter = byte | 0x20
-        return letter >= 0x61 && letter <= 0x66 ? letter - 0x57 : none
     }
 
     // A code of one byte or two.

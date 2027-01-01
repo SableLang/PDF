@@ -1,0 +1,39 @@
+module Pdf.Cos
+
+// The strings of an object changed, as encryption changes them.
+extension CosObject {
+    // The object with each string in it as the change gives it, but for a
+    // signature's /Contents, which is never encrypted (ISO 32000-2 7.6.2). A
+    // stream is as it is. So is what is nested deeper than can be written,
+    // which the encoder refuses.
+    fn changingStrings(depth: Int = 0, _ change: (CosString) throws(CosError) -> CosString) throws(CosError) -> CosObject {
+        if depth > CosEncoder.maximumDepth {
+            return self
+        }
+
+        match self {
+            case .String(let string) => return .String(try change(string))
+            case .Array(var array) => {
+                for i in 0..<array.count {
+                    array.elements[i] = try array.elements[i].changingStrings(depth: depth + 1, change)
+                }
+
+                return .Array(array)
+            }
+            case .Dictionary(let dictionary) => {
+                let isSignature = dictionary.contains(CosName("ByteRange"))
+                var result = CosDictionary()
+                for (key, value) in dictionary {
+                    do {
+                        result.set(key, isSignature && key == .Contents ? value : try value.changingStrings(depth: depth + 1, change))
+                    } catch {
+                        throw error.under(key)
+                    }
+                }
+
+                return .Dictionary(result)
+            }
+            case _ => return self
+        }
+    }
+}

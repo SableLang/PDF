@@ -1,0 +1,39 @@
+module Pdf.Cos
+
+// The crypt filter a stream's chain begins with (ISO 32000-2 7.4.10), which
+// encrypts it in place of the file's: its name, `/Identity` unless its
+// parameters give another, and the stream's `/Filter` and `/DecodeParms`
+// without it. Told once, so that what is written is read back.
+struct OwnCryptFilter {
+    let name: CosName
+    let filter: CosObject
+    let parameters: CosObject
+
+    // None where the chain begins with another filter, or is empty.
+    static fn of(_ dictionary: CosDictionary, resolver: (any CosResolver)? = none) -> OwnCryptFilter? {
+        let crypt = CosName.Crypt
+        let filter = dictionary.resolved(.Filter, resolver: resolver) ?? .Null
+        var rest = CosObject.Null
+        if let filters = filter.arrayValue {
+            if filters.isEmpty || filters[0].resolved(resolver).nameValue != crypt {
+                return none
+            }
+
+            rest = filters.count == 1 ? .Null : .Array(CosArray(filters.elements.dropFirst(1).toArray()))
+        } else if filter.nameValue != crypt {
+            return none
+        }
+
+        let parameters = dictionary.resolved(.DecodeParms, resolver: resolver) ?? .Null
+        var first = parameters
+        var others = CosObject.Null
+        if let list = parameters.arrayValue {
+            first = list.isEmpty ? .Null : list[0].resolved(resolver)
+            let kept = list.elements.dropFirst(1).toArray()
+            others = kept.allSatisfy { $0 == .Null } ? .Null : .Array(CosArray(kept))
+        }
+
+        let name = first.dictionaryValue?.name(.Name, resolver: resolver) ?? CosName.Identity
+        return OwnCryptFilter { name: name, filter: rest, parameters: others }
+    }
+}

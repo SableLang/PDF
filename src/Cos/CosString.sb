@@ -40,7 +40,8 @@ public struct CosString: Sendable, Equatable, Hashable {
     /// code in it, otherwise UTF-16BE after the byte order mark FE FF; and
     /// that too for a text whose codes would begin with a mark (`þÿ`, `ï»¿`)
     /// and be read as what it is not. The
-    /// UTF-8 form PDF 2.0 adds is never written: the files are PDF 1.7.
+    /// UTF-8 form PDF 2.0 adds is never written: UTF-16 may stand in a file of
+    /// any version.
     ///
     /// ```sable
     /// assert(CosString.text("Café").bytes == [0x43, 0x61, 0x66, 0xE9])
@@ -91,20 +92,16 @@ public struct CosString: Sendable, Equatable, Hashable {
     /// assert(CosString.date(date).bytes == "D:20260309140507-05'30'".utf8.toArray())
     /// ```
     public static fn date(_ value: OffsetDateTime) -> CosString {
-        let offset = value.offset.totalSeconds
-        let sign = offset < 0 ? "-" : "+"
-        let magnitude = offset < 0 ? -offset : offset
-        let hours = magnitude / 3600
-        let minutes = magnitude / 60 % 60
-        let year = value.year < 0 ? 0 : (value.year > 9999 ? 9999 : value.year)
-        let zone = hours == 0 && minutes == 0 ? "Z" : "\(sign)\(hours:02)'\(minutes:02)'"
+        let (year, sign, hours, minutes) = PdfDate.parts(value)
+        let zone = sign.isEmpty ? "Z" : "\(sign)\(hours:02)'\(minutes:02)'"
         let text = "D:\(year:04)\(value.month:02)\(value.day:02)\(value.hour:02)\(value.minute:02)\(value.second:02)\(zone)"
         return CosString(bytes: text.utf8.toArray())
     }
 
     /// The bytes read as a text string (7.9.2.2): UTF-16BE after FE FF,
     /// UTF-8 after EF BB BF, and otherwise PDFDocEncoding. A unit or a byte
-    /// that is not well-formed is read as U+FFFD.
+    /// that is not well-formed is read as U+FFFD. In UTF-16 what gives the
+    /// text's language, between two U+001B, is no part of it and left out.
     ///
     /// ```sable
     /// assert(CosString(bytes: [0xEF, 0xBB, 0xBF, 0xC3, 0xA9]).textValue == "é")
@@ -124,7 +121,7 @@ public struct CosString: Sendable, Equatable, Hashable {
                     units.append(0xFFFD)
                 }
 
-                return .fromUtf16Lossy(units)
+                return .fromUtf16Lossy(CosString.withoutLanguages(units))
             }
 
             if bytes.count >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF {
@@ -141,5 +138,31 @@ public struct CosString: Sendable, Equatable, Hashable {
 
     public fn hash(into hasher: inout Hasher) {
         bytes.hash(into: &hasher)
+    }
+
+    // The units without each language code: U+001B, one unit of the
+    // language's two letters, one of the country's where it is given, and
+    // U+001B again (7.9.2.2).
+    static fn withoutLanguages(_ units: U16[]) -> U16[] {
+        var text: U16[] = []
+        var at = 0
+        while at < units.count {
+            if units[at] == 0x1B {
+                if at + 2 < units.count && units[at + 1] != 0x1B && units[at + 2] == 0x1B {
+                    at += 3
+                    continue
+                }
+
+                if at + 3 < units.count && units[at + 1] != 0x1B && units[at + 3] == 0x1B {
+                    at += 4
+                    continue
+                }
+            }
+
+            text.append(units[at])
+            at += 1
+        }
+
+        return text
     }
 }

@@ -90,3 +90,22 @@ fn aTextThatWouldBeginWithAMarkIsReadBack(_ text: String) {
     // One of its letters alone is no mark.
     expect(CosString.text("þa").bytes == [0xFE, 0x61])
 }
+
+// ISO 32000-1 7.9.2.2: the language between two U+001B, with a country or not.
+@test(arguments: [
+    ([0x1B, 0x656E, 0x1B, 0x48, 0x69], "Hi"),
+    ([0x1B, 0x656E, 0x5553, 0x1B, 0x48, 0x69], "Hi"),
+    ([0x48, 0x1B, 0x6465, 0x1B, 0x69], "Hi"),
+    ([0x1B, 0x656E, 0x48, 0x69], "\u{1B}\u{656E}Hi"),
+    ([0x48, 0x1B], "H\u{1B}"),
+    ([0x1B, 0x1B, 0x48], "\u{1B}\u{1B}H"),
+])
+fn aLanguageIsNoPartOfTheText(_ units: Int[], _ expected: String) {
+    var bytes: U8[] = [0xFE, 0xFF]
+    for unit in units {
+        bytes.append((unit >> 8) as U8)
+        bytes.append((unit & 0xFF) as U8)
+    }
+
+    expect(CosString(bytes: bytes).textValue == expected)
+}

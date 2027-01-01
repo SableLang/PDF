@@ -17,7 +17,7 @@ struct PageLayers {
             return
         }
 
-        let isTagged = document.catalog?.dictionary(CosName("MarkInfo"), resolver: document)?.bool(CosName("Marked"), resolver: document) ?? false
+        let isTagged = document.catalog?.dictionary(.MarkInfo, resolver: document)?.bool(.Marked, resolver: document) ?? false
         let targets = document.pages
         var placed = Placed[][](repeating: [], count: targets.count)
         for layer in layers {
@@ -91,7 +91,7 @@ struct PageLayers {
             let content = ContentWriter()
             do {
                 if isTagged {
-                    try content.beginMarkedContent(CosName("Artifact"), properties: PageLayers.artifact(isOverlay: layer.isOverlay, box))
+                    try content.beginMarkedContent(.Artifact, properties: PageLayers.artifact(isOverlay: layer.isOverlay, box))
                 }
 
                 try content.save()
@@ -139,7 +139,7 @@ struct PageLayers {
             properties.set(.Subtype, .name("Watermark"))
         } else {
             properties.set(.Type, .name("Background"))
-            properties.set(CosName("BBox"), .Array(.numbers([F64(box.minX), F64(box.minY), F64(box.maxX), F64(box.maxY)])))
+            properties.set(.BBox, .Array(.numbers([F64(box.minX), F64(box.minY), F64(box.maxX), F64(box.maxY)])))
         }
 
         return properties

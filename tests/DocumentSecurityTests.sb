@@ -294,7 +294,7 @@ fn damageAndTamperingAreWarnings() throws {
     // /P changed under /Perms: the same length, so no offset moves.
     let tampered = try CosDocument.parse(replaced(file, "/P -4", "/P -8"), password: "")
     expect(tampered.warnings.count == 1)
-    expect(tampered.warnings[0].message == "the encryption dictionary's /Perms does not agree with /P and /EncryptMetadata; /P is used")
+    expect(tampered.warnings[0].message == "the encryption dictionary has a /Perms that states other permissions than /P; /P is used")
     expect((tampered.security as? StandardSecurityHandler)?.permissionBits == -8)
 
     // The title's AES data cut to five bytes, padded with spaces to keep
@@ -562,7 +562,7 @@ fn eachStepToTheKeyOfQpdfsFilesIsAsKnown() throws {
         let isMetadataEncrypted = perms[8] == 0x54
         expect(isMetadataEncrypted == (known.name != "r6-clear"), known.name)
         expect(StandardAlgorithms.perms(permissions: security.permissionBits, encryptMetadata: isMetadataEncrypted, fileKey: hex(known.fileKey), filler: perms[12..<16]) == entry("Perms"), known.name)
-        expect(StandardAlgorithms.permsAgree(entry("Perms"), fileKey: hex(known.fileKey), permissions: security.permissionBits, encryptMetadata: isMetadataEncrypted), known.name)
+        expect(StandardAlgorithms.permsFault(entry("Perms"), fileKey: hex(known.fileKey), permissions: security.permissionBits, encryptMetadata: isMetadataEncrypted) == none, known.name)
     }
 }
 

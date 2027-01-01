@@ -67,9 +67,9 @@ public struct EmbeddedFile: Sendable {
             parameters.set(.ModDate, .String(EmbeddedFile.date(modificationDate)))
             parameters.set(CosName("CheckSum"), .String(.binary(Insecure.Md5.hash(data).bytes)))
             var dictionary = CosDictionary()
-            dictionary.set(.Type, .name("EmbeddedFile"))
+            dictionary.set(.Type, .Name(.EmbeddedFile))
             dictionary.set(.Subtype, .name(mimeType))
-            dictionary.set(CosName("Params"), .Dictionary(parameters))
+            dictionary.set(.Params, .Dictionary(parameters))
             return CosStream(dictionary: dictionary, data: data)
         }
     }
@@ -85,20 +85,20 @@ public struct EmbeddedFile: Sendable {
 
         var files = CosDictionary()
         files.set(.F, .Reference(stream))
-        files.set(CosName("UF"), .Reference(stream))
+        files.set(.UF, .Reference(stream))
         var dictionary = CosDictionary()
         dictionary.set(.Type, .name("Filespec"))
         dictionary.set(.F, .String(CosString(bytes: plain)))
-        dictionary.set(CosName("UF"), .text(fileName))
+        dictionary.set(.UF, .text(fileName))
         if let description = description {
-            dictionary.set(CosName("Desc"), .text(description))
+            dictionary.set(.Desc, .text(description))
         }
 
         if let relationship = relationship {
-            dictionary.set(CosName("AFRelationship"), .name(relationship.name))
+            dictionary.set(.AFRelationship, .name(relationship.name))
         }
 
-        dictionary.set(CosName("EF"), .Dictionary(files))
+        dictionary.set(.EF, .Dictionary(files))
         return dictionary
     }
 

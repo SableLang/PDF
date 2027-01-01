@@ -44,7 +44,7 @@ public struct LinkAnnotation: Sendable {
         var dictionary = CosDictionary()
         dictionary.set(.Type, .name("Annot"))
         dictionary.set(.Subtype, .name("Link"))
-        dictionary.set(CosName("Rect"), .Array(CosArray([
+        dictionary.set(.Rect, .Array(CosArray([
             LinkAnnotation.number(area.minX),
             LinkAnnotation.number(height - area.maxY),
             LinkAnnotation.number(area.maxX),
@@ -64,22 +64,22 @@ public struct LinkAnnotation: Sendable {
             case .Uri(let address) => {
                 var action = CosDictionary()
                 action.set(.Type, .name("Action"))
-                action.set(CosName("S"), .name("URI"))
-                action.set(CosName("URI"), .String(CosString(bytes: LinkAnnotation.uri(address).utf8.toArray())))
-                dictionary.set(CosName("A"), .Dictionary(action))
+                action.set(.S, .Name(.URI))
+                action.set(.URI, .String(CosString(bytes: LinkAnnotation.uri(address).utf8.toArray())))
+                dictionary.set(.A, .Dictionary(action))
             }
-            case .Destination(let name) => dictionary.set(CosName("Dest"), .text(name))
+            case .Destination(let name) => dictionary.set(.Dest, .text(name))
         }
 
         if let text = contents {
             dictionary.set(.Contents, .text(text))
         }
 
-        dictionary.set(CosName("P"), .Reference(page))
+        dictionary.set(.P, .Reference(page))
         dictionary.set(CosName("Border"), .Array(CosArray([.Integer(0), .Integer(0), .Integer(0)])))
         dictionary.set(.F, .Integer(4))
         if let key = structParent {
-            dictionary.set(CosName("StructParent"), .Integer(key as I64))
+            dictionary.set(.StructParent, .Integer(key as I64))
         }
 
         return dictionary

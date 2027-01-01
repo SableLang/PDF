@@ -10,21 +10,24 @@ module Pdf.Cos
 /// another type or no value; a reference is followed through the resolver
 /// given, and is none without one.
 ///
+/// Going through it gives each key with its value, in order.
+///
 /// Two dictionaries are equal when they hold the same entries in the same
 /// order.
 ///
 /// ```sable
-/// var font = CosDictionary()
-/// font.set(CosName.Type, .name("Font"))
-/// font.set(CosName.Subtype, .name("Type1"))
+/// var font = CosDictionary([(.Type, .name("Font")), (.Subtype, .name("Type1"))])
 /// font.set(CosName("BaseFont"), .name("Helvetica"))
 /// font.set(CosName.Subtype, .name("TrueType"))
 /// assert(font.keys == [CosName.Type, CosName.Subtype, CosName("BaseFont")])
 /// assert(font.name(CosName.Subtype) == CosName("TrueType"))
 /// font.set(CosName.Type, .Null)
-/// assert(font.count == 2)
+/// assert(font.map { (key, value) in key.text } == ["Subtype", "BaseFont"])
 /// ```
-public struct CosDictionary: Equatable, Debug, Sendable {
+public struct CosDictionary: Sequence, Equatable, Debug, Sendable {
+    public alias Element = (CosName, CosObject)
+    public alias Iter = CosDictionaryIterator
+
     var entries: Entry[]
 
     // Each key's position, once there are more than `CosDictionary.scanned`
@@ -45,6 +48,16 @@ public struct CosDictionary: Equatable, Debug, Sendable {
     public init() {
         self.entries = []
         self.places = [:]
+    }
+
+    /// The dictionary of these entries, in order, as `set` would set them: a
+    /// key given twice has the later value, in the first one's place, and a
+    /// `null` is no entry.
+    public init(_ entries: (CosName, CosObject)[]) {
+        self.init()
+        for (key, value) in entries {
+            set(key, value)
+        }
     }
 
     // The entries, whose keys are all different and whose values are not
@@ -72,6 +85,14 @@ public struct CosDictionary: Equatable, Debug, Sendable {
             return keys
         }
     }
+
+    /// The keys with their values, in the order they were first set.
+    public fn makeIterator() -> CosDictionaryIterator {
+        return CosDictionaryIterator { entries: entries, position: 0 }
+    }
+
+    /// As many as there are.
+    public var underestimatedCount: Int => entries.count
 
     /// The key at a position, in the order they were set.
     public fn key(at position: Int) -> CosName {

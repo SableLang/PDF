@@ -101,6 +101,16 @@ public enum PdfDate {
         return .of(year: year, month: parts[0], day: parts[1], hour: parts[2], minute: parts[3], second: parts[4], offset: offset)
     }
 
+    // What both forms have a date's year and offset as: the year within four
+    // digits, and the sign, the hours and the minutes of the offset, its
+    // seconds dropped; no sign for one of less than a minute, which is UTC.
+    static fn parts(_ value: OffsetDateTime) -> (year: Int, sign: String, hours: Int, minutes: Int) {
+        let year = value.year < 0 ? 0 : (value.year > 9999 ? 9999 : value.year)
+        let total = value.offset.totalSeconds
+        let minutes = (total < 0 ? -total : total) / 60
+        return (year: year, sign: minutes == 0 ? "" : (total < 0 ? "-" : "+"), hours: minutes / 60, minutes: minutes % 60)
+    }
+
     /// The date as XMP writes it, ISO 8601 with its offset, to the second:
     /// the one `CosString.date` gives the Info dictionary.
     ///
@@ -111,10 +121,8 @@ public enum PdfDate {
     /// assert(PdfDate.xmp(date) == "2026-12-04T17:49:00+01:00")
     /// ```
     public static fn xmp(_ value: OffsetDateTime) -> String {
-        let year = value.year < 0 ? 0 : (value.year > 9999 ? 9999 : value.year)
-        let total = value.offset.totalSeconds
-        let minutes = (total < 0 ? -total : total) / 60
-        let zone = minutes == 0 ? "Z" : "\(total < 0 ? "-" : "+")\(minutes / 60:02):\(minutes % 60:02)"
+        let (year, sign, hours, minutes) = PdfDate.parts(value)
+        let zone = sign.isEmpty ? "Z" : "\(sign)\(hours:02):\(minutes:02)"
         return "\(year:04)-\(value.month:02)-\(value.day:02)T\(value.hour:02):\(value.minute:02):\(value.second:02)\(zone)"
     }
 }

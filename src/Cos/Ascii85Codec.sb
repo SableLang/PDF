@@ -14,9 +14,11 @@ struct Ascii85Codec {
         output.reserveCapacity(input.count / 5 * 4 + 4)
         var group: U64 = 0
         var count = 0
+        // Where the group's first digit is.
+        var start = 0
         var ended = false
         var i = 0
-        while i < input.count && AsciiHexCodec.isWhiteSpace(input[i]) {
+        while i < input.count && PdfByte.isSpace(input[i]) {
             i += 1
         }
 
@@ -27,12 +29,12 @@ struct Ascii85Codec {
         while i < input.count {
             let byte = input[i]
             i += 1
-            if AsciiHexCodec.isWhiteSpace(byte) {
+            if PdfByte.isSpace(byte) {
                 continue
             }
 
             if byte == 0x7E {
-                while i < input.count && AsciiHexCodec.isWhiteSpace(input[i]) {
+                while i < input.count && PdfByte.isSpace(input[i]) {
                     i += 1
                 }
 
@@ -63,11 +65,15 @@ struct Ascii85Codec {
                 return output
             }
 
+            if count == 0 {
+                start = i - 1
+            }
+
             group = group * 85 + ((byte - 0x21) as U64)
             count += 1
             if count == 5 {
                 if group > 0xFFFF_FFFF {
-                    report.fail("a group past 2^32 - 1, at \(i - 5)")
+                    report.fail("a group past 2^32 - 1, at \(start)")
                     return output
                 }
 
@@ -86,7 +92,7 @@ struct Ascii85Codec {
         }
 
         if count == 1 {
-            report.fail("a final group of one character")
+            report.fail("a final group of one character, at \(start)")
         } else if count > 1 {
             var padded = count
             while padded < 5 {
@@ -95,7 +101,7 @@ struct Ascii85Codec {
             }
 
             if group > 0xFFFF_FFFF {
-                report.fail("a final group past 2^32 - 1")
+                report.fail("a final group past 2^32 - 1, at \(start)")
             } else {
                 if output.count + count - 1 > budget {
                     throw .TooLarge

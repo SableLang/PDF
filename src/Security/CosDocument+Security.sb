@@ -61,10 +61,6 @@ struct PasswordOpener: SecurityOpener {
                 throw .InvalidPassword
             }
 
-            if case .Unsupported(let what) = error, what.hasPrefix("the security handler /") {
-                throw .UnsupportedSecurityHandler(name: String(what.dropFirst(22)))
-            }
-
             throw .Encryption(what: error.description())
         }
     }

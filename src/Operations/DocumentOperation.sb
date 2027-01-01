@@ -470,7 +470,7 @@ public final class DocumentOperation {
 
         let reference = node.referenceValue ?? document.add(node)
         if let above = parent, node.referenceValue == none {
-            dictionary.set(CosName("Parent"), .Reference(above))
+            dictionary.set(.Parent, .Reference(above))
         }
 
         if dictionary.name(.Type, resolver: document) != .Page, let kids = dictionary.array(.Kids, resolver: document) {
@@ -509,7 +509,7 @@ public final class DocumentOperation {
 
         var dictionary = CosDictionary()
         dictionary.set(.Type, .Name(.Metadata))
-        dictionary.set(.Subtype, .name("XML"))
+        dictionary.set(.Subtype, .Name(.XML))
         do {
             // Not compressed, so that it is found without reading PDF.
             let stream = CosStream(dictionary: dictionary, data: try XmpPacket.extend(packet, with: metadata), compression: .Never)
@@ -528,8 +528,8 @@ public final class DocumentOperation {
             return
         }
 
-        catalog.remove(CosName("Perms"))
-        let key = CosName("AcroForm")
+        catalog.remove(.Perms)
+        let key = CosName.AcroForm
         if var form = catalog.dictionary(key, resolver: document), form.contains(CosName("SigFlags")) {
             form.set(CosName("SigFlags"), .Integer(0))
             catalog.set(key, .Dictionary(form))

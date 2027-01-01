@@ -599,9 +599,9 @@ public final class ContentWriter {
 
     // `/Span<</ActualText(…)>>BDC`, inside a text object (14.9.4).
     fn beginSpan(_ text: String) throws(ContentError) {
-        try nameOperand(CosName("Span"))
+        try nameOperand(.Span)
         var properties = CosDictionary()
-        properties.set(CosName("ActualText"), .text(text))
+        properties.set(.ActualText, .text(text))
         try dictionaryOperand(properties)
         stream.keyword("BDC")
     }
@@ -695,7 +695,7 @@ public final class ContentWriter {
 
     fn checkDepth(_ depth: Int) throws(ContentError) {
         if depth > limits.maxGraphicsStateNesting {
-            throw .NestingTooDeep(depth: depth)
+            throw .NestingTooDeep(depth: depth, limit: limits.maxGraphicsStateNesting)
         }
     }
 
@@ -869,7 +869,7 @@ public final class ContentWriter {
         }
 
         var state = CosDictionary()
-        state.set(.Type, .name("ExtGState"))
+        state.set(.Type, .Name(.ExtGState))
         state.set(CosName("ca"), .Real(F64(ContentWriter.unit(fill))))
         state.set(CosName("CA"), .Real(F64(ContentWriter.unit(stroke))))
         let name = resources.name(for: .Dictionary(state), as: .ExtGState)

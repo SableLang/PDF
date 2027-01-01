@@ -16,18 +16,18 @@ struct Removed {
             annotations.insert(reference)
         }
 
-        if let key = annotation.resolved(document).dictionaryValue?.int(CosName("StructParent"), resolver: document) {
+        if let key = annotation.resolved(document).dictionaryValue?.int(.StructParent, resolver: document) {
             keys.insert(key)
         }
     }
 
     mutating fn add(page view: PageView, _ reference: ObjectReference, of document: CosDocument) {
         pages.insert(reference)
-        if let key = view.dictionary.int(CosName("StructParents"), resolver: document) {
+        if let key = view.dictionary.int(.StructParents, resolver: document) {
             keys.insert(key)
         }
 
-        for annotation in view.dictionary.array(CosName("Annots"), resolver: document)?.elements ?? [] {
+        for annotation in view.dictionary.array(.Annots, resolver: document)?.elements ?? [] {
             add(annotation, of: document)
         }
     }

@@ -11,11 +11,15 @@ module Pdf.Cos
 /// let warning = ParseWarning(offset: 120, objectNumber: 4, message: "/Length is 10, but endstream is not there")
 /// assert(warning.description() == "object 4, offset 120: /Length is 10, but endstream is not there")
 /// assert(ParseWarning(offset: 0, message: "no %PDF- header").description() == "offset 0: no %PDF- header")
+/// assert(ParseWarning(offset: none, objectNumber: 5, message: "the page has no /MediaBox").description() == "object 5: the page has no /MediaBox")
 /// ```
 @derive(Equatable, Debug)
 public struct ParseWarning: Sendable {
-    /// The byte offset in the file where it was found.
-    public let offset: Int
+    /// The byte offset in the file where it was found, or none where that is
+    /// no one place: of an object as a whole, of the page tree, or of what was
+    /// decoded. One in an object stream is told of with the stream's number
+    /// and the place in its data.
+    public let offset: Int?
 
     /// The number of the object it is about, or none.
     public let objectNumber: Int?
@@ -23,8 +27,8 @@ public struct ParseWarning: Sendable {
     /// What is wrong, and what the parser did about it.
     public let message: String
 
-    /// The warning about the bytes at the offset.
-    public init(offset: Int, objectNumber: Int? = none, message: String) {
+    /// The warning about the bytes at the offset, if it is about any.
+    public init(offset: Int?, objectNumber: Int? = none, message: String) {
         self.offset = offset
         self.objectNumber = objectNumber
         self.message = message
@@ -32,10 +36,15 @@ public struct ParseWarning: Sendable {
 
     /// Where it is and what is wrong, in a line.
     public fn description() -> String {
+        var places: String[] = []
         if let number = objectNumber {
-            return "object \(number), offset \(offset): \(message)"
+            places.append("object \(number)")
         }
 
-        return "offset \(offset): \(message)"
+        if let offset = offset {
+            places.append("offset \(offset)")
+        }
+
+        return places.isEmpty ? message : "\(places.joined(separator: ", ")): \(message)"
     }
 }

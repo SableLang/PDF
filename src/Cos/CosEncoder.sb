@@ -32,10 +32,10 @@ import Sable.Text
 /// assert(encoder.text == "<</Type/Page/MediaBox[0 0 595.5 842]/Parent 2 0 R>>")
 /// ```
 public struct CosEncoder: Sendable {
-    /// How deep arrays and dictionaries may nest in one object: 512. One
+    /// How deep arrays and dictionaries may nest in one object: 272. One
     /// nested deeper is refused (`CosError.Invalid`), by all that writes
     /// objects, before it uses up the stack.
-    public static let maximumDepth: Int = 512
+    public static let maximumDepth: Int = 272
 
     /// What has been written.
     public var bytes: U8[]
@@ -187,7 +187,7 @@ public struct CosEncoder: Sendable {
                 throw .Invalid(what: "a name cannot hold the null byte")
             }
 
-            if byte < 0x21 || byte > 0x7E || byte == 0x23 || CosEncoder.isDelimiter(byte) {
+            if byte < 0x21 || byte > 0x7E || byte == 0x23 || PdfByte.isDelimiter(byte) {
                 bytes.append(0x23)
                 bytes.append(CosEncoder.hexDigit(byte >> 4))
                 bytes.append(CosEncoder.hexDigit(byte & 0x0F))
@@ -263,7 +263,8 @@ public struct CosEncoder: Sendable {
     }
 
     /// A dictionary, `<< … >>`, its entries in order and those whose value
-    /// is `null` left out (7.3.7).
+    /// is `null` left out (7.3.7). What is wrong with an entry is
+    /// `CosError.At` its key.
     public mutating fn dictionary(_ dictionary: CosDictionary) throws(CosError) {
         try self.dictionary(dictionary, depth: 0)
     }
@@ -278,8 +279,12 @@ public struct CosEncoder: Sendable {
                 continue
             }
 
-            try name(entry.key)
-            try object(entry.value, depth: depth + 1)
+            do {
+                try name(entry.key)
+                try object(entry.value, depth: depth + 1)
+            } catch {
+                throw error.under(entry.key)
+            }
         }
 
         bytes.append(0x3E)
@@ -298,11 +303,6 @@ public struct CosEncoder: Sendable {
         if regular {
             bytes.append(0x20)
         }
-    }
-
-    // The delimiters of 7.2.2, other than the white-space characters.
-    static fn isDelimiter(_ byte: U8) -> Bool {
-        return byte == 0x28 || byte == 0x29 || byte == 0x3C || byte == 0x3E || byte == 0x5B || byte == 0x5D || byte == 0x7B || byte == 0x7D || byte == 0x2F || byte == 0x25
     }
 
     static fn hexDigit(_ value: U8) -> U8 {

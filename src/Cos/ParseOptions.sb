@@ -13,7 +13,7 @@ module Pdf.Cos
 /// ```sable
 /// let options = ParseOptions()
 /// assert(options.repair)
-/// assert(options.maximumDepth == 500)
+/// assert(options.maximumDepth == 256)
 /// assert(ParseOptions(repair: false).repair == false)
 /// ```
 @derive(Equatable, Debug)
@@ -24,8 +24,8 @@ public struct ParseOptions: Sendable {
     /// see a file's own structure turn it off.
     public var repair: Bool
 
-    /// How deep arrays and dictionaries may nest in one object: 500. An
-    /// object nested deeper is read as `null`, with a warning. 500 is also
+    /// How deep arrays and dictionaries may nest in one object: 256. An
+    /// object nested deeper is read as `null`, with a warning. 256 is also
     /// the most it may be, and 0 the least: what nests much deeper could not be
     /// written, and would use up the stack of the thread that reads it.
     public let maximumDepth: Int
@@ -34,14 +34,14 @@ public struct ParseOptions: Sendable {
     /// Annex C's limit. Past it, `CosParseError.TooLarge`. Not below 0.
     public let maximumObjects: Int
 
-    /// The limits cross-reference streams, object streams and the streams
-    /// whose `/Length` must be found are decoded within; the object streams
+    /// The limits cross-reference streams and object streams, the only ones
+    /// the parser decodes, are decoded within; the object streams
     /// together, within what one stream as large as the file may be.
     public var filterLimits: FilterLimits
 
     /// The options, each given or its default.
-    public init(repair: Bool = true, maximumDepth: Int = 500, maximumObjects: Int = 8388607, filterLimits: FilterLimits = FilterLimits()) {
-        precondition(maximumDepth >= 0 && maximumDepth <= 500, "a depth of \(maximumDepth), not 0 to 500")
+    public init(repair: Bool = true, maximumDepth: Int = 256, maximumObjects: Int = 8388607, filterLimits: FilterLimits = FilterLimits()) {
+        precondition(maximumDepth >= 0 && maximumDepth <= 256, "a depth of \(maximumDepth), not 0 to 256")
         precondition(maximumObjects >= 0, "at most \(maximumObjects) objects")
         self.repair = repair
         self.maximumDepth = maximumDepth

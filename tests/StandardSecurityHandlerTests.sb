@@ -148,14 +148,18 @@ fn revision6PreparesPasswordsWithSaslPrepAndFallsBackToTheRawOne() {
 @test
 fn aTamperedPermsIsAWarning() {
     let tampered = try! StandardSecurityHandler.open(dictionary: revision6(), fileIdentifier: id1(), password: "user")
-    expect(tampered.warnings == ["the encryption dictionary's /Perms does not agree with /P and /EncryptMetadata; /P is used"])
+    expect(tampered.warnings == ["the encryption dictionary has a /Perms that states other permissions than /P; /P is used"])
     expect(tampered.permissionBits == -1084 && tampered.permissions.printing && !tampered.permissions.modification)
     var dictionary = revision6()
     dictionary.set(CosName("P"), .Integer(-4))
     let agreeing = try! StandardSecurityHandler.open(dictionary: dictionary, fileIdentifier: id1(), password: "user")
     expect(agreeing.warnings.isEmpty && agreeing.permissions == Permissions())
     dictionary.set(CosName("EncryptMetadata"), .Boolean(false))
-    expect((try! StandardSecurityHandler.open(dictionary: dictionary, fileIdentifier: id1(), password: "owner")).warnings.count == 1)
+    expect((try! StandardSecurityHandler.open(dictionary: dictionary, fileIdentifier: id1(), password: "owner")).warnings == ["the encryption dictionary has a /Perms that states another /EncryptMetadata; that of the dictionary is used"])
+    dictionary.set(CosName("Perms"), .String(.binary(U8[](repeating: 7, count: 16))))
+    expect((try! StandardSecurityHandler.open(dictionary: dictionary, fileIdentifier: id1(), password: "user")).warnings == ["the encryption dictionary has a /Perms that is not valid; /P is used"])
+    dictionary.remove(CosName("Perms"))
+    expect((try! StandardSecurityHandler.open(dictionary: dictionary, fileIdentifier: id1(), password: "user")).warnings == ["the encryption dictionary has no /Perms; /P is used"])
 }
 
 @test
@@ -242,6 +246,19 @@ fn writingErrors() {
         _ = try StandardSecurityHandler.standard(revision: .R6, fileIdentifier: [], fileKey: [1, 2, 3])
     }
 
+    for (permissions, what) in [
+        (Permissions(assembly: false), "refuse assembly and allow modification"),
+        (Permissions(fillingForms: false), "refuse fillingForms and allow annotation"),
+        (Permissions(accessibility: false), "refuse accessibility and allow contentExtraction"),
+        (Permissions(highQualityPrinting: false), "refuse highQualityPrinting and allow printing"),
+    ] {
+        expectThrows(SecurityError.Unsupported("revision 2 cannot \(what); that needs revision 4 or 6")) {
+            _ = try StandardSecurityHandler.standard(revision: .R2, permissions: permissions, fileIdentifier: [])
+        }
+    }
+
+    expect((try? StandardSecurityHandler.standard(revision: .R2, permissions: Permissions(modification: false, assembly: false), fileIdentifier: [])) != none)
+    expect((try? StandardSecurityHandler.standard(revision: .R2, permissions: .readOnly, fileIdentifier: [])) != none)
     expectThrows(SecurityError.PasswordNotEncodable) {
         _ = try StandardSecurityHandler.standard(revision: .R4, userPassword: "日本", fileIdentifier: [])
     }
@@ -301,12 +318,24 @@ fn readingErrors() {
     var table = CosDictionary()
     table.set(CosName("StdCF"), .Dictionary(filter))
     dictionary = revision6()
+    dictionary.set(CosName("StmF"), .name("StdCF"))
     dictionary.set(CosName("CF"), .Dictionary(table))
-    expect(openError(dictionary) == .Unsupported("the crypt filter method /Rot13"))
+    expect(openError(dictionary) == .Unsupported("the crypt filter method /Rot13, in /StdCF"))
 
     table.set(CosName("StdCF"), .Integer(1))
     dictionary.set(CosName("CF"), .Dictionary(table))
     expect(openError(dictionary) == .Corrupt("the crypt filter /StdCF is not a dictionary"))
+
+    table.set(CosName("StdCF"), .Dictionary(CryptFilter(method: .AesV3).dictionary))
+    dictionary = revision4Blank()
+    dictionary.set(CosName("CF"), .Dictionary(table))
+    dictionary.set(CosName("StmF"), .name("StdCF"))
+    expect(openError(dictionary) == .Corrupt("the crypt filter /StdCF is AESV3, which does not go with /R 4"))
+    table.set(CosName("StdCF"), .Dictionary(CryptFilter(method: .AesV2).dictionary))
+    dictionary = revision6()
+    dictionary.set(CosName("CF"), .Dictionary(table))
+    dictionary.set(CosName("StmF"), .name("StdCF"))
+    expect(openError(dictionary) == .Corrupt("the crypt filter /StdCF is AESV2, which does not go with /R 6"))
 }
 
 @test
@@ -385,4 +414,51 @@ fn anEmbeddedFileFilterOfItsOwnIsKept() throws {
     let encryption = try StandardSecurityHandler.open(dictionary: dictionary, fileIdentifier: id1(), password: "user")
     expect(encryption.embeddedFileFilter == CosName("EmbeddedFiles") && encryption.cryptFilters.count == 2)
     expect(encryption.dictionary.name(CosName("EFF")) == CosName("EmbeddedFiles"))
+}
+
+// Algorithm 2: 5 bytes at revision 2, whatever /Length says.
+@test
+fn revision2HasAKeyOf5BytesWhateverItsLength() throws {
+    let made = try StandardSecurityHandler.standard(revision: .R2, userPassword: "user", ownerPassword: "owner", fileIdentifier: id1())
+    var dictionary = made.dictionary
+    dictionary.set(CosName("V"), .Integer(2))
+    dictionary.set(.Length, .Integer(128))
+    for password in ["user", "owner"] {
+        let opened = try StandardSecurityHandler.open(dictionary: dictionary, fileIdentifier: id1(), password: password)
+        expect(opened.keyLength == 5 && opened.isOwner == (password == "owner"))
+    }
+}
+
+@test
+fn aCryptFilterNothingUsesIsAWarning() throws {
+    let made = try StandardSecurityHandler.standard(revision: .R4, fileIdentifier: id1())
+    var dictionary = made.dictionary
+    var table = require(dictionary.dictionary(CosName("CF")))
+    var other = CosDictionary()
+    other.set(CosName("CFM"), .name("Custom"))
+    table.set(CosName("Unused"), .Dictionary(other))
+    dictionary.set(CosName("CF"), .Dictionary(table))
+    let opened = try StandardSecurityHandler.open(dictionary: dictionary, fileIdentifier: id1())
+    expect(opened.warnings == ["unsupported encryption: the crypt filter method /Custom, in /Unused; nothing is encrypted with it by default, and it is left out"])
+    expect(opened.cryptFilters.count == 1)
+    dictionary.set(CosName("StmF"), .name("Unused"))
+    expect(openError(dictionary) == .Unsupported("the crypt filter method /Custom, in /Unused"))
+}
+
+// Made with OpenSSL: the vector of HMAC-SHA-256 under the key, of 9, 0 and the
+// data, then AES-256-CBC of the data.
+@test(arguments: [
+    (0, "5ec73ccb803e852431143e60856e3d94df4c52e7196fb6a4f6138ebf01009d0a"),
+    (15, "a7d83c90cdaef9880cf9677152a462aaf0cd384e4bc0f77876b88befe2738e28"),
+    (16, "2b2255aa77e2705cfb5d01b87ecbff05404625840eb17fab51ad40f970c398007d3822e94904f806aee4ee5674eae439"),
+    (17, "74060a2f48062e6e47446f83ca745e0e3e34909c17e514ad339491b759830c6a74addf98318b3d7067284779c00e083d"),
+])
+fn aesIsPaddedToWholeBlocks(_ count: Int, _ expected: String) throws {
+    let key = (0..<32).map { $0 as U8 }.toArray()
+    let encryption = try StandardSecurityHandler.standard(revision: .R6, fileIdentifier: [], fileKey: key)
+    let data = (0..<count).map { $0 as U8 }.toArray()
+    let cipher = encryption.securityHandler(for: ObjectReference(number: 9))
+    let secret = try cipher.encrypt(data, cryptFilter: encryption.streamFilter)
+    expect(secret == hex(expected))
+    expect(try cipher.decrypted(secret, encryption.streamFilter) == data)
 }

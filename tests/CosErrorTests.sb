@@ -14,6 +14,9 @@ fn eachCaseDescribesItself() {
     expect(CosError.UnwrittenObject(number: 4).description() == "object 4 was reserved and never written")
     expect(CosError.StreamNotIndirect.description() == "a stream can only be an indirect object")
     expect(CosError.Invalid(what: "it is wrong").description() == "it is wrong")
+    expect(CosError.At(object: 12, path: "/A/B", cause: .NonFiniteNumber).description() == "object 12, /A/B: a number is NaN or infinite, which PDF cannot write")
+    expect(CosError.At(object: 12, path: "", cause: .Invalid(what: "it is wrong")).description() == "object 12: it is wrong")
+    expect(CosError.At(object: none, path: "/A", cause: .Invalid(what: "it is wrong")).description() == "/A: it is wrong")
 }
 
 @test

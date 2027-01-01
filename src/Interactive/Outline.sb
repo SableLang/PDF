@@ -92,16 +92,16 @@ public struct Outline {
             }
 
             if at + 1 < siblings.count {
-                dictionary.set(CosName("Next"), .Reference(references[siblings[at + 1]]))
+                dictionary.set(.Next, .Reference(references[siblings[at + 1]]))
             }
 
             Outline.ends(inside[index], below[index], references, into: &dictionary)
-            dictionary.set(CosName("Dest"), .Array(CosArray([.Reference(item.page), .name("XYZ"), LinkAnnotation.number(item.left), LinkAnnotation.number(item.top), .Null])))
+            dictionary.set(.Dest, .Array(CosArray([.Reference(item.page), .name("XYZ"), LinkAnnotation.number(item.left), LinkAnnotation.number(item.top), .Null])))
             try writer.write(.Dictionary(dictionary), as: references[index])
         }
 
         var dictionary = CosDictionary()
-        dictionary.set(.Type, .name("Outlines"))
+        dictionary.set(.Type, .Name(.Outlines))
         Outline.ends(inside[count], below[count], references, into: &dictionary)
         try writer.write(.Dictionary(dictionary), as: root)
         return root
@@ -112,8 +112,8 @@ public struct Outline {
             return
         }
 
-        dictionary.set(CosName("First"), .Reference(references[inside[0]]))
-        dictionary.set(CosName("Last"), .Reference(references[inside[inside.count - 1]]))
+        dictionary.set(.First, .Reference(references[inside[0]]))
+        dictionary.set(.Last, .Reference(references[inside[inside.count - 1]]))
         dictionary.set(.Count, .Integer(below as I64))
     }
 }

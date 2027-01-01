@@ -1322,3 +1322,15 @@ fn anEmptyPathPaintsNothingAndClipsAll() {
     try! clipped.clip(.NonZero)
     expect(text(clipped) == "0 0 0 0 re W n\n")
 }
+
+@test
+fn theNestingIsHeldToTheLimitsGiven() throws {
+    var limits = CosLimits.Pdf
+    limits.maxGraphicsStateNesting = 2
+    let writer = ContentWriter(limits: limits)
+    try writer.save()
+    try writer.save()
+    expectThrows(saying: "q is nested 3 deep, past the limit of 2") {
+        try writer.save()
+    }
+}

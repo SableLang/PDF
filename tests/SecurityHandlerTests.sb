@@ -91,3 +91,23 @@ fn itsNameIsAName() {
         _ = try FilterChain([.Crypt], parameters: [parameters])
     }
 }
+
+// Finds the data damaged.
+struct Damaged: SecurityHandler {
+    fn decrypt(_ data: U8[:], cryptFilter: CosName, warnings: inout FilterWarning[]) throws(FilterError) -> U8[] {
+        throw .Corrupt(.Crypt, "it is cut short")
+    }
+
+    fn encrypt(_ data: U8[:], cryptFilter: CosName) throws(FilterError) -> U8[] => data.toArray()
+}
+
+@test
+fn damageTheHandlerFindsIsAWarningWhereItIsAsked() throws {
+    let chain = try FilterChain([.Crypt, .AsciiHex], parameters: [crypt("StdCF"), none])
+    var warnings: FilterWarning[] = []
+    expect(try chain.decode([1, 2, 3], security: Damaged(), warnings: &warnings) == [])
+    expect(warnings.map { $0.description() } == ["Crypt: the data is corrupt: it is cut short", "ASCIIHexDecode: the data ends without >"])
+    expectThrows(FilterError.Corrupt(.Crypt, "it is cut short")) {
+        _ = try chain.decode([1, 2, 3], security: Damaged())
+    }
+}
