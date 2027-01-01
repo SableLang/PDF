@@ -26,8 +26,12 @@ package final class SemanticTag: Container, PageContextAware {
     /// Its place in the tree.
     package let holder: SemanticNodeHolder
 
+    // What is said of it besides its type.
+    let attributes: SemanticAttribute[]
+
     /// A tag of the type.
-    package init(_ type: StructureType, alternativeText: String? = none, language: String? = none) {
+    package init(_ type: StructureType, alternativeText: String? = none, language: String? = none, attributes: SemanticAttribute[] = []) {
+        self.attributes = attributes
         holder = SemanticNodeHolder(type, alt: alternativeText, lang: language)
         super.init()
     }
@@ -48,6 +52,10 @@ package final class SemanticTag: Container, PageContextAware {
         if holder.node == none {
             describe()
             let node = holder.register(in: tree)
+            for attribute in attributes {
+                node.addAttribute(attribute)
+            }
+
             if isIllustration {
                 capture(node, available, target)
             }

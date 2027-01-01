@@ -1,0 +1,43 @@
+module PageOperationsBench
+
+// A call for each page of a file (#206): the file's pages are read once for a
+// save and not once for each call, so that twice the pages are twice the
+// work.
+
+import Sable.Testing
+import Pdf
+import Pdf.Operations
+import Pdf.Testing
+
+fn measure(_ b: Bencher, _ count: Int) {
+    let document = Document.create { container in
+        for _ in 0..<count {
+            container.page { page in page.size(100, 100) }
+        }
+    }
+
+    let file = try! document.withMetadata(.fixed).generatePdf()
+    let length = b.iterate {
+        var operation = DocumentOperation.load(data: file)
+        for page in 1...count {
+            operation = operation.takePages("\(page)")
+        }
+
+        return (try! operation.save()).count
+    }
+
+    b.itemsPerIteration = count
+    b.check("\(length) bytes")
+}
+
+/// 1,000 pages, each taken by a call of its own.
+@bench
+fn aThousandCalls(_ b: Bencher) {
+    measure(b, 1_000)
+}
+
+/// 2,000 pages, each taken by a call of its own.
+@bench
+fn twoThousandCalls(_ b: Bencher) {
+    measure(b, 2_000)
+}

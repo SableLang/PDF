@@ -162,3 +162,16 @@ fn filteredSamplesAreDecodedAndTheirErrorsCarried() throws {
         expect(false, "a filter's error is carried as .Filter")
     }
 }
+
+// What is said of JPEG 2000 beside its data is passed over (#159).
+@test
+fn aJpeg2000ImageMaySayAnyDepth() throws {
+    fn entries(_ more: (String, CosObject)[]) -> CosDictionary {
+        var given: (String, CosObject)[] = [("Width", .Integer(2)), ("Height", .Integer(2)), ("Filter", .name("JPXDecode")), ("ColorSpace", .name("DeviceRGB"))]
+        given.append(contentsOf: more)
+        return dictionary(given)
+    }
+
+    expect(try ImageXObject.read(entries([("BitsPerComponent", .Integer(12))])).bitsPerComponent == 8)
+    expect(try ImageXObject.read(entries([("Decode", .Array(.numbers([0.0, 1])))])).decode.isEmpty)
+}

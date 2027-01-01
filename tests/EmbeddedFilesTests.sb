@@ -149,3 +149,28 @@ fn aDamagedFileIsNamedAndTheOthersAreRead() {
     expect(try! EmbeddedFiles.read("a", from: all)?.data == [1, 2] && EmbeddedFiles.read("c", from: all)?.data == [1, 2])
     expect((try? EmbeddedFiles.read("b", from: all)) == none)
 }
+
+// Other programs write a key in UTF-16 or UTF-8 (#124).
+@test
+fn aKeyIsTheSameHoweverItIsWritten() {
+    for written in [[U8(0xFE), 0xFF, 0, 0x61], [0xEF, 0xBB, 0xBF, 0x61]] {
+        var read = document([file("b", "1", .Data)])
+        let text = CosObject.String(CosString(bytes: written))
+        var tree = CosDictionary()
+        let specification = specification(read.add(.Stream(CosStream(data: [0x31]))))
+        let named = CosObject.Reference(read.add(specification))
+        tree.set(CosName("Names"), .Array(CosArray([text, named])))
+        var names = CosDictionary()
+        names.set(CosName("EmbeddedFiles"), .Dictionary(tree))
+        var catalog = read.catalog!
+        catalog.set(CosName("Names"), .Dictionary(names))
+        catalog.set(CosName("AF"), .Array(CosArray([named])))
+        read.set(.Dictionary(catalog), at: read.trailer.get(.Root)!.referenceValue!)
+
+        expect(EmbeddedFiles.keys(in: read) == ["a"])
+        expect(!EmbeddedFiles.add(file("a", "2", .Data), to: &read, replace: false) && EmbeddedFiles.keys(in: read) == ["a"])
+        expect(EmbeddedFiles.add(file("a", "2", .Data), to: &read))
+        expect(try! EmbeddedFiles.read(from: read) == [file("a", "2", .Data)])
+        expect(read.catalog!.array(CosName("AF"), resolver: read)?.count == 1)
+    }
+}

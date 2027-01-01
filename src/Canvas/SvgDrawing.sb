@@ -1,7 +1,7 @@
 module Pdf.Canvas
 
-import Anbu.Draw.{ ImageTable }
-import Sable.Drawing.{ SvgDocument, SvgRenderOptions }
+import Anbu.Draw.{ DrawList, DrawRecorder, ImageTable }
+import Sable.Drawing.{ RectF, SizeF, SvgDocument, SvgRenderOptions }
 
 /// An SVG document to draw, with what it is drawn with: where the files and
 /// fonts it names come from, and the tables its document's pixels and fonts
@@ -32,11 +32,38 @@ public struct SvgDrawing {
     /// Where its text's fonts are kept.
     public let fonts: FontTable
 
+    /// What tells the document from others, and where what drawing it comes to
+    /// is kept, for one drawn again.
+    package let id: U64
+    package let kept: DocumentImages?
+
     /// The document, drawn with these.
     public init(_ document: SvgDocument, options: SvgRenderOptions = SvgRenderOptions(), images: ImageTable, fonts: FontTable) {
         self.document = document
         self.options = options
         self.images = images
         self.fonts = fonts
+        id = 0
+        kept = none
+    }
+
+    /// The document of the id, drawn with these, or as it was before.
+    package init(_ document: SvgDocument, id: U64, options: SvgRenderOptions, kept: DocumentImages, fonts: FontTable) {
+        self.document = document
+        self.options = options
+        self.images = kept.table
+        self.fonts = fonts
+        self.id = id
+        self.kept = kept
+    }
+
+    // What drawing it comes to, its pixels and fonts in its tables.
+    fn list(size: SizeF) -> DrawList {
+        var recorder = DrawRecorder()
+        recorder.images = images
+        recorder.fonts = fonts.fonts
+        document.render(into: &recorder, viewport: RectF(x: 0, y: 0, width: size.width, height: size.height), options: options)
+        fonts.adopt(recorder.fonts)
+        return recorder.list
     }
 }

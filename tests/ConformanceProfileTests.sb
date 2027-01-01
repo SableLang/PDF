@@ -108,6 +108,7 @@ fn whatIsInItsPlaceIsNotSaid() {
     let row = { (type: StructureType) in node(.TR, [node(type, [node(.P)])]) }
     let table = node(.Table, [node(.Caption, [node(.P)]), node(.THead, [row(.TH)]), node(.TBody, [row(.TD)]), node(.TFoot, [row(.TD)])])
     let inner = node(.L, [node(.LI, [node(.Lbl), node(.LBody, [node(.P)])])])
+    inner.addAttribute(ListNumbering.Decimal.attribute)
     let list = node(.L, [node(.LI, [node(.LBody, [inner])]), inner, node(.Caption)])
     let contents = node(.TOC, [node(.TOCI, [node(.Lbl), node(.Link)]), node(.TOC, [node(.TOCI)])])
     expect(warnings([table, list, contents, node(.Table, [row(.TD)]), node(.Figure, [node(.Caption)])]).isEmpty)
@@ -131,4 +132,24 @@ fn eachStandardAsksItsOwn() {
     // The levels of headings are PDF/UA's.
     expect(warnings(wrong, ConformanceProfile(pdfAPart: 2, pdfALevel: .A)) == [.MisplacedElement(element: "LI", parent: "Document")])
     expect(warnings(wrong, ConformanceProfile(pdfAPart: 2, pdfALevel: .B)).isEmpty)
+}
+
+@test
+fn aListWithLabelsSaysWhatTheyAre() {
+    fn list(_ attribute: SemanticAttribute? = none, label: StructureType = .Lbl) -> SemanticTreeNode {
+        let made = node(.L, [node(.NonStruct, [node(.LI, [node(label)])])])
+        if let given = attribute {
+            made.addAttribute(given)
+        }
+
+        return made
+    }
+
+    expect(warnings([list()]) == [.ListWithoutNumbering])
+    expect(warnings([list(ListNumbering.None.attribute)]).isEmpty && warnings([list(ListNumbering.Decimal.attribute)]).isEmpty && warnings([list(label: .LBody)]).isEmpty)
+    expect(warnings([list()], ConformanceProfile(pdfAPart: 2, pdfALevel: .A)).isEmpty)
+    // A list within an item is a list of its own.
+    let outer = node(.L, [node(.LI, [node(.LBody, [list()])])])
+    expect(warnings([outer]) == [.ListWithoutNumbering])
+    expect(warnings([node(.Note, [node(.Lbl), node(.P)])]).isEmpty)
 }

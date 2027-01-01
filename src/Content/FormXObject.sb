@@ -95,6 +95,26 @@ public struct FormXObject: Sendable {
     /// assert(form.matrix == Matrix3x2(0, -1, 1, 0, 0, 200))
     /// ```
     public static fn fromPage(_ page: PageView, in document: CosDocument) throws(ContentError) -> FormXObject {
+        let joined = try joinedContent(of: page, in: document)
+        var group: TransparencyGroup? = none
+        if let given = page.dictionary.dictionary(CosName("Group"), resolver: document) {
+            group = .read(given, resolver: document)
+            group?.isolated = true
+        }
+
+        let bounds = FormXObject.box([page.cropBox], within: page.mediaBox, resolver: document)
+        return FormXObject(
+            bounds: bounds,
+            content: FormXObject.balanced(joined),
+            resources: page.resources ?? CosDictionary(),
+            matrix: FormXObject.upright(bounds, rotate: page.rotate),
+            group: group,
+        )
+    }
+
+    /// The page's content streams decoded and joined, each on a line of its
+    /// own (ISO 32000-2 7.8.2).
+    package static fn joinedContent(of page: PageView, in document: CosDocument) throws(ContentError) -> U8[] {
         var streams: CosObject[] = []
         if let contents = page.dictionary.get(.Contents) {
             match contents.resolved(document) {
@@ -131,20 +151,7 @@ public struct FormXObject: Sendable {
             joined.append(contentsOf: data)
         }
 
-        var group: TransparencyGroup? = none
-        if let given = page.dictionary.dictionary(CosName("Group"), resolver: document) {
-            group = .read(given, resolver: document)
-            group?.isolated = true
-        }
-
-        let bounds = FormXObject.box([page.cropBox], within: page.mediaBox, resolver: document)
-        return FormXObject(
-            bounds: bounds,
-            content: FormXObject.balanced(joined),
-            resources: page.resources ?? CosDictionary(),
-            matrix: FormXObject.upright(bounds, rotate: page.rotate),
-            group: group,
-        )
+        return joined
     }
 
     /// The form's stream (Table 93): the matrix left out when it is the
@@ -200,16 +207,10 @@ public struct FormXObject: Sendable {
         }
     }
 
-    // The content as it is where its `q` and `Q` balance; otherwise wrapped
-    // in `q … Q`, with a `q` before for each `Q` that closes none and a `Q`
-    // after for each `q` left open, the first on a line of its own, where no
-    // comment at the content's end reaches. Content the parser cannot read is
-    // taken as balanced.
-    static fn balanced(_ content: U8[]) -> U8[] {
-        if content.isEmpty {
-            return content
-        }
-
+    /// How many `q` before the content and how many `Q` after it balance its
+    /// own: one before for each `Q` that closes none, one after for each `q`
+    /// left open. None for content the parser cannot read.
+    package static fn unbalanced(_ content: U8[]) -> (before: Int, after: Int) {
         var depth = 0
         var lowest = 0
         if let names = try? ContentParser.operators(content) {
@@ -225,17 +226,31 @@ public struct FormXObject: Sendable {
             }
         }
 
-        if depth == 0 && lowest == 0 {
+        return (before: -lowest, after: depth - lowest)
+    }
+
+    // The content as it is where its `q` and `Q` balance; otherwise wrapped
+    // in `q … Q`, with a `q` before for each `Q` that closes none and a `Q`
+    // after for each `q` left open, the first on a line of its own, where no
+    // comment at the content's end reaches. Content the parser cannot read is
+    // taken as balanced.
+    static fn balanced(_ content: U8[]) -> U8[] {
+        if content.isEmpty {
+            return content
+        }
+
+        let (before, after) = unbalanced(content)
+        if before == 0 && after == 0 {
             return content
         }
 
         var result: U8[] = []
-        for _ in 0..<(1 - lowest) {
+        for _ in 0..<(1 + before) {
             result.append(contentsOf: "q ".utf8)
         }
 
         result.append(contentsOf: content)
-        for index in 0..<(depth - lowest + 1) {
+        for index in 0..<(1 + after) {
             result.append(contentsOf: (index == 0 ? "\nQ" : " Q").utf8)
         }
 

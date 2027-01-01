@@ -1,5 +1,6 @@
 module Pdf.Canvas
 
+import Sable.Collections.{ Set }
 import Sable.Drawing
 import Sable.IO
 import Anbu.Draw.{ ImageResolver }
@@ -103,6 +104,10 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
     var sinkFailure: IoError?
     var closed: Bool
 
+    // How many of the embedder's warnings have been passed on, and which.
+    var warningsSeen = 0
+    var profilesTold: Set<String> = Set()
+
     /// A canvas writing to the sink, which stays the caller's: it is never
     /// closed.
     public init(sink: W, options: PdfDocumentOptions = PdfDocumentOptions(), images: (any ImageResolver)? = none, fonts: FontTable = FontTable()) {
@@ -136,7 +141,8 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
     public var backEnd: PdfBackEnd<W>? => back
 
     /// Told of what is likely wrong in the structure, before anything is
-    /// written; none by default.
+    /// written, and of colour profiles left out, as their images are; none by
+    /// default.
     public var onConformanceWarning: ((ConformanceWarning) -> Void)? = none
 
     /// How many pages have been written.
@@ -195,6 +201,8 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
         var caught: (any Error)? = none
         do {
             let written = try writePage(snapshot)
+            (images as? DocumentImages)?.written(snapshot)
+            tellOfProfiles()
             try back!.writer.flush()
             pages.append(written)
         } catch {
@@ -238,6 +246,18 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
     }
 
     // ---- Writing ------------------------------------------------------------
+
+    // The profiles the page's images have lost, each reason once.
+    fn tellOfProfiles() {
+        let warnings = back!.embedder.warnings
+        while warningsSeen < warnings.count {
+            let reason = warnings[warningsSeen]
+            warningsSeen += 1
+            if profilesTold.insert(reason), let tell = onConformanceWarning {
+                tell(.DroppedProfile(reason: reason))
+            }
+        }
+    }
 
     fn parent() throws -> ObjectReference {
         if let known = pagesReference {

@@ -1,6 +1,6 @@
 module Pdf.Layout
 
-import Pdf.Tagging.{ ArtifactKind, StructureType }
+import Pdf.Tagging.{ ArtifactKind, ListNumbering, SemanticAttribute, StructureType }
 
 // What content means: the tags of a document that is read by more than eyes.
 // They are written in a tagged document, for PDF/UA and the A levels of PDF/A;
@@ -124,18 +124,24 @@ extension Container {
     }
 
     /// A list, of `semanticListItem()`s, a caption before them if it has one.
+    /// Where its items have labels, `numbering` says what they are: a reader
+    /// that is told nothing takes the list as not numbered, and PDF/UA asks
+    /// for it.
     ///
     /// ```sable
+    /// import Pdf.Tagging
+    ///
     /// let page = Container.detached()
-    /// page.semanticList().column { column in
+    /// page.semanticList(.Decimal).column { column in
     ///     column.item().semanticListItem().row { row in
     ///         _ = row.fixedItem(10).semanticListLabel()
     ///         _ = row.flexItem().semanticListItemBody()
     ///     }
     /// }
     /// ```
-    public fn semanticList(file: String = #file, line: Int = #line, function: String = #function) -> Container {
-        return semanticTag(.L, file: file, line: line, function: function)
+    public fn semanticList(_ numbering: ListNumbering? = none, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        let attributes = numbering.map { [$0.attribute] } ?? []
+        return attach(SemanticTag(.L, attributes: attributes), file: file, line: line, function: function)
     }
 
     /// An item of a list: a label, a body, or both.
@@ -181,6 +187,26 @@ extension Container {
     /// A quotation within a line.
     public fn semanticQuote(file: String = #file, line: Int = #line, function: String = #function) -> Container {
         return semanticTag(.Quote, file: file, line: line, function: function)
+    }
+
+    /// A footnote or an endnote, where it is on the page. Its number is a
+    /// `semanticListLabel()` in it.
+    ///
+    /// ```sable
+    /// let page = Container.detached()
+    /// page.semanticNote().row { row in
+    ///     _ = row.fixedItem(10).semanticListLabel()
+    ///     _ = row.flexItem().semanticParagraph()
+    /// }
+    /// ```
+    public fn semanticNote(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.Note, file: file, line: line, function: function)
+    }
+
+    /// What points to a note, such as its number in the text, or to another
+    /// place in the document.
+    public fn semanticReference(file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        return semanticTag(.Reference, file: file, line: line, function: function)
     }
 
     /// Computer code.

@@ -44,7 +44,9 @@ public enum EmbeddedFiles {
 
     /// A file put in a document read before. One of the same key is
     /// replaced, in the tree and among the associated files; or, where
-    /// `replace` is false, nothing is changed and the answer is false.
+    /// `replace` is false, nothing is changed and the answer is false. Keys
+    /// are the same where their text is, however a file has it written: in
+    /// PDFDocEncoding, UTF-16 or UTF-8.
     ///
     /// ```sable
     /// import Sable.Time
@@ -64,12 +66,13 @@ public enum EmbeddedFiles {
         var names = catalog.dictionary(CosName("Names"), resolver: document) ?? CosDictionary()
         var tree = names.dictionary(CosName("EmbeddedFiles"), resolver: document).map { NameTree($0, resolver: document) } ?? NameTree()
         var associated = catalog.array(CosName("AF"), resolver: document)?.elements ?? []
-        if tree.contains(file.key) {
-            if !replace {
-                return false
-            }
+        let known = tree.names.filter { $0.textValue == file.key }
+        if !known.isEmpty && !replace {
+            return false
+        }
 
-            let old = tree.remove(file.key)
+        for name in known {
+            let old = tree.remove(name)
             associated = associated.filter { $0 != old }
         }
 

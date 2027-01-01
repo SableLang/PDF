@@ -10,15 +10,15 @@ import Sable.Collections.{ Set }
 // What a merged document says of itself is not taken over, nor are the
 // fields of its forms, which belong to a form that is not there.
 struct PageAssembler {
-    // A document pages are taken from, and which pages of it, from 0, each
-    // time it is.
+    // The documents pages are taken from, the pages of each, and which of
+    // them are taken, from 0, each time one is.
     let documents: CosDocument[]
+    let views: PageView[][]
     let chosen: (document: Int, page: Int)[]
 
     // The first document with the chosen pages.
     fn assembled() -> CosDocument {
         var target = documents[0]
-        let views = documents.map { $0.pages }
         let isSame = chosen.count == views[0].count && (0..<chosen.count).allSatisfy { chosen[$0].document == 0 && chosen[$0].page == $0 }
         if isSame {
             return target
@@ -49,6 +49,7 @@ struct PageAssembler {
 
         let destinations = documents.map { Destinations($0) }
         var removed = Removed()
+        var inherited = InheritedResources[](repeating: InheritedResources(), count: documents.count)
         for index in 0..<chosen.count {
             let choice = chosen[index]
             let view = views[choice.document][choice.page]
@@ -85,6 +86,10 @@ struct PageAssembler {
                 page.set(CosName("Annots"), .Array(CosArray(kept)))
             }
 
+            if let resources = view.resources, !view.dictionary.contains(.Resources) {
+                page.set(.Resources, inherited[choice.document].object(resources, view.resourcesReference, choice.document == 0 ? none : importers[choice.document], in: &target))
+            }
+
             target.set(.Dictionary(page), at: made[index].reference)
         }
 
@@ -100,18 +105,19 @@ struct PageAssembler {
             target.remove(reference)
         }
 
+        for index in 1..<documents.count {
+            OptionalContent.take(from: importers[index], into: &target)
+        }
+
         return target
     }
 
-    // The page with what it inherits as its own (7.7.3.4).
+    // The page with what it inherits as its own (7.7.3.4), but for its
+    // resources, which it shares with other pages.
     static fn complete(_ view: PageView) -> CosDictionary {
         var page = view.dictionary
         page.set(.Type, .Name(.Page))
         page.set(.MediaBox, .Array(view.mediaBox))
-        if let resources = view.resources, !page.contains(.Resources) {
-            page.set(.Resources, .Dictionary(resources))
-        }
-
         if let box = view.cropBox {
             page.set(.CropBox, .Array(box))
         }

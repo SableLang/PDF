@@ -89,9 +89,12 @@ public final class SvgDocumentCanvas: DocumentCanvas {
         // own handles for the images and the fonts of an SVG in one.
         let end = "</svg>"
         var text = backEnd.render(DrawRecorder().list, width: size.width, height: size.height).trimmingSuffix(end)
-        for layer in page.snapshot().layers {
+        let snapshot = page.snapshot()
+        for layer in snapshot.layers {
             backEnd.write(layer.list, into: &text)
         }
+
+        (backEnd.images as? DocumentImages)?.written(snapshot)
 
         pages.append(
             (text + end)

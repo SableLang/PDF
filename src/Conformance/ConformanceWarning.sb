@@ -1,8 +1,10 @@
 module Pdf.Conformance
 
-/// What is likely wrong in a tagged document's structure, though the file is
-/// written all the same: only the author knows whether it is meant (#26).
-/// `DocumentSettings.onConformanceWarning` is told of each.
+/// What is likely wrong in a tagged document's structure, or what a file
+/// leaves out of an image for its standard, though the file is written all the
+/// same: only the author knows whether it is meant (#26).
+/// `DocumentSettings.onConformanceWarning` is told of each: of the structure
+/// before anything is written, of an image as it is.
 ///
 /// ```sable
 /// let warning = ConformanceWarning.SkippedHeadingLevel(heading: "Totals", level: 3, previous: 1)
@@ -25,12 +27,24 @@ public union ConformanceWarning {
     /// the first nor the last (ISO 32000-1 14.8.4.3).
     CaptionInTheMiddle(parent: String)
 
+    /// A list has labels and does not say what they are, as
+    /// `semanticList(_:)` can (ISO 14289-1 7.6).
+    ListWithoutNumbering
+
+    /// An image's colour profile is not in the file, so that its colours may
+    /// be shown as others: the profile cannot be read, is not one for the
+    /// image, or is of a version the standard does not have (ISO 19005-2
+    /// 6.2.4.2). Told once for each reason.
+    DroppedProfile(reason: String)
+
     /// What is wrong, and what is asked.
     public fn description() -> String {
         return match self {
             case .FirstHeadingLevel(let heading, let level)                 => "The first heading, '\(heading)', is an H\(level). PDF/UA asks for the first to be an H1."
             case .SkippedHeadingLevel(let heading, let level, let previous) => "The heading '\(heading)' is an H\(level) after an H\(previous). PDF/UA asks for no level to be left out."
             case .MisplacedElement(let element, let parent)                 => "'\(element)' is right within '\(parent)', where the PDF standard does not have it."
+            case .ListWithoutNumbering                                      => "A list has labels and does not say how it is numbered. PDF/UA asks for it: give semanticList the numbering."
+            case .DroppedProfile(let reason)                                => "The colours of an image may be shown as others: \(reason)."
             case .CaptionInTheMiddle(let parent)                            => "The 'Caption' of a '\(parent)' is neither the first nor the last of its parts."
         }
     }

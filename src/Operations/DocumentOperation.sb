@@ -109,8 +109,10 @@ public final class DocumentOperation {
     /// Pages of another file after those so far, all of them by default. The
     /// document's own come first, in full, unless `takePages` chose some.
     ///
-    /// Only the pages come, with their links: not the file's outline, names,
-    /// attachments, structure or form. It must open without a password.
+    /// Only the pages come, with their links and the optional content groups
+    /// they are made of, those hidden by default still hidden: not the file's
+    /// outline, names, attachments, structure or form. It must open without a
+    /// password.
     ///
     /// ```sable
     /// import Pdf
@@ -393,6 +395,8 @@ public final class DocumentOperation {
             return documents[0]
         }
 
+        // The pages of each, read once: to find them is a walk of the tree.
+        var views = [documents[0].pages]
         // A file merged twice is read once.
         var paths: [String: Int] = [:]
         var chosen: (document: Int, page: Int)[] = []
@@ -409,11 +413,13 @@ public final class DocumentOperation {
 
                 index = known ?? documents.count
                 if known == none {
-                    documents.append(try file.document())
+                    let merged = try file.document()
+                    views.append(merged.pages)
+                    documents.append(merged)
                 }
             }
 
-            for page in try group.pages(of: documents[index].pages.count) {
+            for page in try group.pages(of: views[index].count) {
                 chosen.append((document: index, page: page - 1))
             }
         }
@@ -428,7 +434,7 @@ public final class DocumentOperation {
             }
         }
 
-        return PageAssembler(documents: documents, chosen: chosen).assembled()
+        return PageAssembler(documents: documents, views: views, chosen: chosen).assembled()
     }
 
     // A page must have resources, its own or inherited, empty where it needs

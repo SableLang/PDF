@@ -100,6 +100,21 @@ public struct PageSnapshot {
         }
     }
 
+    /// Keeps the pixels SVGs have drawn in it until `releaseImages()`, as it
+    /// is drawn later than the page it is recorded on.
+    package fn holdImages() {
+        for layer in layers {
+            layer.document?.hold(layer.list)
+        }
+    }
+
+    /// Keeps them no longer than the page being drawn.
+    package fn releaseImages() {
+        for layer in layers {
+            layer.document?.release(layer.list)
+        }
+    }
+
     /// Whether the two hold the same layers.
     public operator == (lhs: PageSnapshot, rhs: PageSnapshot) -> Bool => lhs.layers == rhs.layers
 }

@@ -28,6 +28,7 @@ sable bench TablesBench
 | `linearized` | writing 1,000 pages that share 1,000 fonts linearised, and 4,000 that share 4,000 |
 | `tables` | 1,000 rows of 8 columns with a header on every page and cells over two rows; 200 rows of 50 columns |
 | `long-documents` | 2,000 items and then 4,000 in two columns, as many rows of a table, and one text of 8,000 lines and of 16,000: twice the content is to take twice the time |
+| `page-operations` | taking 1,000 pages of a file and then 2,000 with a call for each |
 
 `book/` is not a benchmark but what they share: the book, the settings and
 fixed dates. Each uses the library's own fonts alone, and generates to
@@ -76,6 +77,13 @@ Long documents, where twice the content takes twice the time (#172, #173, #191, 
 | `LongDocumentsBench.fourThousandRows` | 9.8 ms |
 | `LongDocumentsBench.eightThousandLines` | 159 ms |
 | `LongDocumentsBench.sixteenThousandLines` | 319 ms |
+
+A call for each page of a file (#206):
+
+| Benchmark | Time |
+|---|---|
+| `PageOperationsBench.aThousandCalls` | 6.1 ms |
+| `PageOperationsBench.twoThousandCalls` | 12 ms |
 
 What the PDF back end does for one page (#161, #162):
 

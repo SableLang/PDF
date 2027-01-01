@@ -103,7 +103,9 @@ public final class ImageDocumentCanvas: DocumentCanvas {
             backEnd.fonts = fonts.fonts
         }
 
-        let pixels = try backEnd.render(page.snapshot(), size: size, dpi: rasterDpi, background: background)
+        let snapshot = page.snapshot()
+        let pixels = try backEnd.render(snapshot, size: size, dpi: rasterDpi, background: background)
+        (backEnd.images as? DocumentImages)?.written(snapshot)
         images.append(encode(pixels))
     }
 }

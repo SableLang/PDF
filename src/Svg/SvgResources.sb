@@ -18,9 +18,10 @@ package enum SvgResources {
     package static let largestFile: Int = 64 << 20
 
     /// The bytes of the file, or none where it may not be read, or is not
-    /// there.
-    package static fn read(_ href: String) -> U8[]? {
-        guard let path = relativePath(href), case .Found(let file) = ResourcePath.resolve(path) else {
+    /// there. It is looked for in the folder first, that of the SVG, and then
+    /// as any other file is.
+    package static fn read(_ href: String, in folder: FilePath? = none) -> U8[]? {
+        guard let path = relativePath(href), let file = find(path, in: folder) else {
             return none
         }
 
@@ -29,6 +30,18 @@ package enum SvgResources {
         }
 
         return try? File.readBytes(file)
+    }
+
+    static fn find(_ path: String, in folder: FilePath?) -> FilePath? {
+        if let beside = folder?.appending(path), File.exists(beside) {
+            return beside
+        }
+
+        if case .Found(let file) = ResourcePath.resolve(path) {
+            return file
+        }
+
+        return none
     }
 
     /// The path the address is, its escapes undone, where it is relative and

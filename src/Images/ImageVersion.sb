@@ -70,7 +70,22 @@ package final class ImageVersion: Sendable {
         }
     }
 
-    /// Its pixels, upright: the first frame's of an animation.
+    /// Whether its pixels are in memory.
+    package var holdsPixels: Bool => decoded.withLock { $0 != none }
+
+    /// Its pixels as `pixels()` has them, for a use of them that is the only
+    /// one: those in memory where they are, and otherwise decoded and not
+    /// kept. A photograph is many times as large so as its file is.
+    package fn passingPixels() throws(ImageError) -> Image<Rgba8> {
+        if let known = decoded.withLock({ $0 }) {
+            return known
+        }
+
+        return try .decode(encoded, limits: ImageLimits(), applyOrientation: true)
+    }
+
+    /// Its pixels, upright: the first frame's of an animation. They are kept,
+    /// for what draws them.
     package fn pixels() throws(ImageError) -> Image<Rgba8> {
         return try decoded.withLock { (kept: inout Image<Rgba8>?) throws(ImageError) in
             if let known = kept {

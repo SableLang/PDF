@@ -79,14 +79,38 @@ fn contentComposedAgainGetsItsIdsAgain() {
     snapshots.draw(0, manager) { compose(2) }
     snapshots.draw(1, manager) { compose(1) }
     expect(manager.nextNodeId() == 5)
-    // Drawn again in the first pass, it takes none of the ids given since.
+    // Drawn again in the first pass, it is of other elements.
     snapshots.draw(0, manager) { compose(2) }
-    expect(manager.nextNodeId() == 6)
+    expect(manager.nextNodeId() == 8)
     manager.complete()
     snapshots.draw(0, manager) { compose(2) }
     snapshots.draw(1, manager) { compose(1) }
-    expect(ids == [[2, 3], [4], [2, 3], [2, 3], [4]])
+    expect(ids == [[2, 3], [4], [6, 7], [2, 3], [4]])
     var isDrawn = false
     snapshots.draw(0, none) { isDrawn = true }
     expect(isDrawn)
+}
+
+// Content built anew for the second pass has new snapshots within it (#126).
+@test
+fn snapshotsWithinOthersKeepTheIdsTheyTake() {
+    let manager = SemanticTreeManager()
+    let outer = SemanticTreeSnapshots()
+    fn compose() -> Int[] {
+        var ids: Int[] = []
+        outer.draw(0, manager) {
+            let inner = SemanticTreeSnapshots()
+            inner.draw(0, manager) { ids.append(manager.nextNodeId()) }
+            ids.append(manager.nextNodeId())
+            inner.draw(1, manager) { ids.append(manager.nextNodeId()) }
+            ids.append(manager.nextNodeId())
+        }
+
+        return ids
+    }
+
+    let first = compose()
+    expect(first == [2, 3, 4, 5])
+    manager.complete()
+    expect(compose() == first && compose() == first && manager.nextNodeId() == 6)
 }

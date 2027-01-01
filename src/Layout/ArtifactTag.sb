@@ -33,13 +33,20 @@ package final class ArtifactTag: Container, PageContextAware {
     /// Draws content that is an artifact, in a tagged document; in any
     /// other, the content.
     package static fn draw(_ kind: ArtifactKind, in context: PageContext, on canvas: any DrawingCanvas, _ content: () -> Void) {
-        guard let tree = context.semantics, tree.isTagged else {
+        guard let tree = context.semantics else {
             content()
             return
         }
 
+        // Where only headings are gathered, for the outline, those of an
+        // artifact are none either.
         tree.beginArtifactContent()
-        canvas.withSemanticOwner(.Artifact(kind), content)
+        if tree.isTagged {
+            canvas.withSemanticOwner(.Artifact(kind), content)
+        } else {
+            content()
+        }
+
         tree.endArtifactContent()
     }
 

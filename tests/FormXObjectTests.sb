@@ -260,3 +260,12 @@ fn aPagesGroupIsTheForms() {
     let form = try! FormXObject.fromPage(view, in: document)
     expect(text(form.stream.dictionary).contains("/Group<</Type/Group/S/Transparency/CS \(space.number) 0 R/I true/K true>>"), text(form.stream.dictionary))
 }
+
+// How much is open before content, and how much after it (#207).
+@test
+fn contentTellsHowItIsUnbalanced() {
+    for (text, before, after) in [("q Q", 0, 0), ("q q Q", 0, 1), ("Q", 1, 0), ("Q q q", 1, 2), ("q Q Q Q q", 2, 1), ("", 0, 0)] {
+        let found = FormXObject.unbalanced(text.utf8.toArray())
+        expect(found.before == before && found.after == after, "\(text): \(found.before) \(found.after)")
+    }
+}

@@ -121,6 +121,7 @@ package final class SnapshotCacheRecorderProxy: ElementProxy, PageContextAware {
             if isAsRecorded, let cached = pages.remove(page), cached.matrix == target.matrix && cached.zIndex == target.zIndex && cached.space == available {
                 replayed += 1
                 target.draw(snapshot: cached.snapshot)
+                cached.snapshot.releaseImages()
                 for (element, state) in cached.states {
                     element.restoreState(state)
                 }
@@ -152,6 +153,8 @@ package final class SnapshotCacheRecorderProxy: ElementProxy, PageContextAware {
             order.append(page)
         }
 
+        pages[page]?.snapshot.releaseImages()
+        snapshot.holdImages()
         pages[page] = CachedPage(snapshot: snapshot, matrix: matrix, zIndex: zIndex, space: available, states: states)
         target.draw(snapshot: snapshot)
     }
@@ -159,7 +162,7 @@ package final class SnapshotCacheRecorderProxy: ElementProxy, PageContextAware {
     /// Forgets every plan and recording.
     package override fn releaseOwnResources() {
         plans = [:]
-        pages = [:]
+        forgetPages()
         order = []
         replayed = 0
         hasDiverged = false
@@ -181,6 +184,14 @@ package final class SnapshotCacheRecorderProxy: ElementProxy, PageContextAware {
     fn diverge() {
         hasDiverged = true
         plans = [:]
+        forgetPages()
+    }
+
+    fn forgetPages() {
+        for (_, page) in pages {
+            page.snapshot.releaseImages()
+        }
+
         pages = [:]
     }
 }

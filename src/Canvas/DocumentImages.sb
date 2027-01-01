@@ -1,13 +1,20 @@
 module Pdf.Canvas
 
-import Anbu.Draw.{ ImageHandle, ImageResolver, ImageTable }
+import Anbu.Draw.{ DrawList, ImageHandle, ImageResolver, ImageTable }
 import Pdf.Images.{ ImageVersion }
+import Sable.Collections.{ Set }
 import Sable.Drawing.{ Image, Rgba8 }
 
 /// The images a document's elements draw, by handle: what its back end
 /// resolves them through. An `ImageVersion` is kept encoded, and decoded only
 /// if its pixels are needed; pixels drawn as they are, an SVG's, are in an
 /// `ImageTable`.
+///
+/// An SVG is rendered once for pages that draw it one after another, and one
+/// with a picture in a file once for the document, which reads each file once.
+/// The pixels of an SVG are let go of once the page they are on is written
+/// (`written(_:)`), unless such a drawing or a page kept by the layout cache
+/// (`hold(_:)`) has them.
 ///
 /// ```sable
 /// import Pdf.Images
@@ -29,10 +36,125 @@ package final class DocumentImages: ImageResolver {
 
     var versions: [U64: ImageVersion] = [:]
 
+    // The handles of `add(_:)`, which stay.
+    var owned = Set<U64>()
+
+    // How many kept drawings have each of the table's other handles, and those
+    // that none has any more, to go once the page being drawn is written.
+    var held: [U64: Int] = [:]
+    var loose: ImageHandle[] = []
+
+    var recordings: [SvgRecordingKey: SvgRecording] = [:]
+    var files: [String: U8[]?] = [:]
+    var filesNamed = 0
+    var pagesWritten = 0
+
     package init() { }
 
-    /// The handle of pixels, a new one each time.
-    package fn add(_ pixels: Image<Rgba8>) -> ImageHandle => table.add(pixels)
+    /// The handle of pixels, a new one each time, which are kept.
+    package fn add(_ pixels: Image<Rgba8>) -> ImageHandle {
+        let handle = table.add(pixels)
+        owned.insert(handle.id)
+        return handle
+    }
+
+    // ---- What SVGs draw ------------------------------------------------------
+
+    /// How many files have been looked for.
+    package var filesRead: Int => files.count
+
+    /// The bytes of a file an SVG names, read the first time it is asked for;
+    /// none where there is none to read.
+    package fn file(_ name: String, _ read: () -> U8[]?) -> U8[]? {
+        filesNamed += 1
+        if let known = files[name] {
+            return known
+        }
+
+        let bytes = read()
+        files.insert(bytes, forKey: name)
+        return bytes
+    }
+
+    /// What drawing an SVG comes to, made the first time.
+    package fn recording(_ key: SvgRecordingKey, _ make: () -> DrawList) -> DrawList {
+        if var known = recordings[key] {
+            known.page = pagesWritten
+            recordings[key] = known
+            return known.list
+        }
+
+        let before = filesNamed
+        let list = make()
+        hold(list)
+        recordings[key] = SvgRecording(list: list, hasFiles: filesNamed > before, page: pagesWritten)
+        return list
+    }
+
+    /// The pixels of a list that is kept to be drawn later are not let go of
+    /// before `release(_:)`.
+    package fn hold(_ list: DrawList) {
+        for index in 0..<list.imageCount {
+            let handle = list.image(at: index)
+            if isPassing(handle) {
+                held[handle.id] = (held[handle.id] ?? 0) + 1
+            }
+        }
+    }
+
+    /// A list held is kept no more: its pixels go after the page being drawn,
+    /// which may have them.
+    package fn release(_ list: DrawList) {
+        for index in 0..<list.imageCount {
+            let handle = list.image(at: index)
+            guard let count = held[handle.id] else {
+                continue
+            }
+
+            held[handle.id] = count > 1 ? count - 1 : none
+            if count == 1 {
+                loose.append(handle)
+            }
+        }
+    }
+
+    /// A page has been written: what nothing draws any more goes.
+    package fn written(_ page: PageSnapshot) {
+        for layer in page.layers {
+            for index in 0..<layer.list.imageCount {
+                let handle = layer.list.image(at: index)
+                if isPassing(handle) && held[handle.id] == none {
+                    loose.append(handle)
+                }
+            }
+        }
+
+        var ended: SvgRecordingKey[] = []
+        for (key, recording) in recordings {
+            if !recording.hasFiles && recording.page < pagesWritten {
+                ended.append(key)
+            }
+        }
+
+        for key in ended {
+            if let recording = recordings.remove(key) {
+                release(recording.list)
+            }
+        }
+
+        for handle in loose {
+            if held[handle.id] == none {
+                table.remove(handle)
+            }
+        }
+
+        loose = []
+        pagesWritten += 1
+    }
+
+    fn isPassing(_ handle: ImageHandle) -> Bool => (handle.id & DocumentImages.versionBit) == 0 && !owned.contains(handle.id)
+
+    // ---- Versions ------------------------------------------------------------
 
     /// The version's handle, the same whenever it is asked for.
     package fn handle(for version: ImageVersion) -> ImageHandle {
@@ -53,4 +175,19 @@ package final class DocumentImages: ImageResolver {
     }
 
     public fn encoded(for handle: ImageHandle) -> U8[]? => versions[handle.id]?.encoded ?? table.encoded(for: handle)
+}
+
+extension DocumentImages: Debug {
+    /// How many pixels and versions it has.
+    public fn debugDescription() -> String {
+        return "DocumentImages(\(table.count) images, \(versions.count) versions)"
+    }
+}
+
+// An SVG as it was drawn: whether it names files, and the page it was last
+// drawn on, as many as were written before it.
+struct SvgRecording {
+    let list: DrawList
+    let hasFiles: Bool
+    var page: Int
 }

@@ -10,6 +10,7 @@ import Sable.IO
 import Sable.Testing
 import Sable.Text
 import Pdf
+import Pdf.Canvas
 import Pdf.Cos
 import Pdf.Layout as Layout
 import Pdf.Svg
@@ -246,4 +247,117 @@ fn aCachedLayerKeepsTheFontsOfItsSvg() {
     Settings.enableCaching = caching
     expect(kept.0 == drawn.0)
     expect(kept.1 == drawn.1 && kept.1.count >= 2, "\(kept.1) \(drawn.1)")
+}
+
+// ---- Pictures within ----------------------------------------------------------
+
+fn picture(_ shade: Int) -> U8[] => Png.encode(Image(width: 2, height: 2, fill: Rgba8(r: shade as U8, g: 0, b: 0)))
+
+// The widths of the images the document's pages draw.
+fn widths(_ document: Document) -> Int[] {
+    let file = try! CosDocument.parse(try! document.generatePdf())
+    var found: Int[] = []
+    for page in file.pages {
+        if let objects = page.resources?.dictionary(.XObject, resolver: file) {
+            for index in 0..<objects.count {
+                found.append(objects.stream(objects.key(at: index), resolver: file)!.dictionary.int(CosName("Width"))!)
+            }
+        }
+    }
+
+    return found
+}
+
+// Each page has a picture of its own, whose pixels go with it (#114).
+@test(collection: "settings", arguments: [true, false])
+fn thePixelsOfAPageGoWithIt(_ isCached: Bool) {
+    let caching = Settings.enableCaching
+    Settings.enableCaching = isCached
+    var images: DocumentImages? = none
+    let document = Document.create { container in
+        images = container.images
+        for shade in 1...6 {
+            container.page { page in
+                page.size(60, 40)
+                page.content().svg(svg("viewBox='0 0 60 40'", "<image href='data:image/png;base64,\(Base64.encode(picture(shade * 20)))' width='30' height='30'/>"))
+            }
+        }
+    }
+
+    expect(PdfInspector(bytes: try! document.generatePdf()).pages.allSatisfy { $0.imageNames.count == 1 })
+    // The last page's at most.
+    expect(images!.table.count <= 1, "\(images!.table.count)")
+    Settings.enableCaching = caching
+}
+
+// The second is of another size, and the last of another SVG (#128).
+@test(collection: "settings", arguments: [true, false])
+fn aFileAnSvgNamesIsReadOnce(_ isCached: Bool) {
+    let caching = Settings.enableCaching
+    Settings.enableCaching = isCached
+    fn mark(_ width: Int) -> String => svg("viewBox='0 0 60 40'", "<image href='tests/golden/two-pages_0.png' width='\(width)' height='30'/>")
+    let shared = try! SvgImage.fromText(mark(30))
+    var images: DocumentImages? = none
+    let document = Document.create { container in
+        images = container.images
+        for index in 0..<5 {
+            container.page { page in
+                page.size(60, index == 1 ? 50 : 40)
+                if index == 4 {
+                    page.content().svg(mark(20))
+                } else if index != 2 {
+                    page.content().svg(shared)
+                }
+            }
+        }
+    }
+
+    expect(widths(document).count == 4 && images!.filesRead == 1 && images!.table.count == 1)
+    Settings.enableCaching = caching
+}
+
+// An address in an SVG is from where the SVG is (#130).
+@test
+fn aPictureBesideTheSvgIsFound() {
+    let directory = try! Temp.directory()
+    let inside = directory.path.appending("pictures")
+    try! Directory.create(inside)
+    try! File.writeBytes(inside.appending("dot.png"), picture(200))
+    let file = directory.path.appending("logo.svg")
+    try! File.writeBytes(file, svg("viewBox='0 0 60 40'", "<image href='pictures/dot.png' width='30' height='30'/><image href='../dot.png' width='30' height='30'/>").utf8.toArray())
+    let document = Document.create { container in
+        container.page { page in
+            page.size(60, 40)
+            page.content().svg("\(file)")
+        }
+    }
+
+    expect(widths(document) == [2])
+    try! directory.remove()
+}
+
+// What can only be pixels has as many as its place on the page asks for,
+// whatever the SVG says of its own size (#127).
+@test
+fn aFilterIsAtTheResolutionOfThePage() {
+    fn blurred(_ side: Int, scale: F32 = 1) -> Int {
+        let text = "<svg xmlns='http://www.w3.org/2000/svg' width='\(side)' height='\(side)' viewBox='0 0 60 60'><filter id='f' x='0' y='0' width='1' height='1'><feGaussianBlur stdDeviation='2'/></filter><rect width='60' height='60' filter='url(#f)'/></svg>"
+        let found = widths(.create { container in
+            container.page { page in
+                page.size(200, 200)
+                page.content().scale(scale).width(60).height(60).svg(text)
+            }
+        })
+
+        require(found.count == 1, "\(side): \(found)")
+        return found[0]
+    }
+
+    let expected = blurred(60)
+    expect((expected - 240).abs() <= 2, "\(expected)")
+    for side in [6, 600, 6000] {
+        expect((blurred(side) - expected).abs() <= 2, "\(side): \(blurred(side))")
+    }
+
+    expect((blurred(60, scale: 3) - 3 * expected).abs() <= 3)
 }

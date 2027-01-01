@@ -209,9 +209,10 @@ public final class StructureTree {
         return first
     }
 
-    // Whether each element is named by an attribute of another.
+    // Whether each element has an identifier: a note, which is to have one
+    // (ISO 14289-1 7.9), and what an attribute of another names.
     fn identified() -> Bool[] {
-        var named = Bool[](repeating: false, count: nodes.count)
+        var named = nodes.map { $0.type == .Note }
         for node in nodes {
             for attribute in node.attributes {
                 if case .NodeIds(let ids) = attribute.value {
@@ -282,7 +283,7 @@ public final class StructureTree {
     // The attributes, those of one owner together (14.7.5).
     fn attributes(of node: SemanticTreeNode) -> CosObject? {
         var lists = CosArray()
-        for owner in [AttributeOwner.Layout, .Table] {
+        for owner in [AttributeOwner.Layout, .List, .Table] {
             var list = CosDictionary()
             list.set(CosName("O"), .name(owner.name))
             for attribute in node.attributes {

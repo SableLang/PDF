@@ -1,0 +1,141 @@
+module Pdf.Operations
+
+import Pdf.Cos
+import Sable.Collections.{ Set }
+
+// The optional content groups that came with pages of another document (ISO
+// 32000-2 8.11): every group of a document is in its `/OCProperties`
+// (8.11.4.2), and whether one is shown is in the configuration there, not in
+// the group.
+enum OptionalContent {
+    static let properties = CosName("OCProperties")
+    static let groups = CosName("OCGs")
+    static let configuration = CosName("D")
+    static let on = CosName("ON")
+    static let off = CosName("OFF")
+    static let order = CosName("Order")
+    static let automatic = CosName("AS")
+    static let baseState = CosName("BaseState")
+
+    // The groups the importer has copied put in the target's properties, each
+    // shown or hidden by default as it was. Called once for an importer.
+    static fn take(from importer: ObjectImporter, into target: inout CosDocument) {
+        let source = importer.source
+        let theirs = source.catalog?.dictionary(properties, resolver: source)
+        let found = copied(importer, theirs)
+        guard !found.isEmpty, let root = target.trailer.get(.Root)?.referenceValue, var catalog = target.catalog else {
+            return
+        }
+
+        let given = theirs?.dictionary(configuration, resolver: source) ?? CosDictionary()
+        let known = catalog.dictionary(properties, resolver: target)
+        var ours = known ?? CosDictionary()
+        var settings = ours.dictionary(configuration, resolver: target) ?? CosDictionary()
+        append(found.map { $0.copy }, to: groups, of: &ours, target)
+        if known == none {
+            // A configuration has a name under PDF/A (ISO 19005-2 6.9).
+            settings.set(CosName("Name"), .String(given.string(CosName("Name"), resolver: source) ?? .text("Default")))
+        }
+
+        // One that lists its groups lists them all (ISO 19005-2 6.9).
+        if settings.contains(order) || (known == none && given.contains(order)) {
+            append(found.map { $0.copy }, to: order, of: &settings, target)
+        }
+
+        let isHidden = settings.name(baseState, resolver: target) == off
+        let hidden = OptionalContent.hidden(given, source)
+        for state in [on, off] {
+            let others = found.filter { hidden($0.original) == (state == off) && isHidden != (state == off) }
+            append(others.map { $0.copy }, to: state, of: &settings, target)
+        }
+
+        takeAutomatic(given, importer, found.map { $0.original }, into: &settings, target)
+        ours.set(configuration, .Dictionary(settings))
+        catalog.set(properties, .Dictionary(ours))
+        target.set(.Dictionary(catalog), at: root)
+    }
+
+    // The groups copied: those the source lists in its order, then any other.
+    static fn copied(_ importer: ObjectImporter, _ properties: CosDictionary?) -> (original: ObjectReference, copy: ObjectReference)[] {
+        var found: (original: ObjectReference, copy: ObjectReference)[] = []
+        var seen = Set<ObjectReference>()
+        for element in properties?.array(groups, resolver: importer.source)?.elements ?? [] {
+            if let reference = element.referenceValue, let copy = importer.copies[reference], seen.insert(reference) {
+                found.append((original: reference, copy: copy))
+            }
+        }
+
+        var others: (original: ObjectReference, copy: ObjectReference)[] = []
+        for (reference, copy) in importer.copies {
+            if !seen.contains(reference) && importer.source.objects[reference]?.dictionaryValue?.name(.Type, resolver: importer.source) == CosName("OCG") {
+                others.append((original: reference, copy: copy))
+            }
+        }
+
+        found.append(contentsOf: others.sorted { $0.copy.number < $1.copy.number })
+        return found
+    }
+
+    // Whether the configuration hides a group (8.11.4.3, Table 99).
+    static fn hidden(_ settings: CosDictionary, _ source: CosDocument) -> (ObjectReference) -> Bool {
+        let isHidden = settings.name(baseState, resolver: source) == off
+        var exceptions = Set<ObjectReference>()
+        for element in settings.array(isHidden ? on : off, resolver: source)?.elements ?? [] {
+            if let reference = element.referenceValue {
+                exceptions.insert(reference)
+            }
+        }
+
+        return { exceptions.contains($0) != isHidden }
+    }
+
+    // What shows or hides the groups by what the document is used for, such
+    // as printing, with the groups that are here.
+    static fn takeAutomatic(_ given: CosDictionary, _ importer: ObjectImporter, _ found: ObjectReference[], into settings: inout CosDictionary, _ target: CosDocument) {
+        var usages = settings.array(automatic, resolver: target) ?? CosArray()
+        let before = usages.count
+        for element in given.array(automatic, resolver: importer.source)?.elements ?? [] {
+            guard let usage = element.resolved(importer.source).dictionaryValue else {
+                continue
+            }
+
+            var kept = CosArray()
+            for group in usage.array(groups, resolver: importer.source)?.elements ?? [] {
+                if let reference = group.referenceValue, found.contains(reference), let copy = importer.copies[reference] {
+                    kept.append(.Reference(copy))
+                }
+            }
+
+            if kept.isEmpty {
+                continue
+            }
+
+            var copy = CosDictionary()
+            for key in [CosName("Event"), CosName("Category")] {
+                if let value = usage.resolved(key, resolver: importer.source) {
+                    copy.set(key, value)
+                }
+            }
+
+            copy.set(groups, .Array(kept))
+            usages.append(.Dictionary(copy))
+        }
+
+        if usages.count > before {
+            settings.set(automatic, .Array(usages))
+        }
+    }
+
+    static fn append(_ references: ObjectReference[], to key: CosName, of dictionary: inout CosDictionary, _ document: CosDocument) {
+        if references.isEmpty && (key == on || key == off) {
+            return
+        }
+
+        var array = dictionary.array(key, resolver: document) ?? CosArray()
+        for reference in references {
+            array.append(.Reference(reference))
+        }
+
+        dictionary.set(key, .Array(array))
+    }
+}

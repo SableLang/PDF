@@ -1,0 +1,27 @@
+module Pdf.Operations
+
+import Pdf.Cos
+
+// The resources the pages of a document inherit, as one object of the output
+// for all that have the same: the one the document has them in, or one made
+// where they are in a node of its page tree.
+struct InheritedResources {
+    private var last: (resources: CosDictionary, object: CosObject)? = none
+
+    // The object of the resources, which are at the reference where they have
+    // one. The importer is that of another document than the target.
+    mutating fn object(_ resources: CosDictionary, _ reference: ObjectReference?, _ importer: ObjectImporter?, in target: inout CosDocument) -> CosObject {
+        if let known = reference {
+            return importer?.copy(.Reference(known), into: &target) ?? .Reference(known)
+        }
+
+        if let before = last, before.resources == resources {
+            return before.object
+        }
+
+        let copy = importer?.copy(.Dictionary(resources), into: &target) ?? .Dictionary(resources)
+        let object = CosObject.Reference(target.add(copy))
+        last = (resources: resources, object: object)
+        return object
+    }
+}

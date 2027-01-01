@@ -114,7 +114,9 @@ public final class RecordingCanvas: DrawingCanvas {
         for index in 0..<layers.count {
             if layers[index].live {
                 layers[index].close()
-                taken.append(LayerSnapshot(zIndex: layers[index].zIndex, list: layers[index].recorder.list, marks: layers[index].marks, images: layers[index].images, fonts: layers[index].fonts))
+                var layer = LayerSnapshot(zIndex: layers[index].zIndex, list: layers[index].recorder.list, marks: layers[index].marks, images: layers[index].images, fonts: layers[index].fonts)
+                layer.document = layers[index].document
+                taken.append(layer)
             }
         }
 
@@ -135,6 +137,8 @@ public final class RecordingCanvas: DrawingCanvas {
             if let fonts = taken.fonts {
                 layers[at].name(fonts)
             }
+
+            layers[at].document = taken.document ?? layers[at].document
 
             layers[at].recorder.append(taken.list)
             layers[at].marks.append(contentsOf: taken.marks)
@@ -335,6 +339,17 @@ public final class RecordingCanvas: DrawingCanvas {
     /// images.
     public fn drawSvg(_ svg: SvgDrawing, size: SizeF) {
         if !(size.width > 0) || !(size.height > 0) {
+            return
+        }
+
+        if let kept = svg.kept {
+            let key = SvgRecordingKey(id: svg.id, width: size.width, height: size.height, scale: svg.options.rasterScale)
+            let list = kept.recording(key) { svg.list(size: size) }
+            let at = drawing()
+            layers[at].document = kept
+            layers[at].name(svg.images)
+            layers[at].name(svg.fonts)
+            layers[at].recorder.append(list)
             return
         }
 
@@ -541,6 +556,9 @@ struct CanvasLayer {
 
     // The table the pixels an SVG drew are in, where there was one.
     var images: ImageTable? = none
+
+    // What keeps those pixels, where they are a document's.
+    var document: DocumentImages? = none
 
     // The table the fonts an SVG's text is in are in, where there was some.
     var fonts: FontTable? = none

@@ -41,3 +41,50 @@ fn aTreeOfNodesIsRead() {
     let tree = NameTree(root, resolver: document)
     expect(tree.names.map { $0.textValue } == ["a", "b", "c", "d"] && tree.value(of: "c") == .text("value of c"))
 }
+
+// A tree in leaves of 64 names, in the order of the names or the other way
+// round.
+fn leaves(_ count: Int, isReversed: Bool) -> CosDictionary {
+    var kids: CosObject[] = []
+    for start in stride(from: 0, to: count, by: 64) {
+        var pairs = CosArray()
+        for index in start..<(start + 64).min(other: count) {
+            pairs.append(.text("n\(1_000_000 + index)"))
+            pairs.append(.Integer(index as I64))
+        }
+
+        var leaf = CosDictionary()
+        leaf.set(CosName("Names"), .Array(pairs))
+        kids.append(.Dictionary(leaf))
+    }
+
+    var root = CosDictionary()
+    root.set(.Kids, .Array(CosArray(isReversed ? kids.reversed().toArray() : kids)))
+    return root
+}
+
+// Read at once in any order (#125): each name put in its place would move
+// those after it, 5 billion moves for these.
+@test
+fn manyNamesAreReadInAnyOrder() {
+    let document = CosDocument()
+    let forward = NameTree(leaves(100_000, isReversed: false), resolver: document)
+    let backward = NameTree(leaves(100_000, isReversed: true), resolver: document)
+    expect(forward.names.count == 100_000 && forward.names == backward.names && forward.values == backward.values)
+    expect(forward.value(of: "n1099999") == .Integer(99_999))
+}
+
+@test
+fn theFirstOfANameIsKept() {
+    var root = CosDictionary()
+    var kids = CosArray()
+    for (name, value) in [("b", 1), ("a", 2), ("b", 3), ("a", 4)] {
+        var leaf = CosDictionary()
+        leaf.set(CosName("Names"), .Array(CosArray([.text(name), .Integer(value as I64)])))
+        kids.append(.Dictionary(leaf))
+    }
+
+    root.set(.Kids, .Array(kids))
+    let tree = NameTree(root, resolver: CosDocument())
+    expect(tree.names.map { $0.textValue } == ["a", "b"] && tree.values == [.Integer(2), .Integer(1)])
+}

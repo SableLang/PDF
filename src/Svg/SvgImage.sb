@@ -11,8 +11,11 @@ import Sable.Text
 /// and on any thread.
 ///
 /// What it refers to is found so: a picture (`<image>`) in a `data:` URL, or
-/// in a file by a relative path, looked for from the current directory and
-/// then from the application's. Nothing is fetched from a network, and an
+/// in a file by a relative path, looked for beside the SVG where that is of a
+/// file, then from the current directory and then from the application's. Its
+/// pixels are in the document as they are: `imageCompressionQuality` and
+/// `imageRasterDpi` are for an `Image`, and make neither less of them nor a
+/// JPEG. Nothing is fetched from a network, and an
 /// absolute path, a `file:` URL or a path that leaves the directory is not
 /// followed: the picture is left out. Text is drawn in the fonts registered
 /// with `FontManager`, and in Lato where it names none of them; that it lacks
@@ -30,7 +33,17 @@ public final class SvgImage: Sendable {
     /// The document parsed.
     package let document: SvgDocument
 
-    init(bytes: U8[]) throws(DocumentError) {
+    /// What tells it from every other.
+    package let id: U64
+
+    /// The folder of its file, where it is of one.
+    package let folder: FilePath?
+
+    static let next = Atomic<U64>(1)
+
+    init(bytes: U8[], folder: FilePath? = none) throws(DocumentError) {
+        id = SvgImage.next.add(1)
+        self.folder = folder
         do {
             document = try .parse(bytes: bytes)
         } catch {
@@ -45,9 +58,10 @@ public final class SvgImage: Sendable {
     }
 
     /// The SVG of a file, looked for from the current directory and then from
-    /// the application's.
+    /// the application's. The pictures it names are looked for beside it first.
     public static fn fromFile(_ path: some PathLike) throws(DocumentError) -> SvgImage {
-        return try SvgImage(bytes: try Image.read(try Image.find("\(path.filePath)")))
+        let file = try Image.find("\(path.filePath)")
+        return try SvgImage(bytes: try Image.read(file), folder: file.parent)
     }
 
     /// Its width over its height, 0 where it has no proportions of its own:

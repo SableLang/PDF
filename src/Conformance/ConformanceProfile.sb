@@ -1,7 +1,7 @@
 module Pdf.Conformance
 
 import Pdf.Interactive.{ EmbeddedFile }
-import Pdf.Tagging.{ SemanticTreeNode, StructureType }
+import Pdf.Tagging.{ ListNumbering, SemanticTreeNode, StructureType }
 
 /// The standards a file claims, and what follows from them: what the writer
 /// adds, what it may not use, and what the document must have.
@@ -95,8 +95,8 @@ public struct ConformanceProfile: Sendable {
     }
 
     /// What is likely wrong in the structure, in the order it is read: how
-    /// its elements are nested in any tagged document, and the levels of its
-    /// headings under PDF/UA.
+    /// its elements are nested in any tagged document, and under PDF/UA the
+    /// levels of its headings and lists that do not say what their labels are.
     ///
     /// ```sable
     /// import Pdf.Tagging
@@ -134,6 +134,10 @@ public struct ConformanceProfile: Sendable {
                 level = next
             }
 
+            if isPdfUa && node.type == .L && ConformanceProfile.isUnnumbered(node) {
+                found.append(.ListWithoutNumbering)
+            }
+
             let children = node.children
             if ConformanceProfile.isCaptioned(node.type) {
                 for (index, child) in children.enumerated() {
@@ -152,6 +156,28 @@ public struct ConformanceProfile: Sendable {
         return found
     }
 
+    // Whether a list has an item with a label and does not say what its labels
+    // are.
+    static fn isUnnumbered(_ list: SemanticTreeNode) -> Bool {
+        if list.attributes.contains(where: { $0.owner == .List && $0.name == ListNumbering.attributeName }) {
+            return false
+        }
+
+        var waiting = list.children
+        while !waiting.isEmpty {
+            let node = waiting.removeLast()
+            if node.type == .Lbl {
+                return true
+            }
+
+            if node.type == .LI || node.type == .NonStruct {
+                waiting.append(contentsOf: node.children)
+            }
+        }
+
+        return false
+    }
+
     static fn isCaptioned(_ type: StructureType) -> Bool {
         return type == .Table || type == .Figure || type == .L
     }
@@ -167,7 +193,7 @@ public struct ConformanceProfile: Sendable {
         let isAllowed = match type {
             case .LI                    => parent == .L
             case .LBody                 => parent == .LI
-            case .Lbl                   => parent == .LI || parent == .TOCI
+            case .Lbl                   => parent == .LI || parent == .TOCI || parent == .Note
             case .TOCI                  => parent == .TOC
             case .THead, .TBody, .TFoot => parent == .Table
             case .TR                    => parent == .Table || parent == .THead || parent == .TBody || parent == .TFoot

@@ -4,13 +4,15 @@ import Pdf.Canvas
 import Pdf.Layout
 import Pdf.Text.{ DocumentFonts }
 import Sable.Drawing.{ SizeF, SvgFontQuery, SvgRenderOptions }
+import Sable.IO.{ FilePath }
+import Sable.Math.Geometry.{ Matrix3x2 }
 
 /// Draws SVGs for the elements: with the document's fonts and images, and
-/// the resolution what can only be pixels is made at.
+/// what can only be pixels at the document's resolution on the page.
 ///
 /// ```sable
 /// let painter = SvgPainter()
-/// assert(painter.options.rasterScale == 4)
+/// assert(painter.options(in: none, scale: 0.5).rasterScale == 2)
 /// ```
 package struct SvgPainter {
     /// The document's fonts.
@@ -21,18 +23,28 @@ package struct SvgPainter {
 
     package init() { }
 
-    /// What the renderer is given.
-    package var options: SvgRenderOptions {
-        get {
-            var options = SvgRenderOptions()
-            let fonts = self.fonts
-            options.resources = { href in SvgResources.read(href) }
-            options.fonts = { query in fonts.font(families: query.families, weight: query.weight, italic: query.italic) }
-            options.fallbackFont = { character, _ in fonts.font(drawing: character) }
-            options.rasterScale = F32(defaults.rasterDpi) / 72
-            options.maxFilterPixels = 1 << 28
-            return options
+    /// What the renderer is given for an SVG of the folder, a unit of which is
+    /// so many points on the page.
+    package fn options(in folder: FilePath?, scale: F32) -> SvgRenderOptions {
+        var options = SvgRenderOptions()
+        let fonts = self.fonts
+        let images = defaults.images
+        options.resources = { href in
+            images.file("\(folder.map { "\($0)" } ?? "")\u{0}\(href)") { SvgResources.read(href, in: folder) }
         }
+
+        options.fonts = { query in fonts.font(families: query.families, weight: query.weight, italic: query.italic) }
+        options.fallbackFont = { character, _ in fonts.font(drawing: character) }
+        options.rasterScale = F32(defaults.rasterDpi) / 72 * (scale.isFinite && scale > 0 ? scale : 1)
+        options.maxFilterPixels = 1 << 28
+        return options
+    }
+
+    // How much the matrix makes of a length, where it makes the most of it.
+    static fn scale(of matrix: Matrix3x2) -> F32 {
+        let across = (matrix.m11 * matrix.m11 + matrix.m12 * matrix.m12).squareRoot()
+        let down = (matrix.m21 * matrix.m21 + matrix.m22 * matrix.m22).squareRoot()
+        return across.max(other: down)
     }
 
     /// Draws the SVG over the space.
@@ -44,7 +56,8 @@ package struct SvgPainter {
         let own = image.viewport(in: space)
         canvas.save()
         canvas.scale(x: space.width / own.width, y: space.height / own.height)
-        canvas.drawSvg(SvgDrawing(image.document, options: options, images: defaults.images.table, fonts: fonts.table), size: SizeF(width: own.width, height: own.height))
+        let options = options(in: image.folder, scale: SvgPainter.scale(of: canvas.matrix))
+        canvas.drawSvg(SvgDrawing(image.document, id: image.id, options: options, kept: defaults.images, fonts: fonts.table), size: SizeF(width: own.width, height: own.height))
         canvas.restore()
     }
 }

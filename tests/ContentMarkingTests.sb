@@ -191,6 +191,8 @@ fn tags() -> (String, (Container) -> Container)[] {
         ("Table", { $0.semanticTable() }),
         ("Span", { $0.semanticSpan("for example") }),
         ("Quote", { $0.semanticQuote() }),
+        ("Note", { $0.semanticNote() }),
+        ("Reference", { $0.semanticReference() }),
         ("Code", { $0.semanticCode() }),
         ("Link", { $0.semanticLink("Home") }),
         ("Figure", { $0.semanticFigure("A chart") }),
@@ -335,5 +337,146 @@ fn whatRepeatsIsAnArtifactAfterItsFirstPage() {
         let second = contentOf(read.pages[1], in: read)
         expect(first.contains("/Figure<</MCID ") && !first.contains("/Pagination"), "\(name): \(first)")
         expect(second.contains("/Artifact<</Type/Pagination>>BDC") && !second.contains("/Figure") && second.contains("/P<</MCID ") && marking(second).loose == 0, "\(name): \(second)")
+    }
+}
+
+// ---- Content composed again ---------------------------------------------------
+
+// Each element of the file with its type and how many pieces of content it
+// has itself.
+fn elements(_ file: CosDocument) -> String[] {
+    var found: String[] = []
+    var waiting = [structure(file).get(CosName("K"))!]
+    while !waiting.isEmpty {
+        guard let element = waiting.removeLast().resolved(file).dictionaryValue, let type = element.name(CosName("S")) else {
+            continue
+        }
+
+        let inside = element.resolved(CosName("K"), resolver: file)
+        let kids = inside?.arrayValue?.elements ?? inside.map { [$0] } ?? []
+        found.append("\(type.text) \(kids.filter { $0.intValue != none }.count)")
+        waiting.append(contentsOf: kids.reversed())
+    }
+
+    return found
+}
+
+struct Inner: DynamicComponent {
+    mutating fn compose(_ context: DynamicContext) -> DynamicComponentComposeResult {
+        let content = context.createElement { $0.semanticHeading1().text("Inner") }
+        return DynamicComponentComposeResult(content: content, hasMoreContent: false)
+    }
+}
+
+// What comes after content composed again is its own element (#126).
+@test(arguments: [true, false])
+fn whatFollowsNestedLazyContentIsItsOwn(_ isDynamic: Bool) {
+    let made = file { content in
+        content.`lazy` { outer in
+            outer.column { column in
+                if isDynamic {
+                    column.item().dynamic(Inner())
+                } else {
+                    column.item().`lazy` { $0.semanticHeading1().text("Inner") }
+                }
+
+                column.item().text("After")
+            }
+        }
+    }
+
+    expect(elements(made) == ["Document 0", "H1 1", "P 1"], "\(elements(made))")
+    expect(marking(contentOf(made.pages[0], in: made)).loose == 0)
+}
+
+struct Headings: DynamicComponent {
+    let count: (Int) -> Int
+
+    mutating fn compose(_ context: DynamicContext) -> DynamicComponentComposeResult {
+        let page = context.pageNumber
+        let wanted = count(page)
+        let content = context.createElement { container in
+            container.column { column in
+                for index in 0..<wanted {
+                    column.item().semanticHeading1().text("Header \(page).\(index)")
+                }
+            }
+        }
+
+        return DynamicComponentComposeResult(content: content, hasMoreContent: false)
+    }
+}
+
+// The copies of a repeated header add nothing to the outline, tagged or not
+// (#120).
+@test
+fn aRepeatedHeaderHasItsHeadingsOnce() {
+    fn outline(isTagged: Bool, _ count: @escaping (Int) -> Int) -> String[] {
+        let document = Document.create { container in
+            container.page { page in
+                page.size(200, 200)
+                page.header().dynamic(Headings(count: count))
+                page.footer().`lazy` { $0.semanticHeading2().text("Footer") }
+                page.content().column { column in
+                    column.item().semanticHeading1().text("Body A")
+                    column.item().pageBreak()
+                    column.item().semanticHeading1().text("Body B")
+                    column.item().pageBreak()
+                    column.item().semanticHeading1().text("Body C")
+                }
+            }
+        }
+
+        document.settings.pdfUaConformance = isTagged ? .PdfUa1 : .None
+        document.metadata.title = "Test"
+        document.metadata.language = "en"
+        return PdfInspector(bytes: try! document.generatePdf()).outline.map { $0.1 }
+    }
+
+    for count in [{ (_: Int) in 1 }, { (page: Int) in page == 1 ? 1 : 3 }] {
+        let tagged = outline(isTagged: true, count)
+        expect(tagged == ["Header 1.0", "Body A", "Footer", "Body B", "Body C"], "\(tagged)")
+        expect(outline(isTagged: false, count) == tagged, "\(outline(isTagged: false, count))")
+    }
+}
+
+// ---- Lists and notes ----------------------------------------------------------
+
+@test
+fn aListSaysHowItIsNumbered() {
+    let made = file { content in
+        content.semanticList(.Decimal).semanticListItem().row { row in
+            row.fixedItem(20).semanticListLabel().text("1.")
+            row.flexItem().semanticListItemBody().text("One")
+        }
+    }
+
+    let list = kid(structure(made).dictionary(CosName("K"), resolver: made)!, in: made).dictionaryValue!
+    let attributes = list.dictionary(CosName("A"), resolver: made)!
+    expect(attributes.name(CosName("O"))?.text == "List" && attributes.name(CosName("ListNumbering"))?.text == "Decimal")
+}
+
+// Each with an identifier of its own (ISO 14289-1 7.9).
+@test
+fn notesAreIdentified() {
+    let made = file { content in
+        content.column { column in
+            column.item().semanticReference().text("1, 2")
+            for number in 1...2 {
+                column.item().semanticNote().row { row in
+                    row.fixedItem(20).semanticListLabel().text("\(number)")
+                    row.flexItem().text("A note")
+                }
+            }
+        }
+    }
+
+    let root = structure(made)
+    let kids = root.dictionary(CosName("K"), resolver: made)!.array(CosName("K"), resolver: made)!.elements
+    expect(kids.map { $0.resolved(made).dictionaryValue!.name(CosName("S"))!.text } == ["Reference", "Note", "Note"])
+    let names = root.dictionary(CosName("IDTree"), resolver: made)!.array(CosName("Names"), resolver: made)!
+    expect(names.count == 4 && names[0] != names[2])
+    for index in 1...2 {
+        expect(names[2 * index - 1] == kids[index] && names[2 * index - 2] == kids[index].resolved(made).dictionaryValue!.get(.ID))
     }
 }

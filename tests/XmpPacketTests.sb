@@ -119,3 +119,29 @@ fn commentsAroundTheRootAreKept() {
     let extended = String.fromUtf8Lossy(try! XmpPacket.extend(text.utf8.toArray(), with: ["<rdf:a/>"]))
     expect(extended == "<!-- <a> -->\n<?p x?>\n<rdf:RDF xmlns:rdf=\"\(rdf)\"><rdf:a/></rdf:RDF>\n<!-- </rdf:RDF> -->\n")
 }
+
+// A packet comes back in UTF-8 as a whole, whatever it was in (#123).
+@test(arguments: ["UTF-16BE", "UTF-16LE", "UTF-16BE without a mark", "ISO-8859-1", "US-ASCII"])
+fn aPacketInAnotherEncodingIsMadeUtf8(_ encoding: String) {
+    let isAscii = encoding == "US-ASCII"
+    let isWide = encoding.hasPrefix("UTF-16")
+    let declared = isWide ? "UTF-16" : encoding
+    let title = isAscii ? "Cafe" : "Café"
+    let text = "<?xml version='1.0' encoding='\(declared)'?><?xpacket begin=''?><rdf:RDF xmlns:rdf='\(rdf)'><rdf:Description><dc:title xmlns:dc='urn:dc'>\(title)</dc:title></rdf:Description></rdf:RDF><?xpacket end='w'?>"
+    var bytes: U8[] = encoding == "UTF-16BE" ? [0xFE, 0xFF] : (encoding == "UTF-16LE" ? [0xFF, 0xFE] : [])
+    for character in text {
+        let code = character.codePoint
+        if !isWide {
+            bytes.append(code as U8)
+        } else if encoding == "UTF-16LE" {
+            bytes.append(contentsOf: [(code & 0xFF) as U8, (code >> 8) as U8])
+        } else {
+            bytes.append(contentsOf: [(code >> 8) as U8, (code & 0xFF) as U8])
+        }
+    }
+
+    let extended = try! XmpPacket.extend(bytes, with: ["<rdf:Description xmlns:a='urn:a'><a:b>né</a:b></rdf:Description>"])
+    expect(value("dc:title", in: extended) == title && value("a:b", in: extended) == "né")
+    let written = try! String.fromUtf8(extended)
+    expect(written.hasPrefix("<?xml version='1.0' encoding='UTF-8'?><?xpacket begin=''?><rdf:RDF") && written.hasSuffix("</rdf:RDF><?xpacket end='w'?>"), written)
+}

@@ -5,6 +5,7 @@ module DocumentConformanceTests
 // same bytes twice; checked by veraPDF where it is installed.
 
 import Sable.Concurrency
+import Sable.Drawing.{ Image, Jpeg, Rgba8 }
 import Sable.IO
 import Sable.Testing
 import Sable.Text
@@ -200,4 +201,34 @@ fn whatLooksWrongIsSaidAndWritten() throws {
     found = []
     _ = try wrong(.None) { found.append($0) }
     expect(found.isEmpty)
+}
+
+// PDF/A-2 has profiles of ICC version 4 at most (#158).
+@test
+fn aProfileLeftOutIsToldOnce() {
+    fn told(_ version: U8) -> ConformanceWarning[] {
+        var profile = U8[](repeating: 0, count: 132)
+        profile[3] = 132
+        profile[8] = version
+        profile.replaceSubrange(16..<20, with: "RGB ".utf8.toArray())
+        profile.replaceSubrange(36..<40, with: "acsp".utf8.toArray())
+        let document = Document.create { container in
+            for shade in 1...2 {
+                container.page { page in
+                    page.size(50, 50)
+                    page.content().image(Jpeg.encode(Image(width: 8, height: 8, fill: Rgba8(r: (shade * 100) as U8, g: 0, b: 0)), iccProfile: profile))
+                }
+            }
+        }
+
+        var found: ConformanceWarning[] = []
+        document.settings.pdfAConformance = .PdfA2B
+        document.settings.onConformanceWarning = { found.append($0) }
+        _ = try! document.generatePdf()
+        return found
+    }
+
+    let found = told(5)
+    expect(found == [.DroppedProfile(reason: "an ICC profile of version 5 was dropped: no later than 4 is allowed")], "\(found)")
+    expect(told(4).isEmpty)
 }

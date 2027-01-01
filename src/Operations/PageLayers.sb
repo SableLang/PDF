@@ -36,6 +36,8 @@ struct PageLayers {
 
                 placed[place.target].append(Placed(form: forms[place.source]!, isOverlay: layer.isOverlay))
             }
+
+            OptionalContent.take(from: importer, into: &document)
         }
 
         for index in 0..<targets.count {
@@ -58,7 +60,8 @@ struct PageLayers {
     }
 
     // The page with what is drawn on it. Its own content is between `q` and
-    // `Q`, so that what it leaves does not reach the layers.
+    // `Q`, as many as balance its own, so that what it leaves does not reach
+    // the layers.
     static fn drawn(_ page: PageView, _ layers: Placed[], isTagged: Bool, in document: inout CosDocument) throws(DocumentOperationError) -> CosDictionary {
         var dictionary = page.dictionary
         // Its own, since another page may have the same.
@@ -112,13 +115,16 @@ struct PageLayers {
 
         resources.set(.XObject, .Dictionary(objects))
         dictionary.set(.Resources, .Dictionary(resources))
-        under.append(utf8: "\nq\n")
+        // Content that cannot be decoded is taken as balanced.
+        let own = (try? FormXObject.joinedContent(of: page, in: document)) ?? []
+        let missing = FormXObject.unbalanced(own)
+        under.append(utf8: "\nq\n" + "q\n".repeated(missing.before))
         var streams: CosObject[] = [.Reference(document.add(.Stream(CosStream(data: under))))]
         if let contents = page.dictionary.get(.Contents) {
             streams.append(contentsOf: contents.resolved(document).arrayValue?.elements ?? [contents])
         }
 
-        var after = "\nQ\n".utf8.toArray()
+        var after = ("\nQ\n" + "Q\n".repeated(missing.after)).utf8.toArray()
         after.append(contentsOf: over)
         streams.append(.Reference(document.add(.Stream(CosStream(data: after)))))
         dictionary.set(.Contents, .Array(CosArray(streams)))

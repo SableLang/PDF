@@ -23,33 +23,51 @@ public struct NameTree: Sendable {
     /// A tree with nothing in it.
     public init() { }
 
-    /// The tree at a node, whatever its shape. A node met twice is read
-    /// once, so a damaged tree ends.
+    /// The tree at a node, whatever its shape and order: of two values of a
+    /// name the first is kept. A node met twice is read once, so a damaged
+    /// tree ends.
     public init(_ root: CosDictionary, resolver: any CosResolver) {
         var seen = Set<ObjectReference>()
-        var waiting = [root]
+        var gathered: (name: CosString, value: CosObject)[] = []
+        // The next on top, so that the nodes are read in their order.
+        var waiting: CosObject[] = [.Dictionary(root)]
         while !waiting.isEmpty {
-            let node = waiting.removeLast()
+            let object = waiting.removeLast()
+            if let reference = object.referenceValue, !seen.insert(reference) {
+                continue
+            }
+
+            guard let node = object.resolved(resolver).dictionaryValue else {
+                continue
+            }
+
             if let pairs = node.array(CosName("Names"), resolver: resolver) {
                 var index = 0
                 while index + 1 < pairs.count {
                     if let name = pairs[index].resolved(resolver).stringValue {
-                        insert(name, pairs[index + 1])
+                        gathered.append((name: name, value: pairs[index + 1]))
                     }
 
                     index += 2
                 }
             }
 
-            for kid in node.array(.Kids, resolver: resolver)?.elements ?? [] {
-                if let reference = kid.referenceValue, !seen.insert(reference) {
-                    continue
-                }
+            waiting.append(contentsOf: (node.array(.Kids, resolver: resolver)?.elements ?? []).reversed())
+        }
 
-                if let child = kid.resolved(resolver).dictionaryValue {
-                    waiting.append(child)
-                }
+        // Sorted once: each put in its place would move those after it.
+        let order = (0..<gathered.count).sorted { a, b in
+            let compared = NameTree.compare(gathered[a].name.bytes, gathered[b].name.bytes)
+            return compared == 0 ? a < b : compared < 0
+        }
+
+        for index in order {
+            if let last = names.last, last.bytes == gathered[index].name.bytes {
+                continue
             }
+
+            names.append(gathered[index].name)
+            values.append(gathered[index].value)
         }
     }
 
@@ -93,8 +111,12 @@ public struct NameTree: Sendable {
 
     /// A value taken away, and given back.
     @discardable
-    public mutating fn remove(_ name: String) -> CosObject? {
-        let (at, isKnown) = find(.text(name))
+    public mutating fn remove(_ name: String) -> CosObject? => remove(.text(name))
+
+    /// A value taken away by its name as it is written, and given back.
+    @discardable
+    public mutating fn remove(_ name: CosString) -> CosObject? {
+        let (at, isKnown) = find(name)
         if !isKnown {
             return none
         }

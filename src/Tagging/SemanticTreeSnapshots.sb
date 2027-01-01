@@ -19,10 +19,11 @@ public final class SemanticTreeSnapshots {
     /// Nothing drawn yet.
     public init() { }
 
-    /// Draws what is composed the `index`th time, its ids given out from
-    /// where they were when that was first drawn. What is drawn after it
-    /// gets ids as if it had not been drawn again. With no manager it is
-    /// only drawn.
+    /// Draws what is composed the `index`th time. Once the tree is complete
+    /// its ids are given out from where they were when it was first drawn, and
+    /// what is drawn after it gets ids as if it had not been drawn again.
+    /// Until then every element is a new one of the tree, with an id of its
+    /// own, and so is one first drawn later. With no manager it is only drawn.
     public fn draw(_ index: Int, _ manager: SemanticTreeManager?, _ content: () -> Void) {
         guard let tree = manager else {
             content()
@@ -30,15 +31,20 @@ public final class SemanticTreeSnapshots {
         }
 
         let before = tree.state
-        if let known = states[index] {
-            tree.restore(known)
-        } else {
-            states[index] = before
+        let known = states[index]
+        if tree.isComplete, let first = known {
+            tree.restore(first)
         }
 
         content()
-        if tree.isComplete || tree.state.lastNodeId < before.lastNodeId {
-            tree.restore(before)
+        if known != none {
+            // Only in the second pass does it have the ids it had: in the
+            // first, content drawn again is other elements.
+            if tree.isComplete {
+                tree.restore(before)
+            }
+        } else if tree.state.lastNodeId > before.lastNodeId {
+            states[index] = before
         }
     }
 }

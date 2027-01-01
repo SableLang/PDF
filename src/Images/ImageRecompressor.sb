@@ -18,7 +18,7 @@ package enum ImageRecompressor {
     /// The image at the size, which is no larger than its own, encoded at the
     /// quality.
     package static fn version(of original: ImageVersion, size: ImageSize, quality: ImageCompressionQuality) throws(ImageError) -> ImageVersion {
-        var pixels = try original.pixels().unpremultiplied()
+        var pixels = try original.passingPixels().unpremultiplied()
         if size != original.size {
             pixels = pixels.resized(to: Size(width: size.width, height: size.height), filter: .Mitchell, space: .Srgb)
         }

@@ -39,6 +39,10 @@ public struct PageView: Sendable {
     /// Its resources (7.8.3), or none.
     public let resources: CosDictionary?
 
+    /// The object its resources are, where the page or the node it has them
+    /// from names one: pages that share their resources share it.
+    public let resourcesReference: ObjectReference?
+
     /// Its media box (7.7.3.3), or US Letter where it has none.
     public let mediaBox: CosArray
 
@@ -49,10 +53,11 @@ public struct PageView: Sendable {
     public let rotate: Int
 
     /// The page of these attributes.
-    public init(reference: ObjectReference?, dictionary: CosDictionary, resources: CosDictionary?, mediaBox: CosArray, cropBox: CosArray?, rotate: Int) {
+    public init(reference: ObjectReference?, dictionary: CosDictionary, resources: CosDictionary?, resourcesReference: ObjectReference? = none, mediaBox: CosArray, cropBox: CosArray?, rotate: Int) {
         self.reference = reference
         self.dictionary = dictionary
         self.resources = resources
+        self.resourcesReference = resourcesReference
         self.mediaBox = mediaBox
         self.cropBox = cropBox
         self.rotate = rotate

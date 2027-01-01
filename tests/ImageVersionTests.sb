@@ -123,3 +123,13 @@ fn aProfileGoesWithACopyItFits() {
     let cmyk = try! ImageVersion(Jpeg.encode(picture(16, 16), iccProfile: profile("CMYK")))
     expect(try! ImageRecompressor.version(of: cmyk, size: cmyk.size, quality: .Low).iccProfile.isEmpty)
 }
+
+// A photograph's pixels are many times its file (#157).
+@test
+fn aCopyLeavesTheOriginalWithoutPixels() {
+    let original = try! ImageVersion(Jpeg.encode(picture(40, 40)))
+    _ = try! ImageRecompressor.version(of: original, size: ImageSize(width: 10, height: 10), quality: .High)
+    expect(!original.holdsPixels)
+    let kept = try! original.pixels()
+    expect(original.holdsPixels && (try! original.passingPixels()) == kept)
+}

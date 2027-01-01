@@ -5,7 +5,7 @@ module DocumentImagesTests
 
 import Sable.Testing
 import Sable.Drawing
-import Anbu.Draw.{ ImageHandle }
+import Anbu.Draw.{ DrawRecorder, ImageHandle }
 import Pdf.Canvas
 import Pdf.Images
 
@@ -34,4 +34,45 @@ fn aVersionThatDoesNotDecodeHasNoPixels() {
     let images = DocumentImages()
     let handle = images.handle(for: try! ImageVersion(Qoi.encode(Image(width: 60, height: 60) { x, y in Rgba8(r: x as U8, g: y as U8, b: 0) })[0..<40].toArray()))
     expect(handle.width == 60 && images.image(for: handle) == none)
+}
+
+@test
+fn pixelsHeldStayUntilTheyAreReleased() {
+    let images = DocumentImages()
+    var recorder = DrawRecorder()
+    recorder.images = images.table
+    recorder.drawImage(dot, in: RectF(x: 0, y: 0, width: 2, height: 2), filter: .Nearest)
+    let own = images.add(dot)
+    recorder.drawImage(own, in: RectF(x: 0, y: 0, width: 2, height: 2))
+    let list = recorder.list
+    let page = PageSnapshot(layers: [LayerSnapshot(zIndex: 0, list: list)])
+    images.hold(list)
+    images.hold(list)
+    images.release(list)
+    images.written(page)
+    expect(images.table.count == 2)
+    images.release(list)
+    // The page that is being drawn may have them.
+    expect(images.table.count == 2)
+    images.written(page)
+    expect(images.table.count == 1 && images.table.contains(own))
+}
+
+@test
+fn aFileIsReadOnce() {
+    let images = DocumentImages()
+    var reads = 0
+    for _ in 0..<3 {
+        expect(images.file("a") {
+            reads += 1
+            return [1]
+        }! == [1])
+
+        expect(images.file("b") {
+            reads += 1
+            return none
+        } == none)
+    }
+
+    expect(reads == 2 && images.filesRead == 2)
 }

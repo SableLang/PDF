@@ -1,0 +1,43 @@
+module Pdf.Tagging
+
+/// What the labels of a list's items are (ISO 32000-1 14.8.5.5), which
+/// PDF/UA asks to be said of a list that has labels (ISO 14289-1 7.6).
+///
+/// ```sable
+/// assert(ListNumbering.Decimal.attribute == SemanticAttribute(.List, "ListNumbering", .Name("Decimal")))
+/// ```
+@derive(Equatable, Hashable, Debug)
+public enum ListNumbering {
+    /// No labels, or labels that are in no order.
+    None
+
+    /// A filled circle.
+    Disc
+
+    /// An open circle.
+    Circle
+
+    /// A filled square.
+    Square
+
+    /// 1, 2, 3.
+    Decimal
+
+    /// I, II, III.
+    UpperRoman
+
+    /// i, ii, iii.
+    LowerRoman
+
+    /// A, B, C.
+    UpperAlpha
+
+    /// a, b, c.
+    LowerAlpha
+
+    /// The name of the attribute.
+    package static let attributeName = "ListNumbering"
+
+    /// The attribute of a list that says so.
+    public var attribute: SemanticAttribute => SemanticAttribute(.List, ListNumbering.attributeName, .Name("\(self)"))
+}

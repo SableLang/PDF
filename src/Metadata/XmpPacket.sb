@@ -91,7 +91,9 @@ public enum XmpPacket {
     /// (#3, row 29).
     ///
     /// What is around the root element, the padding among it, stays as it is;
-    /// a line ending within it becomes a line feed, as XML reads it.
+    /// a line ending within it becomes a line feed, as XML reads it. A packet
+    /// in UTF-16, ISO-8859-1 or US-ASCII comes back in UTF-8 as a whole, its
+    /// XML declaration saying so.
     ///
     /// ```sable
     /// import Sable.Text
@@ -140,11 +142,70 @@ public enum XmpPacket {
             throw .InvalidContent(error.description())
         }
 
-        let (head, tail) = surroundings(packet)
-        var bytes = packet[0..<head].toArray()
+        let given = inUtf8(packet, declared: document.encoding)
+        let (head, tail) = surroundings(given)
+        var bytes = given[0..<head].toArray()
         bytes.append(utf8: printed)
-        bytes.append(contentsOf: packet[tail...])
+        bytes.append(contentsOf: given[tail...])
         return bytes
+    }
+
+    // The packet, which has been read as XML, in UTF-8 whatever it was in:
+    // told as XML is (XML 1.0 Appendix F), by a byte order mark or the zeros
+    // around the first `<`, and otherwise by what it declares.
+    static fn inUtf8(_ packet: U8[], declared: String) -> U8[] {
+        var text = ""
+        let first = packet.prefix(2).toArray()
+        if first == [0xFE, 0xFF] || first == [0, 0x3C] {
+            text = .fromUtf16Lossy(units(packet, skip: first[0] == 0xFE ? 2 : 0, isBigEndian: true))
+        } else if first == [0xFF, 0xFE] || first == [0x3C, 0] {
+            text = .fromUtf16Lossy(units(packet, skip: first[0] == 0xFF ? 2 : 0, isBigEndian: false))
+        } else {
+            match declared.lowercased() {
+                case "iso-8859-1", "iso_8859-1", "latin1" => {
+                    for byte in packet {
+                        text += "\(byte as Char)"
+                    }
+                }
+                case "us-ascii", "ascii" => text = .fromUtf8Lossy(packet)
+                default                  => return packet
+            }
+        }
+
+        return declaredUtf8(text).utf8.toArray()
+    }
+
+    static fn units(_ bytes: U8[], skip: Int, isBigEndian: Bool) -> U16[] {
+        var units: U16[] = []
+        var at = skip
+        while at + 1 < bytes.count {
+            let high = bytes[isBigEndian ? at : at + 1]
+            let low = bytes[isBigEndian ? at + 1 : at]
+            units.append((U16(high) << 8) | U16(low))
+            at += 2
+        }
+
+        return units
+    }
+
+    // The text with UTF-8 as the encoding its declaration names, where it has
+    // one and it names any.
+    static fn declaredUtf8(_ text: String) -> String {
+        guard text.hasPrefix("<?xml"), let end = text.firstIndex(of: "?>"), let word = text[..<end].firstIndex(of: "encoding") else {
+            return text
+        }
+
+        let rest = text[word..<end]
+        guard let open = rest.firstIndex(where: { $0 == '"' || $0 == '\'' }) else {
+            return text
+        }
+
+        let start = text.index(after: open)
+        guard let close = text[start..<end].firstIndex(where: { $0 == text[open] }) else {
+            return text
+        }
+
+        return "\(text[..<start])UTF-8\(text[close...])"
     }
 
     // The element's schemas moved into the packet's list, where both have

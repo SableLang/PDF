@@ -625,3 +625,106 @@ fn valuesPastTheUsualLimitsAreCopied() {
     expect(page.get(CosName("Stamp")) == .Integer(20200101120000))
     expect(page.get(CosName(name)) == .Integer(1))
 }
+
+// ---- What pages share --------------------------------------------------------
+
+@test
+fn resourcesPagesInheritAreOneObject() {
+    let named = file(101, 3, objects: object(20, "<</Font<</F0 21 0 R>>>>") + object(21, "<</Type/Font/BaseFont/Test>>"), node: "/Resources 20 0 R")
+    let direct = file(201, 3, objects: object(21, "<</Type/Font/BaseFont/Test>>"), node: "/Resources<</Font<</F0 21 0 R>>>>")
+    for source in [named, direct] {
+        for output in [parsed(DocumentOperation.load(data: source).takePages("3,1")), parsed(DocumentOperation.load(data: file()).takePages("1").merge(data: source))] {
+            let pages = output.pages.suffix(2).toArray()
+            let first = pages[0].dictionary.get(.Resources)?.referenceValue
+            expect(first != none && first == pages[1].dictionary.get(.Resources)?.referenceValue)
+            expect(pages[1].resources?.dictionary(.Font, resolver: output)?.dictionary(CosName("F0"), resolver: output)?.name(CosName("BaseFont")) == CosName("Test"))
+        }
+    }
+}
+
+// ---- Layers over content that is not balanced ---------------------------------
+
+@test
+fn aLayerIsInItsPlaceWhateverThePageLeaves() {
+    // The matrix the layer is drawn under.
+    fn place(_ text: String) -> F32[] {
+        let target = file(100, 1, page: "/Contents 20 0 R", objects: stream(20, text))
+        let output = parsed(try! DocumentOperation.load(data: target).overlayFile(LayerConfiguration(data: file(50, 1))))
+        var parser = ContentParser()
+        var matrix = Matrix3x2.identity
+        var saved: Matrix3x2[] = []
+        for operation in try! parser.parse(try! FormXObject.joinedContent(of: output.pages[0], in: output)) {
+            match operation.operatorName {
+                case "q" => saved.append(matrix)
+                case "Q" => {
+                    require(!saved.isEmpty, text)
+                    matrix = saved.removeLast()
+                }
+                case "cm" => {
+                    let n = operation.operands.map { F32($0.numberValue ?? 0) }
+                    matrix = Matrix3x2(n[0], n[1], n[2], n[3], n[4], n[5]) * matrix
+                }
+                case "Do" => {
+                    let corner = matrix.transformPosition(Vector2(0, 0))
+                    let other = matrix.transformPosition(Vector2(50, 100))
+                    return [corner.x, corner.y, other.x, other.y]
+                }
+                default => { }
+            }
+        }
+
+        return []
+    }
+
+    for text in ["2 0 0 2 0 0 cm 1 g", "2 0 0 2 0 0 cm q 1 g", "Q 2 0 0 2 0 0 cm 1 g", "Q Q 2 0 0 2 0 0 cm q q 1 g"] {
+        expect(place(text) == [25, 0, 75, 100], "\(text): \(place(text))")
+    }
+}
+
+// ---- Optional content ---------------------------------------------------------
+
+// The names of the document's groups, a hidden one in brackets.
+fn groups(_ document: CosDocument) -> String[] {
+    let properties = document.catalog!.dictionary(CosName("OCProperties"), resolver: document)
+    let settings = properties?.dictionary(CosName("D"), resolver: document)
+    let isHidden = settings?.name(CosName("BaseState"), resolver: document) == CosName("OFF")
+    let others = settings?.array(CosName(isHidden ? "ON" : "OFF"), resolver: document)?.elements ?? []
+    return (properties?.array(CosName("OCGs"), resolver: document)?.elements ?? []).map { group in
+        let name = group.resolved(document).dictionaryValue!.string(CosName("Name"))!.textValue
+        return others.contains(group) != isHidden ? "[\(name)]" : name
+    }
+}
+
+@test
+fn groupsOfOtherFilesStayHiddenOrShown() {
+    fn layered(_ width: Int, _ names: (String, String), _ settings: String) -> U8[] {
+        return file(width, 1, page: "/Contents 20 0 R/Resources<</Properties<</P0 21 0 R/P1 22 0 R>>>>", catalog: "/OCProperties<</OCGs[21 0 R 22 0 R 23 0 R]/D<<\(settings)>>>>", objects: stream(20, "/OC /P0 BDC 0 0 9 9 re f EMC /OC /P1 BDC EMC") + object(21, "<</Type/OCG/Name(\(names.0))>>") + object(22, "<</Type/OCG/Name(\(names.1))>>") + object(23, "<</Type/OCG/Name(elsewhere)>>"))
+    }
+
+    let plain = file(101, 1)
+    let off = layered(201, ("draft", "note"), "/OFF[21 0 R]/Order[21 0 R 22 0 R 23 0 R]/AS[<</Event/Print/Category[/Print]/OCGs[21 0 R 23 0 R]>>]")
+    let base = layered(301, ("own", "other"), "/BaseState/OFF/ON[22 0 R 23 0 R]/Order[21 0 R 22 0 R 23 0 R]")
+    fn both(_ target: U8[], _ source: U8[]) -> CosDocument[] {
+        return [parsed(DocumentOperation.load(data: target).merge(data: source)), parsed(try! DocumentOperation.load(data: target).overlayFile(LayerConfiguration(data: source)))]
+    }
+
+    for output in both(plain, off) {
+        expect(groups(output) == ["[draft]", "note"], "\(groups(output))")
+        let settings = output.catalog!.dictionary(CosName("OCProperties"), resolver: output)!.dictionary(CosName("D"), resolver: output)!
+        expect(settings.string(CosName("Name"))?.textValue == "Default" && settings.array(CosName("Order"))?.count == 2)
+        expect(settings.array(CosName("AS"))?[0].dictionaryValue?.array(CosName("OCGs"))?.count == 1)
+    }
+
+    for output in both(base, off) {
+        expect(groups(output) == ["[own]", "other", "elsewhere", "[draft]", "note"], "\(groups(output))")
+        expect(output.catalog!.dictionary(CosName("OCProperties"), resolver: output)!.dictionary(CosName("D"), resolver: output)!.array(CosName("Order"))?.count == 5)
+    }
+
+    for output in both(off, base) {
+        expect(groups(output) == ["[draft]", "note", "elsewhere", "[own]", "other"], "\(groups(output))")
+    }
+
+    for output in both(plain, plain) {
+        expect(!output.catalog!.contains(CosName("OCProperties")))
+    }
+}
