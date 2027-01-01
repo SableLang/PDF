@@ -46,7 +46,7 @@ fn theExtentReachesThreeSigmas() {
     expect(shadow.isBlurred)
     expect(shadow.extent == RectF(x: -9, y: -9, width: 28, height: 28))
     let (width, height) = shadow.pixelSize(dpi: 288)
-    expect(width == 112 && height == 112)
+    expect(width == 60 && height == 60)
 }
 
 @test
@@ -95,4 +95,57 @@ fn theBlurOfASigmaIsTheInverseOfTheSigmaOfABlur() {
     // Below the half unit every blur has: the least blur there is.
     let least = BoxShadow.blur(forSigma: 0.1)
     expect(least > 0 && BoxShadow.shadowSigma(blur: least) == 0.5)
+}
+
+@test
+fn aWideBlurHasFewPixelsAndALargeShadowNoMoreThanItMay() {
+    // A0, with the blur of a poster's shadow: 9,500 by 13,500 at 288 dpi.
+    let poster = BoxShadow(box: RectF(x: 0, y: 0, width: 2384, height: 3370), color: .black, blur: 30)
+    let (width, height) = poster.pixelSize(dpi: 288)
+    expect(width < 900 && height < 1300, "\(width) \(height)")
+    // No more than were asked for.
+    let (few, _) = poster.pixelSize(dpi: 6)
+    expect(few == 208, "\(few)")
+    for (w, h) in [(F32(2384), F32(3370)), (1e20, 10), (10, 1e20), (1e20, 1e20), (1e38, 1e38)] {
+        let sharp = BoxShadow(box: RectF(x: 0, y: 0, width: w, height: h), color: .black, blur: 0.1)
+        let (across, down) = sharp.pixelSize(dpi: 288)
+        expect(across >= 1 && across <= BoxShadow.maxPixelsPerSide && down >= 1 && down <= BoxShadow.maxPixelsPerSide)
+        expect(across * down <= BoxShadow.maxPixels + across + down, "\(across) \(down)")
+    }
+
+    let huge = BoxShadow(box: RectF(x: 0, y: 0, width: 3e38, height: 1), color: .black, spread: 3e38, blur: 1)
+    expect(huge.pixelSize(dpi: 72) == (1, 1))
+    expect(huge.coverage(dpi: 72)[0, 0].value == 0)
+}
+
+@test
+fn theCoverageIsTheSameWhereverTheBoxIs() {
+    let shadow = BoxShadow(box: RectF(x: 0, y: 0, width: 20.3, height: 10.7), radii: CornerRadii(all: 3), color: .black, blur: 2)
+    var moved = shadow
+    moved.box = RectF(x: 311.7, y: 97.1, width: 20.3, height: 10.7)
+    moved.offsetX = 0.3
+    expect(shadow.coverage(dpi: 144) == moved.coverage(dpi: 144))
+}
+
+@test
+fn fewerPixelsLookTheSame() {
+    // A blur with six pixels to its sigma, and with twice as many.
+    let shadow = BoxShadow(box: RectF(x: 0, y: 0, width: 60, height: 40), radii: CornerRadii(all: 6), color: .black, blur: 10)
+    let few = shadow.coverage(dpi: 288)
+    var fine = Canvas(width: few.width * 4, height: few.height * 4)
+    let e = shadow.extent
+    let scale = Vector2(F32(fine.image.width) / e.width, F32(fine.image.height) / e.height)
+    fine.transform = Matrix3x2(translation: Vector2(-e.x, -e.y)) * Matrix3x2(scale: scale)
+    fine.fill(shadow.path, with: .Solid(.white))
+    let blurred = fine.image.gaussianBlurred(sigma: BoxShadow.shadowSigma(blur: 10) * scale.x, space: .Srgb)
+    var furthest = 0
+    for y in 0..<few.height {
+        for x in 0..<few.width {
+            let here = Int(few[x, y].value)
+            let there = (Int(blurred[x * 4 + 1, y * 4 + 1].a) + Int(blurred[x * 4 + 2, y * 4 + 2].a)) / 2
+            furthest = furthest.max(other: (here - there).abs())
+        }
+    }
+
+    expect(furthest <= 3, "\(furthest) levels")
 }

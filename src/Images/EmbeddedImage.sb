@@ -95,10 +95,15 @@ public struct EmbeddedImage: Sendable {
     /// the name the caller's resources give `resource`: `q`, the matrix,
     /// `Do`, `Q`. A turned or mirrored image is drawn inside a `q` with the
     /// orientation about the rectangle concatenated first. An empty or
-    /// non-finite rectangle draws nothing.
+    /// non-finite rectangle draws nothing. One with a soft mask makes the
+    /// content one that uses transparency (`ContentWriter.usesTransparency`).
     public fn draw(on writer: ContentWriter, named name: CosName, in rect: RectF, alpha: F32 = 1) throws(ContentError) {
         if !(rect.width > 0 && rect.height > 0) || !rect.x.isFinite || !rect.y.isFinite || !rect.width.isFinite || !rect.height.isFinite {
             return
+        }
+
+        if softMask != none {
+            writer.usesTransparency = true
         }
 
         if orientation == .Normal {

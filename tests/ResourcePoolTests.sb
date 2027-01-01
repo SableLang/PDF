@@ -56,3 +56,21 @@ fn theOrderIsTheOrderOfFirstUse() {
     expect(first.document.resolve(ObjectReference(number: 3)) == dictionary(2))
     expect(first.document.objects.count == second.document.objects.count)
 }
+
+@test
+fn anObjectLetGoOfIsKnownAgain() {
+    var pool = ResourcePool()
+    let form = CosObject.Stream(CosStream(data: [1, 2, 3]))
+    let given = pool.add(form)
+    pool.document.remove(given)
+    expect(pool.add(form) == given && pool.count == 1)
+    expect(pool.document.resolve(given) == none)
+}
+
+@test
+fn whatCannotBeWrittenIsNotShared() {
+    var pool = ResourcePool()
+    let first = pool.add(.Array(CosArray([.Integer(1), .Real(.nan)])))
+    expect(pool.add(.Array(CosArray([.Integer(2), .Real(.nan)]))) != first)
+    expect(pool.count == 2)
+}

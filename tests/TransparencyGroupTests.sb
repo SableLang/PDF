@@ -21,11 +21,25 @@ fn aPagesGroupBlendsInRgb() {
 
 @test
 fn isolatedAndKnockoutAreWrittenWhenTrue() {
-    let group = TransparencyGroup(colorSpace: CosName("DeviceGray"), isolated: true, knockout: true)
+    let group = TransparencyGroup(colorSpace: .name("DeviceGray"), isolated: true, knockout: true)
     expect(text(group.dictionary) == "<</Type/Group/S/Transparency/CS/DeviceGray/I true/K true>>")
 }
 
 @test
 fn theColourSpaceMayBeLeftOut() {
     expect(text(TransparencyGroup(colorSpace: none).dictionary) == "<</Type/Group/S/Transparency>>")
+}
+
+@test
+fn aGroupIsReadWithItsColourSpaceAsItIs() {
+    var document = CosDocument()
+    let space = document.add(.Array(CosArray([.name("ICCBased"), .Null])))
+    let knockout = document.add(.Boolean(true))
+    var given = TransparencyGroup(colorSpace: .Reference(space)).dictionary
+    given.set(CosName("K"), .Reference(knockout))
+    expect(TransparencyGroup.read(given, resolver: document) == TransparencyGroup(colorSpace: .Reference(space), knockout: true))
+    given.remove(CosName("CS"))
+    expect(TransparencyGroup.read(given, resolver: document)?.colorSpace == none)
+    given.set(CosName("S"), .name("Other"))
+    expect(TransparencyGroup.read(given, resolver: document) == none)
 }

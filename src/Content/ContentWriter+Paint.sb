@@ -62,7 +62,7 @@ extension ContentWriter {
             try concat(gradient.transform)
         }
 
-        try shading(resources.name(for: .Reference(gradient.shading.reference(in: &pool)), as: .Shading))
+        try shading(resources.name(for: .Reference(gradient.shading.reference(in: &pool)), as: .Shading), alpha: gradient.alpha ?? 1)
         try restore()
     }
 
@@ -213,15 +213,12 @@ extension ContentWriter {
     /// assert(writer.usesTransparency)
     /// ```
     public fn drawForm(_ form: ObjectReference, alpha: F32 = 1) throws(ContentError) {
-        endText()
-        let stroke = inEffect.strokeAlpha != inEffect.strokeAlpha ? wanted.stroke.alpha : inEffect.strokeAlpha
-        try useAlpha(fill: ContentWriter.unit(alpha), stroke: stroke)
-        try xobject(resources.name(for: .Reference(form), as: .Form))
+        try xobject(resources.name(for: .Reference(form), as: .Form), alpha: alpha)
     }
 
     /// The shadow (#17 §7): without blur, its path filled with its colour;
-    /// with one, its blurred coverage at the resolution, in dots per inch,
-    /// as the soft mask (`/SMask`, 11.6.5.3) of an image of its colour,
+    /// with one, its blurred coverage (`BoxShadow.coverage(dpi:)`) as the
+    /// soft mask (`/SMask`, 11.6.5.3) of an image of one pixel of its colour,
     /// drawn over its extent. The colour's alpha scales the coverage.
     ///
     /// ```sable
@@ -247,21 +244,16 @@ extension ContentWriter {
         let coverage = shadow.coverage(dpi: dpi)
         let alpha = ContentWriter.unit(shadow.color.a)
         var mask: U8[] = []
-        var colour: U8[] = []
-        let r = ContentWriter.byte(shadow.color.r)
-        let g = ContentWriter.byte(shadow.color.g)
-        let b = ContentWriter.byte(shadow.color.b)
+        mask.reserveCapacity(coverage.width * coverage.height)
         for y in 0..<coverage.height {
             for value in coverage.row(y) {
                 mask.append(alpha >= 1 ? value.value : U8((F32(value.value) * alpha).rounded(.ToNearestOrAwayFromZero)))
-                colour.append(r)
-                colour.append(g)
-                colour.append(b)
             }
         }
 
+        let colour = [ContentWriter.byte(shadow.color.r), ContentWriter.byte(shadow.color.g), ContentWriter.byte(shadow.color.b)]
         let smask = pool.add(.Stream(ContentWriter.image(width: coverage.width, height: coverage.height, space: "DeviceGray", data: mask, smask: none)))
-        let image = pool.add(.Stream(ContentWriter.image(width: coverage.width, height: coverage.height, space: "DeviceRGB", data: colour, smask: smask)))
+        let image = pool.add(.Stream(ContentWriter.image(width: 1, height: 1, space: "DeviceRGB", data: colour, smask: smask)))
         usesTransparency = true
         let before = wanted.fill
         setFillColor(.black)
@@ -324,9 +316,7 @@ extension ContentWriter {
         // Where the stops' alphas differ, they are all in the mask, and what
         // was painted before must leave none of its own (11.3.7.2).
         let alpha = gradient.alpha ?? 1
-        let fillBefore = inEffect.fillAlpha != inEffect.fillAlpha ? wanted.fill.alpha : inEffect.fillAlpha
-        let strokeBefore = inEffect.strokeAlpha != inEffect.strokeAlpha ? wanted.stroke.alpha : inEffect.strokeAlpha
-        try useAlpha(fill: stroking ? fillBefore : alpha, stroke: stroking ? alpha : strokeBefore)
+        try useAlpha(fill: stroking ? knownFillAlpha : alpha, stroke: stroking ? alpha : knownStrokeAlpha)
         if gradient.alpha != none {
             return
         }
@@ -337,7 +327,7 @@ extension ContentWriter {
         }
 
         try group.shading(group.resourceName(for: .Reference(gradient.mask.reference(in: &pool)), as: .Shading))
-        let form = try FormXObject(content: group, bounds: area, group: TransparencyGroup(colorSpace: CosName("DeviceGray"), isolated: true))
+        let form = try FormXObject(content: group, bounds: area, group: TransparencyGroup(colorSpace: .name("DeviceGray"), isolated: true))
         let mask = SoftMask.Luminosity(group: form.reference(in: &pool), backdrop: [0])
         // The mask's ExtGState sets no alpha: the ones in effect stay known.
         let fill = inEffect.fillAlpha

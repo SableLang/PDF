@@ -82,7 +82,7 @@ public struct Shading: Sendable {
     /// assert(shading.domain == [0, 3] && shading.coords == [0, 0, 30, 0])
     /// ```
     public static fn linear(_ gradient: LinearGradient, covering area: RectF, alpha: Bool = false) -> Shading {
-        let base = alpha ? .alphas(gradient.stops) : PdfFunction.gradient(gradient.stops)
+        let base = alpha ? .alphas(gradient.stops) : PdfFunction.gradient(gradient.stops, interpolation: gradient.interpolation)
         let start = gradient.start
         // In F64, where no product of two coordinates is infinite.
         let dx = F64(gradient.end.x) - F64(start.x)
@@ -99,15 +99,16 @@ public struct Shading: Sendable {
 
         // The parameter at each corner of the area, in the gradient's
         // coordinates.
-        var low: F32 = 0
-        var high: F32 = 1
+        var low = F64.infinity
+        var high = -F64.infinity
         for corner in Shading.corners(area, in: gradient.transform) {
-            let t = F32(((F64(corner.x) - F64(start.x)) * dx + (F64(corner.y) - F64(start.y)) * dy) / squared)
+            let t = ((F64(corner.x) - F64(start.x)) * dx + (F64(corner.y) - F64(start.y)) * dy) / squared
             low = low.minimum(t)
             high = high.maximum(t)
         }
 
-        let function = base.spread(gradient.spread, from: Shading.floor(low), to: Shading.ceiling(high))
+        let periods = Shading.periods(from: low, to: high)
+        let function = base.spread(gradient.spread, from: periods.from, to: periods.to)
         let (from, to) = Shading.domain(of: function, base: base)
         if from == 0 && to == 1 {
             return Shading(coords: [start.x, start.y, gradient.end.x, gradient.end.y], function: function, isGray: alpha)
@@ -138,7 +139,7 @@ public struct Shading: Sendable {
     /// assert(shading.shadingType == 3 && shading.coords == [50, 50, 0, 50, 50, 50])
     /// ```
     public static fn radial(_ gradient: RadialGradient, covering area: RectF, alpha: Bool = false) -> Shading {
-        let base = alpha ? .alphas(gradient.stops) : PdfFunction.gradient(gradient.stops)
+        let base = alpha ? .alphas(gradient.stops) : PdfFunction.gradient(gradient.stops, interpolation: gradient.interpolation)
         let focus = gradient.focus
         let center = gradient.center
         let r0 = gradient.focalRadius > 0 ? gradient.focalRadius : 0
@@ -149,30 +150,42 @@ public struct Shading: Sendable {
 
         // The circle at t has its centre t of the way from the focus to the
         // centre and its radius t of the way from r0 to r1, so it holds a
-        // point p once r0 + t(r1 − r0) ≥ |p − focus| + t|centre − focus|.
-        var high: F32 = 1
+        // point p once r0 + t(r1 − r0) ≥ |p − focus| + t|centre − focus|, and
+        // does not while r0 + t(r1 − r0) + t|centre − focus| < |p − focus|.
+        var periods = (from: 0, to: 1)
         if gradient.spread != .Pad {
             let cx = F64(center.x) - F64(focus.x)
             let cy = F64(center.y) - F64(focus.y)
-            let grows = (F64(r1) - F64(r0)) - (cx * cx + cy * cy).squareRoot()
-            if grows > 0 {
-                for corner in Shading.corners(area, in: gradient.transform) {
-                    let px = F64(corner.x) - F64(focus.x)
-                    let py = F64(corner.y) - F64(focus.y)
-                    high = high.maximum(F32(((px * px + py * py).squareRoot() - F64(r0)) / grows))
+            let moves = (cx * cx + cy * cy).squareRoot()
+            let widens = F64(r1) - F64(r0)
+            if widens > moves {
+                let corners = Shading.corners(area, in: gradient.transform)
+                var high: F64 = 0
+                for corner in corners {
+                    high = high.maximum((Shading.distance(from: focus, to: corner) - F64(r0)) / (widens - moves))
                 }
+
+                periods = Shading.periods(from: ((Shading.distance(from: focus, toArea: corners) - F64(r0)) / (widens + moves)).maximum(0), to: high)
             } else {
-                high = F32(PdfFunction.maxPeriods)
+                // Circles that do not hold each other, which cover a cone, or
+                // that shrink, to nothing at the last.
+                periods = (from: 0, to: Shading.conePeriods)
+                if widens < 0 {
+                    periods.to = ((F64(r0) / -widens).floor() as Int).clamped(to: 1...Shading.conePeriods)
+                }
             }
         }
 
-        let function = base.spread(gradient.spread, from: 0, to: Shading.ceiling(high))
-        let (_, to) = Shading.domain(of: function, base: base)
-        if to == 1 {
+        let function = base.spread(gradient.spread, from: periods.from, to: periods.to)
+        let (from, to) = Shading.domain(of: function, base: base)
+        if from == 0 && to == 1 {
             return Shading(coords: [focus.x, focus.y, r0, center.x, center.y, r1], function: function, isGray: alpha)
         }
 
-        let coords = [focus.x, focus.y, r0, focus.x + (center.x - focus.x) * to, focus.y + (center.y - focus.y) * to, r0 + (r1 - r0) * to]
+        let coords = [
+            focus.x + (center.x - focus.x) * from, focus.y + (center.y - focus.y) * from, r0 + (r1 - r0) * from,
+            focus.x + (center.x - focus.x) * to, focus.y + (center.y - focus.y) * to, r0 + (r1 - r0) * to,
+        ]
         if coords.contains(where: { !$0.isFinite }) {
             return Shading(coords: [0, 0, 0, 0, 0, 1], function: Shading.last(base), isGray: alpha)
         }
@@ -180,7 +193,7 @@ public struct Shading: Sendable {
         return Shading(
             coords: coords,
             function: function,
-            domain: [0, to],
+            domain: [from, to],
             isGray: alpha,
         )
     }
@@ -271,25 +284,55 @@ public struct Shading: Sendable {
         return result
     }
 
-    // The whole number below the parameter, within the periods there may be;
-    // 0 for what is not a number, as an area of one gives.
-    static fn floor(_ value: F32) -> Int {
-        if value.isNaN {
-            return 0
-        }
+    // The most periods circles that do not hold each other are repeated over:
+    // how many an area needs has no bound.
+    static let conePeriods = 256
 
-        let bound = F32(PdfFunction.maxPeriods)
-        return value < -bound ? -PdfFunction.maxPeriods : value.floor() as Int
+    // How far apart two points are.
+    static fn distance(from a: PointF, to b: PointF) -> F64 {
+        let x = F64(b.x) - F64(a.x)
+        let y = F64(b.y) - F64(a.y)
+        return (x * x + y * y).squareRoot()
     }
 
-    // The whole number above it, 1 for what is not a number.
-    static fn ceiling(_ value: F32) -> Int {
-        if value.isNaN {
-            return 1
+    // How far the point is from the area of the corners, a parallelogram: 0
+    // within it.
+    static fn distance(from point: PointF, toArea corners: PointF[]) -> F64 {
+        var nearest = F64.infinity
+        var left = false
+        var right = false
+        for index in 0..<corners.count {
+            let a = corners[index]
+            let b = corners[(index + 1) % corners.count]
+            let dx = F64(b.x) - F64(a.x)
+            let dy = F64(b.y) - F64(a.y)
+            let px = F64(point.x) - F64(a.x)
+            let py = F64(point.y) - F64(a.y)
+            let side = dx * py - dy * px
+            left = left || side > 0
+            right = right || side < 0
+            let squared = dx * dx + dy * dy
+            let along = squared > 0 ? ((px * dx + py * dy) / squared).maximum(0).minimum(1) : 0
+            let x = px - dx * along
+            let y = py - dy * along
+            nearest = nearest.minimum((x * x + y * y).squareRoot())
         }
 
-        let bound = F32(PdfFunction.maxPeriods)
-        return value > bound ? PdfFunction.maxPeriods : value.ceiling() as Int
+        return left && right ? nearest : 0
+    }
+
+    // The whole periods that the parameters are in, at least one, and no more
+    // than there may be: the gradient's own where they are no numbers, or past
+    // those an F32 tells apart.
+    static fn periods(from low: F64, to high: F64) -> (from: Int, to: Int) {
+        let furthest: F64 = 8_388_608
+        if !(low >= -furthest && high <= furthest && low <= high) {
+            return (from: 0, to: 1)
+        }
+
+        let from = low.floor() as Int
+        let to = high.ceiling() as Int
+        return (from: from, to: to > from ? to : from + 1)
     }
 
     // A sine or cosine within rounding of 0 or ±1 made it, so that the

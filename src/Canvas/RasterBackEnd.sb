@@ -17,10 +17,11 @@ import Anbu.Draw.{ DrawCommand, DrawList, DrawRecorder, ImageHandle, ImageResolv
 /// | `PushClip` / `PopClip` | `Canvas.save`, `clip` / `restore` |
 /// | `PushTransform` / `PopTransform` | `save`, the matrix composed before the canvas's / `restore` |
 /// | `PushLayer` / `PopLayer` | `Canvas.beginLayer(opacity:blend:)` / `endLayer` |
-/// | `DrawImage` | the pixels `images` resolves, filling the destination with bilinear sampling; drawn at less than half its size on either axis, first resized to its size on the device with Lanczos 3, so that it does not alias |
+/// | `DrawImage` | the pixels `images` resolves, filling the destination as the command's filter samples them, none from outside its source; drawn at less than half its size on either axis, first resized to its size on the device with Lanczos 3, so that it does not alias |
 /// | `DrawShadow` | Anbu's: the shape's coverage blurred by the shadow's sigma (`Pdf.Content.BoxShadow.shadowSigma(blur:)`, #3 row 35) on the device's grid. It shows under its box too (`cutOut: false`) |
 /// | `DrawGlyphs` | Anbu's: each glyph's outline, unhinted, in the font `fonts` gives (handle `n` is `fonts[n - 1]`); a run in a font it does not have is skipped and counted in `skippedGlyphRuns` |
 /// | `PushMarker` / `PopMarker` | nothing: tags and links do not draw |
+/// | any other | nothing: no document records a filter or a backdrop; it is counted in `skippedCommands` |
 ///
 /// The list is drawn after whatever transform the canvas has. The output is
 /// deterministic: the canvas rasterises in F32 and composites in 8-bit
@@ -54,6 +55,18 @@ public final class RasterBackEnd {
     /// How many images were skipped for want of their pixels.
     public private(set) var skippedImages: Int
 
+    /// How many commands were skipped that this back end does not play: what
+    /// a filter's push and pop enclose is drawn without it.
+    public private(set) var skippedCommands: Int
+
+    /// How many bytes the resized images kept for the pages to come have: at
+    /// most `maxResizedBytes`.
+    public private(set) var resizedBytes: Int
+
+    /// The most bytes of resized images that are kept. Those drawn longest ago
+    /// go first, so that a logo on every page is resized once.
+    public static let maxResizedBytes: Int = 64 << 20
+
     // Anbu's back end, given glyph runs and shadows one at a time through
     // `scratch`, a recorder emptied before each.
     var software: SoftwareBackEnd
@@ -61,13 +74,18 @@ public final class RasterBackEnd {
     var glyphs: PositionedGlyph[]
 
     // Images resized to the size they are drawn at on the device, by the
-    // handle, the source rectangle and the size.
-    var resized: [String: Image<Rgba8>]
+    // handle, the source rectangle and the size, each with when it was last
+    // drawn.
+    var resized: [String: (image: Image<Rgba8>, drawn: Int)]
+    var draws: Int
 
     /// A back end resolving images through the resolver.
     public init(images: (any ImageResolver)? = none) {
         self.images = images
         self.skippedImages = 0
+        self.skippedCommands = 0
+        self.resizedBytes = 0
+        self.draws = 0
         self.software = SoftwareBackEnd()
         self.scratch = DrawRecorder()
         self.glyphs = []
@@ -75,18 +93,28 @@ public final class RasterBackEnd {
     }
 
     /// The size in pixels of a page of the size at the resolution: `size × dpi
-    /// / 72`, each side truncated toward zero.
+    /// / 72`, each side truncated toward zero, or the whole number it is next
+    /// to where an `F32` has no nearer side.
     ///
     /// ```sable
     /// let size = RasterBackEnd.pixelSize(of: SizeF(width: 595, height: 842), dpi: 288)
     /// assert(size == Size(width: 2380, height: 3368))
+    /// assert(RasterBackEnd.pixelSize(of: SizeF(width: 612, height: 792), dpi: 300) == Size(width: 2550, height: 3300))
     /// assert(RasterBackEnd.pixelSize(of: SizeF(width: 10.9, height: 1), dpi: 72) == Size(width: 10, height: 1))
     /// ```
     public static fn pixelSize(of size: SizeF, dpi: F32) -> Size {
-        let scale = dpi / 72
-        let width = size.width * scale
-        let height = size.height * scale
-        return Size(width: width > 0 ? Int(width) : 0, height: height > 0 ? Int(height) : 0)
+        return Size(width: RasterBackEnd.pixels(size.width, dpi: dpi), height: RasterBackEnd.pixels(size.height, dpi: dpi))
+    }
+
+    static fn pixels(_ side: F32, dpi: F32) -> Int {
+        let exact = F64(side) * F64(dpi) / 72
+        if !(exact > 0) {
+            return 0
+        }
+
+        // A side in an F32 is off by a 2²⁴th of itself at the most.
+        let whole = exact.rounded(.ToNearestOrAwayFromZero)
+        return Int((whole - exact).abs() <= exact / 8_388_608 ? whole : exact)
     }
 
     /// The page drawn on a surface of its size at the resolution
@@ -170,8 +198,8 @@ public final class RasterBackEnd {
                 scratch.drawGlyphs(glyphs, font: font, size: size, with: list.paint(at: paint))
                 software.replay(scratch.list, into: &canvas)
             }
-            case .DrawImage(let image, let source, let destination, let opacity, _) => {
-                drawImage(list.image(at: image), source, destination, opacity, &canvas)
+            case .DrawImage(let image, let source, let destination, let opacity, let filter) => {
+                drawImage(list.image(at: image), source, destination, opacity, filter, &canvas)
             }
             case .DrawShadow(let shadow) => {
                 scratch.restart()
@@ -193,8 +221,9 @@ public final class RasterBackEnd {
             case .BeginMaskedContent                => canvas.beginMaskedContent()
             case .PopMask                           => canvas.popMask()
             case .PushMarker(_), .PopMarker         => { }
-            // A command Anbu adds later is drawn once this back end knows it.
-            default => { }
+            default => {
+                skippedCommands += 1
+            }
         }
     }
 
@@ -204,10 +233,10 @@ public final class RasterBackEnd {
 
     // ---- Images -------------------------------------------------------------
 
-    // The source rectangle of the image painted into the destination with
-    // bilinear sampling, as a pattern mapping the one onto the other; first
-    // resized to the device where it is drawn at less than half its size.
-    fn drawImage(_ handle: ImageHandle, _ source: Rect, _ destination: RectF, _ opacity: F32, _ canvas: inout Canvas) {
+    // The source rectangle of the image painted into the destination, as a
+    // pattern mapping the one onto the other; first resized to the device
+    // where it is drawn at less than half its size.
+    fn drawImage(_ handle: ImageHandle, _ source: Rect, _ destination: RectF, _ opacity: F32, _ filter: SamplingFilter, _ canvas: inout Canvas) {
         if source.width <= 0 || source.height <= 0 || !(destination.width > 0) || !(destination.height > 0) || !(opacity > 0) {
             return
         }
@@ -228,12 +257,16 @@ public final class RasterBackEnd {
             let height = RasterBackEnd.sideOnDevice(deviceHeight, source.height)
             pixels = shrunk(whole, handle, source, width, height)
             from = Rect(x: 0, y: 0, width: width, height: height)
+        } else if source != whole.bounds {
+            // A sample at its edge is of two pixels, both its own.
+            pixels = whole.cropped(source)
+            from = pixels.bounds
         }
 
         let placing = Matrix3x2(translation: Vector2(-F32(from.x), -F32(from.y)))
             * Matrix3x2(scale: Vector2(destination.width / F32(from.width), destination.height / F32(from.height)))
             * Matrix3x2(translation: Vector2(destination.x, destination.y))
-        let paint = Paint.Pattern(ImagePattern(pixels, filter: .Bilinear, transform: placing))
+        let paint = Paint.Pattern(ImagePattern(pixels, filter: filter, transform: placing))
         if opacity >= 1 {
             canvas.fill(.rect(destination), with: paint)
             return
@@ -255,16 +288,47 @@ public final class RasterBackEnd {
     }
 
     // The source rectangle of the image resized to the size, once for each
-    // handle, rectangle and size.
+    // handle, rectangle and size while it is kept.
     fn shrunk(_ image: Image<Rgba8>, _ handle: ImageHandle, _ source: Rect, _ width: Int, _ height: Int) -> Image<Rgba8> {
         let key = "\(handle.id) \(source.x) \(source.y) \(source.width) \(source.height) \(width) \(height)"
+        draws += 1
         if let kept = resized[key] {
-            return kept
+            resized[key] = (image: kept.image, drawn: draws)
+            return kept.image
         }
 
         let cut = source == image.bounds ? image : image.cropped(source)
         let made = cut.resized(to: Size(width: width, height: height), filter: .Lanczos3)
-        resized[key] = made
+        keep(made, as: key)
         return made
     }
+
+    // The image kept, if there may be so much, in place of those drawn
+    // longest ago where there is too much with it.
+    fn keep(_ image: Image<Rgba8>, as key: String) {
+        let size = RasterBackEnd.bytes(image)
+        if size > RasterBackEnd.maxResizedBytes {
+            return
+        }
+
+        while resizedBytes + size > RasterBackEnd.maxResizedBytes {
+            var oldest: (key: String, drawn: Int)? = none
+            for (known, entry) in resized {
+                if oldest == none || entry.drawn < oldest!.drawn {
+                    oldest = (key: known, drawn: entry.drawn)
+                }
+            }
+
+            guard let last = oldest, let gone = resized.remove(last.key) else {
+                break
+            }
+
+            resizedBytes -= RasterBackEnd.bytes(gone.image)
+        }
+
+        resized[key] = (image: image, drawn: draws)
+        resizedBytes += size
+    }
+
+    static fn bytes(_ image: Image<Rgba8>) -> Int => image.width * image.height * 4
 }

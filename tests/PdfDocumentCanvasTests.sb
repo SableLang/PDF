@@ -17,6 +17,7 @@ import Anbu.Draw.{ DrawRecorder, FontHandle, ImageHandle, ImageTable, Positioned
 import Pdf.Cos
 import Pdf.Content
 import Pdf.Canvas
+import Pdf.Conformance.{ ConformanceProfile }
 import Pdf.Testing
 import Sable.Text
 
@@ -253,8 +254,9 @@ fn aBlurredShadowIsAnImageAtTheRasterResolutionAndAnUnblurredOneAFill() {
         require(images.count == 1)
         let image = file.resolve(images.value(at: 0).referenceValue!)!.streamValue!.dictionary
         let (width, height) = blurred.pixelSize(dpi: dpi)
-        expect(image.int(CosName("Width"), resolver: file) == width && image.int(CosName("Height"), resolver: file) == height)
-        expect(image.contains(CosName("SMask")))
+        let mask = image.stream(CosName("SMask"), resolver: file)!.dictionary
+        expect(mask.int(CosName("Width"), resolver: file) == width && mask.int(CosName("Height"), resolver: file) == height)
+        expect(image.int(CosName("Width"), resolver: file) == 1)
     }
 }
 
@@ -577,4 +579,31 @@ fn muPdfDrawsEveryCommandInEveryOrder() throws {
     }
 
     try expectSame(pdf.sink.bytes, as: raster.images, dpi: 144, "every-order")
+}
+
+// ---- Claims without information (#165) --------------------------------------
+
+@test
+fn aClaimAndAnExtensionAreWrittenWithNoInformation() {
+    fn file(_ options: PdfDocumentOptions) throws -> CosDocument {
+        let pdf = PdfDocumentCanvas(sink: MemoryStream(), options: options)
+        pdf.beginPage(size: SizeF(width: 10, height: 10))
+        try pdf.endPage()
+        try pdf.endDocument()
+        return try .parse(pdf.sink.bytes)
+    }
+
+    fn packet(_ document: CosDocument) -> String? {
+        let catalog = document.trailer.dictionary(.Root, resolver: document)!
+        return catalog.stream(.Metadata, resolver: document).map { .fromUtf8Lossy($0.data) }
+    }
+
+    expect(packet(try! file(PdfDocumentOptions(compress: false))) == none)
+    let claimed = try! file(PdfDocumentOptions(compress: false, profile: ConformanceProfile(pdfAPart: 2, pdfALevel: .B, isPdfUa: true)))
+    let text = packet(claimed) ?? ""
+    expect(text.contains("pdfaid:part") && text.contains("pdfuaid:part"), text)
+    expect(claimed.trailer.dictionary(.Root, resolver: claimed)!.contains(CosName("ViewerPreferences")))
+    expectThrows((any Error).self) {
+        _ = try file(PdfDocumentOptions(compress: false, xmpExtensions: ["<not:closed>"]))
+    }
 }

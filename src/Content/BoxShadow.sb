@@ -8,8 +8,9 @@ import Sable.Math.Geometry
 ///
 /// Without blur it is a vector path, `path`. PDF has no blur, so with one it
 /// is drawn as Skia's PDF back end drew it: the rectangle's coverage
-/// rasterised at a resolution (`DocumentSettings.imageRasterDpi`, 288 by
-/// default) and blurred by a Gaussian of `shadowSigma(blur:)` (`coverage`),
+/// rasterised and blurred by a Gaussian of `shadowSigma(blur:)` (`coverage`),
+/// at no more than a resolution (`DocumentSettings.imageRasterDpi`, 288 by
+/// default) and no finer than the blur has detail,
 /// then drawn over `extent` as an image of the colour whose soft mask is
 /// that coverage (`ContentWriter.drawShadow`). Shadows are background
 /// artifacts for tagging (#21).
@@ -131,19 +132,55 @@ public struct BoxShadow: Sendable {
         }
     }
 
-    /// How many pixels the extent is across and down at the resolution, in
-    /// dots per inch: at least one each way.
+    /// How many pixels there are to each standard deviation of the blur, at
+    /// most: between two of them a Gaussian is as good as straight.
+    public static let pixelsPerSigma: F32 = 6
+
+    /// The most pixels a side of the coverage has, and the most of it all.
+    public static let maxPixelsPerSide: Int = 1 << 14
+    public static let maxPixels: Int = 1 << 24
+
+    /// How many pixels the coverage is across and down, at least one each
+    /// way, where there may be so many dots to the inch: fewer where the blur
+    /// is wide (`pixelsPerSigma`), for it has no finer detail, and where the
+    /// extent is so large that they would be more than `maxPixels`.
+    ///
+    /// ```sable
+    /// let box = RectF(x: 0, y: 0, width: 720, height: 720)
+    /// let (sharp, _) = BoxShadow(box: box, color: Color.black, blur: 0.5).pixelSize(dpi: 72)
+    /// assert(sharp == 726)
+    /// let (soft, _) = BoxShadow(box: box, color: Color.black, blur: 50).pixelSize(dpi: 72)
+    /// assert(soft < 200)
+    /// ```
     public fn pixelSize(dpi: F32) -> (Int, Int) {
         let e = extent
-        let scale = dpi / 72
-        let width = (e.width * scale).ceiling() as Int
-        let height = (e.height * scale).ceiling() as Int
-        return (width > 1 ? width : 1, height > 1 ? height : 1)
+        let width = F64(e.width)
+        let height = F64(e.height)
+        if !(width > 0 && height > 0 && width.isFinite && height.isFinite) {
+            return (1, 1)
+        }
+
+        var scale = F64(dpi) / 72
+        let sigma = F64(BoxShadow.shadowSigma(blur: blur))
+        if sigma > 0 {
+            scale = scale.minimum(F64(BoxShadow.pixelsPerSigma) / sigma)
+        }
+
+        let side = BoxShadow.maxPixelsPerSide as F64
+        scale = scale.minimum(side / width).minimum(side / height).minimum(((BoxShadow.maxPixels as F64) / width / height).squareRoot())
+        if !(scale > 0) {
+            return (1, 1)
+        }
+
+        let across = (width * scale).ceiling() as Int
+        let down = (height * scale).ceiling() as Int
+        return (across > 1 ? across : 1, down > 1 ? down : 1)
     }
 
-    /// The shape's coverage of each pixel of the extent at the resolution,
-    /// blurred: 255 where the shadow is full, 0 where there is none. Its
-    /// first row is the extent's top.
+    /// The shape's coverage of each of the extent's pixels
+    /// (`pixelSize(dpi:)`), blurred: 255 where the shadow is full, 0 where
+    /// there is none. Its first row is the extent's top. It is of the shape
+    /// alone, the same wherever the box is.
     ///
     /// ```sable
     /// let shadow = BoxShadow(box: RectF(x: 0, y: 0, width: 10, height: 10), color: Color.black, blur: 2)
@@ -154,14 +191,23 @@ public struct BoxShadow: Sendable {
     /// ```
     public fn coverage(dpi: F32 = 288) -> Image<L8> {
         let (width, height) = pixelSize(dpi: dpi)
-        let e = extent
-        let scale = dpi / 72
+        var placed = self
+        placed.box = RectF(x: 0, y: 0, width: box.width, height: box.height)
+        placed.offsetX = 0
+        placed.offsetY = 0
+        let e = placed.extent
+        if !(e.width > 0 && e.height > 0 && e.width.isFinite && e.height.isFinite) {
+            return Image(width: width, height: height, fill: L8(value: 0))
+        }
+
+        // The pixels fill the extent, which is no whole number of them.
+        let scale = Vector2(F32(width) / e.width, F32(height) / e.height)
         var canvas = Canvas(width: width, height: height)
-        canvas.transform = Matrix3x2(translation: Vector2(-e.x, -e.y)) * Matrix3x2(scale: Vector2(scale, scale))
-        canvas.fill(path, with: .Solid(.white))
+        canvas.transform = Matrix3x2(translation: Vector2(-e.x, -e.y)) * Matrix3x2(scale: scale)
+        canvas.fill(placed.path, with: .Solid(.white))
         let drawn = canvas.image
         let mask = Image(width: width, height: height) { x, y in L8(value: drawn[x, y].a) }
-        let sigma = BoxShadow.shadowSigma(blur: blur) * scale
+        let sigma = BoxShadow.shadowSigma(blur: blur) * scale.x.minimum(scale.y)
         if !(sigma > 0) {
             return mask
         }

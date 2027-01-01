@@ -66,9 +66,13 @@ public struct FormXObject: Sendable {
     /// - its resources as it has them, inherited ones included: their
     ///   references are the document's, and copying them into another is
     ///   the object copier's (#27);
-    /// - its crop box as the bounding box, else its media box (14.11.2);
+    /// - its crop box as the bounding box, cut to its media box (14.11.2.1),
+    ///   else its media box;
     /// - the matrix that undoes its `/Rotate`, so that the form draws as
-    ///   the page is shown, its lower-left corner at the origin.
+    ///   the page is shown, its lower-left corner at the origin;
+    /// - its `/Group`, if it has one, isolated, as a page is composited on
+    ///   its own before it is put on the paper (11.4.7), its colour space's
+    ///   references the document's.
     ///
     /// A page with no content is an empty form. Content whose filters fail
     /// is `ContentError.Filter`, as is content larger, all its streams
@@ -127,12 +131,19 @@ public struct FormXObject: Sendable {
             joined.append(contentsOf: data)
         }
 
-        let bounds = FormXObject.rectangle(page.cropBox ?? page.mediaBox, resolver: document) ?? FormXObject.rectangle(page.mediaBox, resolver: document) ?? RectF(x: 0, y: 0, width: 612, height: 792)
+        var group: TransparencyGroup? = none
+        if let given = page.dictionary.dictionary(CosName("Group"), resolver: document) {
+            group = .read(given, resolver: document)
+            group?.isolated = true
+        }
+
+        let bounds = FormXObject.box([page.cropBox], within: page.mediaBox, resolver: document)
         return FormXObject(
             bounds: bounds,
             content: FormXObject.balanced(joined),
             resources: page.resources ?? CosDictionary(),
             matrix: FormXObject.upright(bounds, rotate: page.rotate),
+            group: group,
         )
     }
 
@@ -229,6 +240,20 @@ public struct FormXObject: Sendable {
         }
 
         return result
+    }
+
+    /// The first of the boxes that meets the media box, as the part the two
+    /// share (ISO 32000-2 14.11.2.1), or else the media box: US Letter where
+    /// that is no rectangle.
+    package static fn box(_ boxes: CosArray?[], within mediaBox: CosArray, resolver: any CosResolver) -> RectF {
+        let media = FormXObject.rectangle(mediaBox, resolver: resolver) ?? RectF(x: 0, y: 0, width: 612, height: 792)
+        for given in boxes {
+            if let array = given, let box = FormXObject.rectangle(array, resolver: resolver), let shared = box.intersection(media), shared.width > 0 && shared.height > 0 {
+                return shared
+            }
+        }
+
+        return media
     }
 
     /// A box array as a rectangle, its corners in either order (ISO 32000-2

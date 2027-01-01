@@ -201,3 +201,49 @@ fn oneIsDrawnOnManyThreadsAtOnce() {
         expect(thread.join())
     }
 }
+
+@test(collection: "settings")
+fn aCachedLayerKeepsTheFontsOfItsSvg() {
+    // Two weights of text in pictures on layers of their own, over a page
+    // number, so that the second pass takes up what the first one kept (#168).
+    fn document() -> Document {
+        fn picture(_ weight: Int) -> String => "<svg xmlns='http://www.w3.org/2000/svg' width='120' height='40'><text x='5' y='30' font-family='Lato' font-size='24' font-weight='\(weight)'>Weight</text></svg>"
+        let settings = DocumentSettings()
+        settings.compressDocument = false
+        return Document.create { container in
+            container.page { page in
+                page.size(200, 150)
+                page.content().column { column in
+                    column.item().zIndex(1).width(120).height(40).svg(picture(300))
+                    column.item().zIndex(100).width(120).height(40).svg(picture(900))
+                    column.item().text { $0.currentPageNumber() }
+                }
+            }
+        }.withSettings(settings)
+    }
+
+    fn fonts(_ bytes: U8[]) -> String[] {
+        let file = try! CosDocument.parse(bytes)
+        var names: String[] = []
+        for page in file.pages {
+            if let fonts = page.resources?.dictionary(.Font, resolver: file) {
+                for index in 0..<fonts.count {
+                    if let font = fonts.dictionary(fonts.key(at: index), resolver: file), let name = font.name(CosName("BaseFont"), resolver: file) {
+                        names.append(name.text)
+                    }
+                }
+            }
+        }
+
+        return names.sorted()
+    }
+
+    let caching = Settings.enableCaching
+    Settings.enableCaching = true
+    let kept = (try! document().generateImages(), fonts(try! document().generatePdf()))
+    Settings.enableCaching = false
+    let drawn = (try! document().generateImages(), fonts(try! document().generatePdf()))
+    Settings.enableCaching = caching
+    expect(kept.0 == drawn.0)
+    expect(kept.1 == drawn.1 && kept.1.count >= 2, "\(kept.1) \(drawn.1)")
+}

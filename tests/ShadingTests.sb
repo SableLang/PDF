@@ -117,7 +117,7 @@ fn aRepeatedRadialGradientGrowsOutward() {
 fn aRadialGradientWhoseFocusIsOutsideRepeatsAsFarAsItMay() {
     let gradient = RadialGradient(center: PointF(x: 0, y: 0), radius: 10, focus: PointF(x: 20, y: 0), stops: stops(), spread: .Reflect)
     let shading = Shading.radial(gradient, covering: RectF(x: 0, y: 0, width: 10, height: 10))
-    expect(shading.domain == [0, F32(PdfFunction.maxPeriods)])
+    expect(shading.domain == [0, 256])
 }
 
 @test
@@ -212,4 +212,50 @@ fn anSvgWithAGradientFarAwayIsDrawn() throws {
 
         expect(try CosDocument.parse(bytes).pages.count == 1)
     }
+}
+
+@test
+fn aSpreadCoversTheAreaAlone() {
+    let near = PointF(x: 0, y: 0)
+    let stripes = LinearGradient(from: near, to: PointF(x: 2, y: 0), stops: stops(), spread: .Repeat)
+    // Fine stripes over the width of a page.
+    let tall = Shading.linear(stripes, covering: RectF(x: 0, y: 0, width: 842, height: 10))
+    expect(tall.domain == [0, 421] && tall.coords == [0, 0, 842, 0], "\(tall.domain)")
+    // An area far from the gradient.
+    let far = Shading.linear(stripes, covering: RectF(x: 600, y: 0, width: 20, height: 10))
+    expect(far.domain == [300, 310] && far.coords == [600, 0, 620, 0], "\(far.domain)")
+    // A gradient in the middle of a wide one.
+    let middle = LinearGradient(from: PointF(x: 600, y: 0), to: PointF(x: 602, y: 0), stops: stops(), spread: .Reflect)
+    let both = Shading.linear(middle, covering: RectF(x: 0, y: 0, width: 1200, height: 10))
+    expect(both.domain == [-300, 300] && both.coords == [0, 0, 1200, 0], "\(both.domain)")
+    // One farther away than numbers tell its periods apart.
+    let lost = Shading.linear(stripes, covering: RectF(x: 1e9, y: 0, width: 20, height: 10))
+    expect(lost.domain == [0, 1])
+}
+
+@test
+fn aRadialSpreadBeginsWhereTheAreaDoes() {
+    let gradient = RadialGradient(center: PointF(x: 0, y: 0), radius: 10, stops: stops(), spread: .Repeat)
+    let far = Shading.radial(gradient, covering: RectF(x: 300, y: -5, width: 20, height: 10))
+    expect(far.domain == [30, 33] && far.coords == [0, 0, 300, 0, 0, 330], "\(far.domain)")
+    // The corner is nearest.
+    let corner = Shading.radial(gradient, covering: RectF(x: 30, y: 40, width: 1, height: 1))
+    expect(corner.domain == [5, 6], "\(corner.domain)")
+    // Circles that shrink end at nothing.
+    let shrinking = RadialGradient(center: PointF(x: 0, y: 0), radius: 5, focus: PointF(x: 0, y: 0), focalRadius: 20, stops: stops(), spread: .Repeat)
+    expect(Shading.radial(shrinking, covering: RectF(x: -50, y: -50, width: 100, height: 100)).coords == [0, 0, 20, 0, 0, 5])
+}
+
+@test
+fn theInterpolationIsTheGradients() {
+    let fading = [GradientStop(0, .rgba(1, 0, 0)), GradientStop(1, .rgba(0, 0, 0, 0))]
+    var linear = LinearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 10, y: 0), stops: fading)
+    var radial = RadialGradient(center: PointF(x: 0, y: 0), radius: 10, stops: fading)
+    let area = RectF(x: 0, y: 0, width: 10, height: 1)
+    let kept = PdfFunction.Exponential(c0: [1, 0, 0], c1: [1, 0, 0], exponent: 1)
+    let darkened = PdfFunction.Exponential(c0: [1, 0, 0], c1: [0, 0, 0], exponent: 1)
+    expect(Shading.linear(linear, covering: area).function == kept && Shading.radial(radial, covering: area).function == kept)
+    linear.interpolation = .Straight
+    radial.interpolation = .Straight
+    expect(Shading.linear(linear, covering: area).function == darkened && Shading.radial(radial, covering: area).function == darkened)
 }

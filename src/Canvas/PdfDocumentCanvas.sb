@@ -8,7 +8,7 @@ import Pdf.Content.{ ContentWriter, TransparencyGroup }
 import Pdf.Conformance.{ ConformanceWarning, OutputIntent }
 import Pdf.Images.{ ImageEmbedOptions }
 import Pdf.Interactive.{ EmbeddedFiles, LinkAnnotation, NameTree }
-import Pdf.Metadata.{ XmpPacket }
+import Pdf.Metadata.{ DocumentInformation, XmpPacket }
 import Pdf.Tagging.{ SemanticTreeNode }
 
 /// The document canvas that writes a PDF file: `generatePdf`'s back end (#33,
@@ -407,7 +407,10 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
     // The Info dictionary, given back, and the XMP packet that says the same
     // (14.3): the packet last, so that its ids are of all there is.
     fn writeInformation(into catalog: inout CosDictionary) throws -> ObjectReference? {
-        guard let information = options.information else {
+        // A claim, and an extension, are in a packet, whatever it says of the
+        // document.
+        let isNeeded = options.profile.isPdfA || options.profile.isPdfUa || !options.xmpExtensions.isEmpty
+        guard let information = options.information ?? (isNeeded ? DocumentInformation() : none) else {
             return none
         }
 

@@ -5,16 +5,19 @@ import Sable.Drawing.{ SvgDocument, SvgRenderOptions }
 
 /// An SVG document to draw, with what it is drawn with: where the files and
 /// fonts it names come from, and the tables its document's pixels and fonts
-/// are in.
+/// are in: those the document canvas it ends on was made with
+/// (`PdfDocumentCanvas`, `ImageDocumentCanvas`, `SvgDocumentCanvas`), which
+/// finds its text's fonts and its pictures by them.
 ///
 /// ```sable
 /// import Sable.Drawing
 ///
 /// let svg = try! SvgDocument.parse("<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='4' height='4'/></svg>")
-/// let canvas = RecordingCanvas(width: 10, height: 10)
-/// canvas.zIndex = 0
-/// canvas.drawSvg(SvgDrawing(svg), size: SizeF(width: 10, height: 10))
-/// assert(canvas.snapshot().layers[0].list.count == 1)
+/// let images = ImageTable()
+/// let fonts = FontTable()
+/// let document = ImageDocumentCanvas(rasterDpi: 72, images: images, fonts: fonts)
+/// document.beginPage(size: SizeF(width: 10, height: 10))
+/// document.drawingCanvas.drawSvg(SvgDrawing(svg, images: images, fonts: fonts), size: SizeF(width: 10, height: 10))
 /// ```
 public struct SvgDrawing {
     /// The document.
@@ -30,7 +33,7 @@ public struct SvgDrawing {
     public let fonts: FontTable
 
     /// The document, drawn with these.
-    public init(_ document: SvgDocument, options: SvgRenderOptions = SvgRenderOptions(), images: ImageTable = ImageTable(), fonts: FontTable = FontTable()) {
+    public init(_ document: SvgDocument, options: SvgRenderOptions = SvgRenderOptions(), images: ImageTable, fonts: FontTable) {
         self.document = document
         self.options = options
         self.images = images

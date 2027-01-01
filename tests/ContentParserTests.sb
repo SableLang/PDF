@@ -262,3 +262,20 @@ fn randomBytesAreReadOrRefused() {
         _ = try? parser.parse(data)
     }
 }
+
+@test
+fn theLengthAnInlineImageGivesIsTaken() {
+    let data = "abc EI Q (efgh"
+    // With the key's short name and its long one, and white space after it or not.
+    for (key, after) in [("L", "\n"), ("Length", "\n"), ("L", "")] {
+        let operations = parsed("BI /W 4 /H 4 /CS /G /BPC 8 /F /Fl /\(key) 14 ID \(data)\(after)EI\nQ")
+        expect(operations.count == 2 && operations[1].operatorName == "Q")
+        expect(operations[0].operands[1].stringValue!.bytes == bytes(data))
+    }
+
+    // One that no EI follows is not: the first with white space about it is.
+    for length in ["3", "13", "500", "-1", "/x"] {
+        let operations = parsed("BI /W 4 /H 4 /CS /G /BPC 8 /F /Fl /L \(length) ID abcd EI Q")
+        expect(operations.count == 2 && operations[0].operands[1].stringValue!.bytes == bytes("abcd"), length)
+    }
+}

@@ -124,13 +124,89 @@ fn reflectRunsTheOddPeriodsBackward() {
 @test
 fn periodsAreLimited() {
     let f = exponential([0], [1])
-    guard case .Stitching(let from, let to, let functions, _, _) = f.spread(.Repeat, from: 0, to: 10000) else {
+    guard case .Stitching(let from, let to, let functions, _, _) = f.spread(.Repeat, from: 0, to: 100_000) else {
         fail("not stitched")
         return
     }
 
     expect(from == 0 && to == F32(PdfFunction.maxPeriods))
-    expect(functions.count == PdfFunction.maxPeriods)
+    expect(functions.count == 256)
+}
+
+// The function's value, as 7.10.3 and 7.10.4 have it.
+fn value(_ function: PdfFunction, at t: F32) -> F32[] {
+    match function {
+        case .Exponential(let c0, let c1, _) => {
+            var result: F32[] = []
+            for index in 0..<c0.count {
+                result.append(c0[index] + (c1[index] - c0[index]) * t)
+            }
+
+            return result
+        }
+        case .Stitching(let from, let to, let functions, let bounds, let encode) => {
+            var piece = 0
+            while piece < bounds.count && t >= bounds[piece] {
+                piece += 1
+            }
+
+            let low = piece == 0 ? from : bounds[piece - 1]
+            let high = piece == bounds.count ? to : bounds[piece]
+            let share = (t - low) / (high - low)
+            return value(functions[piece], at: encode[piece * 2] + (encode[piece * 2 + 1] - encode[piece * 2]) * share)
+        }
+        default => return []
+    }
+}
+
+@test(arguments: [(Spread.Repeat, 0), (.Repeat, -7), (.Reflect, 0), (.Reflect, -7), (.Reflect, 4)])
+fn manyPeriodsAreStitchedOfFunctionsWrittenOnce(spread: Spread, from: Int) {
+    let f = exponential([0], [1])
+    let many = f.spread(spread, from: from, to: from + 1000)
+    guard case .Stitching(let start, let end, let functions, let bounds, _) = many else {
+        fail("not stitched")
+        return
+    }
+
+    expect(start == F32(from) && end == F32(from + 1000))
+    expect(functions.count == 4 && bounds == [F32(from + 256), F32(from + 512), F32(from + 768)])
+    for period in [0, 1, 255, 256, 257, 700, 999] {
+        let t = F32(from + period) + 0.25
+        let odd = (from + period) % 2 != 0
+        expect((value(many, at: t)[0] - (spread == .Reflect && odd ? 0.75 : 0.25)).abs() < 0.001, "period \(from + period)")
+    }
+
+    // The gradient's own, a run of 256, the last run and the whole.
+    var pool = ResourcePool()
+    _ = many.reference(in: &pool)
+    expect(pool.count == 4)
+}
+
+@test
+fn premultipliedStopsAreMixedAsDrawingMixesThem() {
+    let clear = Color.rgba(0, 0, 0, 0)
+    let fading = [GradientStop(0, red), GradientStop(1, clear)]
+    expect(PdfFunction.gradient(fading) == exponential([1, 0, 0], [1, 0, 0]))
+    expect(PdfFunction.gradient([GradientStop(0, clear), GradientStop(1, red)]) == exponential([1, 0, 0], [1, 0, 0]))
+    expect(PdfFunction.gradient(fading, interpolation: .Straight) == exponential([1, 0, 0], [0, 0, 0]))
+    expect(PdfFunction.alphas(fading) == exponential([1], [0]))
+    // A stop that is clear between two colours takes each on its side.
+    expect(PdfFunction.gradient([GradientStop(0, red), GradientStop(0.5, clear), GradientStop(1, green)]) == PdfFunction.Stitching(
+        from: 0, to: 1, functions: [exponential([1, 0, 0], [1, 0, 0]), exponential([0, 1, 0], [0, 1, 0])], bounds: [0.5], encode: [0, 1, 0, 1]
+    ))
+
+    // Two alphas above 0: a curve, followed to within a level.
+    for (a, b) in [(F32(1), F32(0.5)), (0.1, 1), (0.01, 1), (1, 0.004)] {
+        let stops = [GradientStop(0, .rgba(1, 0, 0, a)), GradientStop(1, .rgba(0, 0, 1, b))]
+        let written = PdfFunction.gradient(stops)
+        let drawn = LinearGradient(from: .zero, to: PointF(x: 1, y: 0), stops: stops)
+        for step in 0...100 {
+            let t = F32(step) / 100
+            let here = value(written, at: t)
+            let there = drawn.color(at: PointF(x: t, y: 0))
+            expect((here[0] - there.r).abs() < 1.0 / 255 && (here[2] - there.b).abs() < 1.0 / 255, "\(a) to \(b) at \(t): \(here) \(there)")
+        }
+    }
 }
 
 @test

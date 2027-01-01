@@ -20,13 +20,10 @@ import Sable.Math.Geometry
 /// written once. A stroke of width 0 is a hairline, `0 w`: the thinnest line
 /// the device can draw (8.4.3.2).
 ///
-/// **The matrix and the clips are written per drawing**, as the canvas
-/// (#32) keeps them: `apply(transform:clips:)` compares them with what the
-/// stream has and writes the difference: `Q` back to the deepest clip the
-/// two share, a `q` and the outline for each new clip, then a `q` and `cm`
-/// for the matrix. Nested axis-aligned rectangles are intersected into one
-/// clip, so the `q` depth is the number of other clips in effect, not the
-/// depth of the element tree, and stays within Annex C's 28.
+/// **The matrix and the clips are written where they are given**, by
+/// `concat` and `clip` between a `save()` and its `restore()`. `q` nests no
+/// deeper than the limits allow (28, ISO 32000-2 Annex C): `PdfBackEnd`, whose
+/// lists may nest deeper, puts several in one `q`.
 ///
 /// **A page** is written with `pageHeight`: its content begins with
 /// `1 0 0 -1 0 h cm`, after which the canvas's y-down coordinates, in points
@@ -68,9 +65,6 @@ public final class ContentWriter {
     var inEffect: GraphicsParameters
     var saved: GraphicsParameters[]
 
-    // What each open `q` is for.
-    var levels: StateLevel[]
-
     // Open marked-content sequences: the number of `q` open when each began.
     var marked: Int[]
 
@@ -80,7 +74,7 @@ public final class ContentWriter {
     /// blend mode other than `Normal`, a soft mask. A page whose content
     /// does gets `TransparencyGroup.page` as its `/Group` (11.6.6; ISO
     /// 19005-2 6.2.10).
-    public internal(set) var usesTransparency: Bool
+    public package(set) var usesTransparency: Bool
 
     /// A content stream naming its resources in `resources`. With a page
     /// height, it is a page's, and begins with the flip to the canvas's
@@ -108,7 +102,6 @@ public final class ContentWriter {
         self.wanted = GraphicsParameters()
         self.inEffect = inheritsState ? .inherited : GraphicsParameters()
         self.saved = []
-        self.levels = []
         self.marked = []
         self.inText = false
         self.usesTransparency = false
@@ -130,10 +123,9 @@ public final class ContentWriter {
     public var bytes: U8[] => stream.bytes
 
     /// How many `q` are open.
-    public var depth: Int => levels.count
+    public var depth: Int => saved.count
 
-    /// The stream, finished: an open text object is closed, and every `q`
-    /// the writer opened itself is closed by a `Q`. A `q` opened by
+    /// The stream, finished: an open text object is closed. A `q` opened by
     /// `save()` and not restored is `ContentError.UnbalancedSaveRestore`;
     /// a marked-content sequence left open,
     /// `ContentError.UnbalancedMarkedContent`.
@@ -143,9 +135,8 @@ public final class ContentWriter {
         }
 
         endText()
-        popMaterialised(to: base)
-        if !levels.isEmpty {
-            throw .UnbalancedSaveRestore(what: "\(levels.count) q left open")
+        if !saved.isEmpty {
+            throw .UnbalancedSaveRestore(what: "\(saved.count) q left open")
         }
 
         return stream.bytes
@@ -156,28 +147,28 @@ public final class ContentWriter {
     /// `q`: the graphics state saved, to be restored by `restore()`.
     public fn save() throws(ContentError) {
         endText()
-        try push(.Saved)
+        try checkDepth(saved.count + 1)
+        stream.keyword("q")
+        saved.append(inEffect)
     }
 
-    /// `Q`: the graphics state saved by the last `save()` restored, with
-    /// whatever `apply(transform:clips:)` opened since closed first.
+    /// `Q`: the graphics state saved by the last `save()` restored.
     public fn restore() throws(ContentError) {
         endText()
-        popMaterialised(to: base)
-        if levels.isEmpty {
+        if saved.isEmpty {
             throw .UnbalancedSaveRestore(what: "Q with no q open")
         }
 
-        if let last = marked.last, last >= levels.count {
+        if let last = marked.last, last >= saved.count {
             throw .UnbalancedMarkedContent(what: "Q inside a sequence begun after its q")
         }
 
-        pop()
+        stream.keyword("Q")
+        inEffect = saved.removeLast()
     }
 
-    /// `cm`: the matrix concatenated to the current one (8.4.4). It moves
-    /// what `apply(transform:clips:)` reads its clips in, so it belongs
-    /// inside a `save()`.
+    /// `cm`: the matrix concatenated to the current one (8.4.4), until the
+    /// enclosing `restore()`.
     public fn concat(_ m: Matrix3x2) throws(ContentError) {
         endText()
         try matrix(m)
@@ -190,83 +181,6 @@ public final class ContentWriter {
     /// flip included. A pattern's matrix is given in the default space
     /// (8.7.2), so a pattern used here is placed under it.
     public var currentTransform: Matrix3x2 => inEffect.ctm
-
-    /// The matrix and the clips the next drawing is under, from the
-    /// canvas's coordinates, written as the difference from what the stream
-    /// has in effect.
-    ///
-    /// ```sable
-    /// import Sable.Text
-    ///
-    /// let writer = ContentWriter()
-    /// let clip = ContentClip(.Rectangle(RectF(x: 0, y: 0, width: 50, height: 50)))
-    /// try! writer.apply(transform: Matrix3x2(translation: Vector2(10, 0)), clips: [clip])
-    /// try! writer.apply(transform: Matrix3x2(translation: Vector2(20, 0)), clips: [clip])
-    /// assert(writer.depth == 2)
-    /// let text = String.fromUtf8Lossy(try! writer.finish())
-    /// assert(text == "q 0 0 50 50 re W n\nq 1 0 0 1 10 0 cm Q q 1 0 0 1 20 0 cm Q Q")
-    /// ```
-    public fn apply(transform: Matrix3x2, clips: ContentClip[:]) throws(ContentError) {
-        let merged = ContentWriter.merged(clips)
-        let bottom = base
-
-        // How many of the clips in effect are the ones wanted.
-        var shared = 0
-        var clipLevels = 0
-        var hasMatrix = false
-        var top = Matrix3x2.identity
-        for index in bottom..<levels.count {
-            match levels[index] {
-                case .Clip(let clip) => {
-                    if shared == clipLevels && shared < merged.count && merged[shared] == clip {
-                        shared += 1
-                    }
-
-                    clipLevels += 1
-                }
-                case .Matrix(let m) => {
-                    hasMatrix = true
-                    top = m
-                }
-                case .Saved => { }
-            }
-        }
-
-        if shared == clipLevels && shared == merged.count && top == transform {
-            return
-        }
-
-        endText()
-        if hasMatrix {
-            pop()
-        }
-
-        while levels.count > bottom + shared {
-            pop()
-        }
-
-        for index in shared..<merged.count {
-            let clip = merged[index]
-            try push(.Clip(clip))
-            if let rects = clip.rectangles {
-                for each in rects {
-                    try rectangle(each)
-                }
-            } else {
-                try shape(.Path(clip.outline))
-            }
-
-            stream.keyword(clip.shape.rule == .EvenOdd ? "W* n" : "W n")
-            stream.raw([0x0A])
-        }
-
-        if !transform.isIdentity {
-            try push(.Matrix(transform))
-            try matrix(transform)
-            stream.keyword("cm")
-            inEffect.ctm = transform * inEffect.ctm
-        }
-    }
 
     // ---- The general graphics state (8.4.3, 8.4.5) --------------------------
 
@@ -426,18 +340,30 @@ public final class ContentWriter {
 
     // ---- Painting -----------------------------------------------------------
 
-    /// `sh`: the named shading painted over the clip (8.7.4.2).
-    public fn shading(_ name: CosName) throws(ContentError) {
+    /// `sh`: the named shading painted over the clip (8.7.4.2), with the fill
+    /// alpha and the blend mode set.
+    public fn shading(_ name: CosName, alpha: F32 = 1) throws(ContentError) {
         endText()
+        try useAlpha(fill: ContentWriter.unit(alpha), stroke: knownStrokeAlpha)
         try nameOperand(name)
         stream.keyword("sh")
         stream.raw([0x0A])
     }
 
-    /// `Do`: the named XObject painted under the current matrix (8.8): a
-    /// form XObject (#17).
-    public fn xobject(_ name: CosName) throws(ContentError) {
+    /// `Do`: the named XObject painted under the current matrix (8.8), a
+    /// form XObject (#17), with the fill alpha and the blend mode set.
+    ///
+    /// ```sable
+    /// import Sable.Text
+    ///
+    /// let writer = ContentWriter()
+    /// writer.setBlendMode(.Multiply)
+    /// try! writer.xobject(CosName("X0"))
+    /// assert(String.fromUtf8Lossy(try! writer.finish()) == "/G0 gs/X0 Do\n")
+    /// ```
+    public fn xobject(_ name: CosName, alpha: F32 = 1) throws(ContentError) {
         endText()
+        try useAlpha(fill: ContentWriter.unit(alpha), stroke: knownStrokeAlpha)
         try nameOperand(name)
         stream.keyword("Do")
         stream.raw([0x0A])
@@ -449,8 +375,8 @@ public final class ContentWriter {
     /// coordinates. Its alpha is the fill alpha.
     public fn image(_ name: CosName, in rect: RectF, alpha: F32 = 1) throws(ContentError) {
         endText()
-        try useAlpha(fill: alpha, stroke: inEffect.strokeAlpha != inEffect.strokeAlpha ? wanted.stroke.alpha : inEffect.strokeAlpha)
-        try checkDepth(levels.count + 1)
+        try useAlpha(fill: alpha, stroke: knownStrokeAlpha)
+        try checkDepth(saved.count + 1)
         stream.keyword("q")
         try number(rect.width)
         stream.keyword("0 0")
@@ -606,7 +532,13 @@ public final class ContentWriter {
 
             if placed {
                 let adjustment = size == 0 ? 0 : ((pen - glyph.x) * 1000 / size).rounded(.ToNearestOrAwayFromZero)
-                if adjustment != 0 {
+                if !(adjustment.abs() <= ContentWriter.maxAdjustment) {
+                    // Placed anew, which also refuses a place PDF has no
+                    // number for.
+                    try flush(&array, &codes)
+                    try textMatrix(run, x: glyph.x, y: 0)
+                    pen = glyph.x
+                } else if adjustment != 0 {
                     if !codes.isEmpty {
                         array.append(.String(CosString(bytes: codes, form: .Hexadecimal)))
                         codes = []
@@ -636,6 +568,10 @@ public final class ContentWriter {
 
         try flush(&array, &codes)
     }
+
+    // The most thousandths of an em a glyph is moved by within a `TJ`: a
+    // thousand ems, past which it is placed with a `Tm`.
+    static let maxAdjustment: F32 = 1_000_000
 
     // `/Span<</ActualText(…)>>BDC`, inside a text object (14.9.4).
     fn beginSpan(_ text: String) throws(ContentError) {
@@ -684,8 +620,8 @@ public final class ContentWriter {
     /// artifact (#21). It is ended by `endMarkedContent()`.
     ///
     /// A sequence nests properly with `q`/`Q` and `BT`/`ET`: an open text
-    /// object is ended first, and the `q` opened for clips and matrices are
-    /// closed, so that the sequence begins at the depth it will end at.
+    /// object is ended first, and the sequence ends at the `q` depth it began
+    /// at.
     ///
     /// ```sable
     /// import Sable.Text
@@ -699,7 +635,6 @@ public final class ContentWriter {
     /// ```
     public fn beginMarkedContent(_ tag: CosName, properties: CosDictionary? = none) throws(ContentError) {
         endText()
-        popMaterialised(to: base)
         try nameOperand(tag)
         if let list = properties {
             try dictionaryOperand(list)
@@ -708,11 +643,11 @@ public final class ContentWriter {
             stream.keyword("BMC")
         }
 
-        marked.append(levels.count)
+        marked.append(saved.count)
     }
 
-    /// `EMC`: the last sequence begun ended, after the text object and the
-    /// `q` opened since it began are closed. One with none open, or begun
+    /// `EMC`: the last sequence begun ended, after the text object opened
+    /// since it began is closed. One with none open, or begun
     /// before a `save()` not yet restored, is
     /// `ContentError.UnbalancedMarkedContent`.
     public fn endMarkedContent() throws(ContentError) {
@@ -721,8 +656,7 @@ public final class ContentWriter {
         }
 
         endText()
-        popMaterialised(to: began)
-        if levels.count != began {
+        if saved.count != began {
             throw .UnbalancedMarkedContent(what: "EMC with a q opened inside the sequence still open")
         }
 
@@ -733,53 +667,11 @@ public final class ContentWriter {
 
     // ---- The bookkeeping ----------------------------------------------------
 
-    // The level above the last `save()`: what `apply` may close down to.
-    var base: Int {
-        get {
-            var index = levels.count
-            while index > 0 {
-                if case .Saved = levels[index - 1] {
-                    return index
-                }
-
-                index -= 1
-            }
-
-            return 0
-        }
-    }
-
     var hasPath: Bool => !pending.isEmpty
 
     fn checkDepth(_ depth: Int) throws(ContentError) {
         if depth > limits.maxGraphicsStateNesting {
             throw .NestingTooDeep(depth: depth)
-        }
-    }
-
-    fn push(_ level: StateLevel) throws(ContentError) {
-        try checkDepth(levels.count + 1)
-        stream.keyword("q")
-        levels.append(level)
-        saved.append(inEffect)
-    }
-
-    fn pop() {
-        stream.keyword("Q")
-        levels.removeLast()
-        inEffect = saved.removeLast()
-    }
-
-    // The levels `apply` opened above `bottom` closed. One opened by
-    // `save()` is not: it stops the closing.
-    fn popMaterialised(to bottom: Int) {
-        while levels.count > bottom {
-            if case .Saved = levels[levels.count - 1] {
-                return
-            }
-
-            endText()
-            pop()
         }
     }
 
@@ -869,7 +761,7 @@ public final class ContentWriter {
             inEffect.fill = fill
         }
 
-        try useAlpha(fill: fill.alpha, stroke: inEffect.strokeAlpha != inEffect.strokeAlpha ? wanted.stroke.alpha : inEffect.strokeAlpha)
+        try useAlpha(fill: fill.alpha, stroke: knownStrokeAlpha)
     }
 
     fn useStroke() throws(ContentError) {
@@ -896,7 +788,7 @@ public final class ContentWriter {
             inEffect.stroke = stroke
         }
 
-        try useAlpha(fill: inEffect.fillAlpha != inEffect.fillAlpha ? wanted.fill.alpha : inEffect.fillAlpha, stroke: stroke.alpha)
+        try useAlpha(fill: knownFillAlpha, stroke: stroke.alpha)
         if inEffect.lineWidth != wanted.lineWidth {
             try number(wanted.lineWidth)
             stream.keyword("w")
@@ -934,6 +826,11 @@ public final class ContentWriter {
             inEffect.phase = wanted.phase
         }
     }
+
+    // The alphas in effect, for a drawing that needs only the other: those
+    // wanted where what is in effect is not known.
+    var knownFillAlpha: F32 => inEffect.fillAlpha.isNaN ? wanted.fill.alpha : inEffect.fillAlpha
+    var knownStrokeAlpha: F32 => inEffect.strokeAlpha.isNaN ? wanted.stroke.alpha : inEffect.strokeAlpha
 
     // `gs` with an ExtGState for the alpha pair (8.4.5, Table 57), when
     // either differs from what is in effect.
@@ -1080,27 +977,6 @@ public final class ContentWriter {
         }
     }
 
-    // Consecutive axis-aligned rectangles intersected into one, in the
-    // canvas's coordinates: the clips as the stream writes them.
-    static fn merged(_ clips: ContentClip[:]) -> ContentClip[] {
-        var result: ContentClip[] = []
-        for clip in clips {
-            if clip.isAxisAligned {
-                let bounds = clip.bounds
-                if let last = result.last, last.isAxisAligned {
-                    let both = last.bounds.intersection(bounds) ?? RectF(x: bounds.x, y: bounds.y, width: 0, height: 0)
-                    result[result.count - 1] = ContentClip(.Rectangle(both))
-                } else {
-                    result.append(ContentClip(.Rectangle(bounds)))
-                }
-            } else {
-                result.append(clip)
-            }
-        }
-
-        return result
-    }
-
     static fn unit(_ value: F32) -> F32 {
         if value < 0 {
             return 0
@@ -1169,19 +1045,6 @@ union ContentPaint: Sendable {
 
         return false
     }
-}
-
-// What an open `q` is for.
-@derive(Equatable, Debug)
-union StateLevel: Sendable {
-    // Opened by `save()`.
-    Saved
-
-    // Opened by `apply` for a clip.
-    Clip(ContentClip)
-
-    // Opened by `apply` for the matrix.
-    Matrix(Matrix3x2)
 }
 
 // The parameters of the graphics state the writer sets (8.4.1, Tables 51

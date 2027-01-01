@@ -96,12 +96,15 @@ public final class PdfBackEnd<W: Writer> {
     // Each image drawn, by its handle's id, as embedded and as named.
     var embedded: [U64: EmbeddedImage]
 
+    // Each blurred shadow drawn, as embedded.
+    var shadows: [ShadowKey: EmbeddedImage]
+
     // Each colour glyph drawn, as embedded.
     var pictures: [PictureKey: EmbeddedPicture]
 
-    // The state of the list being played: the writers, the page's first,
-    // each layer's after it; what each push opened; the matrix in force.
-    var writers: ContentWriter[]
+    // The state of the list being played: what is drawn on, the page first,
+    // each layer after it; what each push opened; the matrix in force.
+    var targets: ReplayTarget[]
     var levels: ReplayLevel[]
     var matrix: Matrix3x2
     var area: RectF
@@ -121,8 +124,9 @@ public final class PdfBackEnd<W: Writer> {
         self.scanned = 0
         self.aliases = [:]
         self.embedded = [:]
+        self.shadows = [:]
         self.pictures = [:]
-        self.writers = []
+        self.targets = []
         self.levels = []
         self.matrix = .identity
         self.area = .zero
@@ -136,7 +140,7 @@ public final class PdfBackEnd<W: Writer> {
     /// is drawn is marked as whose it is.
     public fn replay(_ list: DrawList, into content: ContentWriter, page: SizeF, marking: ContentMarking? = none) throws {
         precondition(list.isBalanced, "a list whose pushes and pops do not pair up cannot be played back")
-        writers = [content]
+        targets = [ReplayTarget(content)]
         levels = []
         matrix = .identity
         area = RectF(x: 0, y: 0, width: page.width, height: page.height)
@@ -148,7 +152,7 @@ public final class PdfBackEnd<W: Writer> {
             }
         }
 
-        writers = []
+        targets = []
     }
 
     // Every command, what draws in a marked-content sequence. What a marker
@@ -175,19 +179,19 @@ public final class PdfBackEnd<W: Writer> {
                     }
 
                     if open == 0 {
-                        try marking.end(in: content)
+                        try endMarked(marking)
                         open = none
                     }
 
                     owners.append(id)
-                    if let area = areas[index], open == none && writers.count == 1 {
-                        try marking.begin(id, covering: area, in: content)
+                    if let area = areas[index], open == none && targets.count == 1 {
+                        try beginMarked(marking, id, covering: area, list)
                         open = owners.count
                     }
                 }
                 case .PopMarker => {
                     if open == 0 || open == owners.count {
-                        try marking.end(in: content)
+                        try endMarked(marking)
                         open = none
                     }
 
@@ -195,32 +199,32 @@ public final class PdfBackEnd<W: Writer> {
                 }
                 case .FillPath(_, _, _), .StrokePath(_, _, _), .DrawGlyphs(_, _, _, _, _), .DrawImage(_, _, _, _, _), .DrawShadow(_) => {
                     let owner = owners[owners.count - 1]
-                    if open == none && writers.count == 1 {
-                        try marking.begin(owner, covering: list.bounds(at: index), in: content)
+                    if open == none && targets.count == 1 {
+                        try beginMarked(marking, owner, covering: list.bounds(at: index), list)
                         open = 0
                     }
 
                     try play(command, list)
                     if open == 0 && owner == ArtifactKind.Background.ownerId {
                         // It has a bounding box, which is this drawing's.
-                        try marking.end(in: content)
+                        try endMarked(marking)
                         open = none
                     }
                 }
                 case .PopLayer, .PopMask => {
-                    let isDrawn = open == none && writers.count == 2
+                    let isDrawn = open == none && targets.count == 2
                     if isDrawn {
-                        try marking.begin(owners[owners.count - 1], covering: area, in: writers[0])
+                        try beginMarked(marking, owners[owners.count - 1], covering: area, list)
                     }
 
                     try play(command, list)
                     if isDrawn {
-                        try marking.end(in: content)
+                        try endMarked(marking)
                     }
                 }
                 default => {
                     if open == 0 {
-                        try marking.end(in: content)
+                        try endMarked(marking)
                         open = none
                     }
 
@@ -230,8 +234,21 @@ public final class PdfBackEnd<W: Writer> {
         }
 
         if open != none {
-            try marking.end(in: content)
+            try endMarked(marking)
         }
+    }
+
+    // A sequence begun on the page, under all that is in force there, so that
+    // what is pushed within it is written in `q` of its own.
+    fn beginMarked(_ marking: ContentMarking, _ owner: Int, covering area: RectF, _ list: DrawList) throws {
+        try settle(0, list)
+        targets[0].floor = targets[0].saves.count
+        try marking.begin(owner, covering: area, in: targets[0].content)
+    }
+
+    fn endMarked(_ marking: ContentMarking) throws {
+        try marking.end(in: targets[0].content)
+        targets[0].floor = 0
     }
 
     // For each marker that encloses drawing and no other owner's marker, by
@@ -276,7 +293,7 @@ public final class PdfBackEnd<W: Writer> {
     // The path appended to the one being built: `re` for each contour that
     // is a rectangle as `DrawGeometry.append(rect:)` makes one (8.5.2.1),
     // the whole path as it is otherwise.
-    fn shape(_ path: DrawPath, _ list: DrawList) {
+    fn shape(_ path: DrawPath, _ list: DrawList, on content: ContentWriter) {
         if let rects = PdfBackEnd.rectangles(path, list.geometry) {
             for rect in rects {
                 content.rect(rect)
@@ -320,9 +337,63 @@ public final class PdfBackEnd<W: Writer> {
     }
 
     // The writer of the innermost layer.
-    var content: ContentWriter => writers[writers.count - 1]
+    var content: ContentWriter => targets[targets.count - 1].content
+
+    // How deep the clips and transforms in force may open `q`, so that the
+    // few a drawing opens itself are within the limit (28, Annex C).
+    static var ownDepth: Int => 6
+
+    // The clips and transforms in force on a target that it does not have yet
+    // written, each in a `q` of its own, or once those are as deep as they may
+    // be, in the last one: what is pushed without end is never too deep.
+    fn settle(_ at: Int, _ list: DrawList) throws {
+        let writer = targets[at].content
+        while targets[at].written < targets[at].scope.count {
+            let index = targets[at].written
+            let saves = targets[at].saves.count
+            if saves == targets[at].floor || writer.depth < writer.limits.maxGraphicsStateNesting - PdfBackEnd.ownDepth {
+                try writer.save()
+                targets[at].saves.append(index)
+            }
+
+            match targets[at].scope[index] {
+                case .Transform(let transform) => try writer.concat(transform)
+                case .Clip(let path, let rule) => {
+                    if path.isEmpty {
+                        // Nothing is inside an empty path.
+                        writer.rect(.zero)
+                    } else {
+                        shape(path, list, on: writer)
+                    }
+
+                    try writer.clip(rule)
+                }
+            }
+
+            targets[at].written = index + 1
+        }
+    }
+
+    // The last clip or transform no longer in force: where it is written, the
+    // `q` it is in is closed, and what else was in that is written again when
+    // something is drawn.
+    fn pop() throws {
+        let at = targets.count - 1
+        targets[at].scope.removeLast()
+        if targets[at].written > targets[at].scope.count {
+            try targets[at].content.restore()
+            targets[at].written = targets[at].saves.removeLast()
+        }
+    }
 
     fn play(_ command: DrawCommand, _ list: DrawList) throws {
+        match command {
+            case .FillPath(_, _, _), .StrokePath(_, _, _), .DrawGlyphs(_, _, _, _, _), .DrawImage(_, _, _, _, _), .DrawShadow(_) => {
+                try settle(targets.count - 1, list)
+            }
+            default => { }
+        }
+
         match command {
             case .FillPath(let path, let paint, let rule) => {
                 if case .Pattern(let pattern) = list.paint(at: paint) {
@@ -330,7 +401,7 @@ public final class PdfBackEnd<W: Writer> {
                     return
                 }
 
-                shape(path, list)
+                shape(path, list, on: content)
                 try content.fill(list.paint(at: paint), rule: rule, pool: &pool)
             }
             case .StrokePath(let path, let paint, let index) => {
@@ -345,7 +416,7 @@ public final class PdfBackEnd<W: Writer> {
                 content.setLineJoin(stroke.join)
                 content.setMiterLimit(stroke.miterLimit)
                 content.setDash(stroke.dash, phase: stroke.dashOffset)
-                shape(path, list)
+                shape(path, list, on: content)
                 try content.stroke(list.paint(at: paint), pool: &pool)
             }
             case .DrawGlyphs(let run, let font, let size, let paint, let text) => {
@@ -356,41 +427,32 @@ public final class PdfBackEnd<W: Writer> {
             }
             case .DrawShadow(let shadow) => try drawShadow(list.shadow(at: shadow))
             case .PushClip(let path, let rule) => {
-                try content.save()
-                if path.isEmpty {
-                    // Nothing is inside an empty path.
-                    content.rect(.zero)
-                } else {
-                    shape(path, list)
-                }
-
-                try content.clip(rule)
+                targets[targets.count - 1].scope.append(.Clip(path, rule))
                 levels.append(.Clip)
             }
             case .PushTransform(let transform) => {
-                try content.save()
-                try content.concat(transform)
+                targets[targets.count - 1].scope.append(.Transform(transform))
                 levels.append(.Transform(matrix))
                 matrix = transform * matrix
             }
             case .PopClip, .PopTransform => {
-                try content.restore()
+                try pop()
                 if case .Transform(let before) = levels.removeLast() {
                     matrix = before
                 }
             }
             case .PushLayer(let opacity, let blend) => {
                 // A mode PDF has none of is drawn over what is there.
-                writers.append(ContentWriter(limits: writer.options.limits, inheritsState: true))
+                targets.append(layer())
                 levels.append(.Layer(opacity: opacity, blend: PdfBlendMode.from(blend) ?? .Normal))
             }
             case .PopLayer => {
                 if case .Layer(let opacity, let blend) = levels.removeLast() {
-                    try endLayer(opacity, blend)
+                    try endLayer(opacity, blend, list)
                 }
             }
             case .PushMask(let kind) => {
-                writers.append(ContentWriter(limits: writer.options.limits, inheritsState: true))
+                targets.append(layer())
                 levels.append(.Mask(kind))
             }
             case .BeginMaskedContent => {
@@ -398,13 +460,13 @@ public final class PdfBackEnd<W: Writer> {
                     return
                 }
 
-                let mask = try group(writers.removeLast())
-                writers.append(ContentWriter(limits: writer.options.limits, inheritsState: true))
+                let mask = try group(targets.removeLast().content)
+                targets.append(layer())
                 levels.append(.Masked(mask.map { kind == .Alpha ? .Alpha(group: $0) : SoftMask.Luminosity(group: $0, backdrop: [0, 0, 0]) }))
             }
             case .PopMask => {
                 if case .Masked(let mask) = levels.removeLast() {
-                    try endMasked(mask)
+                    try endMasked(mask, list)
                 }
             }
             case .PushMarker(_), .PopMarker => { }
@@ -412,13 +474,22 @@ public final class PdfBackEnd<W: Writer> {
         }
     }
 
+    // What a layer is drawn on.
+    fn layer() -> ReplayTarget => ReplayTarget(ContentWriter(limits: writer.options.limits, inheritsState: true))
+
     // The layer's content as an isolated transparency group (11.6.6),
     // drawn into the layer below with the opacity and the blend mode
     // (11.3.5, 11.6.4.4). Its bounding box is the page, in the coordinates
     // the layer was pushed in.
-    fn endLayer(_ opacity: F32, _ blend: PdfBlendMode) throws {
-        guard let form = try group(writers.removeLast()) else {
+    fn endLayer(_ opacity: F32, _ blend: PdfBlendMode, _ list: DrawList) throws {
+        let inner = targets.removeLast().content
+        guard let form = try group(inner) else {
             return
+        }
+
+        try settle(targets.count - 1, list)
+        if inner.usesTransparency {
+            content.usesTransparency = true
         }
 
         content.setBlendMode(blend)
@@ -434,44 +505,87 @@ public final class PdfBackEnd<W: Writer> {
             return none
         }
 
-        let form = try FormXObject(content: inner, bounds: back.transform(area), group: TransparencyGroup(colorSpace: CosName("DeviceRGB"), isolated: true))
+        let form = try FormXObject(content: inner, bounds: back.transform(area), group: TransparencyGroup(isolated: true))
         return form.reference(in: &pool)
     }
 
     // The masked content drawn through its mask (11.6.5.2), which is placed
     // by the matrix in effect where its state is set, the one it was drawn
     // under.
-    fn endMasked(_ mask: SoftMask?) throws {
-        guard let form = try group(writers.removeLast()), let through = mask else {
+    fn endMasked(_ mask: SoftMask?, _ list: DrawList) throws {
+        guard let form = try group(targets.removeLast().content), let through = mask else {
             return
         }
 
+        try settle(targets.count - 1, list)
+        content.usesTransparency = true
         try content.save()
         try content.setGraphicsState(content.resourceName(for: .Dictionary(through.graphicsState), as: .ExtGState))
         try content.drawForm(form)
         try content.restore()
     }
 
-    // The path filled with an image repeated over it (8.7.3): a cell that
-    // draws it, tiled where it repeats, and once where it does not.
+    // The path filled with an image that goes on over it as its spreads say:
+    // drawn once inside the path where its edges go on both ways, and
+    // otherwise in a cell that is tiled (8.7.3), which has the image mirrored
+    // beside itself along an axis that reflects, and its edges all the way
+    // along one that is padded.
     fn fillPattern(_ pattern: ImagePattern, _ path: Path2D, _ rule: FillRule) throws {
+        let bounds = path.bounds
+        guard let back = pattern.transform.inverted(), bounds.width.isFinite && bounds.height.isFinite && !path.elements.isEmpty else {
+            return
+        }
+
         let pixels = pattern.image
-        let image = try embedder.embed(pixels, into: writer)
-        let whole = RectF(x: 0, y: 0, width: F32(pixels.width), height: F32(pixels.height))
+        let painted = back.transform(bounds)
+        let across = PatternAxis(pattern.spreadX, pixels: pixels.width, from: painted.minX, to: painted.maxX)
+        let down = PatternAxis(pattern.spreadY, pixels: pixels.height, from: painted.minY, to: painted.maxY)
         if pattern.spreadX == .Pad && pattern.spreadY == .Pad {
             try content.save()
             content.path(path)
             try content.clip(rule)
             try content.concat(pattern.transform)
-            try image.draw(on: content, named: content.resourceName(for: .Reference(standIn(image.reference)), as: .Image), in: whole)
+            try draw(pixels, across, down, on: content)
             try content.restore()
             return
         }
 
         let cell = ContentWriter(limits: writer.options.limits)
-        try image.draw(on: cell, named: cell.resourceName(for: .Reference(standIn(image.reference)), as: .Image), in: whole)
+        try draw(pixels, across, down, on: cell)
+        if cell.usesTransparency {
+            content.usesTransparency = true
+        }
+
+        let whole = RectF(x: across.from, y: down.from, width: across.to - across.from, height: down.to - down.from)
         content.path(path)
         try content.fill(try TilingPattern(cell: cell, bounds: whole, matrix: pattern.transform), rule: rule, pool: &pool)
+    }
+
+    // The pixels in the pieces of the two axes.
+    fn draw(_ pixels: Image<Rgba8>, _ across: PatternAxis, _ down: PatternAxis, on content: ContentWriter) throws {
+        var cut: [Rect: EmbeddedImage] = [:]
+        for y in down.pieces {
+            for x in across.pieces {
+                if !(x.to > x.from && y.to > y.from) {
+                    continue
+                }
+
+                let part = Rect(x: x.first, y: y.first, width: x.count, height: y.count)
+                let image = try cut[part] ?? embedder.embed(part == pixels.bounds ? pixels : pixels.cropped(part), into: writer)
+                cut[part] = image
+                let name = content.resourceName(for: .Reference(standIn(image.reference)), as: .Image)
+                let area = RectF(x: x.from, y: y.from, width: x.to - x.from, height: y.to - y.from)
+                if !x.isMirrored && !y.isMirrored {
+                    try image.draw(on: content, named: name, in: area)
+                    continue
+                }
+
+                try content.save()
+                try content.concat(Matrix3x2(x.isMirrored ? -1 : 1, 0, 0, y.isMirrored ? -1 : 1, x.isMirrored ? x.from + x.to : 0, y.isMirrored ? y.from + y.to : 0))
+                try image.draw(on: content, named: name, in: area)
+                try content.restore()
+            }
+        }
     }
 
     // ---- Images -------------------------------------------------------------
@@ -556,8 +670,9 @@ public final class PdfBackEnd<W: Writer> {
     // ---- Shadows ------------------------------------------------------------
 
     // The shadow as it is drawn here (`Pdf.Content.BoxShadow`, #3 row 35):
-    // unblurred, a vector fill; blurred, its coverage at `rasterDpi` on the
-    // page as the soft mask of an image of its colour (11.6.5.3).
+    // unblurred, a vector fill; blurred, its coverage at no more than
+    // `rasterDpi` on the page as the soft mask of an image of its colour
+    // (11.6.5.3), made once for all that differ only in where they are.
     fn drawShadow(_ recorded: Draw.BoxShadow) throws {
         if !recorded.isVisible {
             return
@@ -576,19 +691,9 @@ public final class PdfBackEnd<W: Writer> {
         // The resolution on the page, under the matrix's scale.
         let scale = matrix.determinant.abs().squareRoot()
         let dpi = rasterDpi * (scale > 0 ? scale : 1)
-        let coverage = shadow.coverage(dpi: dpi)
-        let colour = shadow.color
-        let r = PdfBackEnd.byte(colour.r)
-        let g = PdfBackEnd.byte(colour.g)
-        let b = PdfBackEnd.byte(colour.b)
-        let alpha = colour.a < 1 ? (colour.a > 0 ? colour.a : 0) : 1
-        let pixels = Image(width: coverage.width, height: coverage.height) { x, y in
-            let covered = coverage[x, y].value
-            let a = alpha >= 1 ? covered : U8((F32(covered) * alpha).rounded(.ToNearestOrAwayFromZero))
-            return Rgba8(r: r, g: g, b: b, a: a)
-        }
-
-        let image = try embedder.embed(pixels, into: writer)
+        let key = ShadowKey(shadow, dpi: dpi)
+        let image = try shadows[key] ?? embedder.embed(coverage: shadow.coverage(dpi: dpi), color: shadow.color, into: writer)
+        shadows[key] = image
         let name = content.resourceName(for: .Reference(standIn(image.reference)), as: .Image)
         try image.draw(on: content, named: name, in: shadow.extent)
     }
@@ -613,11 +718,6 @@ public final class PdfBackEnd<W: Writer> {
             spread: recorded.spread,
             blur: BoxShadow.blur(forSigma: recorded.sigma)
         )
-    }
-
-    static fn byte(_ value: F32) -> U8 {
-        let unit = value < 1 ? (value > 0 ? value : 0) : 1
-        return U8((unit * 255).rounded(.ToNearestOrAwayFromZero))
     }
 
     // ---- Glyph runs ---------------------------------------------------------
@@ -783,8 +883,24 @@ public final class PdfBackEnd<W: Writer> {
         }
 
         // What the glyphs may cover: a gradient is made over an area.
-        let last = glyphs[glyphs.count - 1]
-        let area = RectF(x: origin.x - size, y: origin.y - 2 * size, width: last.x + 3 * size, height: 4 * size)
+        var left = glyphs[0].x
+        var right = left
+        var top = glyphs[0].y
+        var bottom = top
+        for glyph in glyphs {
+            left = left.minimum(glyph.x)
+            right = right.maximum(glyph.x + (glyph.width * size / 1000 - size).maximum(0))
+            top = top.minimum(glyph.y)
+            bottom = bottom.maximum(glyph.y)
+        }
+
+        let width = right - left + 3 * size
+        let height = bottom - top + 4 * size
+        if !width.isFinite || !height.isFinite {
+            throw ContentError.NonFiniteNumber
+        }
+
+        let area = RectF(x: origin.x + left - size, y: origin.y + top - 2 * size, width: width, height: height)
         try content.showGlyphs(run, with: paint, covering: area, pool: &pool)
     }
 
@@ -801,25 +917,33 @@ public final class PdfBackEnd<W: Writer> {
 
         let bytes = list.text(at: at).utf8.toArray()
         let clusters = list.clusters(at: at)
-        // Each glyph's cluster, and where the next cluster starts.
+        // Each cluster's glyphs, and the first of them.
+        var known: [Int: (first: Int, count: Int)] = [:]
         for offset in 0..<run.count {
             let start = list.cluster(at: clusters.first + offset)
-            var first = true
-            var glyphsInCluster = 0
-            var end = bytes.count
-            for other in 0..<run.count {
-                let cluster = list.cluster(at: clusters.first + other)
-                if cluster == start {
-                    glyphsInCluster += 1
-                    if other < offset {
-                        first = false
-                    }
-                } else if cluster > start && cluster < end {
-                    end = cluster
-                }
-            }
+            let seen = known[start] ?? (first: offset, count: 0)
+            known[start] = (first: seen.first, count: seen.count + 1)
+        }
 
-            if !first || start < 0 || start > bytes.count {
+        // Where each starts, in the text's order, whichever way it is read.
+        var starts: Int[] = []
+        for (start, _) in known {
+            starts.append(start)
+        }
+
+        starts.sort()
+        var ends: [Int: Int] = [:]
+        for index in 0..<starts.count {
+            let next = index + 1 < starts.count ? starts[index + 1] : bytes.count
+            ends[starts[index]] = next < bytes.count ? next : bytes.count
+        }
+
+        for offset in 0..<run.count {
+            let start = list.cluster(at: clusters.first + offset)
+            let cluster = known[start]!
+            let glyphsInCluster = cluster.count
+            let end = ends[start]!
+            if cluster.first != offset || start < 0 || start > bytes.count {
                 texts.actual[offset] = glyphsInCluster > 1
                 continue
             }
@@ -919,6 +1043,87 @@ union ReplayLevel {
     // shows nothing.
     Mask(MaskKind)
     Masked(SoftMask?)
+}
+
+// A writer drawn on, a page's or a layer's, and what it is drawn under.
+struct ReplayTarget {
+    let content: ContentWriter
+
+    // The clips and transforms in force, the outermost first, and how many of
+    // them are written.
+    var scope: ReplayScope[]
+    var written: Int
+
+    // For each `q` opened for them, the first of those in it; and how many of
+    // the `q` were open where the marked content that is open began.
+    var saves: Int[]
+    var floor: Int
+
+    init(_ content: ContentWriter) {
+        self.content = content
+        self.scope = []
+        self.written = 0
+        self.saves = []
+        self.floor = 0
+    }
+}
+
+// What a drawing is under.
+union ReplayScope {
+    Clip(DrawPath, FillRule)
+    Transform(Matrix3x2)
+}
+
+// What a blurred shadow's image depends on: all but where it is.
+@derive(Equatable, Hashable)
+struct ShadowKey {
+    let shape: F32[]
+    let width: Int
+    let height: Int
+
+    init(_ shadow: BoxShadow, dpi: F32) {
+        let r = shadow.radii
+        let c = shadow.color
+        shape = [
+            shadow.box.width, shadow.box.height, shadow.spread, shadow.blur, c.r, c.g, c.b, c.a,
+            r.topLeft.width, r.topLeft.height, r.topRight.width, r.topRight.height, r.bottomRight.width, r.bottomRight.height, r.bottomLeft.width, r.bottomLeft.height,
+        ]
+        let (width, height) = shadow.pixelSize(dpi: dpi)
+        self.width = width
+        self.height = height
+    }
+}
+
+// How an image pattern goes on along one axis (`ImagePattern`): the pieces
+// it is drawn in, each some of the image's pixels over part of the axis, and
+// the part that is then repeated.
+struct PatternAxis {
+    var pieces: (first: Int, count: Int, from: F32, to: F32, isMirrored: Bool)[]
+    var from: F32
+    var to: F32
+
+    // The axis of an image so many pixels long, painted from one place to
+    // another.
+    init(_ spread: Spread, pixels: Int, from: F32, to: F32) {
+        let side = F32(pixels)
+        pieces = []
+        if spread == .Pad {
+            // The pixels at the edges go on, a sample beyond what is painted.
+            self.from = (from - 1).minimum(0)
+            self.to = (to + 1).maximum(side)
+            pieces.append((first: 0, count: 1, from: self.from, to: 0, isMirrored: false))
+            pieces.append((first: 0, count: pixels, from: 0, to: side, isMirrored: false))
+            pieces.append((first: pixels - 1, count: 1, from: side, to: self.to, isMirrored: false))
+            return
+        }
+
+        self.from = 0
+        self.to = spread == .Reflect ? 2 * side : side
+        pieces.append((first: 0, count: pixels, from: 0, to: side, isMirrored: false))
+        if spread == .Reflect {
+            pieces.append((first: 0, count: pixels, from: side, to: 2 * side, isMirrored: true))
+        }
+    }
 }
 
 // A colour glyph's picture is one for a font, a glyph, a size in pixels and

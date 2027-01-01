@@ -19,9 +19,10 @@ import Pdf.Cos
 /// ```
 @derive(Equatable, Debug)
 public struct TransparencyGroup: Sendable {
-    /// The group's colour space, `/CS`, in which it is blended: none to
+    /// The group's colour space, `/CS`, in which it is blended: a name, or
+    /// the array of an ICC-based one or a reference to it (8.6); none to
     /// leave it out.
-    public var colorSpace: CosName?
+    public var colorSpace: CosObject?
 
     /// Whether it is composited on a transparent backdrop of its own
     /// (11.4.5).
@@ -33,10 +34,31 @@ public struct TransparencyGroup: Sendable {
 
     /// The group of the attributes, blended in `/DeviceRGB` unless another
     /// space is given.
-    public init(colorSpace: CosName? = CosName("DeviceRGB"), isolated: Bool = false, knockout: Bool = false) {
+    public init(colorSpace: CosObject? = .name("DeviceRGB"), isolated: Bool = false, knockout: Bool = false) {
         self.colorSpace = colorSpace
         self.isolated = isolated
         self.knockout = knockout
+    }
+
+    /// The group a dictionary describes, or none where it is not a
+    /// transparency group's. References in its colour space stay those of the
+    /// document the resolver is.
+    ///
+    /// ```sable
+    /// let group = TransparencyGroup(colorSpace: .name("DeviceCMYK"), isolated: true)
+    /// assert(TransparencyGroup.read(group.dictionary, resolver: CosDocument()) == group)
+    /// assert(TransparencyGroup.read(CosDictionary(), resolver: CosDocument()) == none)
+    /// ```
+    public static fn read(_ dictionary: CosDictionary, resolver: any CosResolver) -> TransparencyGroup? {
+        if dictionary.name(CosName("S"), resolver: resolver)?.text != "Transparency" {
+            return none
+        }
+
+        return TransparencyGroup(
+            colorSpace: dictionary.get(CosName("CS")),
+            isolated: dictionary.bool(CosName("I"), resolver: resolver) ?? false,
+            knockout: dictionary.bool(CosName("K"), resolver: resolver) ?? false,
+        )
     }
 
     /// A page's group: non-isolated, in `/DeviceRGB`.
@@ -49,7 +71,7 @@ public struct TransparencyGroup: Sendable {
             dictionary.set(.Type, .name("Group"))
             dictionary.set(CosName("S"), .name("Transparency"))
             if let space = colorSpace {
-                dictionary.set(CosName("CS"), .Name(space))
+                dictionary.set(CosName("CS"), space)
             }
 
             if isolated {

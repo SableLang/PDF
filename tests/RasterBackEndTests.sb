@@ -12,7 +12,7 @@ module RasterBackEndTests
 import Sable.Testing
 import Sable.Drawing
 import Sable.Math.Geometry
-import Anbu.Draw.{ DrawRecorder, ImageTable, ImageHandle, ImageResolver, FontHandle, PositionedGlyph }
+import Anbu.Draw.{ DrawFilter, DrawRecorder, ImageTable, ImageHandle, ImageResolver, FontHandle, PositionedGlyph }
 import Pdf.Content.{ BoxShadow, CornerRadii }
 import Pdf.Canvas
 
@@ -447,4 +447,97 @@ fn anImageStretchedVeryFarIsDrawn() {
 
         expect(image.width == 20 && image.height == 20)
     }
+}
+
+@test(arguments: [(F32(100), 850, 1100), (150, 1275, 1650), (200, 1700, 2200), (300, 2550, 3300), (400, 3400, 4400), (600, 5100, 6600)])
+fn aLetterPageIsWholePixelsAtEveryResolution(dpi: F32, width: Int, height: Int) {
+    expect(RasterBackEnd.pixelSize(of: SizeF(width: 612, height: 792), dpi: dpi) == Size(width: width, height: height))
+    var quarters = 1
+    while quarters <= 80 {
+        let side = F32(quarters) * 18
+        expect(RasterBackEnd.pixelSize(of: SizeF(width: side, height: side), dpi: dpi).width == quarters * Int(dpi) / 4, "\(side) points")
+        quarters += 1
+    }
+}
+
+@test
+fn partOfAnImageHasNothingOfTheRest() {
+    let halves = Image(width: 4, height: 1) { (x, _) in x < 2 ? red : blue }
+    let table = ImageTable()
+    let handle = table.add(halves)
+    for filter in [SamplingFilter.Nearest, .Bilinear, .Bicubic] {
+        var recorder = DrawRecorder()
+        recorder.images = table
+        recorder.drawImage(handle, in: RectF(x: 0, y: 0, width: 20, height: 20), source: Rect(x: 0, y: 0, width: 2, height: 1), filter: filter)
+        var canvas = Canvas(width: 20, height: 20, background: .white)
+        RasterBackEnd(images: table).replay(recorder.list, into: &canvas)
+        for x in 0..<20 {
+            expectPixel(canvas.image, x, 10, red, 0)
+        }
+    }
+}
+
+@test
+fn anImageIsSampledAsItsCommandSays() {
+    let table = ImageTable()
+    let handle = table.add(Image(width: 2, height: 1) { (x, _) in x < 1 ? red : blue })
+    var recorder = DrawRecorder()
+    recorder.images = table
+    recorder.drawImage(handle, in: RectF(x: 0, y: 0, width: 20, height: 10), filter: .Nearest)
+    recorder.drawImage(handle, in: RectF(x: 0, y: 10, width: 20, height: 10), filter: .Bilinear)
+    var canvas = Canvas(width: 20, height: 20, background: .white)
+    RasterBackEnd(images: table).replay(recorder.list, into: &canvas)
+    expectPixel(canvas.image, 9, 5, red, 0)
+    expect(canvas.image[9, 15].b > 60)
+}
+
+@test
+fn aCommandThatIsNotPlayedIsCounted() {
+    var recorder = DrawRecorder()
+    recorder.pushFilter(DrawFilter([.Blur(sigma: 2)]))
+    recorder.fill(rect: RectF(x: 0, y: 0, width: 5, height: 5), with: .Solid(.red))
+    recorder.popFilter()
+    let back = RasterBackEnd()
+    var canvas = Canvas(width: 5, height: 5, background: .white)
+    back.replay(recorder.list, into: &canvas)
+    expect(back.skippedCommands == 2)
+    expectPixel(canvas.image, 2, 2, red)
+}
+
+// A resolver that has the same pixels for every handle, and counts how often
+// it gives them.
+final class EveryImage: ImageResolver {
+    let pixels: Image<Rgba8>
+
+    init(_ pixels: Image<Rgba8>) {
+        self.pixels = pixels
+    }
+
+    fn image(for handle: ImageHandle) -> Image<Rgba8>? => pixels
+
+    fn encoded(for handle: ImageHandle) -> U8[]? => none
+}
+
+@test
+fn theResizedImagesKeptAreNoMoreThanTheyMayBe() {
+    let back = RasterBackEnd(images: EveryImage(Image(width: 2100, height: 2100, fill: red)))
+    fn page(_ id: U64, _ side: F32) {
+        var recorder = DrawRecorder()
+        recorder.drawImage(ImageHandle(id, width: 2100, height: 2100), in: RectF(x: 0, y: 0, width: side, height: side))
+        var canvas = Canvas(width: 4, height: 4, background: .white)
+        back.replay(recorder.list, into: &canvas)
+    }
+
+    // Each 4 MB, and a logo with them on every page.
+    page(1, 10)
+    let logo = back.resizedBytes
+    expect(logo == 400)
+    for index in 0..<20 {
+        page(U64(index) + 2, 1000)
+        page(1, 10)
+        expect(back.resizedBytes <= RasterBackEnd.maxResizedBytes)
+    }
+
+    // The logo is there yet: no more is kept for it, and fewer than twenty.
+    expect(back.resizedBytes == logo + 16 * 4_000_000, "\(back.resizedBytes)")
 }

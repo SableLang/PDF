@@ -1,0 +1,87 @@
+module BackEndBench
+
+// What the PDF back end does for shadows and long runs of text (#161, #162):
+// twenty equal blurred shadows are one image made once, so that they cost
+// little more than one; and a run of four times the glyphs is four times the
+// work.
+
+import Sable.Drawing
+import Sable.IO
+import Sable.Testing
+import Anbu.Draw.{ FontHandle, PositionedGlyph }
+import Pdf.Canvas
+import Pdf.Content.{ BoxShadow, ContentWriter, CornerRadii }
+import Pdf.Cos
+import Pdf.Fonts.{ EmbeddedGlyph }
+
+// A font whose glyphs' codes are their ids.
+struct PlainFonts: PdfFontResolver {
+    let reference: ObjectReference
+
+    fn glyph(_ id: U32, in handle: FontHandle, text: String) throws -> EmbeddedGlyph? {
+        return EmbeddedGlyph(font: reference, code: U16(id), width: 500)
+    }
+}
+
+fn measure(_ b: Bencher, items: Int, _ draw: (RecordingCanvas) -> Void) {
+    let canvas = RecordingCanvas(width: 595, height: 842)
+    canvas.zIndex = 0
+    draw(canvas)
+    let list = canvas.snapshot().layers[0].list
+    let length = b.iterate {
+        let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+        let back = PdfBackEnd(writer: writer, fonts: PlainFonts(reference: try! writer.reserve()))
+        let content = ContentWriter(pageHeight: 842)
+        try! back.replay(list, into: content, page: SizeF(width: 595, height: 842))
+        return content.bytes.count + writer.sink.bytes.count
+    }
+
+    b.itemsPerIteration = items
+    b.check("\(length) bytes")
+}
+
+fn shadows(_ b: Bencher, _ count: Int) {
+    measure(b, items: count) { canvas in
+        for index in 0..<count {
+            canvas.drawShadow(BoxShadow(box: RectF(x: 20, y: 20 + F32(index) * 40, width: 555, height: 20), radii: CornerRadii(all: 3), color: .black, offsetX: 1, offsetY: 1, blur: 6))
+        }
+    }
+}
+
+fn glyphs(_ b: Bencher, _ count: Int) {
+    var text = ""
+    var placed: PositionedGlyph[] = []
+    var clusters: Int[] = []
+    for index in 0..<count {
+        text += ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"][index % 10]
+        placed.append(PositionedGlyph(id: U32(index % 10) + 1, at: PointF(x: F32(index) * 5, y: 30)))
+        clusters.append(index)
+    }
+
+    let run = CanvasGlyphRun(font: FontHandle(1), size: 10, glyphs: placed, paint: .Solid(.black), text: text.asSubstring, clusters: clusters)
+    measure(b, items: count) { $0.drawGlyphRun(run) }
+}
+
+/// A page with one blurred shadow.
+@bench
+fn oneShadow(_ b: Bencher) {
+    shadows(b, 1)
+}
+
+/// A page with twenty that are equal but for where they are.
+@bench
+fn twentyEqualShadows(_ b: Bencher) {
+    shadows(b, 20)
+}
+
+/// A run of 10,000 glyphs with its text.
+@bench
+fn tenThousandGlyphs(_ b: Bencher) {
+    glyphs(b, 10_000)
+}
+
+/// A run of 40,000.
+@bench
+fn fortyThousandGlyphs(_ b: Bencher) {
+    glyphs(b, 40_000)
+}

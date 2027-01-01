@@ -10,10 +10,11 @@ import Sable.Text
 /// Every operator of Annex A, Table A.1 is known. One that is not is kept,
 /// with a warning, and silently between `BX` and `EX` (7.8.2). An inline
 /// image (8.9.7) is read as one `BI` operation: its dictionary with the
-/// abbreviated keys and names expanded (Tables 91 and 92), and its data,
-/// whose length is computed from the image's width, height, components and
-/// bits where it has no filter, and is otherwise what comes before the first
-/// `EI` with white space on both sides.
+/// abbreviated keys and names expanded (Tables 91 and 92), and its data. Its
+/// length is the one the dictionary gives (`/L`, `/Length`), or for an image
+/// with no filter the one its width, height, components and bits make, where
+/// `EI` follows data so long; otherwise the data is what comes before the
+/// first `EI` with white space on both sides.
 ///
 /// The input is untrusted: every read is bounded by the data, arrays and
 /// dictionaries nest at most 32 deep, an operation has at most 8,192
@@ -514,7 +515,11 @@ struct ContentReader {
         }
 
         let begin = position
-        if let length = ContentReader.dataLength(image), length <= data.count - begin {
+        for given in [image.int(.Length), ContentReader.dataLength(image)] {
+            guard let length = given, length >= 0 && length <= data.count - begin else {
+                continue
+            }
+
             var after = begin + length
             while after < data.count && ContentReader.isSpace(data[after]) {
                 after += 1

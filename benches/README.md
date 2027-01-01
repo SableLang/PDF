@@ -24,6 +24,7 @@ sable bench TablesBench
 | `text-many` | the same book with a text for each of its lines, in a column: what an element costs |
 | `images` | three photographs of 1500 × 2000 pixels at three sizes: decoding, resampling, encoding; and one of 4000 × 3000 drawn 5 × 4 cm large |
 | `object-streams` | writing a tagged document of 100 pages with object streams |
+| `back-end` | the PDF back end on one shadow and twenty equal ones, and on runs of 10,000 and 40,000 glyphs |
 | `linearized` | writing 1,000 pages that share 1,000 fonts linearised, and 4,000 that share 4,000 |
 | `tables` | 1,000 rows of 8 columns with a header on every page and cells over two rows; 200 rows of 50 columns |
 
@@ -63,6 +64,15 @@ measured (#8).
 |---|---|---|
 | `LinearizedBench.aThousandPagesOfAThousandFonts` | 12 ms | 1,000 |
 | `LinearizedBench.fourThousandPagesOfFourThousandFonts` | 182 ms | 4,000 |
+
+What the PDF back end does for one page (#161, #162):
+
+| Benchmark | Time |
+|---|---|
+| `BackEndBench.oneShadow` | 4.1 ms |
+| `BackEndBench.twentyEqualShadows` | 4.2 ms |
+| `BackEndBench.tenThousandGlyphs` | 1.3 ms |
+| `BackEndBench.fortyThousandGlyphs` | 5.5 ms |
 
 ## Sizes
 

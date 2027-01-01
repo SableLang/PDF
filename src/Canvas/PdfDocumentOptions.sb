@@ -20,7 +20,8 @@ import Pdf.Metadata.{ DocumentInformation }
 ///   none for the MD5 of the file, so that the same document gives the same
 ///   bytes.
 /// - `information`: what the file says of its document, in its Info
-///   dictionary and its XMP packet, or none for neither.
+///   dictionary and its XMP packet, or none for neither, unless a profile
+///   or an extension needs a packet: it then says nothing else.
 /// - `profile`: the standards the file claims (`ConformanceProfile`).
 /// - `attachments`, `xmpExtensions`: files within it, and contents its XMP
 ///   packet is extended with (`XmpPacket.extend`).
@@ -43,10 +44,11 @@ public struct PdfDocumentOptions: Sendable {
     /// from the file's bytes.
     public var fileIdentifier: U8[]?
 
-    /// What the file says of its document, or none for nothing.
+    /// What the file says of its document, or none for nothing but what the
+    /// profile and the extensions need.
     public var information: DocumentInformation?
 
-    /// The standards the file claims.
+    /// The standards the file claims, in its XMP packet.
     public var profile: ConformanceProfile
 
     /// The files within it.

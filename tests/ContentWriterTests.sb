@@ -490,97 +490,16 @@ fn aNonFiniteCoordinateIsRefused() {
 // ---- Matrices, clips and the q depth -----------------------------------------
 
 @test
-fn translationsCostNothingUntilSomethingIsDrawn() {
+fn aSaveDeeperThanTheLimitIsRefused() {
     let writer = ContentWriter()
-    for index in 0..<10 {
-        try! writer.apply(transform: Matrix3x2(translation: Vector2(F32(index), 0)), clips: [])
+    for _ in 0..<28 {
+        try! writer.save()
     }
 
-    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
-    try! writer.fill(.NonZero)
-    expect(text(writer) == "q 1 0 0 1 1 0 cm Q q 1 0 0 1 2 0 cm Q q 1 0 0 1 3 0 cm Q q 1 0 0 1 4 0 cm Q q 1 0 0 1 5 0 cm Q q 1 0 0 1 6 0 cm Q q 1 0 0 1 7 0 cm Q q 1 0 0 1 8 0 cm Q q 1 0 0 1 9 0 cm 0 0 1 1 re f\nQ")
-}
-
-@test
-fn aHundredLevelsWithAClipEveryTenthStayWithinTheLimit() {
-    // Rotated clips cannot be merged: each costs a q.
-    for rotated in [false, true] {
-        let writer = ContentWriter(pageHeight: 842)
-        var matrix = Matrix3x2.identity
-        var clips: ContentClip[] = []
-        var deepest = 0
-        for level in 1...100 {
-            matrix = Matrix3x2(translation: Vector2(1, 1)) * matrix
-            if rotated && level % 10 == 0 {
-                matrix = Matrix3x2(rotation: 0.01) * matrix
-            }
-
-            if level % 10 == 0 {
-                clips.append(ContentClip(.Rectangle(RectF(x: 0, y: 0, width: 500, height: 500)), transform: matrix))
-            }
-
-            try! writer.apply(transform: matrix, clips: clips)
-            writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
-            try! writer.fill(.NonZero)
-            deepest = deepest > writer.depth ? deepest : writer.depth
-        }
-
-        let operations = operations(writer)
-        expect(ContentParser.isSaveRestoreBalanced(operations))
-        expect(deepest <= 28)
-        expect(deepest == (rotated ? 11 : 2))
-    }
-}
-
-@test
-fn clipsDeeperThanTheLimitAreRefused() {
-    let writer = ContentWriter()
-    var clips: ContentClip[] = []
-    for index in 0..<28 {
-        clips.append(ContentClip(.Rectangle(RectF(x: 0, y: 0, width: 10, height: 10)), transform: Matrix3x2(rotation: F32(index + 1) * 0.01)))
-    }
-
-    try! writer.apply(transform: .identity, clips: clips)
     expect(writer.depth == 28)
     expectThrows(saying: "q is nested 29 deep, past the limit of 28") {
-        try writer.apply(transform: Matrix3x2(translation: Vector2(1, 0)), clips: clips)
+        try writer.save()
     }
-}
-
-@test
-fn nestedRectanglesAreIntersectedIntoOneClip() {
-    let writer = ContentWriter()
-    let outer = ContentClip(.Rectangle(RectF(x: 0, y: 0, width: 100, height: 100)))
-    let inner = ContentClip(.Rectangle(RectF(x: 0, y: 0, width: 100, height: 100)), transform: Matrix3x2(translation: Vector2(50, 50)))
-    try! writer.apply(transform: .identity, clips: [outer, inner])
-    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
-    try! writer.fill(.NonZero)
-    expect(text(writer) == "q 50 50 50 50 re W n\n0 0 1 1 re f\nQ")
-}
-
-@test
-fn eachClipShapeIsWrittenWithItsRule() {
-    let writer = ContentWriter()
-    let rounded = ContentClip(.RoundedRectangle(RectF(x: 0, y: 0, width: 10, height: 10), radii: CornerRadii(all: 2)))
-    let overflow = ContentClip(.Overflow(required: RectF(x: 0, y: 0, width: 20, height: 20), available: RectF(x: 0, y: 0, width: 10, height: 10)))
-    try! writer.apply(transform: .identity, clips: [rounded, overflow])
-    let operations = operations(writer)
-    expect(names(operations) == ["q", "m", "l", "c", "l", "c", "l", "c", "l", "c", "h", "W", "n", "q", "re", "re", "W*", "n", "Q", "Q"])
-}
-
-@test
-fn aSmallerClipStackClosesBackToTheSharedLevel() {
-    let writer = ContentWriter()
-    let a = ContentClip(.Path(.circle(center: PointF(x: 5, y: 5), radius: 5), rule: .NonZero))
-    let b = ContentClip(.Path(.circle(center: PointF(x: 6, y: 6), radius: 5), rule: .EvenOdd))
-    try! writer.apply(transform: .identity, clips: [a, b])
-    expect(writer.depth == 2)
-    try! writer.apply(transform: .identity, clips: [a])
-    expect(writer.depth == 1)
-    try! writer.apply(transform: .identity, clips: [a])
-    expect(writer.depth == 1)
-    try! writer.apply(transform: .identity, clips: [])
-    expect(writer.depth == 0)
 }
 
 @test
@@ -588,10 +507,10 @@ fn anOpenTextObjectIsClosedBeforeTheMatrixChanges() {
     let writer = ContentWriter()
     writer.setFont(CosName("F0"), size: 10)
     try! writer.showGlyphs(ContentGlyphRun(origin: .zero, glyphs: [glyph(1, 0, "a")]))
-    try! writer.apply(transform: Matrix3x2(translation: Vector2(5, 0)), clips: [])
+    try! writer.concat(Matrix3x2(translation: Vector2(5, 0)))
     try! writer.showGlyphs(ContentGlyphRun(origin: .zero, glyphs: [glyph(1, 0, "a")]))
     let operations = operations(writer)
-    expect(names(operations) == ["BT", "Tf", "Tm", "TJ", "ET", "q", "cm", "BT", "Tm", "TJ", "ET", "Q"])
+    expect(names(operations) == ["BT", "Tf", "Tm", "TJ", "ET", "cm", "BT", "Tm", "TJ", "ET"])
 }
 
 @test
@@ -618,16 +537,6 @@ fn aSaveLeftOpenIsRefusedAtTheEnd() {
     expectThrows(saying: "q and Q are unbalanced: 1 q left open") {
         _ = try writer.finish()
     }
-}
-
-@test
-fn restoreClosesWhatApplyOpenedAboveIt() {
-    let writer = ContentWriter()
-    try! writer.save()
-    try! writer.apply(transform: Matrix3x2(translation: Vector2(1, 2)), clips: [ContentClip(.Rectangle(RectF(x: 0, y: 0, width: 5, height: 5)))])
-    try! writer.restore()
-    expect(writer.depth == 0)
-    expect(text(writer) == "q q 0 0 5 5 re W n\nq 1 0 0 1 1 2 cm Q Q Q")
 }
 
 @test
@@ -668,13 +577,17 @@ fn aSequenceCannotEndInsideASaveItDidNotOpen() {
 fn markedContentNestsWithTheClipsAndTextAroundIt() {
     let writer = ContentWriter()
     writer.setFont(CosName("F0"), size: 10)
-    let clip = ContentClip(.Rectangle(RectF(x: 0, y: 0, width: 50, height: 50)))
     for sequence in 0..<2 {
-        try! writer.apply(transform: Matrix3x2(translation: Vector2(1, 1)), clips: [clip])
+        try! writer.save()
+        writer.rect(RectF(x: 0, y: 0, width: 50, height: 50))
+        try! writer.clip(.NonZero)
         try! writer.beginMarkedContent(CosName("P"), properties: mcid(I64(sequence)))
-        try! writer.apply(transform: Matrix3x2(translation: Vector2(1, 1)), clips: [clip])
+        try! writer.save()
+        try! writer.concat(Matrix3x2(translation: Vector2(1, 1)))
         try! writer.showGlyphs(ContentGlyphRun(origin: .zero, glyphs: [glyph(1, 0, "a")]))
+        try! writer.restore()
         try! writer.endMarkedContent()
+        try! writer.restore()
     }
 
     let operations = operations(writer)
@@ -930,7 +843,7 @@ fn aGradientStrokeIsAShadingPatternUnderTheMatrixInEffect(stopCount: Int) {
         let (start, end) = Shading.gradientLine(angle: angle, in: RectF(x: 0, y: 0, width: 100, height: 0))
         let writer = ContentWriter(pageHeight: 842)
         var pool = ResourcePool()
-        try! writer.apply(transform: Matrix3x2(translation: Vector2(30, 40)), clips: [])
+        try! writer.concat(Matrix3x2(translation: Vector2(30, 40)))
         writer.setLineWidth(4)
         writer.path(Path2D.parse("M0 0 L100 0")!)
         try! writer.stroke(.Linear(LinearGradient(from: start, to: end, stops: stops(stopCount))), pool: &pool)
@@ -1064,7 +977,7 @@ fn nothingIsPaintedWithNoPath() {
 fn theOverflowStripesAreATilingPatternUnderTheMatrixInEffect() {
     let writer = ContentWriter(pageHeight: 100)
     var pool = ResourcePool()
-    try! writer.apply(transform: Matrix3x2(translation: Vector2(10, 10)), clips: [])
+    try! writer.concat(Matrix3x2(translation: Vector2(10, 10)))
     writer.rect(RectF(x: 0, y: 0, width: 50, height: 20))
     try! writer.fill(.stripes(color: .rgba(1, 0, 0, 0.5), width: 2, gap: 2), rule: .NonZero, pool: &pool)
     writer.setFillColor(.black)
@@ -1124,14 +1037,15 @@ fn aNormalBlendModeAndOpaqueColoursAreNotTransparency() {
 fn theCurrentTransformFollowsTheMatricesAndTheirSaves() {
     let writer = ContentWriter(pageHeight: 100)
     expect(writer.currentTransform == Matrix3x2(1, 0, 0, -1, 0, 100))
-    try! writer.apply(transform: Matrix3x2(translation: Vector2(5, 5)), clips: [])
+    try! writer.save()
+    try! writer.concat(Matrix3x2(translation: Vector2(5, 5)))
     expect(writer.currentTransform == Matrix3x2(1, 0, 0, -1, 5, 95))
     try! writer.save()
     try! writer.concat(Matrix3x2(scale: Vector2(2, 2)))
     expect(writer.currentTransform == Matrix3x2(2, 0, 0, -2, 5, 95))
     try! writer.restore()
     expect(writer.currentTransform == Matrix3x2(1, 0, 0, -1, 5, 95))
-    try! writer.apply(transform: .identity, clips: [])
+    try! writer.restore()
     expect(writer.currentTransform == Matrix3x2(1, 0, 0, -1, 0, 100))
 }
 
@@ -1175,14 +1089,15 @@ fn aBlurredShadowIsAnImageWithASoftMaskAtTheResolution() {
     expect(writer.usesTransparency)
     let image = resource(writer, "I0", as: .Image, in: pool)!.streamValue!
     let (width, height) = shadow.pixelSize(dpi: 288)
-    expect(image.dictionary.int(CosName("Width")) == width && width == 80)
-    expect(image.dictionary.int(CosName("Height")) == height)
+    // The blur is wide enough for fewer pixels than 288 to the inch.
+    expect(width == 73)
+    expect(image.dictionary.int(CosName("Width")) == 1 && image.dictionary.int(CosName("Height")) == 1)
     expect(image.dictionary.name(CosName.ColorSpace) == CosName("DeviceRGB"))
     expect(image.compression == .Always)
-    expect(image.data.count == width * height * 3)
-    expect(image.data[0] == 51 && image.data[1] == 102 && image.data[2] == 153)
+    expect(image.data == [51, 102, 153])
     let mask = image.dictionary.stream(CosName("SMask"), resolver: pool.document)!
     expect(mask.dictionary.name(CosName.ColorSpace) == CosName("DeviceGray"))
+    expect(mask.dictionary.int(CosName("Width")) == width && mask.dictionary.int(CosName("Height")) == height)
     expect(mask.data.count == width * height)
     // Half the colour's alpha where the coverage is full.
     let middle = mask.data[(height / 2) * width + width / 2]
@@ -1216,7 +1131,7 @@ fn transparencyDocument() throws -> CosDocument {
     group.rect(RectF(x: 0, y: 0, width: 50, height: 50))
     try group.fill(.NonZero)
     let form = try FormXObject(content: group, bounds: RectF(x: 0, y: 0, width: 50, height: 50), group: TransparencyGroup(isolated: true))
-    try writer.apply(transform: Matrix3x2(translation: Vector2(200, 200)), clips: [])
+    try writer.concat(Matrix3x2(translation: Vector2(200, 200)))
     writer.setBlendMode(.Multiply)
     try writer.drawForm(form.reference(in: &pool), alpha: 0.5)
     let data = try writer.finish()
@@ -1319,4 +1234,36 @@ fn aFadingGradientIsNotFainterForWhatWasFilledBefore() {
     }
 
     expect(alpha == .Integer(1) || alpha == .Real(1), "\(alpha:?)")
+}
+
+@test
+fn aGlyphThatIsNowhereIsRefusedAndOneFarAwayIsPlacedAnew() {
+    for (x, size) in [(F32.nan, F32(10)), (F32.infinity, 10), (-F32.infinity, 10)] {
+        let writer = ContentWriter()
+        writer.setFont(CosName("F0"), size: size)
+        expectThrows(saying: ContentError.NonFiniteNumber.description()) {
+            try writer.showGlyphs(ContentGlyphRun(origin: .zero, glyphs: [glyph(1, 0, "a"), glyph(2, x, "b")]))
+        }
+    }
+
+    // Too far for an adjustment, and within a font too small for one.
+    for (x, size) in [(F32(20_000), F32(10)), (5, 0.000001)] {
+        let writer = ContentWriter()
+        writer.setFont(CosName("F0"), size: size)
+        try! writer.showGlyphs(ContentGlyphRun(origin: .zero, glyphs: [glyph(1, 0, "a"), glyph(2, x, "b"), glyph(3, x + size / 2, "c")]))
+        expect(text(writer).contains("[<0001>]TJ 1 0 0 -1 \(Int(x)) 0 Tm[<00020003>]TJ"), text(writer))
+    }
+}
+
+@test
+fn aFormAndAShadingArePaintedWithTheBlendModeAndAnAlphaOfTheirOwn() {
+    let writer = ContentWriter()
+    writer.setFillColor(.rgba(0, 1, 0, 0.5))
+    writer.rect(RectF(x: 0, y: 0, width: 10, height: 10))
+    try! writer.fill(.NonZero)
+    writer.setBlendMode(.Multiply)
+    try! writer.xobject(CosName("X0"))
+    try! writer.shading(CosName("S0"), alpha: 0.5)
+    expect(text(writer) == "0 1 0 rg/G0 gs 0 0 10 10 re f\n/G1 gs/G2 gs/X0 Do\n/G0 gs/S0 sh\n", text(writer))
+    expect(writer.resources.object(named: CosName("G1"), as: .ExtGState) == .Dictionary(PdfBlendMode.Multiply.graphicsState))
 }

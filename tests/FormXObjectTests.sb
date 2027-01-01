@@ -231,3 +231,32 @@ fn aBoxIsReadThroughReferences() {
     expect(FormXObject.rectangle(.numbers([-3.4e38, 0, 3.4e38, 20])) == none)
     expect(FormXObject.rectangle(.numbers([0.0, 0, 10])) == none)
 }
+
+@test(arguments: [
+    ([-100.0, -100, 500, 500], RectF(x: 0, y: 0, width: 200, height: 100)),
+    ([-100.0, 10, 150, 90], RectF(x: 0, y: 10, width: 150, height: 80)),
+    ([50.0, 10, 500, 90], RectF(x: 50, y: 10, width: 150, height: 80)),
+    ([50.0, -40, 150, 90], RectF(x: 50, y: 0, width: 100, height: 90)),
+    ([50.0, 10, 150, 400], RectF(x: 50, y: 10, width: 100, height: 90)),
+    ([300.0, 300, 400, 400], RectF(x: 0, y: 0, width: 200, height: 100)),
+    ([200.0, 0, 400, 100], RectF(x: 0, y: 0, width: 200, height: 100)),
+])
+fn aCropBoxIsCutToTheMediaBox(crop: F64[], wanted: RectF) {
+    let form = try! FormXObject.fromPage(page(contents: none, cropBox: crop), in: CosDocument())
+    expect(form.bounds == wanted)
+    expect(moved(form, wanted.minX, wanted.minY) == .zero)
+}
+
+@test
+fn aPagesGroupIsTheForms() {
+    var document = CosDocument()
+    let space = document.add(.Array(CosArray([.name("ICCBased"), .Null])))
+    let group = document.add(.Dictionary(TransparencyGroup(colorSpace: .Reference(space), knockout: true).dictionary))
+    var view = page(contents: none)
+    expect((try! FormXObject.fromPage(view, in: document)).group == none)
+    var dictionary = view.dictionary
+    dictionary.set(CosName("Group"), .Reference(group))
+    view = PageView(reference: none, dictionary: dictionary, resources: none, mediaBox: view.mediaBox, cropBox: none, rotate: 0)
+    let form = try! FormXObject.fromPage(view, in: document)
+    expect(text(form.stream.dictionary).contains("/Group<</Type/Group/S/Transparency/CS \(space.number) 0 R/I true/K true>>"), text(form.stream.dictionary))
+}

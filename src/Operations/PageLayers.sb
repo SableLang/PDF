@@ -140,15 +140,9 @@ struct PageLayers {
     }
 
     // What of a page is there once it is cut (14.11.2): its trim box, else
-    // its crop box, else its media box.
+    // its crop box, cut to its media box, else that.
     static fn box(_ page: PageView, in document: CosDocument) -> RectF {
-        for given in [page.dictionary.array(CosName("TrimBox"), resolver: document), page.cropBox, page.mediaBox] {
-            if let box = given, let rectangle = FormXObject.rectangle(box, resolver: document) {
-                return rectangle
-            }
-        }
-
-        return RectF(x: 0, y: 0, width: 612, height: 792)
+        return FormXObject.box([page.dictionary.array(CosName("TrimBox"), resolver: document), page.cropBox], within: page.mediaBox, resolver: document)
     }
 
     // The width and the height of a box on a page turned so.

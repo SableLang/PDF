@@ -1,5 +1,6 @@
 module Pdf.Content
 
+import Sable.Math
 import Pdf.Cos
 import Sable.Drawing
 
@@ -44,6 +45,11 @@ public union PdfFunction: Sendable {
     /// The red, green and blue of the stops, each clamped to 0 to 1: a
     /// function from the gradient's parameter to a `/DeviceRGB` colour.
     ///
+    /// Between stops of different alphas the colour goes as the interpolation
+    /// says. Premultiplied, as `Sable.Drawing` mixes unless told otherwise, a
+    /// stop that is transparent takes its neighbour's colour, and two that are
+    /// not are cut into straight pieces within half a level of the curve.
+    ///
     /// The stops are sorted by offset, keeping the order of equal ones;
     /// offsets are clamped to 0 to 1, and the colour of the first stop is
     /// held from 0 to it, the last's from it to 1. Two stops at the same
@@ -63,8 +69,8 @@ public union PdfFunction: Sendable {
     /// ]
     /// assert(f == PdfFunction.Stitching(from: 0, to: 1, functions: pieces, bounds: [0.5], encode: [0, 1, 0, 1]))
     /// ```
-    public static fn gradient(_ stops: GradientStop[:]) -> PdfFunction {
-        return .interpolating(stops, alpha: false)
+    public static fn gradient(_ stops: GradientStop[:], interpolation: GradientInterpolation = .Premultiplied) -> PdfFunction {
+        return .interpolating(stops, alpha: false, interpolation)
     }
 
     /// The alphas of the stops, as `gradient(_:)` takes their colours: a
@@ -76,19 +82,25 @@ public union PdfFunction: Sendable {
     /// assert(f == PdfFunction.Exponential(c0: [1], c1: [0.25], exponent: 1))
     /// ```
     public static fn alphas(_ stops: GradientStop[:]) -> PdfFunction {
-        return .interpolating(stops, alpha: true)
+        return .interpolating(stops, alpha: true, .Straight)
     }
 
-    /// The most periods `spread(_:from:to:)` repeats a function over.
-    public static let maxPeriods = 256
+    /// The most periods `spread(_:from:to:)` repeats a function over: more
+    /// across a page than any device has pixels for.
+    public static let maxPeriods = 65_536
+
+    /// The most functions one stitching function is made of: more periods
+    /// are a stitching function of such functions, each written once.
+    static let maxPieces = 256
 
     /// The function repeated over the periods from `from` to `to`, each of
     /// length 1, as one stitching function whose domain is them (7.10.4):
     /// with `Spread.Repeat` each period runs the function forward; with
     /// `Spread.Reflect` the odd ones run it backward, as `Spread.apply`
     /// has it. `Spread.Pad` gives the function itself, as does a range of
-    /// one period from 0. At most `maxPeriods` periods are written, from
-    /// `from`: beyond them the shading's `/Extend` holds the last colour.
+    /// one period from 0. More than 256 periods are stitched of functions of
+    /// 256 each. At most `maxPeriods` are written, from `from`: beyond them
+    /// the shading's `/Extend` holds the last colour.
     ///
     /// ```sable
     /// let f = PdfFunction.Exponential(c0: [0], c1: [1], exponent: 1)
@@ -106,23 +118,51 @@ public union PdfFunction: Sendable {
             return self
         }
 
+        let pieces = PdfFunction.maxPieces
+        if last - from <= pieces {
+            return periods(from: from, to: last, reflecting: spread == .Reflect)
+        }
+
+        // `pieces` is even, so that every run of them begins alike.
+        let odd = spread == .Reflect && from % 2 != 0
+        let whole = periods(from: odd ? 1 : 0, to: pieces + (odd ? 1 : 0), reflecting: spread == .Reflect)
         var functions: PdfFunction[] = []
         var bounds: F32[] = []
         var encode: F32[] = []
         var period = from
         while period < last {
+            let count = (last - period).min(other: pieces)
+            functions.append(count == pieces ? whole : periods(from: odd ? 1 : 0, to: count + (odd ? 1 : 0), reflecting: spread == .Reflect))
+            if period > from {
+                bounds.append(F32(period))
+            }
+
+            encode.append(odd ? 1 : 0)
+            encode.append(F32(count + (odd ? 1 : 0)))
+            period += count
+        }
+
+        return .Stitching(from: F32(from), to: F32(last), functions: functions, bounds: bounds, encode: encode)
+    }
+
+    // The function once for each period, every odd one backward where they
+    // reflect.
+    fn periods(from: Int, to: Int, reflecting: Bool) -> PdfFunction {
+        var functions: PdfFunction[] = []
+        var bounds: F32[] = []
+        var encode: F32[] = []
+        for period in from..<to {
             functions.append(self)
             if period > from {
                 bounds.append(F32(period))
             }
 
-            let backward = spread == .Reflect && (period % 2 != 0)
+            let backward = reflecting && period % 2 != 0
             encode.append(backward ? 1 : 0)
             encode.append(backward ? 0 : 1)
-            period += 1
         }
 
-        return .Stitching(from: F32(from), to: F32(last), functions: functions, bounds: bounds, encode: encode)
+        return .Stitching(from: F32(from), to: F32(to), functions: functions, bounds: bounds, encode: encode)
     }
 
     /// How many outputs it has: three for a colour, one for an alpha.
@@ -171,49 +211,47 @@ public union PdfFunction: Sendable {
     }
 
     // The stops' colours or alphas, interpolated piece by piece.
-    static fn interpolating(_ stops: GradientStop[:], alpha: Bool) -> PdfFunction {
-        let sorted = PdfFunction.sorted(stops)
+    static fn interpolating(_ stops: GradientStop[:], alpha: Bool, _ interpolation: GradientInterpolation) -> PdfFunction {
+        // The stops with the first's colour held from 0 and the last's to 1.
+        var sorted = PdfFunction.sorted(stops)
         if sorted.isEmpty {
             let black: F32[] = alpha ? [1] : [0, 0, 0]
             return .Exponential(c0: black, c1: black, exponent: 1)
         }
 
-        // The stops with the first's colour held from 0 and the last's to 1.
-        var offsets: F32[] = []
-        var values: F32[][] = []
         if sorted[0].offset > 0 {
-            offsets.append(0)
-            values.append(PdfFunction.components(sorted[0].color, alpha: alpha))
+            sorted.insert(GradientStop(0, sorted[0].color), at: 0)
         }
 
-        for stop in sorted {
-            offsets.append(stop.offset)
-            values.append(PdfFunction.components(stop.color, alpha: alpha))
-        }
-
-        if sorted[sorted.count - 1].offset < 1 {
-            offsets.append(1)
-            values.append(PdfFunction.components(sorted[sorted.count - 1].color, alpha: alpha))
-        }
-
-        if offsets.count == 1 {
-            return .Exponential(c0: values[0], c1: values[0], exponent: 1)
+        let end = sorted[sorted.count - 1]
+        if end.offset < 1 {
+            sorted.append(GradientStop(1, end.color))
         }
 
         // A piece per pair of adjacent stops, but none of zero width: the
         // hard edge is where the pieces either side of it meet.
         var functions: PdfFunction[] = []
         var starts: F32[] = []
-        for index in 0..<(offsets.count - 1) {
-            if offsets[index + 1] > offsets[index] {
-                functions.append(.Exponential(c0: values[index], c1: values[index + 1], exponent: 1))
-                starts.append(offsets[index])
+        for index in 0..<(sorted.count - 1) {
+            let from = sorted[index]
+            let to = sorted[index + 1]
+            if !(to.offset > from.offset) {
+                continue
+            }
+
+            let cuts = alpha ? [(at: F32(0), value: [ContentWriter.unit(from.color.a)]), (at: F32(1), value: [ContentWriter.unit(to.color.a)])] : PdfFunction.cuts(from.color, to.color, interpolation)
+            for step in 0..<(cuts.count - 1) {
+                let start = from.offset + (to.offset - from.offset) * cuts[step].at
+                if step == 0 || start > starts[starts.count - 1] {
+                    functions.append(.Exponential(c0: cuts[step].value, c1: cuts[step + 1].value, exponent: 1))
+                    starts.append(start)
+                }
             }
         }
 
         if functions.isEmpty {
             // Every stop at one offset: the last colour throughout.
-            let last = values[values.count - 1]
+            let last = PdfFunction.components(end.color, alpha: alpha)
             return .Exponential(c0: last, c1: last, exponent: 1)
         }
 
@@ -234,6 +272,76 @@ public union PdfFunction: Sendable {
 
         return .Stitching(from: 0, to: 1, functions: functions, bounds: bounds, encode: encode)
     }
+
+    // Where the way from one stop to the next is cut into straight pieces,
+    // from 0 to 1, and the colour there: at its ends alone where it is
+    // straight.
+    static fn cuts(_ from: Color, _ to: Color, _ interpolation: GradientInterpolation) -> (at: F32, value: F32[])[] {
+        let first = PdfFunction.components(from, alpha: false)
+        let last = PdfFunction.components(to, alpha: false)
+        let a = F64(ContentWriter.unit(from.a))
+        let b = F64(ContentWriter.unit(to.a))
+        if interpolation == .Straight || a == b || first == last {
+            return [(at: 0, value: first), (at: 1, value: last)]
+        }
+
+        if a == 0 {
+            return [(at: 0, value: last), (at: 1, value: last)]
+        }
+
+        if b == 0 {
+            return [(at: 0, value: first), (at: 1, value: first)]
+        }
+
+        // The alpha grows by the same factor in each piece, which puts most
+        // of them where the colour turns fastest. Twice as many until each is
+        // within half of one of 255 levels at its middle.
+        var count = 2
+        while count < PdfFunction.maxPieces && !PdfFunction.isClose(count, a, b) {
+            count *= 2
+        }
+
+        var cuts: (at: F32, value: F32[])[] = []
+        for step in 0...count {
+            let t = PdfFunction.place(step, of: count, a, b)
+            let share = F32(PdfFunction.share(t, a, b))
+            var mixed: F32[] = []
+            for index in 0..<3 {
+                mixed.append(ContentWriter.unit(first[index] + (last[index] - first[index]) * share))
+            }
+
+            cuts.append((at: F32(t), value: mixed))
+        }
+
+        return cuts
+    }
+
+    static fn isClose(_ count: Int, _ a: F64, _ b: F64) -> Bool {
+        for step in 0..<count {
+            let from = PdfFunction.place(step, of: count, a, b)
+            let to = PdfFunction.place(step + 1, of: count, a, b)
+            let straight = (PdfFunction.share(from, a, b) + PdfFunction.share(to, a, b)) / 2
+            if (PdfFunction.share((from + to) / 2, a, b) - straight).abs() > 0.5 / 255 {
+                return false
+            }
+        }
+
+        return true
+    }
+
+    // Where a cut of so many is: where the alpha has gone so much of the way
+    // from `a` to `b` by factors.
+    static fn place(_ step: Int, of count: Int, _ a: F64, _ b: F64) -> F64 {
+        if step == 0 || step == count {
+            return step == 0 ? 0 : 1
+        }
+
+        return (a * F64.pow(b / a, F64(step) / F64(count)) - a) / (b - a)
+    }
+
+    // How much of the colour at a point of the way from alpha `a` to alpha
+    // `b` is the second's, mixed premultiplied.
+    static fn share(_ t: F64, _ a: F64, _ b: F64) -> F64 => t * b / ((1 - t) * a + t * b)
 
     // The stops with their offsets clamped to 0 to 1, sorted by offset,
     // equal ones in the order given (an insertion sort: stops are few).

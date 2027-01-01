@@ -114,7 +114,7 @@ public final class RecordingCanvas: DrawingCanvas {
         for index in 0..<layers.count {
             if layers[index].live {
                 layers[index].close()
-                taken.append(LayerSnapshot(zIndex: layers[index].zIndex, list: layers[index].recorder.list, marks: layers[index].marks, images: layers[index].images))
+                taken.append(LayerSnapshot(zIndex: layers[index].zIndex, list: layers[index].recorder.list, marks: layers[index].marks, images: layers[index].images, fonts: layers[index].fonts))
             }
         }
 
@@ -130,6 +130,10 @@ public final class RecordingCanvas: DrawingCanvas {
             layers[at].settle(.identity)
             if let images = taken.images {
                 layers[at].name(images)
+            }
+
+            if let fonts = taken.fonts {
+                layers[at].name(fonts)
             }
 
             layers[at].recorder.append(taken.list)
@@ -336,7 +340,7 @@ public final class RecordingCanvas: DrawingCanvas {
 
         let at = drawing()
         layers[at].name(svg.images)
-        layers[at].recorder.fonts = svg.fonts.fonts
+        layers[at].name(svg.fonts)
         svg.document.render(into: &layers[at].recorder, viewport: RectF(x: 0, y: 0, width: size.width, height: size.height), options: svg.options)
         svg.fonts.adopt(layers[at].recorder.fonts)
     }
@@ -538,6 +542,9 @@ struct CanvasLayer {
     // The table the pixels an SVG drew are in, where there was one.
     var images: ImageTable? = none
 
+    // The table the fonts an SVG's text is in are in, where there was some.
+    var fonts: FontTable? = none
+
     // What is in force.
     var matrix: Matrix3x2
     var saves: CanvasSave[]
@@ -569,6 +576,13 @@ struct CanvasLayer {
     mutating fn name(_ table: ImageTable) {
         images = table
         recorder.images = table
+    }
+
+    // Fonts are numbered as the table has them now, which only grows: a list
+    // recorded with fewer of them, or for another layer, then names the same.
+    mutating fn name(_ table: FontTable) {
+        fonts = table
+        recorder.fonts = table.fonts
     }
 
     // Empty, for the next page, keeping the room.
