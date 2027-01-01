@@ -70,7 +70,7 @@ public enum FontManager {
     public static fn registerFontFromBinaryData(_ data: U8[]) throws(FontRegistrationError) {
         var faces: FontFace[] = []
         do {
-            for index in 0..<(try Font.collectionCount(data)) {
+            for index in try FontFiles.indexes(of: data) {
                 faces.append(try FontFace(data, index: index))
             }
         } catch {
@@ -155,6 +155,21 @@ public enum FontManager {
     public static fn systemFonts() -> FontInfo[] => describe(systemFaces(again: true))
 
     /// The faces registered, the library's own first.
+    /// The font a text of the family, weight and slant is drawn in, for code
+    /// that draws for a document and has to measure its own words; none where
+    /// no such family is registered, nor installed while
+    /// `Settings.useSystemFonts` is on. The weight is the nearest there is, and
+    /// that itself of a variable font.
+    ///
+    /// ```sable
+    /// let bold = try! FontManager.font(weight: 700)!
+    /// assert(bold.postScriptName == "Lato-Bold")
+    /// assert(try! FontManager.font(family: "No Such") == none)
+    /// ```
+    public static fn font(family: String = "Lato", weight: Int = 400, italic: Bool = false) throws(FontRegistrationError) -> Font? {
+        return try DocumentFonts().font(family: family, weight: weight, italic: italic)
+    }
+
     package static fn faces() throws(FontRegistrationError) -> FontFace[] {
         let path = options.discoveryPath
         return try registry.withLock { registry throws(FontRegistrationError) in

@@ -62,7 +62,8 @@ extension Container {
 
     /// Places content made in advance with `Container.detached()`, or by a
     /// dynamic component with `DynamicContext.createElement`. It can be placed
-    /// once.
+    /// once, and a container that has a place already, a column's item for
+    /// one, not at all.
     ///
     /// ```sable
     /// let box = Container.detached()
@@ -70,7 +71,7 @@ extension Container {
     /// Container.detached().padding(5).element(box)
     /// ```
     public fn element(_ content: Container, file: String = #file, line: Int = #line, function: String = #function) {
-        if content.isPlaced {
+        if content.isPlaced || isBelow(content) {
             composeErrors.record(Container.alreadyPlacedMessage)
             return
         }
@@ -79,9 +80,18 @@ extension Container {
         let made = content.codeLocation
         _ = attach(content, file: file, line: line, function: function)
         if isFree {
-            content.isPlaced = true
             content.codeLocation = made ?? content.codeLocation
         }
+    }
+
+    // Whether this is in the content, which would then be placed in itself.
+    fn isBelow(_ content: Container) -> Bool {
+        var found = false
+        content.visitChildren { element in
+            found = found || element === self
+        }
+
+        return found
     }
 
     // ---- Content composed while laying out ------------------------------------

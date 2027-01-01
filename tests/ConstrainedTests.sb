@@ -259,3 +259,23 @@ fn itAsksForNoMoreThanItsMost() {
         .expectCanvasTranslate(x: -300, y: 0)
         .checkDrawResult()
 }
+
+// The measure that finds whether the child is empty is the only one in no
+// space: constraints within constraints do not double it (#184).
+@test
+fn nestedConstraintsDoNotDoubleTheWork() {
+    fn measures(_ depth: Int) -> Int {
+        let probe = Probe(.fullRender(width: 10, height: 10))
+        let root = Container.detached()
+        var inner = root
+        for _ in 0..<depth {
+            inner = inner.maxWidth(150).padding(0)
+        }
+
+        _ = inner.attach(probe)
+        _ = root.measure(Size(width: 200, height: 200))
+        return probe.measured.count
+    }
+
+    expect(measures(1) == 2 && measures(16) == 17, "\(measures(1)), \(measures(16))")
+}

@@ -171,3 +171,25 @@ fn aFontThatSaysNothingHasSkiasPlaces() {
         expect(near(TextDecorationGeometry(font: bare, size: 28, thickness: 1).strikethrough, -F32(bare.metrics.ascender) * scale / 3))
     }
 }
+
+@test
+fn aWaveTooFineToBeSeenIsALine() {
+    let unit = TextDecorationGeometry(font: font, size: 14, thickness: 1).thickness
+    for thickness in [F32(0.000001), 0.0001, 0.001] {
+        let all = drawn({ $0.underline().decorationWavy() }, thickness: thickness / unit, right: 110)
+        guard all.count == 1, case .DrawRectangle(_, let size, _) = all[0] else {
+            fail("not a line")
+            return
+        }
+
+        expect(size.width == 100)
+    }
+
+    // Each half wave is where its number says, however many there are.
+    guard case .DrawPath(let path, _) = drawn({ $0.underline().decorationWavy() }, thickness: 0.05 / unit, right: 110)[0] else {
+        fail("not a path")
+        return
+    }
+
+    expect(near(path.bounds.x, 10) && near(path.bounds.width, 100))
+}

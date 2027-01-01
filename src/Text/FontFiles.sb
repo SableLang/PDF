@@ -1,7 +1,8 @@
 module Pdf.Text
 
 import Anbu.Text.{ FontFace }
-import Sable.Drawing.{ Font }
+import Sable.Collections
+import Sable.Drawing.{ Font, FontError }
 import Sable.IO
 
 /// Font files on disk: found in a directory and those below it, and read.
@@ -82,16 +83,47 @@ package struct FontFiles {
     /// The faces in a font's bytes, those of a collection that can be read.
     package static fn faces(in bytes: U8[]) -> FontFace[] {
         var faces: FontFace[] = []
-        guard let count = try? Font.collectionCount(bytes) else {
+        guard let indexes = try? FontFiles.indexes(of: bytes) else {
             return faces
         }
 
-        for index in 0..<count {
+        for index in indexes {
             if let face = try? FontFace(bytes, index: index) {
                 faces.append(face)
             }
         }
 
         return faces
+    }
+
+    /// How many fonts a collection may have.
+    package static let mostFaces = 4096
+
+    /// Which fonts of a collection to read, or the one of any other font file:
+    /// one that it names again is read once, and a collection of more than
+    /// `mostFaces` is refused. Its header says how many it has in 4 bytes each
+    /// (ISO/IEC 14496-22, 4.6.3), so that a small file may name any number.
+    /// The rule is that of Anbu's `FontCollection.register(_:)`.
+    package static fn indexes(of bytes: U8[]) throws(FontError) -> Int[] {
+        let count = try Font.collectionCount(bytes)
+        if count == 1 {
+            return [0]
+        }
+
+        if count > mostFaces {
+            throw .Unsupported("a collection of \(count) fonts, more than \(mostFaces)")
+        }
+
+        var places: Set<Int> = Set()
+        var indexes: Int[] = []
+        for index in 0..<count {
+            let at = 12 + 4 * index
+            let place = Int(bytes[at]) << 24 | Int(bytes[at + 1]) << 16 | Int(bytes[at + 2]) << 8 | Int(bytes[at + 3])
+            if places.insert(place) {
+                indexes.append(index)
+            }
+        }
+
+        return indexes
     }
 }

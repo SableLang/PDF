@@ -76,6 +76,12 @@ extension Container {
     }
 
     fn pad(top: F32, right: F32, bottom: F32, left: F32, file: String, line: Int, function: String) -> Container {
+        for side in [top, right, bottom, left] {
+            if composeErrors.refuses(side, "The padding") {
+                return self
+            }
+        }
+
         let padding = self as? Padding ?? Padding()
         padding.top += top
         padding.right += right

@@ -22,7 +22,9 @@ public struct SectionTemplate: Component {
         container.repeatingHeader(heading).border(0.75).borderColor(Colors.Grey.medium).column { column in
             for part in section.parts {
                 column.item().row { row in
-                    row.fixedItem(110).border(0.5).borderColor(Colors.Grey.lighten1).background(Colors.Grey.lighten3).padding(5).text(part.label)
+                    // Beside a text over several pages the cell is on each of
+                    // them, and the label on the first.
+                    row.fixedItem(110).repeat().border(0.5).borderColor(Colors.Grey.lighten1).background(Colors.Grey.lighten3).padding(5).showOnlyFirstOccurrence().text(part.label)
                     compose(part, into: row.flexItem().border(0.5).borderColor(Colors.Grey.lighten1).padding(5))
                 }
             }

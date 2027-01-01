@@ -20,8 +20,8 @@ import Pdf.Canvas
 ///
 /// **Balancing** (`balanceHeight`): on the last page, when all that is left
 /// fits, the columns are made as short as they can be with the content
-/// still fitting — found in 8 rounds of bisection — so the text ends level
-/// rather than filling the first columns. Other pages are full. The
+/// still fitting, to a twentieth of a point, so the text ends level rather
+/// than filling the first columns. Other pages are full. The
 /// element is drawn at that height by the `shrinkVertical()`
 /// `multiColumn(_:)` puts around it.
 ///
@@ -67,6 +67,11 @@ package final class MultiColumn: Element, ContentDirectionAware {
     /// the rightmost.
     package var contentDirection: ContentDirection = .LeftToRight
 
+    // How near the shortest height balancing comes, in points, and the most
+    // rounds it takes to.
+    static let balancedWithin: F32 = 0.05
+    static let balancingRounds = 24
+
     let discard = TrackingCanvas(kind: .Discard)
 
     /// The content and the spacer.
@@ -107,21 +112,25 @@ package final class MultiColumn: Element, ContentDirectionAware {
             return .fullRender(width: available.width, height: columns.tallest)
         }
 
+        // The tallest column of the first measure is enough, and the height is
+        // halved from there until it is known well enough.
         var low: F32 = 0
-        var high = available.height
-        var best = available.height
-        for _ in 0..<8 {
+        var high = columns.tallest
+        for _ in 0..<MultiColumn.balancingRounds {
+            if high - low <= MultiColumn.balancedWithin {
+                break
+            }
+
             let middle = (low + high) / 2
             let trial = measureColumns(Size(width: width, height: middle))
             if trial.last.type == .Empty || trial.last.type == .FullRender {
-                best = middle
                 high = middle
             } else {
                 low = middle
             }
         }
 
-        let balanced = measureColumns(Size(width: width, height: best))
+        let balanced = measureColumns(Size(width: width, height: high))
         return .fullRender(width: available.width, height: balanced.tallest)
     }
 
@@ -130,7 +139,7 @@ package final class MultiColumn: Element, ContentDirectionAware {
     /// drawn at the height it measured because `multiColumn(_:)` puts it in
     /// `shrinkVertical()`.
     package override fn draw(_ available: Size) {
-        point(content, at: canvas)
+        _ = surface(over: content)
         let width = columnWidth(available.width)
         let rightToLeft = contentDirection == .RightToLeft
         var offset: F32 = 0
@@ -166,14 +175,10 @@ package final class MultiColumn: Element, ContentDirectionAware {
     // first that ends the content, or the last column's), and the tallest
     // height. The content's paging state is put back afterwards.
     fn measureColumns(_ space: Size) -> MultiColumnMeasure {
-        var states: (any Stateful, any Any)[] = []
-        content.visitChildren { element in
-            if let stateful = element as? any Stateful {
-                states.append((stateful, stateful.saveState()))
-            }
-        }
-
-        point(content, at: discard)
+        let shared = surface(over: content)
+        let target = shared.canvas
+        shared.canvas = discard
+        shared.beginJournal()
         var first = SpacePlan.empty()
         var last = SpacePlan.empty()
         var tallest: F32 = 0
@@ -192,19 +197,9 @@ package final class MultiColumn: Element, ContentDirectionAware {
             content.draw(Size(width: space.width, height: plan.height))
         }
 
-        for (element, state) in states {
-            element.restoreState(state)
-        }
-
-        point(content, at: canvas)
+        shared.undoJournal()
+        shared.canvas = target
         return MultiColumnMeasure(first: first, last: last, tallest: tallest)
-    }
-
-    // Points the canvas of every element of `element`'s tree at `target`.
-    fn point(_ element: Element, at target: (any DrawingCanvas)?) {
-        element.visitChildren { each in
-            each.canvas = target
-        }
     }
 
     // Draws `element` moved right by `offset`.

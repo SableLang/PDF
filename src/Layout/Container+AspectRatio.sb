@@ -17,6 +17,10 @@ extension Container {
     /// assert(bad.composeErrors.messages == ["The aspect ratio must be greater than zero."])
     /// ```
     public fn aspectRatio(_ ratio: F32, _ option: AspectRatioOption = .FitWidth, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        if composeErrors.refuses(ratio, "The aspect ratio") {
+            return self
+        }
+
         if !(ratio > 0) {
             composeErrors.record("The aspect ratio must be greater than zero.")
             return self

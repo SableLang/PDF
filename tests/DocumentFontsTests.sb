@@ -4,6 +4,7 @@ module DocumentFontsTests
 // Fonts 4 § 5.2, chains and what is missing, handles, and the system's
 // fonts where they are asked for (#37).
 
+import Anbu.Text.{ FontFace }
 import Sable.Testing
 import Sable.Drawing
 import Sable.IO
@@ -194,4 +195,59 @@ fn eachWeightOfAVariableFontHasItsHandle() {
     expect(regular.handles[0] != bold.handles[0] && again.handles[0] == bold.handles[0])
     let (thin, thick) = (table.font(for: regular.handles[0])!, table.font(for: bold.handles[0])!)
     expect(thin.axisValues.map { $0.1 } != thick.axisValues.map { $0.1 })
+}
+
+// ---- The system's fonts, given ---------------------------------------------------
+
+fn loaded(_ path: String) -> FontFace => try! FontFace(File.readBytes("tests/fonts/\(path)"))
+
+fn prepared(_ faces: FontFace[]) -> DocumentFonts {
+    let fonts = DocumentFonts(options: options(system: true), system: faces)
+    _ = try! fonts.families()
+    return fonts
+}
+
+// It was drawn at the weight its file starts at (#117).
+@test
+fn aVariableSystemFontIsDrawnAtTheWeightAsked() {
+    let fonts = prepared([loaded("SableTestVar.ttf")])
+    fn weight(_ asked: Int) -> F32? => fonts.systemFace(drawing: "I", weight: asked, italic: false)?.font.axisValues.first { $0.0 == "wght" }?.1
+    expect(weight(700) == 700 && weight(400) == 400, "\(weight(700):?) \(weight(400):?)")
+    // One whose range has the weight is before one of another weight.
+    let both = prepared([loaded("SableTestSans.ttf"), loaded("SableTestVar.ttf")])
+    expect(both.systemFace(drawing: "I", weight: 700, italic: false)!.font.isVariable)
+    expect(both.systemFace(drawing: "a", weight: 700, italic: false)!.font.isVariable == false)
+}
+
+// Sable Test Cid with the mark of a voiced sound, U+3099, for its カ.
+fn marked() -> FontFace {
+    var bytes = try! File.readBytes("tests/fonts/SableTestCid.otf")
+    for at in 37_348..<37_348 + 877 {
+        if bytes[at] == 0x30 && bytes[at + 1] == 0xAB {
+            bytes[at + 1] = 0x99
+        }
+    }
+
+    return try! FontFace(bytes)
+}
+
+@test
+fn aFontOfTheWholeClusterIsBeforeOneOfItsLetter() {
+    let text = "か\u{3099}"
+    let letter = loaded("SableTestCid.otf")
+    let whole = try! prepared([letter, marked()]).fonts(for: .libraryDefault, drawing: text)
+    expect(whole.chain.uncovered(text).isEmpty && whole.chain.count == 2)
+    // With the letter alone there is, it is drawn.
+    let part = try! prepared([letter]).fonts(for: .libraryDefault, drawing: text)
+    expect(part.chain.count == 2 && part.chain.uncovered("か").isEmpty && !part.chain.uncovered(text).isEmpty)
+    // Lato has the letter: there is nothing to gain by another font of it.
+    expect(try! prepared([letter]).fonts(for: .libraryDefault, drawing: "a\u{3099}").chain.count == 1)
+}
+
+@test
+fn aCharacterNothingDrawsStopsNothing() {
+    for text in ["a\u{378} b日", "\u{378}日", "\u{378}\u{379}日\u{378}"] {
+        let found = try! prepared([loaded("SableTestCid.otf")]).fonts(for: .libraryDefault, drawing: text)
+        expect(found.chain.count == 2 && found.chain.uncovered("日").isEmpty && !found.chain.uncovered("\u{378}").isEmpty, text)
+    }
 }

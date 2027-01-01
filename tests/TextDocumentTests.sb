@@ -3,6 +3,7 @@ module TextDocumentTests
 // Text in whole documents: the fonts it embeds, the pages it takes, and its
 // errors thrown by generation (#41).
 
+import LaidOut
 import Sable.Testing
 import Pdf
 import Pdf.Canvas
@@ -297,4 +298,93 @@ fn eachWeightOfAVariableFontIsDrawnAsItself() throws {
 
         expect(PdfInspector(bytes: bytes).fonts.count == 2)
     }
+}
+
+// An element as tall as its line touches the next page's lines (#171).
+@test
+fn anElementIsDrawnOnThePageOfItsLineAlone() {
+    let boxes = Document.create { container in
+        container.page { page in
+            page.size(300, 200)
+            page.content().text { text in
+                for index in 1...4 {
+                    text.element().width(60).height(100).hyperlink("https://example.com/\(index)").text("box\(index)")
+                    text.span("\n")
+                }
+            }
+        }
+    }
+
+    let pages = PdfInspector(bytes: try! boxes.generatePdf()).pages
+    require(pages.count >= 4)
+    for index in 0..<4 {
+        expect(pages[index].text.trimmed() == "box\(index + 1)" && pages[index].links.map { $0.uri ?? "" } == ["https://example.com/\(index + 1)"], "\(pages[index].text)")
+    }
+
+    let sections = words(paged(300, 200) { content in
+        content.column { column in
+            column.item().text { text in
+                text.span("b on ")
+                text.beginPageNumberOfSection("b")
+            }
+
+            column.item().pageBreak()
+            column.item().text { text in
+                text.element().height(190).section("a").text("A")
+                text.element().width(298).height(190).section("b").text("B")
+            }
+        }
+    })
+
+    expect(sections == [["b on 3"], ["A"], ["B"]], "\(sections)")
+}
+
+@test
+fn aSectionsPageNumberIsOnItsPagesAlone() {
+    let pages = words(.create { container in
+        container.page { page in
+            page.size(200, 200)
+            page.header().text { text in
+                text.pageNumberWithinSection("part").format { number in
+                    number.map { "page \($0)" } ?? "elsewhere"
+                }
+            }
+
+            page.content().column { column in
+                column.item().text("cover")
+                column.item().pageBreak()
+                column.item().section("part").column { part in
+                    part.item().text("first")
+                    part.item().pageBreak()
+                    part.item().text("second")
+                }
+
+                column.item().pageBreak()
+                column.item().text("after")
+            }
+        }
+    })
+
+    expect(pages == [["elsewhere", "cover"], ["page 1", "first"], ["page 2", "second"], ["elsewhere", "after"]], "\(pages)")
+}
+
+@test
+fn aHeadingIsNamedAsItIsDrawn() {
+    let file = Document.create { container in
+        container.page { page in
+            page.content().column { column in
+                column.item().semanticHeading1().text { text in
+                    text.span("Hel").bold()
+                    text.span("lo, chapter ")
+                    text.span("1")
+                }
+
+                column.item().semanticHeading1().text("Two\r\nlines")
+            }
+        }
+    }
+
+    let read = PdfInspector(bytes: try! file.generatePdf())
+    expect(read.outline.map { $0.1 } == ["Hello, chapter 1", "Two lines"], "\(read.outline.map { $0.1 })")
+    expect(read.pages[0].text.hasPrefix("Hello, chapter 1"))
 }

@@ -47,6 +47,24 @@ package final class ComposeErrors {
     /// The messages recorded, in order.
     package var messages: String[] => root.recorded
 
+    /// Whether a number the caller gave is no finite one, which records that
+    /// `name` must be: what every method that takes a number asks first.
+    ///
+    /// ```sable
+    /// let errors = ComposeErrors()
+    /// assert(!errors.refuses(1, "The row spacing"))
+    /// assert(errors.refuses(.nan, "The row spacing"))
+    /// assert(errors.messages == ["The row spacing must be a finite number."])
+    /// ```
+    package fn refuses(_ value: F32, _ name: String) -> Bool {
+        if value.isFinite {
+            return false
+        }
+
+        record("\(name) must be a finite number.")
+        return true
+    }
+
     /// The first error recorded, as generation throws it.
     package var first: DocumentError? {
         get {

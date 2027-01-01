@@ -373,7 +373,7 @@ fn sectionsAndPositionsOfTheFirstPassAreReadInTheSecond() {
     let root = Page(width: 100, height: 100, sequence([early, late]))
     _ = try! DocumentGenerator.renderDocument(root, to: PagesCanvas(), options: uncached())
     expect(early.read == ["late@none", "late@2 1"])
-    expect(late.read == ["early@1 1", "early@1 2"])
+    expect(late.read == ["early@1 1", "early@1 1"])
 }
 
 @test
@@ -592,8 +592,8 @@ fn mergedPartsKeepTheirOwnPageNumbersByDefault() {
     expect(contexts.count == 2 && contexts[0] !== contexts[1])
     expect(first.seen == ["1/?", "2/?", "3/?", "1/3", "2/3", "3/3"])
     expect(second.seen == ["1/?", "2/?", "3/?", "4/?", "1/4", "2/4", "3/4", "4/4"])
-    expect(firstSection.read == ["intro@1 1", "intro@1 2"])
-    expect(secondSection.read == ["intro@1 1", "intro@1 2"])
+    expect(firstSection.read == ["intro@1 1", "intro@1 1"])
+    expect(secondSection.read == ["intro@1 1", "intro@1 1"])
 }
 
 @test
@@ -610,8 +610,8 @@ fn mergedPartsNumberedContinuously() {
     expect(second.seen == ["4/?", "5/?", "6/?", "7/?", "4/7", "5/7", "6/7", "7/7"])
     // Each part's "intro" is its own: the second's is on its first page,
     // page 4. Captured positions are the document's, both parts' together.
-    expect(firstSection.read == ["intro@1 1", "intro@1 3"])
-    expect(secondSection.read == ["intro@4 2", "intro@4 4"])
+    expect(firstSection.read == ["intro@1 1", "intro@1 2"])
+    expect(secondSection.read == ["intro@4 2", "intro@4 2"])
 }
 
 @test
@@ -742,4 +742,96 @@ fn documentsGeneratedOnTwoThreadsAreTheDocumentGeneratedAlone() {
     let second = Thread.spawn { movingDocument() }
     expect(serial.count > 1000)
     expect(first.join() == serial && second.join() == serial)
+}
+
+// A place is given once whether the second round draws what it is in or
+// replays it (#196).
+@test(arguments: [true, false])
+fn capturedPositionsAreGivenOnceWithTheCacheAndWithout(_ isCached: Bool) {
+    var seen: String[] = []
+    let root = Container.detached()
+    root.width(100).height(50).column { column in
+        for index in 0..<4 {
+            _ = column.item().captureContentPosition("box").height(20).width((index as F32) * 10 + 10)
+            column.item().dynamic(PlacesOf { seen.append($0) })
+        }
+    }
+
+    var options = GenerationOptions()
+    options.enableCaching = isCached
+    _ = try! DocumentGenerator.renderDocument(root, to: PagesCanvas(), options: options)
+    let known = seen.filter { !$0.isEmpty }
+    // In the second round, every place from the first page on.
+    let all = "1@0 1@20 2@0 2@20"
+    expect(known[known.count - 1] == all && known.filter { $0 == all }.count >= 4, "\(known)")
+}
+
+struct PlacesOf: DynamicComponent {
+    let log: (String) -> Void
+
+    init(_ log: @escaping (String) -> Void) {
+        self.log = log
+    }
+
+    mutating fn compose(_ context: DynamicContext) -> DynamicComponentComposeResult {
+        log(context.capturedPositions(id: "box").map { "\($0.pageNumber)@\(Int($0.y))" }.joined(separator: " "))
+        return DynamicComponentComposeResult(content: context.createElement { _ in }, hasMoreContent: false)
+    }
+}
+
+// What a page of a long column costs the cache is what is on it (#198): the
+// states it keeps are of the elements drawn there.
+@test
+fn theCacheKeepsTheStatesAPageChanged() {
+    let column = Column()
+    for _ in 0..<1000 {
+        let item = Container.detached()
+        _ = item.height(10).attach(Once())
+        column.items.append(item)
+    }
+
+    let cache = SnapshotCacheRecorderProxy(column)
+    let context = PageContext()
+    DocumentGenerator.injectDependencies(cache, canvas: TrackingCanvas(kind: .Semantic), context: context)
+    for _ in 0..<100 {
+        context.incrementPageNumber()
+        _ = cache.measure(Size(width: 10, height: 100))
+        cache.draw(Size(width: 10, height: 100))
+    }
+
+    expect(cache.recordedPages.count == 100)
+    for page in 1...100 {
+        // Ten items and the column.
+        expect(cache.recordedStates(of: page) == 11)
+    }
+
+    column.resetStatefulElements(hard: true)
+    context.proceedToNextRenderingPhase()
+    for page in 1...100 {
+        context.incrementPageNumber()
+        _ = cache.measure(Size(width: 10, height: 100))
+        cache.draw(Size(width: 10, height: 100))
+        expect(column.currentIndex == page * 10)
+    }
+}
+
+final class Once: Element, Stateful {
+    var isDrawn = false
+
+    override fn measure(_ available: Size) -> SpacePlan => isDrawn ? .empty() : .fullRender(width: 10, height: 10)
+
+    override fn draw(_ available: Size) {
+        noteState()
+        isDrawn = true
+    }
+
+    fn resetState(hard: Bool) {
+        isDrawn = false
+    }
+
+    fn saveState() -> any Any => isDrawn
+
+    fn restoreState(_ state: any Any) {
+        isDrawn = state as! Bool
+    }
 }

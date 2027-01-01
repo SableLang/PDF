@@ -418,3 +418,26 @@ fn spaceAroundKeepsItsItemsAtItsOwnWidth() {
         fail(error.description)
     }
 }
+
+// A line of one item leaves its room evenly at both sides, and reserves none
+// where there is none (#188).
+@test(arguments: [ContentDirection.LeftToRight, .RightToLeft])
+fn aLoneItemInALineOfEvenRoomIsInItsMiddle(_ direction: ContentDirection) {
+    for (width, spacing, x, whole) in [(F32(100), F32(0), F32(100), F32(100)), (100, 10, 100, 120), (290, 10, 5, 300), (300, 10, 0, 300)] {
+        LayoutTest.havingSpace(width: 300, height: 100)
+            .forContent { container in
+                let content = direction == .RightToLeft ? container.contentFromRightToLeft() : container
+                content.inlined { inlined in
+                    inlined.alignSpaceAround()
+                    inlined.horizontalSpacing(spacing)
+                    inlined.item().mock("box").solidBlock(width: width, height: 20)
+                }
+            }
+            .expectDrawResult { document in
+                document.page { page in
+                    page.requiredArea(width: whole, height: 20)
+                    page.mock("box").position(x: x, y: 0).size(width: width, height: 20)
+                }
+            }
+    }
+}

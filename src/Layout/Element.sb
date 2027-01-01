@@ -27,7 +27,20 @@ import Pdf.Canvas
 public open abstract class Element {
     /// What the element draws into: given to every element before each
     /// rendering pass (#43). `none` until then.
-    package var canvas: (any DrawingCanvas)? = none
+    ///
+    /// Setting it gives this element a surface of its own.
+    package var canvas: (any DrawingCanvas)? {
+        get => surface?.canvas
+        set {
+            surface = newValue.map { LayoutSurface($0) }
+        }
+    }
+
+    /// What the element shares its canvas through with the rest of the tree.
+    package var surface: LayoutSurface? = none
+
+    // The number of the innermost open journal its state is in; 0 for none.
+    var noted = 0
 
     /// Where in the user's code the element was made, as the attach
     /// primitive records it (`Container.attach(_:named:file:line:function:)`);
@@ -263,8 +276,28 @@ public open abstract class Element {
     package fn resetStatefulElements(hard: Bool) {
         visitChildren { element in
             if let stateful = element as? any Stateful {
+                element.noteState()
                 stateful.resetState(hard: hard)
             }
         }
+    }
+
+    /// Tells the journals open on the surface that the element is about to
+    /// change its paging state: what every `Stateful` element does in `draw`,
+    /// before it changes anything.
+    package fn noteState() {
+        surface?.note(self)
+    }
+
+    /// The element's surface, given to every element of `root`'s tree where it
+    /// has another.
+    package fn surface(over root: Element) -> LayoutSurface {
+        let shared = surface ?? LayoutSurface(none)
+        surface = shared
+        if root.surface !== shared {
+            root.visitChildren { $0.surface = shared }
+        }
+
+        return shared
     }
 }

@@ -89,10 +89,16 @@ fn capturedPositionsAreFilteredById() {
     let first = PageElementLocation(id: "logo", pageNumber: 1, x: 10, y: 10, width: 50, height: 20)
     let other = PageElementLocation(id: "chart", pageNumber: 1, x: 10, y: 40, width: 50, height: 20)
     let second = PageElementLocation(id: "logo", pageNumber: 2, x: 10, y: 10, width: 50, height: 20)
-    context.captureContentPosition(first)
-    context.captureContentPosition(other)
-    context.proceedToNextRenderingPhase()
-    context.captureContentPosition(second)
+    for _ in 0..<2 {
+        context.captureContentPosition(first)
+        context.captureContentPosition(other)
+        context.captureContentPosition(second)
+        if context.isInitialRenderingPhase {
+            context.proceedToNextRenderingPhase()
+        }
+    }
+
+    // Each once, though both rounds record it.
     expect(context.capturedPositions(id: "logo") == [first, second])
     expect(context.capturedPositions(id: "chart") == [other])
     expect(context.capturedPositions(id: "none").isEmpty)

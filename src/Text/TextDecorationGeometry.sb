@@ -83,7 +83,13 @@ package struct TextDecorationGeometry {
             }
             case .Dotted => canvas.drawLine(from: PointF(x: left, y: y), to: PointF(x: right, y: y), paint: CanvasPaint(color: color, strokeWidth: thickness, dash: [unit, 1.5 * unit]))
             case .Dashed => canvas.drawLine(from: PointF(x: left, y: y), to: PointF(x: right, y: y), paint: CanvasPaint(color: color, strokeWidth: thickness, dash: [4 * unit, 2 * unit]))
-            case .Wavy   => canvas.drawPath(wave(left, right, y), paint: CanvasPaint(color: color, strokeWidth: thickness))
+            case .Wavy => {
+                if right - left > TextDecorationGeometry.mostWaves * 2 * thickness {
+                    bar(color, canvas, left, right, y)
+                } else {
+                    canvas.drawPath(wave(left, right, y), paint: CanvasPaint(color: color, strokeWidth: thickness))
+                }
+            }
         }
     }
 
@@ -91,23 +97,26 @@ package struct TextDecorationGeometry {
         canvas.drawRectangle(at: PointF(x: left, y: y - thickness / 2), size: SizeF(width: right - left, height: thickness), paint: CanvasPaint(color: color))
     }
 
+    // A line of more half waves than this is too fine to be seen as one.
+    static let mostWaves: F32 = 5000
+
     // Half waves two thicknesses long, up and down in turn, the last cut
     // where the text ends (`Decorations::calculateWaves`).
     fn wave(_ left: F32, _ right: F32, _ y: F32) -> Path2D {
         var path = Path2D()
         path.moveTo(PointF(x: left, y: y))
-        var x = left
-        var up = true
-        while x + thickness * 2 < right {
-            path.quadTo(PointF(x: x + thickness, y: up ? y - thickness : y + thickness), PointF(x: x + thickness * 2, y: y))
-            x += thickness * 2
-            up = !up
+        let length = thickness * 2
+        let whole = Int(((right - left) / length).max(other: 0).floor())
+        for index in 0..<whole {
+            let x = left + F32(index) * length
+            path.quadTo(PointF(x: x + thickness, y: index % 2 == 0 ? y - thickness : y + thickness), PointF(x: x + length, y: y))
         }
 
+        let x = left + F32(whole) * length
         let rest = right - x
         if rest > 0 {
-            let side: F32 = up ? -1 : 1
-            path.quadTo(PointF(x: x + rest / 2, y: y + side * rest / 2), PointF(x: right, y: y + side * (rest - rest * rest / (thickness * 2))))
+            let side: F32 = whole % 2 == 0 ? -1 : 1
+            path.quadTo(PointF(x: x + rest / 2, y: y + side * rest / 2), PointF(x: right, y: y + side * (rest - rest * rest / length)))
         }
 
         return path

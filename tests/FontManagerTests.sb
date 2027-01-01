@@ -89,3 +89,48 @@ fn manyTasksRegisterAtOnce() {
 
     expect(infos("Sable Test Cid").count == before + 40)
 }
+
+// A collection whose header names one font many times (#179).
+fn collection(_ count: Int) -> U8[] {
+    let font = try! File.readBytes("tests/fonts/SableTestSans.ttf")
+    let start = 12 + 4 * count
+    fn number(_ value: Int) -> U8[] => [24, 16, 8, 0].map { ((value >> $0) & 0xFF) as U8 }
+    var bytes = "ttcf".utf8.toArray()
+    bytes.append(contentsOf: [0, 1, 0, 0])
+    bytes.append(contentsOf: number(count))
+    for _ in 0..<count {
+        bytes.append(contentsOf: number(start))
+    }
+
+    bytes.append(contentsOf: font)
+    // Its tables' places are in the file, and not in the font.
+    for table in 0..<(Int(font[4]) * 256 + Int(font[5])) {
+        let at = 12 + 16 * table + 8
+        let place = (0..<4).reduce(0) { $0 * 256 + Int(font[at + $1]) } + start
+        for (index, byte) in number(place).enumerated() {
+            bytes[start + at + index] = byte
+        }
+    }
+
+    return bytes
+}
+
+@test
+fn aFontACollectionNamesAgainIsReadOnce() {
+    let before = infos("Sable Test Sans").count
+    try! FontManager.registerFontFromBinaryData(collection(1000))
+    expect(infos("Sable Test Sans").count == before + 1)
+    expect(message { () throws(FontRegistrationError) in try FontManager.registerFontFromBinaryData(collection(4097)) }.hasPrefix("The library cannot load the provided font data."))
+    let temp = try! Temp.directory()
+    try! File.writeBytes(temp.path.appending("many.ttc"), collection(4097))
+    try! File.writeBytes(temp.path.appending("once.ttc"), collection(4096))
+    try! FontManager.registerFontsFromDirectory(temp.path)
+    expect(infos("Sable Test Sans").count == before + 2)
+}
+
+@test
+fn aFontIsGivenByFamilyWeightAndSlant() throws {
+    expect(try FontManager.font()!.postScriptName == "Lato-Regular" && FontManager.font(weight: 700)!.postScriptName == "Lato-Bold")
+    expect(try FontManager.font(family: "lato", weight: 700, italic: true)!.postScriptName == "Lato-BoldItalic")
+    expect(try FontManager.font(family: "No Such") == none)
+}

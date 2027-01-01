@@ -52,6 +52,9 @@ package final class Constrained: Container, ContentDirectionAware {
     /// Whether the height is constrained at all.
     package var hasHeightConstraint: Bool => minHeight > 0 || maxHeight.isFinite
 
+    /// Whether the height is set: no less than it and no more.
+    package var hasExactHeight: Bool => minHeight == maxHeight
+
     // The space the child is measured and drawn in.
     fn innerSpace(_ available: Size) -> Size {
         return Size(width: maxWidth.min(other: available.width), height: maxHeight.min(other: available.height))
@@ -68,8 +71,19 @@ package final class Constrained: Container, ContentDirectionAware {
             return .wrap("The minimum height \(minHeight.hintText) is greater than the maximum height \(maxHeight.hintText).")
         }
 
-        if !enforceSizeWhenEmpty && child.isEmpty {
-            return .empty()
+        let inner = innerSpace(available)
+        var known: SpacePlan? = none
+        if !enforceSizeWhenEmpty {
+            let plan = child.measure(.zero)
+            if plan.type == .Empty {
+                return .empty()
+            }
+
+            // Constraints within constraints would measure twice as often at
+            // each level.
+            if inner == .zero {
+                known = plan
+            }
         }
 
         if minWidth.isGreater(than: available.width) {
@@ -80,7 +94,7 @@ package final class Constrained: Container, ContentDirectionAware {
             return .wrap("The available vertical space is less than the minimum height.")
         }
 
-        let plan = child.measure(innerSpace(available))
+        let plan = known ?? child.measure(inner)
         if plan.type == .Wrap {
             return plan.forwarded(through: child.elementName)
         }

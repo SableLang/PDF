@@ -13,9 +13,11 @@ import Pdf.Canvas
 /// - **Draw**, first pass: the page's worth of the subtree is recorded into
 ///   a `RecordingCanvas` started at the canvas's Z index and matrix, the
 ///   recording kept for that page and played on the canvas; so is the
-///   paging state of every stateful element of the subtree after it.
+///   paging state of every element whose state drawing the page changed
+///   (`LayoutSurface`). A page costs what is on it, however long the subtree.
 /// - **Draw**, second pass: the page's recording is played and dropped, and
-///   the subtree's paging state put where drawing it would have left it.
+///   the paging state put where drawing it would have left it: the pages
+///   before have left the rest there.
 ///
 /// Recorded under the absolute matrix and replayed under the identity, a
 /// subtree that moves between the passes (pushed down by page-number text
@@ -77,13 +79,13 @@ package final class SnapshotCacheRecorderProxy: ElementProxy, PageContextAware {
         }
     }
 
+    /// How many elements' states are kept for the page.
+    package fn recordedStates(of page: Int) -> Int => pages[page]?.states.count ?? 0
+
     /// The child's plan for the page and the size, measured once.
     package override fn measure(_ available: Size) -> SpacePlan {
         if !isAsRecorded {
-            point(at: discard)
-            let plan = child.measure(available)
-            point(at: canvas)
-            return plan
+            return measureChild(available)
         }
 
         let key = CacheKey(page: pageContext.currentPage, width: available.width, height: available.height)
@@ -91,10 +93,18 @@ package final class SnapshotCacheRecorderProxy: ElementProxy, PageContextAware {
             return plan
         }
 
-        point(at: discard)
-        let plan = child.measure(available)
-        point(at: canvas)
+        let plan = measureChild(available)
         plans[key] = plan
+        return plan
+    }
+
+    // The child's plan, measured on a canvas that keeps nothing.
+    fn measureChild(_ available: Size) -> SpacePlan {
+        let shared = surface(over: child)
+        let target = shared.canvas
+        shared.canvas = discard
+        let plan = child.measure(available)
+        shared.canvas = target
         return plan
     }
 
@@ -119,6 +129,7 @@ package final class SnapshotCacheRecorderProxy: ElementProxy, PageContextAware {
             }
 
             diverge()
+            _ = surface(over: child)
             child.draw(available)
             return
         }
@@ -129,17 +140,13 @@ package final class SnapshotCacheRecorderProxy: ElementProxy, PageContextAware {
         recorder.zIndex = zIndex
         recorder.matrix = matrix
         recorder.semanticNodeId = target.semanticNodeId
-        point(at: recorder)
+        let shared = surface(over: child)
+        shared.canvas = recorder
+        shared.beginJournal()
         child.draw(available)
-        point(at: canvas)
-
+        let states = shared.commitJournal()
+        shared.canvas = target
         let snapshot = recorder.snapshot()
-        var states: (any Stateful, any Any)[] = []
-        child.visitChildren { element in
-            if let stateful = element as? any Stateful {
-                states.append((stateful, stateful.saveState()))
-            }
-        }
 
         if order.last != page {
             order.append(page)
@@ -175,13 +182,6 @@ package final class SnapshotCacheRecorderProxy: ElementProxy, PageContextAware {
         hasDiverged = true
         plans = [:]
         pages = [:]
-    }
-
-    // The canvas of every element of the subtree.
-    fn point(at target: (any DrawingCanvas)?) {
-        child.visitChildren { element in
-            element.canvas = target
-        }
     }
 }
 

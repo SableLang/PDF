@@ -16,9 +16,10 @@ import Pdf.Canvas
 /// height the row was given (#3, row 6), which differs where a row is drawn
 /// taller than it measured — a row inside an item of a taller row, for one.
 ///
-/// **Paging.** An item drawn in full is done: on later pages it measures
-/// as empty and the row grows only with the items still going. The row is
-/// done when every item is.
+/// **Paging.** An item drawn in full is done: on later pages it is as empty,
+/// whatever is in it, and neither measured nor drawn, and the row grows only
+/// with the items still going. Only an item whose content is a `repeat()` is
+/// drawn on every page the row is on. The row is done when every item is.
 ///
 /// **Right to left**, the first item is at the right edge.
 ///
@@ -137,6 +138,7 @@ package final class Row: Element, Stateful, ContentDirectionAware {
             return
         }
 
+        noteState()
         updateItemWidths(available.width)
         let placed = plan(available)
         var height: F32 = 0
@@ -146,6 +148,10 @@ package final class Row: Element, Stateful, ContentDirectionAware {
 
         for placement in placed {
             let item = placement.item
+            if item.isDone {
+                continue
+            }
+
             if placement.plan.type == .Empty || placement.plan.type == .FullRender {
                 item.isRendered = true
             }
@@ -170,21 +176,18 @@ package final class Row: Element, Stateful, ContentDirectionAware {
         }
     }
 
-    /// Whether each item was drawn in full, a `Bool[]` in item order.
+    /// Whether each item was drawn in full, and how wide each auto item is: a
+    /// `RowState`.
     package fn saveState() -> any Any {
-        var flags: Bool[] = []
-        for item in items {
-            flags.append(item.isRendered)
-        }
-
-        return flags
+        return RowState(isRendered: items.map { $0.isRendered }, sizes: items.map { $0.size })
     }
 
-    /// Puts back flags `saveState()` gave.
+    /// Puts back what `saveState()` gave.
     package fn restoreState(_ state: any Any) {
-        let flags = state as! Bool[]
+        let known = state as! RowState
         for index in 0..<items.count {
-            items[index].isRendered = flags[index]
+            items[index].isRendered = known.isRendered[index]
+            items[index].size = known.sizes[index]
         }
     }
 
@@ -227,14 +230,14 @@ package final class Row: Element, Stateful, ContentDirectionAware {
 
     // Every item measured in its width at its offset from the start: in the
     // height available, and, unless an unfinished item wraps, again in the
-    // height of the tallest unfinished one.
+    // height of the tallest unfinished one where that may change its plan.
     fn plan(_ available: Size) -> RowPlacement[] {
         var placed: RowPlacement[] = []
         var offset: F32 = 0
         var height: F32 = 0
         var wraps = false
         for item in items {
-            let plan = item.measure(Size(width: item.width, height: available.height))
+            let plan = item.isDone ? .empty() : item.measure(Size(width: item.width, height: available.height))
             placed.append(RowPlacement(item: item, offset: offset, plan: plan))
             offset += item.width + spacing
             if !item.isRendered {
@@ -247,7 +250,17 @@ package final class Row: Element, Stateful, ContentDirectionAware {
             return placed
         }
 
+        if height == available.height {
+            return placed
+        }
+
         for index in 0..<placed.count {
+            // What is drawn whole in no more than this height is so again.
+            let plan = placed[index].plan
+            if plan.type == .Empty || (plan.type == .FullRender && plan.height <= height) {
+                continue
+            }
+
             let item = placed[index].item
             placed[index] = RowPlacement(item: item, offset: placed[index].offset, plan: item.measure(Size(width: item.width, height: height)))
         }

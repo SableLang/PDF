@@ -464,7 +464,7 @@ fn thePageColourIsUnderContentOnAnyLayer() {
     }
 
     let layers = canvas.pages[0].layers
-    expect(layers.count == 2 && layers[0].zIndex == Int.min && layers[1].zIndex == 0)
+    expect(layers.map { $0.zIndex } == [Int.min, Int.min + 1, 0, Int.max])
 }
 
 @test
@@ -504,8 +504,27 @@ fn thePageIsComposedOfLayersAroundItsSlots() {
     let layers = page.body.child.children()[0].children()[0] as! Layers
     require(layers.layers.count == 4)
     expect(layers.primary === layers.layers[2])
-    expect(layers.layers[1].children()[0].children()[0].children()[0].children()[0] === page.background)
-    expect(layers.layers[3].children()[0].children()[0].children()[0].children()[0] === page.foreground)
+    expect(layers.layers[1].children()[0].children()[0].children()[0].children()[0].children()[0] === page.background)
+    expect(layers.layers[3].children()[0].children()[0].children()[0].children()[0].children()[0] === page.foreground)
     page.createProxy { child in ElementProxy(child) }
     expect(page.child is ElementProxy)
+}
+
+// The slots are under and over the content on whatever layer it is (#204).
+@test
+fn theSlotsAreUnderAndOverContentOnAnyLayer() {
+    let canvas = generated { container in
+        container.page { page in
+            page.size(50, 50)
+            page.pageColor(.yellow)
+            _ = page.background().attach(Box(50, 50, .gray))
+            _ = page.foreground().attach(Box(5, 5, .black))
+            page.content().column { column in
+                _ = column.item().zIndex(-1).attach(Box(10, 10, .red))
+                _ = column.item().zIndex(1).attach(Box(10, 10, .green))
+            }
+        }
+    }
+
+    expect(drawn(canvas.pages[0]).map { $0.color } == [Color.yellow, .gray, .red, .green, .black])
 }

@@ -70,8 +70,8 @@ fn whiteSpaceIsALineTallAndNoWider() {
 
     let plan = blank.measure(Size(width: 100, height: 100))
     expect(plan.type == .FullRender && plan.width == 0 && near(plan.height, 28.8))
-    expect(blank.measure(Size(width: 0, height: 28.8)).type == .FullRender && drawn(blank).isEmpty)
     expect(reason(blank.measure(Size(width: 10, height: 20))) == "The available vertical space is not sufficient to render even a single line of text.")
+    expect(blank.measure(Size(width: 0, height: 28.8)).type == .FullRender && drawn(blank).isEmpty)
 }
 
 @test
@@ -317,4 +317,138 @@ fn itsFontsMayBeFoundWanting() {
     let text = block { $0.span("a日").fontFamily("Nowhere") }
     text.applyTextStyle(.default, fonts: DocumentFonts(options: options))
     expect(text.measure(.max).type == .FullRender && text.pageContext.failure == none)
+}
+
+// The places of the words, from the top.
+fn baselines(_ block: TextBlock) -> F32[] {
+    var found: F32[] = []
+    for operation in drawn(block) {
+        if case .DrawGlyphRun(let run) = operation {
+            found.append(run.glyphs[0].position.y)
+        }
+    }
+
+    return found
+}
+
+@test
+fn anEmptyLineIsALineWithSpacingAndIndentation() {
+    for (spacing, indentation) in [(F32(0), F32(0)), (0, 8), (1, 0), (1, 8)] {
+        let text = block { text in
+            text.span("a\n\nb")
+            text.paragraphSpacing(spacing)
+            text.paragraphFirstLineIndentation(indentation)
+        }
+
+        expect(near(text.measure(.max).height, 43.2 + 2 * spacing), "\(text.measure(.max).height)")
+        let at = baselines(text)
+        require(at.count == 2)
+        expect(near(at[1] - at[0], 28.8 + 2 * spacing), "\(at)")
+        let last = block { text in
+            text.span("a\n")
+            text.paragraphSpacing(spacing)
+            text.paragraphFirstLineIndentation(indentation)
+        }
+
+        expect(near(last.measure(.max).height, 28.8 + spacing))
+    }
+}
+
+@test
+fn spacingIsNoLineToAClampedText() {
+    for indentation in [F32(0), 5] {
+        let text = block { text in
+            text.span("First\nSecond\nThird")
+            text.paragraphSpacing(8)
+            text.paragraphFirstLineIndentation(indentation)
+            text.clampLines(2)
+        }
+
+        expect(near(text.measure(.max).height, 36.8))
+        var runs: CanvasGlyphRun[] = []
+        for operation in drawn(text) {
+            if case .DrawGlyphRun(let run) = operation {
+                runs.append(run)
+            }
+        }
+
+        expect(runs.map { $0.text!.toString() } == ["First", "Second", "…"] && runs.allSatisfy { $0.size == 12 }, "\(runs.map { $0.text!.toString() })")
+    }
+}
+
+// The room between two paragraphs is not at the top of the next page.
+@test
+fn spacingAtAPageBreakIsLeftOut() {
+    let text = block { text in
+        text.span("a\nb")
+        text.paragraphSpacing(8)
+    }
+
+    let page = Size(width: 100, height: 20)
+    expect(text.measure(page).type == .PartialRender && near(text.measure(page).height, 14.4))
+    _ = drawn(text, width: 100, height: 20)
+    expect(text.measure(page).type == .FullRender && near(text.measure(page).height, 14.4))
+}
+
+@test
+fn aTextOfLineBreaksIsAsTallAsTheyAre() {
+    let blank = block { text in
+        text.emptyLine()
+        text.emptyLine().fontSize(24)
+        text.emptyLine()
+    }
+
+    expect(near(blank.measure(.max).height, 57.6) && near(block("\n").measure(.max).height, 14.4) && near(block("").measure(.max).height, 14.4))
+    expect(near(block("\r\n \n ").measure(.max).height, 43.2))
+    let spaced = block { text in
+        text.span("\n\n\n")
+        text.paragraphSpacing(10)
+        text.clampLines(2)
+    }
+
+    expect(near(spaced.measure(.max).height, 38.8))
+    // It goes on over the pages, and ends.
+    let page = Size(width: 0, height: 30)
+    let first = blank.measure(page)
+    expect(first.type == .PartialRender && near(first.height, 14.4))
+    _ = drawn(blank, width: 0, height: 30)
+    expect(near(blank.measure(page).height, 28.8) && blank.measure(page).type == .PartialRender)
+    _ = drawn(blank, width: 0, height: 30)
+    expect(blank.measure(page).type == .FullRender)
+    _ = drawn(blank, width: 0, height: 30)
+    expect(blank.measure(page).type == .Empty)
+}
+
+// A page goes over what is on it, and a text is joined once (#172, #173).
+@test
+fn aLongTextIsDrawnPageAfterPage() {
+    var lines: String[] = []
+    for index in 0..<2000 {
+        lines.append("line \(index)")
+    }
+
+    let text = block { text in
+        for (index, line) in lines.enumerated() {
+            if index % 100 == 7 {
+                text.hyperlink(line, url: "https://example.com/\(index)")
+                text.emptyLine()
+            } else {
+                text.line(line)
+            }
+        }
+    }
+
+    var seen: String[] = []
+    var links: String[] = []
+    while text.measure(Size(width: 200, height: 145)).type != .Empty {
+        for operation in drawn(text, width: 200, height: 145) {
+            match operation {
+                case .DrawGlyphRun(let run)                                => seen.append(run.text!.toString())
+                case .DrawHyperlink(size: _, url: let url, description: _) => links.append(url)
+                default                                                    => { }
+            }
+        }
+    }
+
+    expect(seen == lines && links == (0..<20).map { "https://example.com/\($0 * 100 + 7)" }, "\(links)")
 }

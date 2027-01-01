@@ -12,9 +12,16 @@ module Pdf.Layout
 /// let element = StopPaging()
 /// assert(element.measure(Size(width: -1, height: 100)) == SpacePlan.fullRender(width: 0, height: 0))
 /// ```
-package final class StopPaging: Container {
+package final class StopPaging: Container, Stateful {
+    /// Whether what fitted was drawn: the rest is dropped.
+    package var isRendered = false
+
     /// See the type.
     package override fn measure(_ available: Size) -> SpacePlan {
+        if isRendered {
+            return .empty()
+        }
+
         let plan = child.measure(available)
         return match plan.type {
             case .Wrap          => .fullRender(width: 0, height: 0)
@@ -25,10 +32,31 @@ package final class StopPaging: Container {
 
     /// See the type.
     package override fn draw(_ available: Size) {
-        if child.measure(available).type == .Wrap {
+        if isRendered {
             return
         }
 
-        child.draw(available)
+        let plan = child.measure(available)
+        if plan.type != .Empty {
+            noteState()
+            isRendered = true
+        }
+
+        if plan.type != .Wrap {
+            child.draw(available)
+        }
+    }
+
+    /// Starts again on either kind of reset, as what is repeated does.
+    package fn resetState(hard: Bool) {
+        isRendered = false
+    }
+
+    /// Whether it was drawn, a `Bool`.
+    package fn saveState() -> any Any => isRendered
+
+    /// Puts back what `saveState()` gave.
+    package fn restoreState(_ state: any Any) {
+        isRendered = state as! Bool
     }
 }

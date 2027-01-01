@@ -1,0 +1,92 @@
+module LongDocumentsBench
+
+// Documents at two sizes each, the second twice the first: what shows a cost
+// that grows with the length of a document for every page of it. A second
+// that takes much more than twice as long as the first is such a cost.
+
+import Sable.Testing
+import BenchBook
+import Pdf.Cos
+import Pdf.Layout
+import Pdf.Text
+
+fn measure(_ b: Bencher, _ compose: @escaping (Container) -> Void) {
+    prepare()
+    let document = dated(.create { container in
+        container.page { page in
+            page.size(400, 800)
+            compose(page.content())
+        }
+    })
+
+    let bytes = try! document.generatePdf()
+    let pages = (try! CosDocument.parse(bytes)).pages.count
+    b.bytesPerIteration = bytes.count
+    b.itemsPerIteration = pages
+    let length = b.iterate { (try! document.generatePdf()).count }
+    b.check("\(pages) pages, \(length) bytes")
+}
+
+fn twoColumns(_ b: Bencher, items: Int) {
+    measure(b) { content in
+        content.multiColumn { columns in
+            columns.content().column { column in
+                for _ in 0..<items {
+                    _ = column.item().height(20)
+                }
+            }
+        }
+    }
+}
+
+fn table(_ b: Bencher, rows: Int) {
+    measure(b) { content in
+        content.table { table in
+            table.columns { $0.flex() }
+            for _ in 0..<rows {
+                _ = table.cell().height(20)
+            }
+        }
+    }
+}
+
+fn lines(_ b: Bencher, _ count: Int) {
+    let text = "one line of a long text\n".repeated(count)
+    measure(b) { $0.text(text) }
+}
+
+/// 2,000 items of a column in two columns (#191).
+@bench
+fn twoThousandItemsInTwoColumns(_ b: Bencher) {
+    twoColumns(b, items: 2000)
+}
+
+/// 4,000 items of a column in two columns (#191).
+@bench
+fn fourThousandItemsInTwoColumns(_ b: Bencher) {
+    twoColumns(b, items: 4000)
+}
+
+/// A table of 2,000 rows, with the layout cache (#198).
+@bench
+fn twoThousandRows(_ b: Bencher) {
+    table(b, rows: 2000)
+}
+
+/// A table of 4,000 rows, with the layout cache (#198).
+@bench
+fn fourThousandRows(_ b: Bencher) {
+    table(b, rows: 4000)
+}
+
+/// One text of 8,000 lines, each ended by a line break (#172, #173).
+@bench
+fn eightThousandLines(_ b: Bencher) {
+    lines(b, 8000)
+}
+
+/// One text of 16,000 lines, each ended by a line break (#172, #173).
+@bench
+fn sixteenThousandLines(_ b: Bencher) {
+    lines(b, 16000)
+}

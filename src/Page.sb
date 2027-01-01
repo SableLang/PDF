@@ -92,10 +92,12 @@ package final class Page: Element, Component {
     /// The style the page's text inherits, over the document's.
     package var defaultTextStyle: TextStyle = .default
 
-    /// The slot drawn under everything else, the size of the page.
+    /// The slot drawn under everything else but the page's colour, the size of
+    /// the page: content on a negative `zIndex(_:)` is over it.
     package let background: Container
 
-    /// The slot drawn over everything else, the size of the page.
+    /// The slot drawn over everything else, the size of the page: content on a
+    /// positive `zIndex(_:)` is under it.
     package let foreground: Container
 
     /// The slot repeated at the top of every page, inside the margins.
@@ -187,7 +189,7 @@ package final class Page: Element, Component {
         let limits = bounds
         container.debugPointer(.DocumentStructure, "Page").defaultTextStyle(defaultTextStyle).layers { layers in
             _ = layers.layer().zIndex(.min).background(pageColor)
-            _ = layers.layer().debugPointer(.DocumentStructure, "Background").artifact(.Background).attach(background)
+            _ = layers.layer().zIndex(.min + 1).debugPointer(.DocumentStructure, "Background").artifact(.Background).attach(background)
             let margins = layers.primaryLayer()
                 .minWidth(limits.min.width)
                 .minHeight(limits.min.height)
@@ -216,7 +218,7 @@ package final class Page: Element, Component {
             }
 
             _ = filled.debugPointer(.DocumentStructure, "Content").attach(content)
-            _ = layers.layer().debugPointer(.DocumentStructure, "Foreground").artifact(.PaginationWatermark).attach(foreground)
+            _ = layers.layer().zIndex(.max).debugPointer(.DocumentStructure, "Foreground").artifact(.PaginationWatermark).attach(foreground)
         }
     }
 

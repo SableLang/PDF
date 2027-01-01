@@ -48,6 +48,10 @@ public final class InlinedDescriptor {
     /// assert(root.composeErrors.messages == ["The Inlined vertical spacing cannot be negative."])
     /// ```
     public fn verticalSpacing(_ value: F32) {
+        if errors.refuses(value, "The Inlined vertical spacing") {
+            return
+        }
+
         if value < 0 {
             errors.record("The Inlined vertical spacing cannot be negative.")
             return
@@ -60,6 +64,10 @@ public final class InlinedDescriptor {
     /// number records "The Inlined horizontal spacing cannot be negative."
     /// and leaves it as it was.
     public fn horizontalSpacing(_ value: F32) {
+        if errors.refuses(value, "The Inlined horizontal spacing") {
+            return
+        }
+
         if value < 0 {
             errors.record("The Inlined horizontal spacing cannot be negative.")
             return

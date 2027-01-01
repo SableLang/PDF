@@ -78,6 +78,10 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
     var largestRowSpan = 1
     var byLastRow: TableCellContainer[] = []
 
+    // The cells drawn in full of rows that are not done: those of the rows
+    // before `currentRow` all are.
+    var finishedAhead: TableCellContainer[] = []
+
     /// How its cells are tagged; none of a table in no `table(_:)`.
     package var semantics: TableSemantics? = none
 
@@ -410,9 +414,15 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
         let tableWidth = Table.sum(widths)
         var planned = plan(available, widths)
         planned.sort(by: { a, b in a.cell.order < b.cell.order })
+        noteState()
         for placement in planned {
-            if placement.plan.type == .Empty || placement.plan.type == .FullRender {
+            if !placement.cell.isFullyRendered && (placement.plan.type == .Empty || placement.plan.type == .FullRender) {
                 placement.cell.isFullyRendered = true
+                finishedAhead.append(placement.cell)
+            }
+
+            if placement.isHidden {
+                continue
             }
 
             let x = contentDirection == .RightToLeft ? tableWidth - placement.x - placement.width : placement.x
@@ -420,35 +430,59 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
         }
 
         currentRow = nextRow(planned)
+        finishedAhead = finishedAhead.filter { $0.lastRow >= currentRow }
     }
 
     /// Starts again from the first row, every cell not drawn, on either
     /// kind of reset.
     package fn resetState(hard: Bool) {
         currentRow = 1
+        finishedAhead = []
         for cell in cells {
             cell.isFullyRendered = false
         }
     }
 
-    /// The current row and whether each cell was drawn in full, an
-    /// `(Int, Bool[])` in declaration order.
-    package fn saveState() -> any Any {
-        var flags: Bool[] = []
-        for cell in cells {
-            flags.append(cell.isFullyRendered)
+    /// The current row and the cells of it and later ones drawn in full, a
+    /// `TableState`.
+    package fn saveState() -> any Any => TableState(currentRow: currentRow, finishedAhead: finishedAhead)
+
+    /// Puts back what `saveState()` gave, visiting the rows between only.
+    package fn restoreState(_ state: any Any) {
+        let known = state as! TableState
+        for cell in finishedAhead {
+            cell.isFullyRendered = false
         }
 
-        return (currentRow, flags)
+        let isForward = known.currentRow > currentRow
+        let from = firstCell(endingAt: currentRow.min(other: known.currentRow))
+        let to = firstCell(endingAt: currentRow.max(other: known.currentRow))
+        for index in from..<to {
+            byLastRow[index].isFullyRendered = isForward
+        }
+
+        for cell in known.finishedAhead {
+            cell.isFullyRendered = true
+        }
+
+        currentRow = known.currentRow
+        finishedAhead = known.finishedAhead
     }
 
-    /// Puts back what `saveState()` gave.
-    package fn restoreState(_ state: any Any) {
-        let (row, flags) = state as! (Int, Bool[])
-        currentRow = row
-        for index in 0..<cells.count {
-            cells[index].isFullyRendered = flags[index]
+    // Where in `byLastRow` the cells that end on `row` or later begin.
+    fn firstCell(endingAt row: Int) -> Int {
+        var low = 0
+        var high = byLastRow.count
+        while low < high {
+            let middle = (low + high) / 2
+            if byLastRow[middle].lastRow < row {
+                low = middle + 1
+            } else {
+                high = middle
+            }
         }
+
+        return low
     }
 
     // The cells placed on this page, each with its plan, its place and its
@@ -464,11 +498,8 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
         var allowed = lastRow
         var row = currentRow
         var rowBottom: F32 = 0
-        for cell in byLastRow {
-            if cell.lastRow < currentRow {
-                continue
-            }
-
+        for index in firstCell(endingAt: currentRow)..<byLastRow.count {
+            let cell = byLastRow[index]
             if cell.lastRow > allowed + largestRowSpan {
                 break
             }
@@ -484,9 +515,19 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
                 rowBottom = 0
             }
 
+            if cell.rowNumber > allowed {
+                continue
+            }
+
             let top = bottoms.bottom(of: cell.rowNumber - 1)
             let left = lefts[cell.columnNumber - 1]
             let width = lefts[cell.lastColumn] - left
+            if width == 0 {
+                // Its columns take no space: it is hidden.
+                placed.append(TablePlacement(cell: cell, plan: .empty(), x: left, y: top, width: 0, height: 0, isHidden: true))
+                continue
+            }
+
             let plan = cell.measure(Size(width: width, height: available.height - top))
             if plan.type == .PartialRender {
                 allowed = allowed.min(other: cell.lastRow)
@@ -501,27 +542,35 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
             placed.append(TablePlacement(cell: cell, plan: plan, x: left, y: top, width: width, height: plan.height))
         }
 
-        if placed.isEmpty {
-            return placed
-        }
-
-        bottoms.close(row, rowBottom.max(other: bottoms.bottom(of: row - 1)))
-        var kept: TablePlacement[] = []
-        for placement in placed {
-            if placement.cell.rowNumber > allowed {
-                continue
+        // A row that does not fit takes what was placed of it along, and the
+        // rows after it: where the others end is found without them.
+        let kept = placed.filter { $0.cell.rowNumber <= allowed }
+        let ends = RowBottoms()
+        row = currentRow
+        rowBottom = 0
+        for placement in kept {
+            if placement.cell.lastRow > row {
+                ends.close(row, rowBottom.max(other: ends.bottom(of: row - 1)))
+                row = placement.cell.lastRow
+                rowBottom = 0
             }
 
-            let top = bottoms.bottom(of: placement.cell.rowNumber - 1)
-            let bottom = bottoms.bottom(of: placement.cell.lastRow)
-            kept.append(TablePlacement(cell: placement.cell, plan: placement.plan, x: placement.x, y: top, width: placement.width, height: bottom - top))
+            rowBottom = rowBottom.max(other: placement.y + placement.height)
+        }
+
+        ends.close(row, rowBottom.max(other: ends.bottom(of: row - 1)))
+        var stretched: TablePlacement[] = []
+        for placement in kept {
+            let top = ends.bottom(of: placement.cell.rowNumber - 1)
+            let bottom = ends.bottom(of: placement.cell.lastRow)
+            stretched.append(TablePlacement(cell: placement.cell, plan: placement.plan, x: placement.x, y: top, width: placement.width, height: bottom - top, isHidden: placement.isHidden))
         }
 
         if extendLastCellsToTableBottom {
-            return extendedToBottom(kept)
+            return extendedToBottom(stretched)
         }
 
-        return kept
+        return stretched
     }
 
     // The placements with every cell that is the lowest in any of its
@@ -544,7 +593,7 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
             }
 
             let height = isLowest ? tableHeight - placement.y : placement.height
-            extended.append(TablePlacement(cell: placement.cell, plan: placement.plan, x: placement.x, y: placement.y, width: placement.width, height: height))
+            extended.append(TablePlacement(cell: placement.cell, plan: placement.plan, x: placement.x, y: placement.y, width: placement.width, height: height, isHidden: placement.isHidden))
         }
 
         return extended
@@ -554,23 +603,25 @@ package final class Table: Element, Stateful, ContentDirectionAware, PageContext
     // row whose cells (those that end on it) are all drawn in full, before
     // or on this page.
     fn nextRow(_ planned: TablePlacement[]) -> Int {
-        var finished = Bool[](repeating: false, count: cells.count)
         for placement in planned {
             let type = placement.plan.type
-            finished[placement.cell.order] = placement.cell.isFullyRendered || type == .Empty || type == .FullRender
+            placement.cell.isFinishing = type == .Empty || type == .FullRender
         }
 
-        for cell in byLastRow {
-            if cell.lastRow < currentRow {
-                continue
-            }
-
-            if !cell.isFullyRendered && !finished[cell.order] {
-                return cell.lastRow
+        var next = lastRow + 1
+        for index in firstCell(endingAt: currentRow)..<byLastRow.count {
+            let cell = byLastRow[index]
+            if !cell.isFullyRendered && !cell.isFinishing {
+                next = cell.lastRow
+                break
             }
         }
 
-        return lastRow + 1
+        for placement in planned {
+            placement.cell.isFinishing = false
+        }
+
+        return next
     }
 
     // Draws `cell` in `size`, its top left at `offset`.
@@ -609,6 +660,15 @@ struct TablePlacement {
     let y: F32
     let width: F32
     let height: F32
+
+    // Whether it is in columns of no width, and not drawn.
+    var isHidden = false
+}
+
+// Where a table is in its pages.
+struct TableState {
+    let currentRow: Int
+    let finishedAhead: TableCellContainer[]
 }
 
 // The bottom of each row on a page, from the top of the page's part of the

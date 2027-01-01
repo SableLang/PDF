@@ -1,0 +1,23 @@
+module Pdf.Layout
+
+/// How far the items of a `Row` are in its pages, and how wide its auto items
+/// are: an item measured once is as wide on every page.
+///
+/// ```sable
+/// let row = Row()
+/// row.items = [RowItem(type: .Fixed, size: 30)]
+/// assert(row.saveState() as! RowState == RowState(isRendered: [false], sizes: [30]))
+/// ```
+@derive(Debug, Equatable)
+package struct RowState {
+    /// Whether each item was drawn in full, in their order.
+    package let isRendered: Bool[]
+
+    /// The size of each item: its width, or its weight.
+    package let sizes: F32[]
+
+    package init(isRendered: Bool[], sizes: F32[]) {
+        self.isRendered = isRendered
+        self.sizes = sizes
+    }
+}

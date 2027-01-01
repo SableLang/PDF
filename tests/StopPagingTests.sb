@@ -5,6 +5,9 @@ module StopPagingTests
 // nothing left as they are), the fluent method, and pages: content cut off
 // after its first page.
 
+import Pdf.Text
+import Pdf
+import LaidOut
 import Sable.Testing
 import Pdf.Layout
 import Pdf.Testing
@@ -85,4 +88,65 @@ fn aPartIsAllOfItAndIsDrawn() {
         .expectChildMeasure(expectedInput: SimpleContainerTests.space, returns: .fullRender(width: 100, height: 50))
         .expectChildDraw(expectedInput: SimpleContainerTests.space)
         .checkDrawResult()
+}
+
+// The rest is dropped for good: a row and a cell over several rows come back to
+// it on later pages (#199).
+@test
+fn theRestIsNotDrawnBesideWhatGoesOn() {
+    fn lines(_ name: String) -> String {
+        var all: String[] = []
+        for index in 1...40 {
+            all.append("\(name)\(index)")
+        }
+
+        return all.joined(separator: "\n")
+    }
+
+    let row = words(paged(200, 200) { content in
+        content.row { row in
+            row.flexItem().stopPaging().text(lines("a"))
+            row.flexItem().text(lines("b"))
+        }
+    })
+
+    let cell = words(paged(200, 200) { content in
+        content.table { table in
+            table.columns { columns in
+                columns.flex()
+                columns.flex()
+            }
+
+            table.cell().rowSpan(4).stopPaging().text(lines("a"))
+            for index in 1...4 {
+                table.cell().height(90).text("b\(index)")
+            }
+        }
+    })
+
+    for pages in [row, cell] {
+        expect(pages.count >= 2 && pages[0].contains("a1") && pages[0].contains("b1"))
+        for page in pages[1...] {
+            expect(!page.contains { $0.hasPrefix("a") } && page.contains { $0.hasPrefix("b") }, "\(page)")
+        }
+    }
+}
+
+@test
+fn itStartsAgainWhereItIsReset() {
+    let (element, mock) = stopPaging(over: .partialRender(width: 30, height: 20))
+    let space = Size(width: 40, height: 30)
+    for hard in [true, false] {
+        let before = element.saveState()
+        element.draw(space)
+        expect(element.measure(space).type == .Empty)
+        element.draw(space)
+        element.restoreState(before)
+        expect(element.measure(space).type == .FullRender)
+        element.draw(space)
+        element.resetState(hard: hard)
+        expect(element.measure(space).type == .FullRender)
+    }
+
+    expect(mock.drawn.count == 4)
 }

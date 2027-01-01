@@ -44,6 +44,10 @@ public final class RowDescriptor {
     /// assert(root.composeErrors.messages == ["The row spacing cannot be negative."])
     /// ```
     public fn spacing(_ value: F32) {
+        if errors.refuses(value, "The row spacing") {
+            return
+        }
+
         if value < 0 {
             errors.record("The row spacing cannot be negative.")
             return
@@ -66,6 +70,10 @@ public final class RowDescriptor {
     /// assert((root.child as! Row).items[0].size == 1)
     /// ```
     public fn flexItem(_ weight: F32 = 1, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        if !weight.isFinite {
+            return rejected("The flex item weight must be a finite number.")
+        }
+
         if !(weight > 0) {
             return rejected("The flex item weight must be greater than zero.")
         }
@@ -85,6 +93,10 @@ public final class RowDescriptor {
     /// assert(root.composeErrors.messages == ["The fixed item width cannot be negative."])
     /// ```
     public fn fixedItem(_ width: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        if !width.isFinite {
+            return rejected("The fixed item width must be a finite number.")
+        }
+
         if !(width >= 0) {
             return rejected("The fixed item width cannot be negative.")
         }

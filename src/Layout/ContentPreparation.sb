@@ -1,7 +1,5 @@
 module Pdf.Layout
 
-import Pdf.Canvas
-
 /// What content built while a document is laid out needs before it can be
 /// measured, and what the rest of the document was given before: the text
 /// style, the direction and the image defaults in force where it stands, the
@@ -11,7 +9,7 @@ import Pdf.Canvas
 /// let preparation = ContentPreparation()
 /// preparation.contentDirection = .RightToLeft
 /// let content = AspectRatio(ratio: 1)
-/// preparation.prepare(content, canvas: none)
+/// preparation.prepare(content, surface: none)
 /// assert(content.contentDirection == .RightToLeft)
 /// ```
 package final class ContentPreparation {
@@ -34,13 +32,13 @@ package final class ContentPreparation {
 
     /// Makes the tree ready to be measured. An error made composing it ends
     /// the document.
-    package fn prepare(_ root: Element, canvas: (any DrawingCanvas)?) {
+    package fn prepare(_ root: Element, surface: LayoutSurface?) {
         applyTextStyle?(root)
         DocumentGenerator.applyContentDirection(root, contentDirection)
         imageDefaults.apply(to: root)
         paragraphs.apply(to: root)
-        if let target = canvas {
-            DocumentGenerator.injectDependencies(root, canvas: target, context: pageContext)
+        if let target = surface {
+            DocumentGenerator.injectDependencies(root, surface: target, context: pageContext)
         }
 
         root.resetStatefulElements(hard: true)

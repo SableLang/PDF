@@ -68,6 +68,7 @@ package final class Lazy: Container, Stateful, PageContextAware, ContentDirectio
             return
         }
 
+        noteState()
         prepareContent()
         let isLast = child.measure(available).type == .FullRender
         snapshots.draw(renderCount, pageContext.semantics) { child.draw(available) }
@@ -75,6 +76,9 @@ package final class Lazy: Container, Stateful, PageContextAware, ContentDirectio
         if isLast && clearCacheAfterFullRender {
             isRendered = true
             child.releaseResources()
+            // Where it is put back, it is at its beginning until what was
+            // drawn of it is put back too.
+            child.resetStatefulElements(hard: true)
             child = Empty()
         }
     }
@@ -86,7 +90,7 @@ package final class Lazy: Container, Stateful, PageContextAware, ContentDirectio
 
         let content = Container()
         build(content)
-        preparation.prepare(content, canvas: canvas)
+        preparation.prepare(content, surface: surface)
         content.visitChildren { element in
             if let lazy = element as? Lazy {
                 lazy.clearCacheAfterFullRender = clearCacheAfterFullRender
@@ -107,14 +111,7 @@ package final class Lazy: Container, Stateful, PageContextAware, ContentDirectio
     /// it: whoever saves the states of a tree may do so before the content
     /// is built, and restore them after it is let go.
     package fn saveState() -> any Any {
-        var states: (any Stateful, any Any)[] = []
-        child.visitChildren { element in
-            if let stateful = element as? any Stateful {
-                states.append((stateful, stateful.saveState()))
-            }
-        }
-
-        return LazyState(renderCount: renderCount, isRendered: isRendered, content: child, states: states)
+        return LazyState(renderCount: renderCount, isRendered: isRendered, content: child)
     }
 
     package fn restoreState(_ state: any Any) {
@@ -128,13 +125,7 @@ package final class Lazy: Container, Stateful, PageContextAware, ContentDirectio
         }
 
         child = known.content
-        child.visitChildren { element in
-            element.canvas = canvas
-        }
-
-        for (element, inner) in known.states {
-            element.restoreState(inner)
-        }
+        _ = surface(over: child)
     }
 }
 
@@ -143,5 +134,4 @@ struct LazyState {
     let renderCount: Int
     let isRendered: Bool
     let content: Element
-    let states: (any Stateful, any Any)[]
 }

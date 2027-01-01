@@ -95,7 +95,8 @@ package final class Inlined: Element, Stateful, ContentDirectionAware {
                 continue
             }
 
-            width = width.max(other: line.extent(horizontalSpacing) + roomAtSides)
+            let extent = line.extent(horizontalSpacing)
+            width = width.max(other: (extent + roomAtSides).min(other: available.width.max(other: extent)))
             height += line.height as F64
             shown += 1
         }
@@ -136,6 +137,7 @@ package final class Inlined: Element, Stateful, ContentDirectionAware {
             top += (line.height as F64) + (verticalSpacing as F64)
         }
 
+        noteState()
         currentIndex += placed
     }
 
@@ -212,7 +214,9 @@ package final class Inlined: Element, Stateful, ContentDirectionAware {
                 continue
             }
 
-            if (offset + plan.width).isGreater(than: width) {
+            // One alone needs no room beside it.
+            let needed = line.items.isEmpty ? plan.width : offset + plan.width
+            if needed.isGreater(than: width) {
                 break
             }
 
@@ -236,7 +240,7 @@ package final class Inlined: Element, Stateful, ContentDirectionAware {
         let alignment = effectiveAlignment
         let rightToLeft = contentDirection == .RightToLeft
         var gap = horizontalSpacing
-        if count == 1 {
+        if count == 1 && alignment != .SpaceAround {
             gap = 0
         } else if alignment == .Justify {
             gap = (width - lineWidth) / ((count - 1) as F32)

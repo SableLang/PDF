@@ -1,0 +1,48 @@
+module CapturedPositionsTests
+
+// CapturedPositions: the places of the second round in those of the first
+// (#196).
+
+import Sable.Testing
+import Pdf.Layout
+
+fn place(_ page: Int, _ y: F32) -> PageElementLocation {
+    return PageElementLocation(id: "a", pageNumber: page, x: 0, y: y, width: 1, height: 1)
+}
+
+// Those of the first round, then those of the second, as they are known on
+// the page: each its page and its place.
+fn known(_ first: (Int, F32)[], _ second: (Int, F32)[], before page: Int = 0) -> F32[] {
+    var places = CapturedPositions()
+    for (number, y) in first {
+        places.capture(place(number, y), isInitial: true)
+    }
+
+    for (number, y) in second {
+        places.capture(place(number, y), isInitial: false)
+    }
+
+    return places.known(before: page).map { $0.y }
+}
+
+@test
+fn theFirstRoundStandsInUntilTheSecondHasPassed() {
+    let first: (Int, F32)[] = [(1, 1), (2, 2), (3, 3)]
+    expect(known(first, []) == [1, 2, 3])
+    expect(known(first, [(1, 10)]) == [10, 2, 3])
+    expect(known(first, [(1, 10), (2, 20), (3, 30)]) == [10, 20, 30])
+}
+
+@test
+fn severalOnOnePageAreReplacedInOrder() {
+    expect(known([(1, 1), (1, 2), (2, 3)], [(1, 10)]) == [10, 2, 3])
+    expect(known([(1, 1), (1, 2), (2, 3)], [(1, 10), (1, 20), (1, 30)]) == [10, 20, 30, 3])
+}
+
+@test
+fn whatIsNotDrawnAgainIsLeftOut() {
+    let first: (Int, F32)[] = [(1, 1), (2, 2), (3, 3)]
+    // Passed by the next place, or by the page asked from.
+    expect(known(first, [(3, 30)]) == [30])
+    expect(known(first, [], before: 3) == [3] && known(first, [(1, 10)], before: 3) == [10, 3])
+}

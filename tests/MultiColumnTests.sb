@@ -6,9 +6,10 @@ module MultiColumnTests
 // only, the spacer in every gap between used columns and none after the last,
 // right to left, measuring that leaves every state as it was, the validation
 // and the cache.
-//
-// Not covered: text inside keeping its paragraph cache (#41 has not landed).
 
+import Pdf.Text
+import Pdf
+import LaidOut
 import Sable.Testing
 import Pdf.Canvas
 import Pdf.Layout
@@ -389,4 +390,77 @@ fn lazyContentIsOnItsPagesOnce(_ count: Int, _ after: Int) {
     var wanted = (1..<(count + 1)).map { "L\($0)" }
     wanted.append(contentsOf: (1..<(after + 1)).map { "after \($0)" })
     expect(all == wanted, "\(all)")
+}
+
+// ---- Added ---------------------------------------------------------------------
+
+// Balanced from the tallest column measured, and not from the page's height
+// (#192).
+@test
+fn balancingDoesNotDependOnTheHeightOfThePage() {
+    for height in [F32(400), 14_400] {
+        LayoutTest.havingSpace(width: 200, height: height)
+            .forContent { content in blocks(content.shrinkVertical(), columns: 2, items: 20, height: 10, balance: true) }
+            .expectDrawResult { document in
+                document.page { page in
+                    page.requiredArea(width: 200, height: 100)
+                    for index in 0..<20 {
+                        page.mock("item\(index + 1)").position(x: index < 10 ? 0 : 105, y: ((index % 10) as F32) * 10).size(width: 95, height: 10)
+                    }
+                }
+            }
+    }
+}
+
+// Reads where content was captured.
+struct Captured: DynamicComponent {
+    let id: String
+    let log: (String) -> Void
+
+    mutating fn compose(_ context: DynamicContext) -> DynamicComponentComposeResult {
+        log(context.capturedPositions(id: id).map { "\($0.pageNumber):\(Int($0.x)),\(Int($0.y))" }.joined(separator: " "))
+        return DynamicComponentComposeResult(content: context.createElement { _ = $0.height(1) }, hasMoreContent: false)
+    }
+}
+
+// Measuring draws, and what it draws is on no page (#195).
+@test
+fn measuringRecordsNoSectionAndNoPosition() {
+    let pages = words(paged(300, 200) { content in
+        content.column { column in
+            column.item().height(60).text { text in
+                text.beginPageNumberOfSection("part")
+                text.span(" to ")
+                text.endPageNumberOfSection("part")
+            }
+
+            column.item().showEntire().multiColumn { columns in
+                columns.content().column { inner in
+                    inner.item().section("part").text("the section")
+                    for index in 1...20 {
+                        inner.item().height(15).text("c\(index)")
+                    }
+                }
+            }
+        }
+    })
+
+    expect(pages[0].joined(separator: "") == "2 to 2" && pages[1][0] == "the section", "\(pages)")
+    var seen: String[] = []
+    _ = words(paged(300, 200) { content in
+        content.padding(20).column { column in
+            _ = column.item().height(30)
+            column.item().multiColumn { columns in
+                columns.content().column { inner in
+                    _ = inner.item().captureContentPosition("box").height(20)
+                    _ = inner.item().height(20)
+                }
+            }
+
+            column.item().dynamic(Captured(id: "box") { seen.append($0) })
+        }
+    })
+
+    // None while it is not drawn yet, and then the one place.
+    expect(seen.contains("1:20,50") && seen.allSatisfy { $0.isEmpty || $0 == "1:20,50" }, "\(seen)")
 }

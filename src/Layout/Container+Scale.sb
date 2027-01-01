@@ -17,6 +17,10 @@ extension Container {
     /// assert(root.composeErrors.messages == ["Scale factor cannot be zero."])
     /// ```
     public fn scale(_ factor: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        if composeErrors.refuses(factor, "Scale factor") {
+            return self
+        }
+
         if factor == 0 {
             composeErrors.record("Scale factor cannot be zero.")
             return self
@@ -33,6 +37,10 @@ extension Container {
     /// assert(root.composeErrors.messages == ["Horizontal scale factor cannot be zero."])
     /// ```
     public fn scaleHorizontal(_ factor: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        if composeErrors.refuses(factor, "Horizontal scale factor") {
+            return self
+        }
+
         if factor == 0 {
             composeErrors.record("Horizontal scale factor cannot be zero.")
             return self
@@ -48,6 +56,10 @@ extension Container {
     /// assert(scaled.scaleY == 2 && scaled.scaleX == 1)
     /// ```
     public fn scaleVertical(_ factor: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        if composeErrors.refuses(factor, "Vertical scale factor") {
+            return self
+        }
+
         if factor == 0 {
             composeErrors.record("Vertical scale factor cannot be zero.")
             return self

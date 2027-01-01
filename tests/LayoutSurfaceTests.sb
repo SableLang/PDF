@@ -1,0 +1,74 @@
+module LayoutSurfaceTests
+
+// LayoutSurface: the canvas a tree draws on, and the journals of the paging
+// states drawing changes, one within another (#191, #198).
+
+import Sable.Testing
+import Pdf.Canvas
+import Pdf.Layout
+
+// A tree of three elements that are drawn once each.
+fn tree() -> (surface: LayoutSurface, elements: ShowOnlyFirstOccurrence[], draw: (Int) -> Void) {
+    let roots = (0..<3).map { _ in Container.detached() }
+    let elements = roots.map { root in
+        let once = ShowOnlyFirstOccurrence()
+        _ = root.attach(once)
+        return once
+    }
+
+    let surface = LayoutSurface(TrackingCanvas(kind: .Discard))
+    for root in roots {
+        DocumentGenerator.injectDependencies(root, surface: surface, context: PageContext())
+    }
+
+    return (surface: surface, elements: elements, draw: { index in roots[index].draw(Size(width: 10, height: 10)) })
+}
+
+fn drawn(_ elements: ShowOnlyFirstOccurrence[]) -> Bool[] => elements.map { $0.isRendered }
+
+@test
+fn whatIsUndoneWasNotDrawn() {
+    let (surface, elements, draw) = tree()
+    draw(0)
+    surface.beginJournal()
+    draw(1)
+    draw(0)
+    expect(drawn(elements) == [true, true, false])
+    surface.undoJournal()
+    expect(drawn(elements) == [true, false, false])
+}
+
+@test
+fn whatIsCommittedIsGivenAsItIs() {
+    let (surface, elements, draw) = tree()
+    surface.beginJournal()
+    draw(2)
+    draw(1)
+    let states = surface.commitJournal()
+    expect(states.map { $0.0 as! ShowOnlyFirstOccurrence === elements[2] } == [true, false])
+    expect(states.map { $0.1 as! Bool } == [true, true] && drawn(elements) == [false, true, true])
+}
+
+@test
+fn anOuterJournalHasWhatAnInnerOneKept() {
+    let (surface, elements, draw) = tree()
+    surface.beginJournal()
+    draw(0)
+    surface.beginJournal()
+    draw(1)
+    _ = surface.commitJournal()
+    surface.beginJournal()
+    draw(2)
+    surface.undoJournal()
+    expect(drawn(elements) == [true, true, false])
+    surface.undoJournal()
+    expect(drawn(elements) == [false, false, false])
+}
+
+@test
+fn nothingIsNotedWithoutAJournal() {
+    let (surface, elements, draw) = tree()
+    draw(0)
+    surface.beginJournal()
+    expect(surface.commitJournal().isEmpty && drawn(elements) == [true, false, false])
+}

@@ -1,0 +1,49 @@
+module LaidOut
+
+// What the layout tests read of a whole document: the words of each page with
+// where they are.
+
+import Pdf
+import Pdf.Layout
+import Pdf.Testing
+
+package struct Placed: Equatable, Debug {
+    package let text: String
+    package let x: Int
+    package let y: Int
+
+    package operator == (lhs: Placed, rhs: Placed) -> Bool => lhs.text == rhs.text && lhs.x == rhs.x && lhs.y == rhs.y
+
+    package fn debugDescription() -> String => "\(text)@\(x),\(y)"
+}
+
+// A document of pages of the size with no margin.
+package fn paged(_ width: F32, _ height: F32, _ build: @escaping (Container) -> Void) -> Document {
+    return .create { container in
+        container.page { page in
+            page.size(width, height)
+            page.defaultTextStyle { $0.fontSize(10).lineHeight(1) }
+            build(page.content())
+        }
+    }
+}
+
+// The runs of text of each page that are not blank, from the top left.
+package fn texts(_ document: Document) -> Placed[][] {
+    let file = PdfInspector(bytes: try! document.generatePdf())
+    return file.pages.map { page in
+        var placed: Placed[] = []
+        for run in page.glyphRuns {
+            let text = run.text.trimmed().toString()
+            if !text.isEmpty {
+                placed.append(Placed(text: text, x: Int(run.x.rounded()), y: Int((page.height - run.y).rounded())))
+            }
+        }
+
+        return placed
+    }
+}
+
+package fn words(_ document: Document) -> String[][] => texts(document).map { page in
+    page.map { $0.text }
+}

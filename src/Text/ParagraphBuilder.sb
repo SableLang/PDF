@@ -39,11 +39,6 @@ package struct ParagraphBuilder {
         }
 
         length += text.utf8Count
-        if case .Some(.Text(let before, let known, let marked)) = items.last, known == style && marked == tag {
-            items[items.count - 1] = .Text(before + text, style, tag: tag)
-            return
-        }
-
         items.append(.Text(text, style, tag: tag))
     }
 
@@ -55,9 +50,9 @@ package struct ParagraphBuilder {
 
     /// The paragraph of what was added.
     package fn build() throws(FontRegistrationError) -> Paragraph {
-        var given = items
+        var given = merged()
         // A line break at the end starts a line, which is empty.
-        if case .Some(.Text(let text, let style, let tag)) = items.last, text.hasSuffix("\n") {
+        if case .Some(.Text(let text, let style, let tag)) = given.last, text.hasSuffix("\n") {
             given.append(.Text("\u{200B}", style, tag: tag))
         }
 
@@ -89,6 +84,30 @@ package struct ParagraphBuilder {
         }
 
         return Paragraph(text, parts: parts, boxCount: boxes, options: options, fonts: fonts)
+    }
+
+    // What was added, with text that follows text of its style and tag joined
+    // to it: once for all of it, as joining at each addition would copy all
+    // before it each time.
+    fn merged() -> ParagraphItem[] {
+        var joined: ParagraphItem[] = []
+        var pieces: String[] = []
+        for (index, item) in items.enumerated() {
+            guard case .Text(let words, let style, let tag) = item else {
+                joined.append(item)
+                continue
+            }
+
+            pieces.append(words)
+            if index + 1 < items.count, case .Text(_, let next, let marked) = items[index + 1], next == style && marked == tag {
+                continue
+            }
+
+            joined.append(.Text(pieces.joined(separator: ""), style, tag: tag))
+            pieces = []
+        }
+
+        return joined
     }
 }
 

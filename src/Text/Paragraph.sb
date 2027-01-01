@@ -48,7 +48,12 @@ package final class Paragraph {
     let boxCount: Int
     let fonts: DocumentFonts
     var laidOutAt: F32? = none
-    var pieces: ParagraphPiece[] = []
+
+    // The pieces of each line, in the order of the text, and where each line
+    // ends in the text, the white space that hangs there and its line end
+    // included.
+    var pieces: ParagraphPiece[][] = []
+    var lineEnds: Int[] = []
 
     /// The lines, at the width of the last `layout(width:)`.
     package private(set) var lines: ParagraphLine[] = []
@@ -127,6 +132,7 @@ package final class Paragraph {
         laidOutAt = width
         lines = []
         pieces = []
+        lineEnds = []
         size = .zero
         placeholderRects = RectF?[](repeating: none, count: boxCount)
         if parts.isEmpty || options.maxLines == 0 {
@@ -143,7 +149,9 @@ package final class Paragraph {
         settle(walk, ellipsis)
     }
 
-    // The ellipsis, in the style of the last text on the line it ends.
+    // The ellipsis, in the style of the last text up to the line it ends, or
+    // of the first after it where there is none; never in that of a marker,
+    // which has no size.
     fn makeEllipsis(_ walk: ParagraphWalk, line: Int) -> ParagraphSpan? {
         if options.ellipsis.isEmpty {
             return none
@@ -151,7 +159,7 @@ package final class Paragraph {
 
         var style: TextStyle? = none
         for placed in walk.texts() {
-            if placed.line <= line {
+            if placed.span.style != .paragraphMarker && (placed.line <= line || style == none) {
                 style = placed.span.style
             }
         }
@@ -193,10 +201,21 @@ package final class Paragraph {
             ends[k] = ends[k].max(other: box.start + 3)
         }
 
+        var endsParagraph: Bool[] = []
+        for k in 0..<count {
+            let end = k > 0 ? ends[k].max(other: lineEnds[k - 1]) : ends[k]
+            lineEnds.append(end)
+            endsParagraph.append(end > 0 && text[text.index(before: String.Index(utf8Offset: end))] == '\n')
+        }
+
         var baselines: F32[] = []
         var tops: F32[] = []
         var y: F32 = 0
         for k in 0..<count {
+            if k > 0 && endsParagraph[k - 1] {
+                y += options.paragraphSpacing
+            }
+
             tops.append(y)
             baselines.append(y + above[k])
             y += above[k] + below[k]
@@ -213,18 +232,21 @@ package final class Paragraph {
             rights[k] = rights[k].max(other: box.left + box.width)
         }
 
+        pieces = ParagraphPiece[][](repeating: [], count: count)
         for made in place(texts, baselines, ends) {
-            pieces.append(made)
+            pieces[made.line].append(made)
         }
 
         if let mark = ellipsis, let at = ellipsisPlace(walk, texts, mark, count - 1) {
-            pieces.append(Paragraph.placed(mark, line: count - 1, at: PointF(x: at, y: baselines[count - 1] + mark.shift)))
+            pieces[count - 1].append(Paragraph.placed(mark, line: count - 1, at: PointF(x: at, y: baselines[count - 1] + mark.shift)))
         }
 
-        for piece in pieces {
-            for stretch in piece.stretches() {
-                lefts[piece.line] = lefts[piece.line].min(other: stretch.left)
-                rights[piece.line] = rights[piece.line].max(other: stretch.right)
+        for k in 0..<count {
+            for piece in pieces[k] {
+                for stretch in piece.stretches() {
+                    lefts[k] = lefts[k].min(other: stretch.left)
+                    rights[k] = rights[k].max(other: stretch.right)
+                }
             }
         }
 
@@ -297,8 +319,8 @@ package final class Paragraph {
                 continue
             }
 
-            for piece in pieces {
-                if piece.line != line || piece.span !== texts[index].span {
+            for piece in pieces[line] {
+                if piece.span !== texts[index].span {
                     continue
                 }
 
@@ -360,23 +382,32 @@ package final class Paragraph {
 
     // ---- Queries -------------------------------------------------------------
 
+    /// The part of the text the lines hold, in UTF-8 offsets, with the white
+    /// space and the line ends between them.
+    package fn offsets(of range: Range<Int>) -> Range<Int> {
+        let from = range.lowerBound == 0 ? 0 : lineEnds[range.lowerBound - 1]
+        return from..<(range.isEmpty ? from : lineEnds[range.upperBound - 1])
+    }
+
     /// The rectangles of a range of its text: on each line it is on, one for
     /// each stretch of it that nothing parts, as tall as the line.
-    package fn rects(for range: Range<String.Index>) -> RectF[] {
+    package fn rects(for range: Range<String.Index>, lines kept: Range<Int>? = none) -> RectF[] {
         let from = range.lowerBound.utf8Offset
         let to = range.upperBound.utf8Offset
         var found: (line: Int, left: F32, right: F32)[] = []
-        for piece in pieces {
-            // The ellipsis is no part of the text.
-            if piece.end == .max {
-                continue
-            }
+        for k in kept ?? 0..<lines.count {
+            for piece in pieces[k] {
+                // The ellipsis is no part of the text.
+                if piece.end == .max {
+                    continue
+                }
 
-            for stretch in piece.stretches(from: from - piece.span.start, to: to - piece.span.start) {
-                if let last = found.last, last.line == piece.line && (last.right - stretch.left).abs() < 0.01 {
-                    found[found.count - 1].right = stretch.right
-                } else {
-                    found.append((line: piece.line, left: stretch.left, right: stretch.right))
+                for stretch in piece.stretches(from: from - piece.span.start, to: to - piece.span.start) {
+                    if let last = found.last, last.line == k && (last.right - stretch.left).abs() < 0.01 {
+                        found[found.count - 1].right = stretch.right
+                    } else {
+                        found.append((line: k, left: stretch.left, right: stretch.right))
+                    }
                 }
             }
         }
@@ -389,13 +420,8 @@ package final class Paragraph {
     /// Draws the lines of the range where they are: of each, the
     /// backgrounds, then the glyphs, then the decorations.
     package fn paint(on canvas: any DrawingCanvas, lines range: Range<Int>, owner: ((Int) -> MarkedContentOwner?)? = none) {
-        var byLine = ParagraphPiece[][](repeating: [], count: lines.count)
-        for piece in pieces {
-            byLine[piece.line].append(piece)
-        }
-
         for k in range {
-            for piece in byLine[k] {
+            for piece in pieces[k] {
                 guard let color = piece.span.style.backgroundColor, color.a > 0 else {
                     continue
                 }
@@ -407,7 +433,7 @@ package final class Paragraph {
                 }
             }
 
-            for piece in byLine[k] {
+            for piece in pieces[k] {
                 Paragraph.draw(piece, on: canvas, owner) {
                     for run in piece.glyphRuns() {
                         canvas.drawGlyphRun(run)
@@ -415,7 +441,7 @@ package final class Paragraph {
                 }
             }
 
-            for piece in byLine[k] {
+            for piece in pieces[k] {
                 let style = piece.span.style
                 if style.hasUnderline != true && style.hasOverline != true && style.hasStrikethrough != true {
                     continue

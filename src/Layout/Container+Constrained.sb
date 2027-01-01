@@ -81,8 +81,16 @@ extension Container {
     }
 
     fn constrainWidth(min: F32?, max: F32?, file: String, line: Int, function: String) -> Container {
+        if let least = min, composeErrors.refuses(least, "The minimum width") {
+            return self
+        }
+
         if let least = min, least < 0 {
             composeErrors.record("The minimum width cannot be negative.")
+            return self
+        }
+
+        if let most = max, composeErrors.refuses(most, "The maximum width") {
             return self
         }
 
@@ -109,8 +117,16 @@ extension Container {
     }
 
     fn constrainHeight(min: F32?, max: F32?, file: String, line: Int, function: String) -> Container {
+        if let least = min, composeErrors.refuses(least, "The minimum height") {
+            return self
+        }
+
         if let least = min, least < 0 {
             composeErrors.record("The minimum height cannot be negative.")
+            return self
+        }
+
+        if let most = max, composeErrors.refuses(most, "The maximum height") {
             return self
         }
 

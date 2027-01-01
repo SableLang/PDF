@@ -3,6 +3,8 @@ module ComposeErrorsTests
 // ComposeErrors: messages in order, the first thrown as a compose error,
 // and a log handed over to another.
 
+import Pdf.Canvas
+import Pdf
 import Sable.Testing
 import Pdf.Layout
 
@@ -53,4 +55,55 @@ fn handingOverFollowsBothChains() {
     a.handOver(to: c)
     c.handOver(to: a)
     expect(c.messages == ["through two"] && a.messages == ["through two"])
+}
+
+// ---- Numbers that are not finite (#183) -------------------------------------------
+
+@test(arguments: [F32.nan, F32.infinity, -F32.infinity])
+fn everyMethodThatTakesANumberRefusesOneThatIsNotFinite(_ value: F32) {
+    let methods: (String, (Container) -> Void)[] = [
+        ("The minimum width", { _ = $0.width(value) }), ("The minimum width", { _ = $0.minWidth(value) }), ("The maximum width", { _ = $0.maxWidth(value) }),
+        ("The minimum height", { _ = $0.height(value) }), ("The minimum height", { _ = $0.minHeight(value) }), ("The maximum height", { _ = $0.maxHeight(value) }),
+        ("The EnsureSpace minimum height", { _ = $0.ensureSpace(value) }),
+        ("The aspect ratio", { _ = $0.aspectRatio(value) }),
+        ("The Line thickness", { _ = $0.lineVertical(value) }), ("The Line thickness", { _ = $0.lineHorizontal(value) }),
+        ("The padding", { _ = $0.padding(value) }), ("The padding", { _ = $0.paddingLeft(value) }), ("The padding", { _ = $0.paddingVertical(value) }),
+        ("The rotation angle", { _ = $0.rotate(value) }),
+        ("The horizontal offset", { _ = $0.offsetX(value) }), ("The vertical offset", { _ = $0.offsetY(value) }),
+        ("Scale factor", { _ = $0.scale(value) }), ("Horizontal scale factor", { _ = $0.scaleHorizontal(value) }), ("Vertical scale factor", { _ = $0.scaleVertical(value) }),
+        ("The top border", { _ = $0.border(value) }), ("The left border", { _ = $0.borderLeft(value) }), ("The top border", { _ = $0.borderTop(value) }),
+        ("The top-left corner radius", { _ = $0.cornerRadiusTopLeft(value) }),
+        ("The background linear-gradient angle", { _ = $0.backgroundLinearGradient(value, [Colors.black]) }),
+        ("The border linear-gradient angle", { _ = $0.borderLinearGradient(value, [Colors.black]) }),
+        ("Shadow blur radius", { _ = $0.shadow(BoxShadowStyle(blur: value)) }), ("Shadow spread", { _ = $0.shadow(BoxShadowStyle(spread: value)) }),
+        ("Shadow horizontal offset", { _ = $0.shadow(BoxShadowStyle(offsetX: value)) }), ("Shadow vertical offset", { _ = $0.shadow(BoxShadowStyle(offsetY: value)) }),
+    ]
+    for (name, call) in methods {
+        let root = Container.detached()
+        call(root)
+        expect(root.composeErrors.messages == ["\(name) must be a finite number."], "\(name): \(root.composeErrors.messages)")
+        expect(root.child is Empty, name)
+    }
+
+    let root = Container.detached()
+    _ = root.cornerRadius(value)
+    expect(root.child is Empty && root.composeErrors.messages.count == 1 && root.composeErrors.messages[0].hasSuffix("corner radius must be a finite number."))
+    let inlined = Container.detached()
+    inlined.inlined { $0.spacing(value) }
+    expect(inlined.composeErrors.messages == ["The Inlined vertical spacing must be a finite number.", "The Inlined horizontal spacing must be a finite number."])
+    let dashed = Container.detached()
+    _ = dashed.lineHorizontal(1).lineDashPattern([1, value])
+    expect(dashed.composeErrors.messages == ["The dash pattern's every element must be a finite number."])
+    let sizes: ((PageDescriptor) -> Void)[] = [{ page in page.margin(value) }, { page in page.marginLeft(value) }, { page in page.size(value, 10) }, { page in page.size(10, value) }, { page in page.continuousSize(value) }]
+    for call in sizes {
+        do {
+            _ = try Document.create { container in
+                container.page { page in call(page) }
+            }.generatePdf()
+
+            fail("no error")
+        } catch {
+            expect(error.description().hasSuffix("must be a finite number."), error.description())
+        }
+    }
 }

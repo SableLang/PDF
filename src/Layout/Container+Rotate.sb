@@ -12,6 +12,10 @@ extension Container {
     /// assert(turned.companionHint() == "90 deg clockwise")
     /// ```
     public fn rotate(_ angle: F32, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        if composeErrors.refuses(angle, "The rotation angle") {
+            return self
+        }
+
         let rotation = self as? Rotate ?? Rotate()
         rotation.angle += angle
         return attach(rotation, file: file, line: line, function: function)

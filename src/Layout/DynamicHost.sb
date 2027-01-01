@@ -12,7 +12,7 @@ import Pdf.Tagging.{ SemanticTreeSnapshots }
 /// assert(host.measure(.max) == .fullRender(.zero))
 /// ```
 package final class DynamicHost: Element, Stateful, PageContextAware, ContentDirectionAware, ImageAware, LateContent {
-    package static let overflowMessage = "Dynamic component generated content that does not fit on a single page."
+    package static let overflowMessage = "The content the dynamic component made does not fit in the available space."
 
     /// The component's name.
     package let name: String
@@ -65,7 +65,7 @@ package final class DynamicHost: Element, Stateful, PageContextAware, ContentDir
         }
 
         let before = readState?()
-        let context = DynamicContext(preparation: preparation, canvas: canvas, availableSize: available)
+        let context = DynamicContext(preparation: preparation, surface: surface, availableSize: available)
         let result = compose(context)
         if let state = before {
             writeState?(state)
@@ -75,7 +75,6 @@ package final class DynamicHost: Element, Stateful, PageContextAware, ContentDir
         let plan = result.content.measure(available)
         context.release()
         if plan.type == .Wrap || plan.type == .PartialRender {
-            pageContext.fail(.Layout(message: DynamicHost.overflowMessage))
             return .wrap(DynamicHost.overflowMessage)
         }
 
@@ -87,7 +86,8 @@ package final class DynamicHost: Element, Stateful, PageContextAware, ContentDir
             return
         }
 
-        let context = DynamicContext(preparation: preparation, canvas: canvas, availableSize: available)
+        noteState()
+        let context = DynamicContext(preparation: preparation, surface: surface, availableSize: available)
         let result = compose(context)
         ready(result.content, context)
         snapshots.draw(renderCount, pageContext.semantics) { result.content.draw(available) }
@@ -106,7 +106,7 @@ package final class DynamicHost: Element, Stateful, PageContextAware, ContentDir
             }
         }
 
-        preparation.prepare(content, canvas: canvas)
+        preparation.prepare(content, surface: surface)
     }
 
     package fn resetState(hard: Bool) {

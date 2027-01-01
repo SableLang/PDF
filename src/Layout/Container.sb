@@ -28,8 +28,9 @@ public open class Container: Element {
     /// What placing the same content twice is told.
     package static let alreadyPlacedMessage = "This content has already been placed in the document."
 
-    // Whether `element(_:)` has placed it.
-    var isPlaced = false
+    // Whether it has its place: every container made by a method of another
+    // has, and one made in advance once it is given to `element(_:)`.
+    var isPlaced = true
 
     /// The one child: `Empty()` until one is attached. It is below this
     /// container and never one of its ancestors: elements are a tree.
@@ -49,6 +50,7 @@ public open class Container: Element {
     /// ```
     public static fn detached(file: String = #file, line: Int = #line, function: String = #function) -> Container {
         let container = Container()
+        container.isPlaced = false
         container.codeLocation = SourceLocation(file: file, line: line, function: function)
         return container
     }
@@ -94,6 +96,9 @@ public open class Container: Element {
 
         if added !== self {
             child = added
+            if let placed = added as? Container {
+                placed.isPlaced = true
+            }
         }
 
         added.codeLocation = SourceLocation(file: file, line: line, function: function, name: name)

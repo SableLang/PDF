@@ -13,7 +13,11 @@ import Pdf.Canvas
 /// assert(turned.angle == -15)
 /// assert(turned.companionHint() == "15 deg counter-clockwise")
 /// ```
-package final class Rotate: Container {
+package final class Rotate: Container, ContentDirectionAware {
+    /// The direction content flows in: right to left, the child is against the
+    /// right edge of the space, and so is the point it turns about.
+    package var contentDirection: ContentDirection = .LeftToRight
+
     /// The angle, in degrees, clockwise.
     package var angle: F32 = 0
 
@@ -26,7 +30,8 @@ package final class Rotate: Container {
     /// measured size.
     package override fn draw(_ available: Size) {
         let plan = child.measure(available)
-        let pivot = PointF(x: plan.width / 2, y: plan.height / 2)
+        let left = contentDirection == .RightToLeft ? available.width - plan.width : 0
+        let pivot = PointF(x: left + plan.width / 2, y: plan.height / 2)
         let target = canvas!
         target.save()
         target.translate(pivot)

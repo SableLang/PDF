@@ -55,7 +55,7 @@ package final class PageContext {
     package var semantics: SemanticTreeManager? = none
 
     var locations: [String: DocumentLocation] = [:]
-    var positions: PageElementLocation[] = []
+    var positions: [String: CapturedPositions] = [:]
     var linkedSections: String[] = []
     var isLinked: [String: Bool] = [:]
 
@@ -159,13 +159,17 @@ package final class PageContext {
         return locations[documentLocationName(name)]
     }
 
-    /// Records where content was drawn. Both passes record, and every page's
-    /// positions are kept.
+    /// Records where content was drawn. Both passes record: a place of the
+    /// second takes that of the first (`CapturedPositions`).
     package fn captureContentPosition(_ location: PageElementLocation) {
-        positions.append(location)
+        positions.modify(location.id, default: CapturedPositions()) { places in
+            places.capture(location, isInitial: isInitialRenderingPhase)
+        }
     }
 
-    /// The positions captured under `id`, in the order they were drawn.
+    /// The positions captured under `id`, in the order they are drawn, each
+    /// once: in the second pass, its own as far as it has come, and the first
+    /// pass's from there on.
     ///
     /// ```sable
     /// let context = PageContext()
@@ -174,14 +178,7 @@ package final class PageContext {
     /// assert(context.capturedPositions(id: "b").count == 1)
     /// ```
     package fn capturedPositions(id: String) -> PageElementLocation[] {
-        var found: PageElementLocation[] = []
-        for position in positions {
-            if position.id == id {
-                found.append(position)
-            }
-        }
-
-        return found
+        return positions[id]?.known(before: isInitialRenderingPhase ? 0 : currentPage) ?? []
     }
 
     /// Records that an element had to abort: its measure returns a wrap, or

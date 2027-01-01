@@ -97,6 +97,13 @@ package final class RepeatingHeaderFooter: Element, ContentDirectionAware {
     /// See the type.
     package override fn draw(_ available: Size) {
         let parts = plan(available)
+        if parts.content.type == .Empty {
+            // It shows nothing, but learns that it was its turn
+            // (`skipFirstOccurrence()`).
+            content.draw(.zero)
+            return
+        }
+
         let width = parts.width
         let left = contentDirection == .RightToLeft ? available.width - width : 0
         var top: F32 = 0

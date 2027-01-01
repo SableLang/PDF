@@ -116,7 +116,7 @@ fn drawWhenChildPartiallyRendersRightToLeft() {
     let probe = Probe(partial(1200, 1600))
     free(probe, direction: .RightToLeft).draw(size(900, 800))
     expect(probe.drawn == [size(1200, 1600)])
-    expect(probe.drawnAt == Position(x: -1200, y: 0))
+    expect(probe.drawnAt == Position(x: -300, y: 0))
 }
 
 @test
@@ -125,7 +125,7 @@ fn drawWhenChildFullyRendersRightToLeft() {
     let element = free(probe, direction: .RightToLeft)
     element.draw(size(900, 800))
     expect(probe.drawn == [size(1600, 1000)])
-    expect(probe.drawnAt == Position(x: -1600, y: 0))
+    expect(probe.drawnAt == Position(x: -700, y: 0))
     expect(element.canvas!.matrix == Matrix3x2.identity)
 }
 
@@ -149,8 +149,21 @@ fn itAsksForAllTheSpaceThereIs() {
 
     plan.drawElement(SimpleContainerTests.space)
         .expectChildMeasure(expectedInput: .max, returns: .fullRender(width: 100, height: 50))
-        .expectCanvasTranslate(x: -100, y: 0)
+        .expectCanvasTranslate(x: 300, y: 0)
         .expectChildDraw(expectedInput: Size(width: 100, height: 50))
-        .expectCanvasTranslate(x: 100, y: 0)
+        .expectCanvasTranslate(x: -300, y: 0)
         .checkDrawResult()
+}
+
+// In a right-to-left column the child ends at the right edge, where every
+// other element starts (#203).
+@test
+fn inARightToLeftColumnItIsAtTheRightEdge() {
+    let root = Container.detached()
+    let probe = Probe(full(50, 10))
+    root.contentFromRightToLeft().column { column in _ = column.item().unconstrained().attach(probe) }
+    DocumentGenerator.applyContentDirection(root, none)
+    _ = mount(root)
+    root.draw(size(160, 60))
+    expect(probe.drawnAt == Position(x: 110, y: 0))
 }

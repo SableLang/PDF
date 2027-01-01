@@ -1,0 +1,63 @@
+module Pdf.Layout
+
+/// The places content captured under one id is drawn at, in the order it is
+/// drawn.
+///
+/// The document is laid out in two rounds, and the second draws what the first
+/// did: each place it gives takes the place of the one the first round gave for
+/// the same page, in order, so that each is here once, and until then the first
+/// round's stands in for it.
+///
+/// ```sable
+/// fn place(_ page: Int, _ y: F32) -> PageElementLocation {
+///     return PageElementLocation(id: "a", pageNumber: page, x: 0, y: y, width: 1, height: 1)
+/// }
+///
+/// var places = CapturedPositions()
+/// places.capture(place(1, 10), isInitial: true)
+/// places.capture(place(2, 20), isInitial: true)
+/// places.capture(place(1, 15), isInitial: false)
+/// assert(places.known(before: 1).map { $0.y } == [15, 20])
+/// ```
+package struct CapturedPositions {
+    var places: PageElementLocation[] = []
+
+    // How many of them the second round has given.
+    var settled = 0
+
+    package init() { }
+
+    /// Adds a place, of the first round or of the second.
+    package mutating fn capture(_ place: PageElementLocation, isInitial: Bool) {
+        if isInitial {
+            places.append(place)
+            return
+        }
+
+        // What the first round had on a page that is past is not there now.
+        while settled < places.count && places[settled].pageNumber < place.pageNumber {
+            places.remove(at: settled)
+        }
+
+        if settled < places.count && places[settled].pageNumber == place.pageNumber {
+            places[settled] = place
+        } else {
+            places.insert(place, at: settled)
+        }
+
+        settled += 1
+    }
+
+    /// The places, but those of the first round on pages before `page`, which
+    /// the second has passed without drawing them; all with 0.
+    package fn known(before page: Int) -> PageElementLocation[] {
+        var found = places[0..<settled].toArray()
+        for place in places[settled...] {
+            if place.pageNumber >= page {
+                found.append(place)
+            }
+        }
+
+        return found
+    }
+}

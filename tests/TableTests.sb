@@ -7,6 +7,8 @@ module TableTests
 //
 // Right to left, cells are mirrored within the table's own width (#3, row 22).
 
+import Pdf.Text
+import LaidOut
 import Sable.Testing
 import Sable.Math.Geometry
 import Pdf
@@ -967,7 +969,7 @@ fn fixedColumnsNeedNoWidth() {
         mock(log, table.cell(), "a", sized(height: 10))
     }
 
-    expectPages(run(root, log, 0, 100), [page(0, 10, [at("a", 0, 0, 0, 10)])])
+    expectPages(run(root, log, 0, 100), [page(0, 0)])
 }
 
 // ---- Layout --------------------------------------------------------------------
@@ -1143,12 +1145,13 @@ fn fixedColumnOfZeroWidthTakesNoSpace() {
             columns.flex()
         }
 
-        mock(log, table.cell(), "a", Solid(0, 30))
+        // It would not fit, and takes no room either (#201).
+        mock(log, table.cell(), "a", Solid(20, 300))
         mock(log, table.cell(), "b", Solid(50, 30))
         mock(log, table.cell(), "c", Solid(50, 30))
     }
 
-    expectPages(run(root, log, 400, 200), [page(400, 30, [at("a", 0, 0, 0, 30), at("b", 0, 0, 100, 30), at("c", 100, 0, 300, 30)])])
+    expectPages(run(root, log, 400, 200), [page(400, 30, [at("b", 0, 0, 100, 30), at("c", 100, 0, 300, 30)])])
 }
 
 // ---- Rows and paging -----------------------------------------------------------
@@ -1553,4 +1556,77 @@ fn rightToLeftTableNarrowerThanItsSpace() {
     expectPages(run(root, log, 100, 100, direction: .RightToLeft), [
         page(60, 20, [at("h", 40, 0, 60, 10), at("a", 60, 10, 40, 10), at("b", 40, 10, 20, 10)]),
     ])
+}
+
+// A cell over several rows is as tall as those of them on the page (#200).
+@test
+fn aSpanningCellIsNotStretchedByRowsThatMoveOn() {
+    let log = Log()
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+            columns.flex()
+        }
+
+        mock(log, table.cell().row(1).column(1).rowSpan(3), "a", Solid(10, 30))
+        mock(log, table.cell().row(1).column(2), "b", Solid(10, 50))
+        mock(log, table.cell().row(2).column(2), "c", Solid(10, 160))
+        mock(log, table.cell().row(3).column(2), "d", Solid(10, 100))
+    }
+
+    let outcome = run(root, log, 200, 200)
+    require(outcome.pages.count == 3)
+    expect(same([outcome.pages[0]], [page(200, 50, [at("a", 0, 0, 100, 50), at("b", 100, 0, 100, 50)])]), "\(outcome.pages[0])")
+}
+
+@test
+fn aColumnOfNoWidthHidesItsText() {
+    let pages = words(paged(200, 100) { content in
+        content.table { table in
+            table.columns { columns in
+                columns.fixed(0)
+                columns.flex()
+            }
+
+            for index in 1...3 {
+                table.cell().text("hidden")
+                table.cell().text("shown \(index)")
+            }
+        }
+    })
+
+    expect(pages == [["shown 1", "shown 2", "shown 3"]], "\(pages)")
+}
+
+// What is kept of a page is how far it is, and not every cell (#198).
+@test
+fn itsStateGoesBackAndForthOverAnyNumberOfPages() {
+    let root = tableRoot { table in
+        table.columns { columns in
+            columns.flex()
+            columns.flex()
+        }
+
+        for index in 0..<20 {
+            _ = table.cell().rowSpan(index % 5 == 0 ? 2 : 1).attach(Solid(10, 20))
+        }
+    }
+
+    let body = bodyOf(root)
+    var states: (any Any)[] = []
+    var flags: Bool[][] = []
+    while body.measure(Size(width: 100, height: 50)).type != .Empty {
+        states.append(body.saveState())
+        flags.append(body.cells.map { $0.isFullyRendered })
+        body.draw(Size(width: 100, height: 50))
+    }
+
+    states.append(body.saveState())
+    flags.append(body.cells.map { $0.isFullyRendered })
+    expect(flags[flags.count - 1].allSatisfy { $0 } && flags.count > 4)
+    for (from, to) in [(0, 3), (3, 1), (1, flags.count - 1), (flags.count - 1, 2), (2, 0)] {
+        body.restoreState(states[from])
+        body.restoreState(states[to])
+        expect(body.cells.map { $0.isFullyRendered } == flags[to], "\(from) to \(to)")
+    }
 }

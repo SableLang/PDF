@@ -287,6 +287,7 @@ public struct TextStyle: Sendable {
     /// Room added after each letter, as a multiple of the size; negative
     /// draws them closer.
     public fn letterSpacing(_ factor: F32 = 0) -> TextStyle {
+        TextStyle.check(TextStyle.problem(letterSpacing: factor))
         var style = self
         style.letterSpacing = factor
         return style
@@ -295,6 +296,7 @@ public struct TextStyle: Sendable {
     /// Room added to each space, as a multiple of the size; negative makes
     /// them narrower.
     public fn wordSpacing(_ factor: F32 = 0) -> TextStyle {
+        TextStyle.check(TextStyle.problem(wordSpacing: factor))
         var style = self
         style.wordSpacing = factor
         return style
@@ -410,6 +412,12 @@ public struct TextStyle: Sendable {
 
     /// What is wrong with a line height, or none (#3, row 18).
     package static fn problem(lineHeight: F32) -> String? => lineHeight >= 0 && lineHeight.isFinite ? none : "Line height must be 0, for the font's own, or greater."
+
+    /// What is wrong with the room after each letter, or none.
+    package static fn problem(letterSpacing: F32) -> String? => letterSpacing.isFinite ? none : "Letter spacing must be a finite number."
+
+    /// What is wrong with the room added to each space, or none.
+    package static fn problem(wordSpacing: F32) -> String? => wordSpacing.isFinite ? none : "Word spacing must be a finite number."
 
     /// What is wrong with a decoration's thickness, or none (#3, row 20).
     package static fn problem(decorationThickness: F32) -> String? => decorationThickness > 0 && decorationThickness.isFinite ? none : "Decoration thickness must be greater than 0."

@@ -30,7 +30,7 @@ fn everySpanIsAdded() {
 
     let block = container.child as! TextBlock
     expect(block.spans.map { $0.text } == ["a", "b\n", "\n", "\n", "c", "d", "123"] && block.items.count == 8)
-    expect(block.text == "a b\n \n \n c d 123" && block.companionHint()! == block.text)
+    expect(block.text == "ab\n\n\ncd123" && block.companionHint()! == block.text)
 }
 
 @test
@@ -60,6 +60,11 @@ fn whatIsWrongIsRecorded() {
     expect(errors { $0.span("a").lineHeight(-1) } == ["Line height must be 0, for the font's own, or greater."])
     expect(errors { $0.currentPageNumber().decorationThickness(0) } == ["Decoration thickness must be greater than 0."])
     expect(errors { $0.span("a").enableFontFeature("ligature") }.count == 1)
+    for factor in [F32.nan, F32.infinity, -F32.infinity] {
+        expect(errors { $0.span("a").letterSpacing(factor) } == ["Letter spacing must be a finite number."])
+        expect(errors { $0.span("a").wordSpacing(factor) } == ["Word spacing must be a finite number."])
+    }
+
     let one = Container.detached()
     one.text("a").clampLines(-1).paragraphSpacing(-1).paragraphFirstLineIndentation(-1).fontSize(-1)
     expect(one.composeErrors.messages.count == 4)

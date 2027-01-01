@@ -120,8 +120,14 @@ package struct DocumentGenerator {
     /// assert(root.canvas != none && root.children()[0].canvas != none)
     /// ```
     package static fn injectDependencies(_ root: Element, canvas: any DrawingCanvas, context: PageContext) {
+        injectDependencies(root, surface: LayoutSurface(canvas), context: context)
+    }
+
+    /// Gives every element of the tree the surface, and those that read the
+    /// page context this one.
+    package static fn injectDependencies(_ root: Element, surface: LayoutSurface, context: PageContext) {
         root.visitChildren { element in
-            element.canvas = canvas
+            element.surface = surface
             if var aware = element as? any PageContextAware {
                 aware.pageContext = context
             }

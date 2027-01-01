@@ -73,8 +73,17 @@ package final class Layers: Element {
 
     /// Draws every layer that fits, in order, in the full space.
     package override fn draw(_ available: Size) {
+        let main = primary
+        let plan = main?.measure(available)
+        if plan?.type == .Empty {
+            // It shows nothing, but learns that it was its turn
+            // (`skipFirstOccurrence()`).
+            main?.draw(.zero)
+            return
+        }
+
         for layer in layers {
-            if layer.measure(available).type == .Wrap {
+            if (layer === main ? plan : layer.measure(available))?.type == .Wrap {
                 continue
             }
 

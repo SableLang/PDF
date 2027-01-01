@@ -33,6 +33,10 @@ extension Container {
         let element = Line()
         element.type = type
         element.thickness = thickness
+        if composeErrors.refuses(thickness, "The Line thickness") {
+            return LineDescriptor(element, errors: composeErrors)
+        }
+
         if thickness < 0 {
             composeErrors.record("The Line thickness cannot be negative.")
             return LineDescriptor(element, errors: composeErrors)

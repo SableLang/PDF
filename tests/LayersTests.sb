@@ -56,9 +56,9 @@ fn measureFullRender() {
 fn drawSimple() {
     layers()
         .drawElement(space)
+        .expectChildMeasure("main", expectedInput: space, returns: .partialRender(width: 200, height: 300))
         .expectChildMeasure("background", expectedInput: space, returns: .fullRender(width: 100, height: 200))
         .expectChildDraw("background", expectedInput: space)
-        .expectChildMeasure("main", expectedInput: space, returns: .partialRender(width: 200, height: 300))
         .expectChildDraw("main", expectedInput: space)
         .expectChildMeasure("foreground", expectedInput: space, returns: .fullRender(width: 300, height: 400))
         .expectChildDraw("foreground", expectedInput: space)
@@ -69,9 +69,9 @@ fn drawSimple() {
 fn drawWhenSecondaryLayerWrapsSkipsThatLayer1() {
     layers()
         .drawElement(space)
+        .expectChildMeasure("main", expectedInput: space, returns: .partialRender(width: 200, height: 300))
         .expectChildMeasure("background", expectedInput: space, returns: .partialRender(width: 100, height: 200))
         .expectChildDraw("background", expectedInput: space)
-        .expectChildMeasure("main", expectedInput: space, returns: .partialRender(width: 200, height: 300))
         .expectChildDraw("main", expectedInput: space)
         .expectChildMeasure("foreground", expectedInput: space, returns: .wrap("Mock"))
         .checkDrawResult()
@@ -81,8 +81,8 @@ fn drawWhenSecondaryLayerWrapsSkipsThatLayer1() {
 fn drawWhenSecondaryLayerWrapsSkipsThatLayer2() {
     layers()
         .drawElement(space)
-        .expectChildMeasure("background", expectedInput: space, returns: .wrap("Mock"))
         .expectChildMeasure("main", expectedInput: space, returns: .partialRender(width: 200, height: 300))
+        .expectChildMeasure("background", expectedInput: space, returns: .wrap("Mock"))
         .expectChildDraw("main", expectedInput: space)
         .expectChildMeasure("foreground", expectedInput: space, returns: .partialRender(width: 300, height: 400))
         .expectChildDraw("foreground", expectedInput: space)
@@ -202,4 +202,15 @@ fn errorsRecordedInALayerReachTheDocument() {
     }
 
     expect(root.composeErrors.messages == [Container.multipleChildrenMessage])
+}
+
+// With an empty primary layer no layer is drawn, but the primary one learns of
+// its turn (#194).
+@test
+fn layersAroundAnEmptyPrimaryOneAreNotDrawn() {
+    layers()
+        .drawElement(space)
+        .expectChildMeasure("main", expectedInput: space, returns: .empty())
+        .expectChildDraw("main", expectedInput: .zero)
+        .checkDrawResult()
 }

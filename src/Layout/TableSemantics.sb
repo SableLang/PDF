@@ -66,13 +66,9 @@ package final class TableSemantics {
         }
 
         tree.pop()
-        if type == .TFoot {
-            return
-        }
-
         if hasSpans {
             listHeaders(ordered)
-        } else {
+        } else if type != .TFoot {
             nameScopes(ordered)
         }
     }
@@ -109,7 +105,7 @@ package final class TableSemantics {
 
     // The headers of each cell. Those of a header cell are the ones above
     // it, of a body cell the header's in its columns and then the ones
-    // before it in its rows.
+    // before it in its rows, of a footer cell the header's in its columns.
     fn listHeaders(_ cells: TableCellContainer[]) {
         let above = type == .THead ? cells : headers
         let beside = type == .TBody ? cells.filter { $0.isHorizontalHeader } : []

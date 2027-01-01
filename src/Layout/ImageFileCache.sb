@@ -2,8 +2,13 @@ module Pdf.Layout
 
 import Sable.Concurrency.{ Mutex }
 
-/// The images `Container.image(path:)` has read, by file, so that a logo on
-/// every page of every document is read and decoded once.
+/// The files `Container.image(path:)` has read, so that a logo on every page of
+/// every document is read once.
+///
+/// Only the files are kept. The image of one is the same for as long as a
+/// document has it, so that it is decoded and made smaller once there; what was
+/// made of it, which may be far larger than the file, goes with the last
+/// document.
 ///
 /// A file over a megabyte is not kept; and once what is kept comes to 25
 /// megabytes nothing more is, since a program that draws so much is not
@@ -33,17 +38,29 @@ package final class ImageFileCache: Sendable {
 
     package init() { }
 
-    /// How many images are kept.
-    package var count: Int => state.withLock { $0.images.count }
+    /// How many files are kept.
+    package var count: Int => state.withLock { $0.files.count }
+
+    /// How many copies the image of the file at the path has now; none where
+    /// nothing has the image.
+    package fn copies(at path: String) -> Int {
+        return state.withLock { $0.files[path]?.image?.copies.withLock { $0.count } } ?? 0
+    }
 
     /// The image at the path, which is the file's own; `read` gives its bytes
     /// where it is not kept.
     package fn image(at path: String, _ read: () throws(DocumentError) -> U8[]) throws(DocumentError) -> Image {
-        if let known = state.withLock({ $0.images[path] }) {
-            return known
+        var file: U8[]? = none
+        let known = state.withLock { state in
+            file = state.files[path]?.bytes
+            return state.files[path]?.image
         }
 
-        let bytes = try read()
+        if let image = known {
+            return image
+        }
+
+        let bytes = try file ?? read()
         let made = try Image.fromBinaryData(bytes)
         if bytes.count > ImageFileCache.largestFile {
             return made
@@ -51,23 +68,33 @@ package final class ImageFileCache: Sendable {
 
         return state.withLock { state in
             // Another thread may have read it meanwhile.
-            if let known = state.images[path] {
-                return known
+            if let image = state.files[path]?.image {
+                return image
             }
 
-            if state.total < ImageFileCache.capacity {
-                state.images[path] = made
+            if state.files[path] == none {
+                if state.total >= ImageFileCache.capacity {
+                    return made
+                }
+
                 state.total += bytes.count
             }
 
+            state.files[path] = CachedImageFile(bytes: bytes, image: made)
             return made
         }
     }
 }
 
-// The images kept, and the size of their files.
+// A file kept, and its image while anything else has it.
+struct CachedImageFile: Sendable {
+    let bytes: U8[]
+    weak var image: Image?
+}
+
+// The files kept, and their size.
 struct ImageFileCacheState: Sendable {
-    var images: [String: Image] = [:]
+    var files: [String: CachedImageFile] = [:]
     var total = 0
 
     init() { }

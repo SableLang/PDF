@@ -17,6 +17,10 @@ extension Container {
     /// assert(Container.detached().ensureSpace(-1).composeErrors.messages == ["The EnsureSpace minimum height cannot be negative."])
     /// ```
     public fn ensureSpace(_ minHeight: F32 = 150, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        if composeErrors.refuses(minHeight, "The EnsureSpace minimum height") {
+            return self
+        }
+
         if minHeight < 0 {
             composeErrors.record(EnsureSpace.negativeMinHeightMessage)
             return self

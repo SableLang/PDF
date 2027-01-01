@@ -53,6 +53,10 @@ package final class ParagraphSpan {
     // baseline.
     let extents: (above: F32, below: F32)[]
 
+    // Which font each part of the text is in, in the order of the text: as
+    // many as its lines, and more.
+    let reached: (start: Int, end: Int, font: Int)[]
+
     package init(_ text: String, start: Int, style: TextStyle, fonts: TextFonts, rightToLeft: Bool, tag: Int = 0) {
         let position = style.fontPosition ?? .Normal
         let full = style.size ?? 12
@@ -86,6 +90,9 @@ package final class ParagraphSpan {
         }
 
         self.extents = extents
+        reached = shaped.runs
+            .map { (start: $0.range.lowerBound.utf8Offset, end: $0.range.upperBound.utf8Offset, font: $0.font) }
+            .sorted { $0.start < $1.start }
     }
 
     // A tab is a space: there are no tab stops. Both are one byte.
@@ -116,20 +123,35 @@ package final class ParagraphSpan {
     /// the line's baseline and below it.
     package fn extent(from start: Int, to end: Int) -> (above: F32, below: F32) {
         var found: (above: F32, below: F32)? = none
-        for run in inline.shaped.runs {
-            if run.range.lowerBound.utf8Offset >= end || run.range.upperBound.utf8Offset <= start {
-                continue
-            }
-
-            let own = extents[run.font]
+        var at = firstReached(after: start)
+        while at < reached.count && reached[at].start < end {
+            let own = extents[reached[at].font]
             if let known = found {
                 found = (above: known.above.max(other: own.above), below: known.below.max(other: own.below))
             } else {
                 found = own
             }
+
+            at += 1
         }
 
         return found ?? extents[0]
+    }
+
+    // The first part that ends after the offset.
+    fn firstReached(after offset: Int) -> Int {
+        var low = 0
+        var high = reached.count
+        while low < high {
+            let middle = (low + high) / 2
+            if reached[middle].end > offset {
+                high = middle
+            } else {
+                low = middle + 1
+            }
+        }
+
+        return low
     }
 
     /// The letter spacing after the character that ends at the offset, which

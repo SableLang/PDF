@@ -23,8 +23,16 @@ package final class Section: Container, Stateful, PageContextAware {
     /// Where it is is where it is first drawn; each page it is drawn on is
     /// one of its pages.
     package override fn draw(_ available: Size) {
+        let target = canvas!
+        if target.kind == .Discard {
+            // A multi-column measures by drawing: the section is not here.
+            child.draw(available)
+            return
+        }
+
         if !isRendered {
-            canvas!.drawSection(pageContext.documentLocationName(sectionName))
+            noteState()
+            target.drawSection(pageContext.documentLocationName(sectionName))
             isRendered = true
         }
 

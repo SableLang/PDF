@@ -49,4 +49,27 @@ package final class RowItem: Container {
 
         return "\(type) \(rounded:.1f)"
     }
+
+    // Whether nothing of it is drawn any more: it was drawn in full, and is
+    // not content to repeat on every page.
+    var isDone: Bool => isRendered && !isRepeated
+
+    var isRepeated: Bool {
+        get {
+            var element: Element = self
+            while true {
+                if element is RepeatContent {
+                    return true
+                }
+
+                if let proxy = element as? ElementProxy {
+                    element = proxy.child
+                } else if let container = element as? Container {
+                    element = container.child
+                } else {
+                    return false
+                }
+            }
+        }
+    }
 }

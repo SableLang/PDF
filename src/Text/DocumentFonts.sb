@@ -3,6 +3,7 @@ module Pdf.Text
 import Anbu.Draw.{ FontHandle }
 import Anbu.Text.{ FontChain, FontCollection, FontFace, FontTraits }
 import Pdf.Canvas.{ FontTable }
+import Sable.Collections
 import Sable.Drawing.{ Font }
 import Sable.Text
 
@@ -30,6 +31,7 @@ package final class DocumentFonts {
     var collection: FontCollection?
     var system: FontFace[]
     var systemCollection: FontCollection?
+    let installed: FontFace[]?
 
     // The fonts found for families, a weight and a slant; and a face's
     // handle.
@@ -38,11 +40,14 @@ package final class DocumentFonts {
     var lineHeights: [TextStyle: F32]
 
     /// The fonts of a document, those used put in the table.
-    package init(_ table: FontTable = FontTable(), options: FontOptions = FontManager.options) {
+    /// The fonts of a document that adds its own to the table. The system's are
+    /// those installed, unless given.
+    package init(_ table: FontTable = FontTable(), options: FontOptions = FontManager.options, system installed: FontFace[]? = none) {
         self.table = table
         self.options = options
         self.collection = none
         self.system = []
+        self.installed = installed
         self.systemCollection = none
         self.known = [:]
         self.handles = [:]
@@ -61,13 +66,13 @@ package final class DocumentFonts {
         }
 
         if options.useSystemFonts {
-            let installed = FontCollection()
-            system = FontManager.systemFaces()
+            let collected = FontCollection()
+            system = installed ?? FontManager.systemFaces()
             for face in system {
-                installed.register(face)
+                collected.register(face)
             }
 
-            systemCollection = installed
+            systemCollection = collected
         }
 
         collection = made
@@ -136,23 +141,31 @@ package final class DocumentFonts {
 
         let weight = (style.fontWeight ?? .Normal).value
         let italic = style.isItalic ?? false
-        var missing = found.chain.uncovered(text)
-        while !missing.isEmpty {
-            let cluster = text[missing[0]].toString()
-            guard let scalar = cluster.scalars.first, let face = systemFace(drawing: scalar, weight: weight, italic: italic) else {
-                return found
-            }
+        var tried: Set<String> = Set()
+        for range in found.chain.uncovered(text) {
+            var start = range.lowerBound
+            while start < range.upperBound {
+                let end = text.graphemeEnd(from: start)
+                let cluster = text[start..<end].toString()
+                start = end
+                if !tried.insert(cluster) || found.chain.uncovered(cluster).isEmpty {
+                    continue
+                }
 
-            let handle = handle(for: face)
-            if found.handles.contains(handle) {
-                // It has the character and not its whole cluster.
-                return found
-            }
+                guard let face = systemFace(drawing: cluster, besides: found.chain, weight: weight, italic: italic) else {
+                    // Nothing draws it; what follows may be drawn all the same.
+                    continue
+                }
 
-            var used = found.handles
-            used.append(handle)
-            found = TextFonts(chain: found.chain.followed(by: FontChain(face.font)), handles: used, missing: found.missing)
-            missing = found.chain.uncovered(text)
+                let handle = handle(for: face)
+                if found.handles.contains(handle) {
+                    continue
+                }
+
+                var used = found.handles
+                used.append(handle)
+                found = TextFonts(chain: found.chain.followed(by: FontChain(face.font)), handles: used, missing: found.missing)
+            }
         }
 
         return found
@@ -197,26 +210,55 @@ package final class DocumentFonts {
             return lato
         }
 
-        return systemFace(drawing: character, weight: 400, italic: false)?.font
+        return systemFace(drawing: "\(character)", weight: 400, italic: false)?.font
     }
 
-    fn systemFace(drawing character: Char, weight: Int, italic: Bool) -> FontFace? {
-        var best: FontFace? = none
+    /// The font of the family, at the weight and slant a text of them is drawn
+    /// in; none where there is no such family.
+    package fn font(family: String, weight: Int, italic: Bool) throws(FontRegistrationError) -> Font? {
+        let collection = try registered()
+        let traits = FontTraits(weight: weight, style: italic ? .Italic : .Normal)
+        return (collection.match(family, traits) ?? systemCollection?.match(family, traits))?.font
+    }
+
+    /// The installed font for a cluster, drawn at the weight and slant where it
+    /// is variable: one that draws all of it, of the traits before any other;
+    /// else one that draws its first character, where the chain does not.
+    package fn systemFace(drawing cluster: String, besides chain: FontChain? = none, weight: Int, italic: Bool) -> FontFace? {
+        guard let first = cluster.scalars.first else {
+            return none
+        }
+
+        // The best of each: all of it, then its first character.
+        var whole: FontFace? = none
+        var part: FontFace? = none
+        var hasPart = false
+        let isOne = cluster == "\(first)"
         for face in system {
-            if face.font.glyph(for: character) == none {
+            if face.font.glyph(for: first) == none {
                 continue
             }
 
-            if face.traits.weight == weight && (face.traits.style != .Normal) == italic {
-                return face
-            }
+            let isMatch = face.traits.weight <= weight && weight <= face.traits.maximumWeight.max(other: face.traits.weight)
+                && (face.traits.nearestStyle(to: italic ? .Italic : .Normal) != .Normal) == italic
+            if isOne || FontChain(face.font).uncovered(cluster).isEmpty {
+                if isMatch {
+                    whole = face
+                    break
+                }
 
-            if best == none {
-                best = face
+                whole = whole ?? face
+            } else if part == none || (isMatch && !hasPart) {
+                part = face
+                hasPart = isMatch
             }
         }
 
-        return best
+        if whole == none && (chain == none || !chain!.uncovered("\(first)").isEmpty) {
+            whole = part
+        }
+
+        return whole?.drawn(for: FontTraits(weight: weight, style: italic ? .Italic : .Normal))
     }
 
     // A face is known by what it says of itself, and one of a variable font

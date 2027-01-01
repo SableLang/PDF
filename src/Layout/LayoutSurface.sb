@@ -1,0 +1,117 @@
+module Pdf.Layout
+
+import Pdf.Canvas
+
+/// What the elements of a tree draw on, shared by them all, so that the whole
+/// tree is pointed at another canvas in one place; and, while one is open, the
+/// journal of the paging states drawing changes.
+///
+/// A multi-column measures by drawing to a canvas that keeps nothing and taking
+/// back what that did, and the layout cache keeps what each page of a subtree
+/// left behind. Both are to cost what the page costs and not what the whole
+/// content would: nothing here visits an element that is not drawn.
+///
+/// An element notes its state before it changes it
+/// (`Element.noteState()`), and each open journal keeps the first.
+///
+/// ```sable
+/// let item = Container.detached()
+/// let once = ShowOnlyFirstOccurrence()
+/// _ = item.attach(once)
+/// let surface = LayoutSurface(none)
+/// DocumentGenerator.injectDependencies(item, surface: surface, context: PageContext())
+/// surface.beginJournal()
+/// item.draw(Size(width: 10, height: 10))
+/// assert(once.isRendered)
+/// surface.undoJournal()
+/// assert(!once.isRendered)
+/// ```
+package final class LayoutSurface {
+    /// The canvas the elements draw on.
+    package var canvas: (any DrawingCanvas)?
+
+    // Each is emptied as it is closed.
+    @sideways
+    var journals: StateJournal[] = []
+
+    var count = 0
+
+    /// A surface over the canvas.
+    package init(_ canvas: (any DrawingCanvas)?) {
+        self.canvas = canvas
+    }
+
+    /// Opens a journal, within the one open already, if one is.
+    package fn beginJournal() {
+        count += 1
+        journals.append(StateJournal(number: count))
+    }
+
+    /// Closes the innermost journal and puts every state noted in it back.
+    package fn undoJournal() {
+        let entries = close()
+        // What is put back is no change to an outer journal.
+        let outer = journals
+        journals = []
+        for entry in entries {
+            entry.stateful.restoreState(entry.state)
+        }
+
+        journals = outer
+    }
+
+    /// Closes the innermost journal and gives each element noted in it with
+    /// the state it is in now, in the order they were first changed.
+    package fn commitJournal() -> (any Stateful, any Any)[] {
+        let entries = close()
+        var states: (any Stateful, any Any)[] = []
+        for entry in entries {
+            states.append((entry.stateful, entry.stateful.saveState()))
+            if let outer = journals.last, entry.element.noted != outer.number {
+                entry.element.noted = outer.number
+                outer.entries.append(StateEntry(element: entry.element, stateful: entry.stateful, state: entry.state, noted: entry.noted))
+            }
+        }
+
+        return states
+    }
+
+    fn close() -> StateEntry[] {
+        let journal = journals.removeLast()
+        for entry in journal.entries {
+            entry.element.noted = entry.noted
+        }
+
+        let entries = journal.entries
+        journal.entries = []
+        return entries
+    }
+
+    // Keeps the element's state in the innermost journal, unless it has it.
+    fn note(_ element: Element) {
+        guard let journal = journals.last, element.noted != journal.number, let stateful = element as? any Stateful else {
+            return
+        }
+
+        journal.entries.append(StateEntry(element: element, stateful: stateful, state: stateful.saveState(), noted: element.noted))
+        element.noted = journal.number
+    }
+}
+
+// The states elements were in before they were changed.
+final class StateJournal {
+    let number: Int
+    var entries: StateEntry[] = []
+
+    init(number: Int) {
+        self.number = number
+    }
+}
+
+// An element, the state it was in, and the journal it was noted in before.
+struct StateEntry {
+    let element: Element
+    let stateful: any Stateful
+    let state: any Any
+    let noted: Int
+}

@@ -85,14 +85,16 @@ extension Container {
         return DynamicImageDescriptor(element, errors: composeErrors)
     }
 
-    /// How a picture put here fits, unless it says.
+    /// How a picture put here fits, unless it says: to the height where that
+    /// alone is set, within the space where the height has a limit, and
+    /// otherwise, a least height among it, to the width.
     package var bestFit: AspectRatioOption {
         get {
-            guard let constrained = self as? Constrained, constrained.hasHeightConstraint else {
+            guard let constrained = self as? Constrained, constrained.maxHeight.isFinite else {
                 return .FitWidth
             }
 
-            return constrained.hasWidthConstraint ? .FitArea : .FitHeight
+            return constrained.hasExactHeight && !constrained.hasWidthConstraint ? .FitHeight : .FitArea
         }
     }
 }

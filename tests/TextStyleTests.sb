@@ -74,6 +74,12 @@ fn whatNoTextCanHaveIsRefused() {
         expect(TextStyle.problem(decorationThickness: size) == "Decoration thickness must be greater than 0.")
     }
 
+    for factor in [F32.nan, F32.infinity, -F32.infinity] {
+        expect(TextStyle.problem(letterSpacing: factor) == "Letter spacing must be a finite number.")
+        expect(TextStyle.problem(wordSpacing: factor) == "Word spacing must be a finite number.")
+    }
+
+    expect(TextStyle.problem(letterSpacing: -1) == none && TextStyle.problem(wordSpacing: 0) == none)
     expect(TextStyle.problem(size: 0.1) == none && TextStyle.problem(decorationThickness: 0.1) == none)
     expect(TextStyle.problem(lineHeight: 0) == none && TextStyle.problem(lineHeight: 1) == none)
     expect(TextStyle.problem(lineHeight: -0.1) == "Line height must be 0, for the font's own, or greater.")

@@ -90,7 +90,7 @@ fn itIsComposedForEachPageItsStateMovingOnWhenDrawn() {
 fn itsContentMustFitOnThePage() {
     LayoutTest.havingSpace(width: 100, height: 70)
         .forContent { container in container.dynamic(Fixed(height: 80)) }
-        .expectLayoutError(containing: "Dynamic component generated content that does not fit on a single page.")
+        .expectLayoutError(containing: "The content the dynamic component made does not fit in the available space.")
 }
 
 @test
@@ -131,9 +131,52 @@ fn whatIsMadeIsPreparedAsTheDocumentIs() {
     var styled = 0
     preparation.applyTextStyle = { _ in styled += 1 }
     preparation.pageContext.captureContentPosition(PageElementLocation(id: "a", pageNumber: 1, x: 0, y: 0, width: 1, height: 1))
-    let context = DynamicContext(preparation: preparation, canvas: none, availableSize: .max)
+    let context = DynamicContext(preparation: preparation, surface: none, availableSize: .max)
     let element = context.createElement { container in _ = container.alignRight().width(30).height(10) }
     expect(element.size == Size(width: 30, height: 10) && styled == 1 && context.capturedPositions(id: "a").count == 1)
     _ = context.createElement { container in _ = container.section("") }
     expect(preparation.pageContext.failure!.description() == "The section name cannot be null or whitespace.")
+}
+
+// Content too tall for what is left of a page goes to the next one, as any
+// other does (#189).
+@test
+fn aComponentThatDoesNotFitTheRestOfAPageMovesOn() {
+    fn expected(_ wrap: @escaping (Container) -> Container) {
+        LayoutTest.havingSpace(width: 100, height: 100)
+            .forContent { container in
+                container.column { column in
+                    column.item().mock("first").solidBlock(width: 50, height: 60)
+                    wrap(column.item()).mock("second").dynamic(Fixed(height: 80))
+                }
+            }
+            .expectDrawResult { document in
+                document.page { page in
+                    page.requiredArea(width: 50, height: 60)
+                    page.mock("first").position(x: 0, y: 0).size(width: 100, height: 60)
+                }
+
+                document.page { page in
+                    page.requiredArea(width: 1, height: 80)
+                    page.mock("second").position(x: 0, y: 0).size(width: 100, height: 80)
+                }
+            }
+    }
+
+    expected { $0 }
+    expected { $0.keepTogether() }
+    expected { $0.ensureSpace(50) }
+    LayoutTest.havingSpace(width: 100, height: 100)
+        .forContent { container in
+            container.multiColumn { columns in
+                columns.balanceHeight()
+                columns.content().mock("whole").dynamic(Fixed(height: 80))
+            }
+        }
+        .expectDrawResult { document in
+            document.page { page in
+                page.requiredArea(width: 100, height: 80)
+                page.mock("whole").position(x: 0, y: 0).size(width: 50, height: 80)
+            }
+        }
 }

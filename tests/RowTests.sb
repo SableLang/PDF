@@ -14,6 +14,8 @@ module RowTests
 // The row's own wrap is checked, and the wrap of a constraint inside an item
 // below it.
 
+import Pdf.Text
+import LaidOut
 import Sable.Testing
 import Pdf
 import Pdf.Canvas
@@ -226,8 +228,6 @@ fn oneItemSpansTwoPages() {
 
         document.page { page in
             page.requiredArea(width: 80, height: 40)
-            page.mock("a").position(x: 0, y: 0).size(width: 20, height: 40)
-            page.mock("b").position(x: 20, y: 0).size(width: 20, height: 40)
             page.mock("c").position(x: 40, y: 0).size(width: 40, height: 40)
         }
     }
@@ -252,7 +252,6 @@ fn oneItemRequiresTwoPages() {
 
         document.page { page in
             page.requiredArea(width: 100, height: 40)
-            page.mock("a").position(x: 0, y: 0).size(width: 40, height: 40)
             page.mock("b").position(x: 40, y: 0).size(width: 60, height: 40)
         }
     }
@@ -284,7 +283,6 @@ fn itemsRequireMultiplePages() {
         document.page { page in
             page.requiredArea(width: 100, height: 30)
             page.mock("a").position(x: 0, y: 0).size(width: 40, height: 30)
-            page.mock("b").position(x: 40, y: 0).size(width: 60, height: 30)
         }
     }
 }
@@ -593,7 +591,6 @@ fn rerenderingOfFullyDrawnRow() {
 
         document.page { page in
             page.requiredArea(width: 100, height: 40)
-            page.mock("a").position(x: 0, y: 0).size(width: 50, height: 40)
             page.mock("d").position(x: 50, y: 0).size(width: 50, height: 40)
         }
     }
@@ -617,22 +614,22 @@ fn checkRenderingState() {
     test.expectDrawResult { document in
         document.page { page in
             page.requiredArea(width: 240, height: 100)
-            page.mock("row").position(x: 0, y: 0).size(width: 240, height: 100).state(states[0])
+            page.mock("row").position(x: 0, y: 0).size(width: 240, height: 100).state(RowState(isRendered: states[0], sizes: [1, 1, 1, 1]))
         }
 
         document.page { page in
             page.requiredArea(width: 240, height: 100)
-            page.mock("row").position(x: 0, y: 0).size(width: 240, height: 100).state(states[1])
+            page.mock("row").position(x: 0, y: 0).size(width: 240, height: 100).state(RowState(isRendered: states[1], sizes: [1, 1, 1, 1]))
         }
 
         document.page { page in
             page.requiredArea(width: 240, height: 100)
-            page.mock("row").position(x: 0, y: 0).size(width: 240, height: 100).state(states[2])
+            page.mock("row").position(x: 0, y: 0).size(width: 240, height: 100).state(RowState(isRendered: states[2], sizes: [1, 1, 1, 1]))
         }
 
         document.page { page in
             page.requiredArea(width: 240, height: 20)
-            page.mock("row").position(x: 0, y: 0).size(width: 240, height: 100).state(states[3])
+            page.mock("row").position(x: 0, y: 0).size(width: 240, height: 100).state(RowState(isRendered: states[3], sizes: [1, 1, 1, 1]))
         }
     }
 }
@@ -669,7 +666,7 @@ fn spacingTakesMillimetres() {
     expect(((root.child as! Row).spacing - 14.17).abs() <= Size.epsilon)
 }
 
-@test(arguments: [-10, -F32.leastNonzeroMagnitude, 0, F32.nan])
+@test(arguments: [-10, -F32.leastNonzeroMagnitude, 0])
 fn flexItemCannotHaveWeightSmallerOrEqualToZero(_ weight: F32) {
     let root = Container.detached()
     root.row { row in
@@ -761,12 +758,21 @@ fn rowSupportsStatefulOperations() {
     let row = root.child as! Row
     row.resetState(hard: false)
     let cleared = [false, false, false, false, false, false, false, false, false, false]
-    expect(row.saveState() as! Bool[] == cleared)
-    let flags = [true, false, true, true, false, false, true, false, true, false]
-    row.restoreState(flags)
-    expect(row.saveState() as! Bool[] == flags)
+    fn flags(_ row: Row) -> Bool[] => row.items.map { $0.isRendered }
+    expect(flags(row) == cleared)
+    let started = row.saveState()
+    let drawn = [true, false, true, true, false, false, true, false, true, false]
+    for index in 0..<drawn.count {
+        row.items[index].isRendered = drawn[index]
+    }
+
+    let later = row.saveState()
+    row.restoreState(started)
+    expect(flags(row) == cleared)
+    row.restoreState(later)
+    expect(flags(row) == drawn)
     row.resetState(hard: true)
-    expect(row.saveState() as! Bool[] == cleared)
+    expect(flags(row) == cleared)
 }
 
 // ---- Added -----------------------------------------------------------------------
@@ -907,4 +913,140 @@ fn drawingWithoutACanvasStillMarksTheItems() {
     let row = root.child as! Row
     row.draw(Size(width: 100, height: 100))
     expect(row.items[0].isRendered && row.items[1].isRendered)
+}
+
+// An auto item keeps the width it was measured with where the layout cache
+// draws the row's later pages again (#119).
+@test
+fn anAutoItemIsAsWideOnEveryPage() {
+    fn rendered(_ isCached: Bool) -> String[] {
+        let root = Container.detached()
+        let seen = Widths()
+        // What the second round puts above it on page 2 moves the row there.
+        let content = root.repeatingHeader { header in
+            _ = header.showIf { context in context.totalPages != none && context.pageNumber == 2 }.height(20)
+        }
+
+        content.row { row in
+            row.autoItem().column { column in
+                _ = column.item().height(60).width(80)
+                _ = column.item().height(60).width(20)
+            }
+
+            row.flexItem().column { column in
+                _ = column.item().height(60).attach(seen)
+                _ = column.item().height(60).attach(Widths(seen))
+            }
+        }
+
+        var options = GenerationOptions()
+        options.enableCaching = isCached
+        let box = Container.detached()
+        _ = box.width(300).height(100).attach(root)
+        _ = try! DocumentGenerator.renderDocument(box, to: DiscardDocumentCanvas(), options: options)
+        return seen.widths
+    }
+
+    // Two items in each of two rounds; the cache replays the first one.
+    expect(rendered(false) == ["220.0", "220.0", "220.0", "220.0"])
+    expect(rendered(true) == ["220.0", "220.0", "220.0"])
+}
+
+// Writes down how wide it is drawn, in another's list or its own.
+final class Widths: Element {
+    @sideways
+    let other: Widths?
+
+    var widths: String[] = []
+
+    init(_ other: Widths? = none) {
+        self.other = other
+        super.init()
+    }
+
+    override fn measure(_ available: Size) -> SpacePlan => .fullRender(width: 0, height: 60)
+
+    override fn draw(_ available: Size) {
+        (other ?? self).widths.append("\(available.width)")
+    }
+}
+
+// Each row measures an item it may have to twice; rows in rows do not double
+// that at every level (#190).
+@test
+fn nestedRowsDoNotDoubleTheWork() {
+    fn measures(_ depth: Int) -> Int {
+        let counter = Counted()
+        let root = Container.detached()
+        var inner = root
+        for _ in 0..<depth {
+            var next: Container? = none
+            inner.row { row in next = row.flexItem() }
+            inner = next!
+        }
+
+        _ = inner.attach(counter)
+        _ = root.measure(Size(width: 100, height: 100))
+        root.draw(Size(width: 100, height: 100))
+        return counter.measures
+    }
+
+    expect(measures(12) <= measures(1) * 12, "\(measures(1)), \(measures(12))")
+}
+
+final class Counted: Element {
+    var measures = 0
+
+    override fn measure(_ available: Size) -> SpacePlan {
+        measures += 1
+        return .fullRender(width: 10, height: 10)
+    }
+
+    override fn draw(_ available: Size) { }
+}
+
+// A box, a table's header and a lower layer have no state of their own to end
+// by: the row leaves them out once they are drawn (#193), but for what is to
+// be repeated.
+@test
+fn anItemDrawnInFullIsNotDrawnAgain() {
+    let pages = words(paged(400, 100) { content in
+        content.row { row in
+            row.fixedItem(100).table { table in
+                table.columns { $0.flex() }
+                table.header { $0.cell().text("HEADER") }
+                table.cell().text("cell")
+            }
+
+            row.fixedItem(100).layers { layers in
+                layers.layer().text("under")
+                layers.primaryLayer().text("primary")
+            }
+
+            row.fixedItem(50).`repeat`().text("bar")
+            row.flexItem().column { column in
+                for index in 1...14 {
+                    column.item().text("line \(index)")
+                }
+            }
+        }
+    })
+
+    require(pages.count == 2)
+    expect(pages[0].contains("HEADER") && pages[0].contains("cell") && pages[0].contains("under") && pages[0].contains("bar"))
+    expect(pages[1] == ["bar", "line 11", "line 12", "line 13", "line 14"] || pages[1].filter { !$0.hasPrefix("line") } == ["bar"], "\(pages[1])")
+}
+
+@test(arguments: [F32.nan, F32.infinity, -F32.infinity])
+fn aNumberThatIsNotFiniteIsAComposeError(_ value: F32) {
+    let root = Container.detached()
+    root.row { row in
+        row.spacing(value)
+        _ = row.flexItem(value)
+        _ = row.fixedItem(value)
+    }
+
+    expect(root.composeErrors.messages == ["The row spacing must be a finite number.", "The flex item weight must be a finite number.", "The fixed item width must be a finite number."])
+    let row = root.child as! Row
+    expect(row.items.isEmpty && row.spacing == 0)
 }

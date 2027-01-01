@@ -164,8 +164,58 @@ fn aStyleUnderAConditionAndContentWithoutAPlaceRememberWhereTheyWereCalled() {
     let pointer = container.child as! SourceCodePointer
     expect(pointer.methodName == "padded" && pointer.calledFrom.contains("aStyleUnderACondition") && pointer.filePath.contains("ComposeAndStyleTests.sb"))
 
-    let content = Container()
+    let content = DynamicElement()
     require(content.codeLocation == none)
     Container.detached().element(content)
     expect(content.codeLocation!.file.contains("ComposeAndStyleTests.sb"))
+}
+
+// ---- Placed once (#185) ------------------------------------------------------
+
+@test
+fn aContainerThatHasAPlaceIsNotPlacedAgain() {
+    let refused = ["This content has already been placed in the document."]
+    let twice = Container.detached()
+    twice.column { column in
+        let item = column.item()
+        _ = item.width(10).height(10)
+        column.item().element(item)
+    }
+
+    expect(twice.composeErrors.messages == refused)
+    let itself = Container.detached()
+    itself.column { column in
+        let item = column.item()
+        item.padding(5).element(item)
+    }
+
+    expect(itself.composeErrors.messages == refused)
+    // One made in advance, below itself and below what it is in.
+    let loose = Container.detached()
+    loose.padding(5).element(loose)
+    expect(loose.composeErrors.messages == refused && loose.measure(.max) == .fullRender(width: 10, height: 10))
+    let (outer, inner) = (Container.detached(), Container.detached())
+    let deep = inner.padding(1)
+    outer.padding(1).element(inner)
+    deep.element(outer)
+    expect(outer.composeErrors.messages == refused && inner.composeErrors.messages == refused)
+    let places: ((Container) -> Container)[] = [{ root in root.padding(3) }, { root in
+        var item: Container? = none
+        root.row { row in item = row.autoItem() }
+        return item!
+    }, { root in
+        var item: Container? = none
+        root.layers { layers in item = layers.primaryLayer() }
+        return item!
+    }, { root in
+        var item: Container? = none
+        root.inlined { inlined in item = inlined.item() }
+        return item!
+    }]
+
+    for place in places {
+        let errors = Container.detached()
+        errors.element(place(.detached()))
+        expect(errors.composeErrors.messages == refused)
+    }
 }

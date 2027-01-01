@@ -52,6 +52,12 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
 
     var paragraph: Paragraph? = none
 
+    // What of its items a page has to look at, as they are in the paragraph:
+    // its page numbers, and its elements and links in their order.
+    var numbers: TextBlockSpan[] = []
+    var marks: TextBlockItem[] = []
+    var links: TextBlockSpan[] = []
+
     // Whether the fonts were found wanting, which was then recorded.
     var failed = false
 
@@ -94,9 +100,8 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
         }
     }
 
-    /// Its spans' words, a space between two of them: what messages call it
-    /// by.
-    package var text: String => spans.map { $0.text }.joined(separator: " ")
+    /// The words of its spans, as they are drawn one after another.
+    package var text: String => spans.map { $0.text }.joined(separator: "")
 
     package override fn children() -> Element[] => elements.map { $0.element }
 
@@ -110,7 +115,7 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
     package override fn applyCaching() -> Bool => super.applyCaching() && !hasPageNumber
 
     /// What a heading or a link it is in is called.
-    package var paragraphText: String => text
+    package var paragraphText: String => TextBlock.withLineFeeds(text).replacing("\n", with: " ")
 
     /// Whether a page number is in it.
     package var hasPageNumber: Bool => spans.contains { $0.isPageNumber }
@@ -161,7 +166,7 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
                 match item {
                     case .Element(_) => return false
                     case .Span(let span) => {
-                        if span.isPageNumber || !span.text.trimmed().isEmpty {
+                        if span.isPageNumber || !(span.text.allSatisfy { $0.isWhitespace }) {
                             return false
                         }
                     }
@@ -174,8 +179,12 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
 
     // The paragraph laid out at the width; none where its fonts fail.
     fn laidOut(width: F32) -> Paragraph? {
+        if paragraph == none {
+            numbers = spans.filter { $0.isPageNumber }
+        }
+
         var changed = false
-        for span in spans {
+        for span in numbers {
             changed = span.update(from: pageContext) || changed
         }
 
@@ -235,14 +244,18 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
     }
 
     fn build() throws(FontRegistrationError) -> Paragraph {
-        let options = ParagraphOptions(alignment: alignment ?? .Start, direction: contentDirection, maxLines: lineClamp, ellipsis: ellipsis)
+        let options = ParagraphOptions(alignment: alignment ?? .Start, direction: contentDirection, maxLines: lineClamp, ellipsis: ellipsis, paragraphSpacing: paragraphSpacing > Size.epsilon ? paragraphSpacing : 0)
         var builder = ParagraphBuilder(options, fonts: documentFonts())
         let elements = self.elements
         let hasContent = !elements.isEmpty || spans.contains { !$0.text.isEmpty }
         var boxes = 0
         // Links are kept apart from the text beside them, so that each can
         // be an element of its own.
-        var links = 0
+        links = []
+        marks = []
+        let isIndented = firstLineIndentation > Size.epsilon
+        // The style of the line end the text ends in, if it does.
+        var ended: TextStyle? = none
         if hasContent {
             indent(&builder, &boxes)
         }
@@ -258,21 +271,39 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
 
                     item.size = Size(width: plan.width, height: plan.height)
                     item.index = boxes
+                    item.start = builder.length
+                    marks.append(.Element(item))
+                    ended = none
                     boxes += 1
                     builder.addPlaceholder(width: plan.width, height: plan.height, alignment: item.alignment)
                 }
                 case .Span(let span) => {
                     let start = builder.length
                     let style = span.style.resolved(in: inherited)
-                    var first = true
-                    links += span.isLink ? 1 : 0
-                    for line in TextBlock.lines(of: span.text) {
-                        if !first {
-                            breakLine(&builder, &boxes, style)
-                        }
+                    if span.isLink {
+                        links.append(span)
+                        marks.append(.Span(span))
+                    }
 
-                        first = false
-                        builder.addText(line, style: style, tag: span.isLink ? links : 0)
+                    let tag = span.isLink ? links.count : 0
+                    let words = TextBlock.withLineFeeds(span.text)
+                    if !isIndented {
+                        builder.addText(words, style: style, tag: tag)
+                    } else {
+                        var first = true
+                        for line in words.split("\n") {
+                            if !first {
+                                builder.addText("\n", style: style, tag: tag)
+                                indent(&builder, &boxes)
+                            }
+
+                            first = false
+                            builder.addText(line.toString(), style: style, tag: tag)
+                        }
+                    }
+
+                    if !words.isEmpty {
+                        ended = words.hasSuffix("\n") ? style : none
                     }
 
                     span.range = String.Index(utf8Offset: start)..<String.Index(utf8Offset: builder.length)
@@ -283,6 +314,11 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
         if hasContent && spans.isEmpty {
             // So that the line is as tall as text beside the elements would be.
             builder.addText("\u{200B}", style: TextStyle.default.resolved(in: inherited))
+        }
+
+        if isIndented, let style = ended {
+            // The line after it is empty, and as tall as any of its style.
+            builder.addText("\u{200B}", style: style)
         }
 
         return try builder.build()
@@ -307,26 +343,7 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
         return "An element in a text would go on on another page: \(name)\(place). In a line it has to be whole."
     }
 
-    // The end of a line, and the room before the next.
-    fn breakLine(_ builder: inout ParagraphBuilder, _ boxes: inout Int, _ style: TextStyle) {
-        if paragraphSpacing <= Size.epsilon && firstLineIndentation <= Size.epsilon {
-            builder.addText("\n", style: style)
-            return
-        }
-
-        if paragraphSpacing <= Size.epsilon {
-            builder.addText("\n", style: .paragraphMarker)
-        } else {
-            // A line of its own, as tall as the spacing.
-            builder.addText("\n ", style: .paragraphMarker)
-            builder.addPlaceholder(width: 0, height: paragraphSpacing, alignment: .Middle)
-            boxes += 1
-            builder.addText(" \n", style: .paragraphMarker)
-        }
-
-        indent(&builder, &boxes)
-    }
-
+    // The room before the first word of a line.
     fn indent(_ builder: inout ParagraphBuilder, _ boxes: inout Int) {
         if firstLineIndentation <= Size.epsilon {
             return
@@ -337,21 +354,17 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
         boxes += 1
     }
 
-    // The text's lines, by the three ways a line ends.
-    static fn lines(of text: String) -> String[] {
-        if !text.contains("\r") {
-            return text.split("\n").map { $0.toString() }
-        }
-
-        return text.replacing("\r\n", with: "\n").replacing("\r", with: "\n").split("\n").map { $0.toString() }
+    // The text with each of the three ways a line ends as a line feed.
+    static fn withLineFeeds(_ text: String) -> String {
+        return text.contains("\r") ? text.replacing("\r\n", with: "\n").replacing("\r", with: "\n") : text
     }
 
     // An element of a line starts over whenever it is measured or drawn, and
     // sees what this one does.
     fn prepare(_ element: Element) {
         element.resetStatefulElements(hard: false)
-        if let target = canvas {
-            DocumentGenerator.injectDependencies(element, canvas: target, context: pageContext)
+        if let target = surface {
+            DocumentGenerator.injectDependencies(element, surface: target, context: pageContext)
         }
     }
 
@@ -383,15 +396,16 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
         }
 
         if isWhiteSpace {
-            guard let height = blankHeight() else {
+            guard let heights = blankLines() else {
                 return .wrap(TextBlock.noLineMessage)
             }
 
-            if height.isGreater(than: available.height) {
+            let (end, height) = blankLines(heights, fitting: available.height)
+            if end == currentLine && !heights.isEmpty {
                 return .wrap("The available vertical space is not sufficient to render even a single line of text.")
             }
 
-            return .fullRender(width: 0, height: height)
+            return end < heights.count ? .partialRender(width: 0, height: height) : .fullRender(width: 0, height: height)
         }
 
         if available.width < Size.epsilon || available.height < Size.epsilon {
@@ -425,24 +439,77 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
         return taken.upperBound < paragraph.lines.count ? .partialRender(needed) : .fullRender(needed)
     }
 
-    // How tall a line of its spans' styles is, of a text that has nothing to
-    // show: the tallest.
-    fn blankHeight() -> F32? {
+    // How tall each line is of a text that has nothing to show: as the tallest
+    // of what is on it. A line end at the very end starts no line, so that so
+    // many of them are as many lines, as they are after a word. None where its
+    // fonts fail.
+    fn blankLines() -> F32[]? {
+        var heights: F32[] = []
         var tallest: F32 = 0
+        var isOpen = true
         for span in spans {
+            var height: F32 = 0
             do {
-                tallest = tallest.max(other: try documentFonts().lineHeight(of: span.style.resolved(in: inherited)))
+                height = try documentFonts().lineHeight(of: span.style.resolved(in: inherited))
             } catch {
                 _ = fail(.Initialization(message: error.description(), cause: none))
                 return none
             }
+
+            var first = true
+            for part in TextBlock.withLineFeeds(span.text).split("\n") {
+                if !first {
+                    heights.append(tallest.max(other: height))
+                    tallest = 0
+                    isOpen = false
+                }
+
+                first = false
+                if !part.isEmpty || (isOpen && heights.isEmpty) {
+                    tallest = tallest.max(other: height)
+                    isOpen = true
+                }
+            }
         }
 
-        return tallest
+        if isOpen {
+            heights.append(tallest)
+        }
+
+        return lineClamp.map { heights.prefix($0).toArray() } ?? heights
+    }
+
+    // Where the lines from the current one that fit the height end, and how
+    // tall they are.
+    fn blankLines(_ heights: F32[], fitting height: F32) -> (Int, F32) {
+        var end = currentLine
+        var taken: F32 = 0
+        while end < heights.count {
+            let next = taken + heights[end] + (end > currentLine ? paragraphSpacing : 0)
+            if next.isGreater(than: height) {
+                break
+            }
+
+            taken = next
+            end += 1
+        }
+
+        return (end, taken)
     }
 
     package override fn draw(_ available: Size) {
-        if items.isEmpty || isRendered || isWhiteSpace {
+        if items.isEmpty || isRendered {
+            return
+        }
+
+        if isWhiteSpace {
+            if let heights = blankLines() {
+                let end = blankLines(heights, fitting: available.height).0
+                noteState()
+                currentLine = end
+                isRendered = end == heights.count
+            }
+
             return
         }
 
@@ -470,25 +537,27 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
         let tree = pageContext.semantics
         let isTagged = tree?.isTagged == true && target.kind != .Discard
         let isArtifact = isTagged && tree?.isCurrentContentArtifact == true
-        var owners: MarkedContentOwner[] = []
+        let marked = marks(in: paragraph.offsets(of: taken))
+        var hasOwners = false
         if isTagged && !isArtifact {
-            for span in spans {
-                if let holder = span.holder {
-                    owners.append(.Node(holder.register(in: tree!).nodeId))
+            for mark in marks[marked] {
+                if case .Span(let span) = mark, let holder = span.holder {
+                    holder.register(in: tree!)
+                    hasOwners = true
                 }
             }
         }
 
-        paragraph.paint(on: target, lines: taken, owner: owners.isEmpty ? none : { tag in tag > 0 ? owners[tag - 1] : none })
+        fn owner(_ span: TextBlockSpan) -> MarkedContentOwner => .Node(span.holder!.register(in: tree!).nodeId)
+        paragraph.paint(on: target, lines: taken, owner: hasOwners ? { tag in tag > 0 ? owner(links[tag - 1]) : none } : none)
         if isPart {
             target.clipRectangle(RectF(x: 0, y: top, width: available.width, height: bottom - top))
         }
 
-        var link = 0
-        for item in items {
-            match item {
+        for mark in marks[marked] {
+            match mark {
                 case .Element(let item) => {
-                    guard let rect = paragraph.placeholderRects[item.index], rect.y <= bottom && top <= rect.y + rect.height else {
+                    guard let rect = paragraph.placeholderRects[item.index] else {
                         continue
                     }
 
@@ -498,17 +567,15 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
                     target.translate(PointF(x: -rect.x, y: -rect.y))
                 }
                 case .Span(let span) => {
-                    if !span.isLink || isArtifact {
+                    if isArtifact {
                         continue
                     }
 
-                    if owners.isEmpty {
-                        drawLinks(span, paragraph, top, bottom)
+                    if hasOwners {
+                        target.withSemanticOwner(owner(span)) { drawLinks(span, paragraph, taken) }
                     } else {
-                        target.withSemanticOwner(owners[link]) { drawLinks(span, paragraph, top, bottom) }
+                        drawLinks(span, paragraph, taken)
                     }
-
-                    link += 1
                 }
             }
         }
@@ -517,6 +584,7 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
             target.restore()
         }
 
+        noteState()
         currentLine = taken.upperBound
         isRendered = currentLine == paragraph.lines.count
         if isRendered {
@@ -524,18 +592,41 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
         }
     }
 
-    // The areas of a link that are between the two heights.
-    fn drawLinks(_ span: TextBlockSpan, _ paragraph: Paragraph, _ top: F32, _ bottom: F32) {
+    // Which of the elements and links are in the part of the text: they are in
+    // its order.
+    fn marks(in part: Range<Int>) -> Range<Int> {
+        fn first(_ isReached: (Range<Int>) -> Bool) -> Int {
+            var low = 0
+            var high = marks.count
+            while low < high {
+                let middle = (low + high) / 2
+                let place = match marks[middle] {
+                    case .Element(let item) => item.start..<item.start + 3
+                    case .Span(let span)    => span.range.lowerBound.utf8Offset..<span.range.upperBound.utf8Offset
+                }
+
+                if isReached(place) {
+                    high = middle
+                } else {
+                    low = middle + 1
+                }
+            }
+
+            return low
+        }
+
+        let start = first { $0.upperBound > part.lowerBound }
+        return start..<first { $0.lowerBound >= part.upperBound }.max(other: start)
+    }
+
+    // The areas of a link on the lines.
+    fn drawLinks(_ span: TextBlockSpan, _ paragraph: Paragraph, _ lines: Range<Int>) {
         if case .SectionLink(let name) = span.kind {
             pageContext.linkSection(name)
         }
 
         let target = canvas!
-        for rect in paragraph.rects(for: span.range) {
-            if rect.y < top - Size.epsilon || rect.y + rect.height > bottom + Size.epsilon {
-                continue
-            }
-
+        for rect in paragraph.rects(for: span.range, lines: lines) {
             target.translate(PointF(x: rect.x, y: rect.y))
             let size = SizeF(width: rect.width, height: rect.height)
             match span.kind {

@@ -35,6 +35,10 @@ extension Container {
     /// assert(root.composeErrors.messages == ["The background linear-gradient colors cannot be empty."])
     /// ```
     public fn backgroundLinearGradient(_ angle: F32, _ colors: Color[:], file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        if composeErrors.refuses(angle, "The background linear-gradient angle") {
+            return self
+        }
+
         if colors.isEmpty {
             composeErrors.record("The background linear-gradient colors cannot be empty.")
             return self
@@ -69,6 +73,10 @@ extension Container {
     /// assert(box.borderTop == 1.25 && box.borderColor == Colors.Amber.darken2)
     /// ```
     public fn border(_ all: F32, _ color: Color, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        if composeErrors.refuses(all, "The top border") {
+            return self
+        }
+
         if all < 0 {
             composeErrors.record("The top border cannot be negative.")
             return self
@@ -165,6 +173,10 @@ extension Container {
     /// assert(root.composeErrors.messages == ["The border linear-gradient colors cannot be empty."])
     /// ```
     public fn borderLinearGradient(_ angle: F32, _ colors: Color[:], file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        if composeErrors.refuses(angle, "The border linear-gradient angle") {
+            return self
+        }
+
         if colors.isEmpty {
             composeErrors.record("The border linear-gradient colors cannot be empty.")
             return self
@@ -275,6 +287,12 @@ extension Container {
     /// assert(root.composeErrors.messages == ["Shadow blur radius cannot be negative."])
     /// ```
     public fn shadow(_ style: BoxShadowStyle, file: String = #file, line: Int = #line, function: String = #function) -> Container {
+        for (value, name) in [(style.blur, "Shadow blur radius"), (style.spread, "Shadow spread"), (style.offsetX, "Shadow horizontal offset"), (style.offsetY, "Shadow vertical offset")] {
+            if composeErrors.refuses(value, name) {
+                return self
+            }
+        }
+
         if style.blur < 0 {
             composeErrors.record("Shadow blur radius cannot be negative.")
             return self
@@ -295,6 +313,10 @@ extension Container {
     // order; a width turns a transparent colour black.
     fn bordered(left: F32?, top: F32?, right: F32?, bottom: F32?, file: String, line: Int, function: String) -> Container {
         for (name, value) in [("top", top), ("bottom", bottom), ("left", left), ("right", right)] {
+            if let width = value, composeErrors.refuses(width, "The \(name) border") {
+                return self
+            }
+
             if let width = value, width < 0 {
                 composeErrors.record("The \(name) border cannot be negative.")
                 return self
@@ -316,6 +338,10 @@ extension Container {
     // Sets the corners given, checking them clockwise from the top left.
     fn rounded(topLeft: F32?, topRight: F32?, bottomRight: F32?, bottomLeft: F32?, file: String, line: Int, function: String) -> Container {
         for (name, value) in [("top-left", topLeft), ("top-right", topRight), ("bottom-right", bottomRight), ("bottom-left", bottomLeft)] {
+            if let radius = value, composeErrors.refuses(radius, "The \(name) corner radius") {
+                return self
+            }
+
             if let radius = value, radius < 0 {
                 composeErrors.record("The \(name) corner radius cannot be negative.")
                 return self

@@ -150,3 +150,28 @@ fn aTableOverPagesIsTaggedOnce() {
     expect(table.children.count == 2 && table.children[0].children.count == 1 && table.children[1].children.count == 3)
     expect(table.children[0].outline == "THead [TR [TH [P]]]")
 }
+
+// The cells of the footer list the headers of their columns as the body's do
+// (#202).
+@test
+fn theFooterOfATableWithSpansListsItsHeaders() {
+    let root = tree { table in
+        table.header { header in
+            header.cell().columnSpan(2).text("Both")
+            header.cell().text("A")
+            header.cell().text("B")
+        }
+
+        table.cell().text("1")
+        table.cell().text("2")
+        table.footer { footer in
+            footer.cell().text("3")
+            footer.cell().text("4")
+        }
+    }
+
+    let found = cells(root.children[0])
+    require(found.count == 7)
+    expect(found[3].contains("Headers") && found[4].contains("Headers") && found[3] != found[4])
+    expect(found[5] == found[3] && found[6] == found[4], "\(found)")
+}

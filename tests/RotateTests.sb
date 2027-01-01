@@ -123,3 +123,29 @@ fn itPassesMeasuringOnAndTurnsTheCanvas() {
         .expectCanvasRestore()
         .checkDrawResult()
 }
+
+// Right to left the child is at the right edge, and so is its middle (#197).
+@test
+fn itTurnsAboutTheMiddleOfAChildAtTheRight() {
+    let root = Container.detached()
+    let turned = root.rotate(180) as! Rotate
+    turned.contentDirection = .RightToLeft
+    let probe = Corner()
+    _ = turned.attach(probe)
+    let canvas = TrackingCanvas(kind: .Semantic)
+    DocumentGenerator.injectDependencies(root, canvas: canvas, context: PageContext())
+    root.draw(Size(width: 200, height: 100))
+    // A box of 40 by 20 from 160 on across turns in its place.
+    let middle = probe.matrix.transformPosition(Vector2(180, 10))
+    expect((middle.x - 180).abs() < 0.01 && (middle.y - 10).abs() < 0.01, "\(middle)")
+}
+
+final class Corner: Element {
+    var matrix: Matrix3x2 = .identity
+
+    override fn measure(_ available: Size) -> SpacePlan => .fullRender(width: 40, height: 20)
+
+    override fn draw(_ available: Size) {
+        matrix = canvas!.matrix
+    }
+}

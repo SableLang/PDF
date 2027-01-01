@@ -250,3 +250,24 @@ fn theSamePagesWithTheLayoutCache() {
     let context = try! DocumentGenerator.renderDocument(root, to: DiscardDocumentCanvas(), options: options)
     expect(context.documentLength == 3)
 }
+
+// With nothing between them neither is drawn, in a parent that gives it room
+// all the same (#194).
+@test
+fn aHeaderAroundNoContentIsNotDrawn() {
+    LayoutTest.havingSpace(width: 100, height: 100)
+        .forContent { container in
+            container.row { row in
+                row.fixedItem(50).repeatingHeader { $0.mock("header").solidBlock(width: 10, height: 10) }
+                    .repeatingFooter { $0.mock("footer").solidBlock(width: 10, height: 10) }
+                    .showIf { _ in false }.solidBlock(width: 10, height: 10)
+                row.fixedItem(50).mock("beside").solidBlock(width: 10, height: 40)
+            }
+        }
+        .expectDrawResult { document in
+            document.page { page in
+                page.requiredArea(width: 100, height: 40)
+                page.mock("beside").position(x: 50, y: 0).size(width: 50, height: 40)
+            }
+        }
+}
