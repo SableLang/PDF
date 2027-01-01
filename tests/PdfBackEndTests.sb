@@ -983,3 +983,31 @@ fn anImagePatternGoesOnAsItsSpreadsSayAsOnARaster(across: Spread, down: Spread) 
         }
     }
 }
+
+// Fonts that hide what they have no glyph for, as PDF/A has it.
+final class HidingFonts: PdfFontResolver {
+    let fonts: FakeFonts
+
+    init(_ fonts: FakeFonts) {
+        self.fonts = fonts
+    }
+
+    var hidesMissingGlyphs: Bool => true
+
+    fn glyph(_ id: U32, in handle: FontHandle, text: String) throws -> EmbeddedGlyph? => try fonts.glyph(id, in: handle, text: text)
+}
+
+@test
+fn theTextOfAHiddenGlyphIsTheNextOnesOfItsCluster() {
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false))
+    let fonts = fakeFonts(writer)
+    let back = PdfBackEnd(writer: writer, fonts: HidingFonts(fonts))
+    let page = canvas()
+    // U+E123, which no font has, an accent on it, and one alone.
+    page.drawGlyphRun(run("x\u{E123}\u{301}y\u{E123}".asSubstring, clusters: [0, 1, 1, 6, 7], ids: [0x41, 0, 0x42, 0x43, 0]))
+    let content = ContentWriter(pageHeight: 100)
+    try! back.replay(page.snapshot().layers[0].list, into: content, page: SizeF(width: 200, height: 100))
+    let text = String.fromUtf8Lossy(try! content.finish())
+    expect(fonts.asked == ["x", "\u{E123}\u{301}", "y"])
+    expect(text.contains("/Span<</ActualText<FEFFE1230301>>>BDC[<0042>]TJ EMC"), text)
+}

@@ -11,7 +11,7 @@ module Pdf.Cos
 /// ```sable
 /// let page = HintTables.Page(objectCount: 2, length: 300, shared: [1])
 /// let tables = HintTables(firstPageOffset: 700, pages: [page, page], firstSharedNumber: 9, firstSharedOffset: 1300, firstPageShared: 1, sharedLengths: [40, 50])
-/// let (bytes, sharedAt, _) = tables.encode()
+/// let (bytes, sharedAt, _) = try! tables.encode()
 /// assert(HintTables.decode(bytes, sharedAt: sharedAt, pageCount: 2) == tables)
 /// ```
 @derive(Equatable, Debug)
@@ -92,7 +92,27 @@ package struct HintTables {
     /// shared object table (Tables F.5 and F.6), then the outline's; where
     /// the second begins, the hint stream's `/S`; and where the outline's
     /// does, its `/O`, or none with no outline. Each is built once.
-    package fn encode() -> (bytes: U8[], sharedAt: Int, outlineAt: Int?) {
+    ///
+    /// Offsets and lengths are 32 bits: one past 4,294,967,295 is
+    /// `CosError.Invalid`.
+    package fn encode() throws(CosError) -> (bytes: U8[], sharedAt: Int, outlineAt: Int?) {
+        var largest = firstPageOffset.max(other: firstSharedOffset)
+        for page in pages {
+            largest = largest.max(other: page.length)
+        }
+
+        for length in sharedLengths {
+            largest = largest.max(other: length)
+        }
+
+        if let run = outline {
+            largest = largest.max(other: run.firstOffset).max(other: run.length)
+        }
+
+        if largest > 0xFFFF_FFFF {
+            throw .Invalid(what: "the file is too large to be linearized: an offset or a length of \(largest) bytes, past 4294967295")
+        }
+
         var bits = pageTable
         let sharedAt = bits.bytes.count
         bits.bytes.append(contentsOf: sharedTable.bytes)

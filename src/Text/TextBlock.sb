@@ -379,7 +379,7 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
 
         let top = all[currentLine].top
         var end = currentLine
-        while end < all.count && !(all[end].bottom - top).isGreater(than: height) {
+        while end < all.count && !F32(all[end].bottom - top).isGreater(than: height) {
             end += 1
         }
 
@@ -434,7 +434,7 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
             return .wrap(TextBlock.noLineMessage)
         }
 
-        let height = paragraph.lines[taken.upperBound - 1].bottom - paragraph.lines[taken.lowerBound].top
+        let height = F32(paragraph.lines[taken.upperBound - 1].bottom - paragraph.lines[taken.lowerBound].top)
         let needed = Size(width: size.width.min(other: available.width), height: height.min(other: available.height))
         return taken.upperBound < paragraph.lines.count ? .partialRender(needed) : .fullRender(needed)
     }
@@ -524,8 +524,8 @@ package final class TextBlock: Element, Stateful, PageContextAware, ContentDirec
         }
 
         let target = canvas!
-        let top = paragraph.lines[taken.lowerBound].top
-        let bottom = paragraph.lines[taken.upperBound - 1].bottom
+        let top = F32(paragraph.lines[taken.lowerBound].top)
+        let bottom = F32(paragraph.lines[taken.upperBound - 1].bottom)
         let isPart = taken.count < paragraph.lines.count
         if isPart {
             target.save()

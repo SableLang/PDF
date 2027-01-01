@@ -575,6 +575,27 @@ fn theOverflowAreaIsStripedInsideItself() {
 }
 
 @test
+fn anOverflowAreaLargerThanThePageHasThePagesStripes() {
+    for side in [F32(1e9), 1e30] {
+        let canvas = page()
+        canvas.drawOverflowArea(RectF(x: 0, y: 0, width: side, height: side))
+        let list = canvas.snapshot().list
+        let bounds = list.bounds(at: 1)
+        expect(kinds(list) == [.PushClip, .FillPath, .PopClip])
+        expect(bounds.minX <= 0 && bounds.minY <= 0 && bounds.maxX >= canvas.width && bounds.maxX < 10_000, "\(bounds)")
+    }
+
+    // So small that all of it is on the page, with fewer and wider stripes.
+    let canvas = page()
+    canvas.scale(x: 1e-8, y: 1e-8)
+    canvas.drawOverflowArea(RectF(x: 0, y: 0, width: 1e9, height: 1e9))
+    expect(kinds(canvas.snapshot().list).contains(.FillPath))
+    let all = RecordingCanvas.stripes(RectF(x: 0, y: 0, width: 1e9, height: 1e9), from: RectF(x: 0, y: 0, width: 1e9, height: 1e9))
+    expect(all.elements.count > 5 * 4000 && all.elements.count <= 5 * (RecordingCanvas.mostStripes + 3))
+    expect(RecordingCanvas.stripes(.zero, from: .zero).elements.isEmpty)
+}
+
+@test
 fn linksAndDestinationsAreMarksInThePagesCoordinates() {
     let canvas = page()
     canvas.semanticNodeId = 6

@@ -424,6 +424,34 @@ fn theDocumentsSettingsAreNotChanged() {
 }
 
 @test
+fn aPagesContentPlacedInItselfIsAnError() {
+    let document: Document = .create { container in
+        container.page { page in
+            let content = page.content()
+            content.padding(5).element(content)
+        }
+    }
+
+    expectThrows(saying: "This content has already been placed in the document.") {
+        _ = try document.generatePdf()
+    }
+}
+
+@test
+fn aDocumentsResolutionOfZeroIsAnErrorWhereverItIsUsed() {
+    let settings = DocumentSettings()
+    settings.imageRasterDpi = 0
+    let document = squarePage().withSettings(settings)
+    expectThrows(saying: "The raster DPI must be greater than zero.") {
+        _ = try document.generatePdf()
+    }
+
+    expectThrows(saying: "The raster DPI must be greater than zero.") {
+        _ = try document.generateSvg()
+    }
+}
+
+@test
 fn aResolutionOfZeroIsAnError() {
     for dpi in [0, -72] {
         do {

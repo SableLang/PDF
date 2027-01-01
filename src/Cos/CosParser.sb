@@ -831,15 +831,12 @@ final class CosParser: CosResolver {
                 let third = CosParser.field(decoded, at: at + w[0] + w[1], width: w[2])
                 at += width
                 i += 1
-                if first > CosParser.maxNumber - i {
+                // Before the two are added, which could overflow.
+                if first > CosParser.maxNumber - (i - 1) {
                     continue
                 }
 
                 let entry = first + i - 1
-                if entry > CosParser.maxNumber {
-                    continue
-                }
-
                 if entries.count > options.maximumObjects {
                     throw .TooLarge(what: "more than \(options.maximumObjects) objects")
                 }

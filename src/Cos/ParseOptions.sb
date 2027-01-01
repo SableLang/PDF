@@ -25,12 +25,14 @@ public struct ParseOptions: Sendable {
     public var repair: Bool
 
     /// How deep arrays and dictionaries may nest in one object: 500. An
-    /// object nested deeper is read as `null`, with a warning.
-    public var maximumDepth: Int
+    /// object nested deeper is read as `null`, with a warning. 500 is also
+    /// the most it may be, and 0 the least: what nests much deeper could not be
+    /// written, and would use up the stack of the thread that reads it.
+    public let maximumDepth: Int
 
     /// The most indirect objects a file may have: 8,388,607, ISO 32000-1
-    /// Annex C's limit. Past it, `CosParseError.TooLarge`.
-    public var maximumObjects: Int
+    /// Annex C's limit. Past it, `CosParseError.TooLarge`. Not below 0.
+    public let maximumObjects: Int
 
     /// The limits cross-reference streams, object streams and the streams
     /// whose `/Length` must be found are decoded within; the object streams
@@ -39,6 +41,8 @@ public struct ParseOptions: Sendable {
 
     /// The options, each given or its default.
     public init(repair: Bool = true, maximumDepth: Int = 500, maximumObjects: Int = 8388607, filterLimits: FilterLimits = FilterLimits()) {
+        precondition(maximumDepth >= 0 && maximumDepth <= 500, "a depth of \(maximumDepth), not 0 to 500")
+        precondition(maximumObjects >= 0, "at most \(maximumObjects) objects")
         self.repair = repair
         self.maximumDepth = maximumDepth
         self.maximumObjects = maximumObjects

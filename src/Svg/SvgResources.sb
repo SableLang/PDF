@@ -19,17 +19,39 @@ package enum SvgResources {
 
     /// The bytes of the file, or none where it may not be read, or is not
     /// there. It is looked for in the folder first, that of the SVG, and then
-    /// as any other file is.
+    /// as any other file is. Only a regular file is read, since a pipe or a
+    /// device may never end, and no more of it than `largestFile`, whatever
+    /// size it is said to have.
     package static fn read(_ href: String, in folder: FilePath? = none) -> U8[]? {
         guard let path = relativePath(href), let file = find(path, in: folder) else {
             return none
         }
 
-        guard let metadata = try? File.metadata(file), metadata.size <= largestFile else {
+        guard let metadata = try? File.metadata(file), metadata.isFile && metadata.size <= largestFile else {
             return none
         }
 
-        return try? File.readBytes(file)
+        return try? bytes(of: file)
+    }
+
+    // The file's bytes, or none once there are more than may be read.
+    static fn bytes(of file: FilePath) throws(IoError) -> U8[]? {
+        let handle = try File.open(file)
+        defer {
+            handle.close()
+        }
+
+        var data: U8[] = []
+        while data.count <= largestFile {
+            let more = try handle.read(upTo: (largestFile + 1 - data.count).min(other: 1 << 20))
+            if more.isEmpty {
+                return data
+            }
+
+            data.append(contentsOf: more)
+        }
+
+        return none
     }
 
     static fn find(_ path: String, in folder: FilePath?) -> FilePath? {

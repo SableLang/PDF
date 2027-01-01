@@ -25,6 +25,17 @@ fn aTableLineIsTwentyBytes() {
 @test
 fn aCompressedEntryHasNoTableLine() {
     expect(CrossReferenceEntry.Compressed(stream: 1, index: 0).tableLine == none)
+    expect(CrossReferenceEntry.InUse(offset: 9999999999, generation: 99999).tableLine! == "9999999999 99999 n\r\n")
+    expect(CrossReferenceEntry.InUse(offset: 10000000000, generation: 0).tableLine == none)
+    expect(CrossReferenceEntry.InUse(offset: 0, generation: 100000).tableLine == none)
+    expect(CrossReferenceEntry.Free(next: 10000000000, generation: 0).tableLine == none)
+    expectThrows(saying: "the file is too large for a cross-reference table, and needs a cross-reference stream") {
+        _ = try CrossReferenceEntry.InUse(offset: 10000000000, generation: 0).writtenLine()
+    }
+
+    expectThrows(saying: "a cross-reference table cannot list an object in an object stream") {
+        _ = try CrossReferenceEntry.Compressed(stream: 1, index: 0).writtenLine()
+    }
 }
 
 @test

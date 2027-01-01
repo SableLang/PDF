@@ -51,11 +51,11 @@ package final class ContinuousBlock: Element, Stateful {
             return .fullRender(width: 0, height: 0)
         }
 
-        if remaining > available.height {
+        if remaining.isGreater(than: available.height) {
             return .partialRender(width: width, height: available.height)
         }
 
-        return .fullRender(width: width, height: remaining)
+        return .fullRender(width: width, height: remaining.min(other: available.height))
     }
 
     package override fn draw(_ available: Size) {

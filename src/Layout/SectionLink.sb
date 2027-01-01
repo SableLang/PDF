@@ -51,11 +51,11 @@ package final class SectionLink: Container, ContentDirectionAware, PageContextAw
             target.translate(PointF(x: left, y: 0))
             target.drawSectionLink(size: SizeF(width: plan.width, height: plan.height), name: pageContext.documentLocationName(sectionName), description: description)
             target.restore()
+            // Noted only here: where no link is drawn, none leads nowhere.
+            if target.kind != .Discard {
+                pageContext.linkSection(sectionName)
+            }
         }, { child.draw(available) })
-
-        if target.kind != .Discard {
-            pageContext.linkSection(sectionName)
-        }
     }
 
     package override fn companionHint() -> String? => sectionName

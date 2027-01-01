@@ -87,10 +87,22 @@ extension CosDocument {
     public var isEncrypted: Bool => security != none || trailer.contains(.Encrypt)
 
     /// The Adobe extension level the catalog's `/Extensions` states for
-    /// `/ADBE` (7.12), or none.
+    /// `/ADBE` (7.12), the highest where PDF 2.0's array of extensions states
+    /// several, or none.
     public var adobeExtensionLevel: Int? {
         get {
-            return catalog?.dictionary(.Extensions, resolver: self)?.dictionary(CosName("ADBE"), resolver: self)?.int(CosName("ExtensionLevel"), resolver: self)
+            guard let stated = catalog?.dictionary(.Extensions, resolver: self)?.get(CosName("ADBE"))?.resolved(self) else {
+                return none
+            }
+
+            var highest: Int? = none
+            for each in stated.arrayValue?.elements ?? [stated] {
+                if let level = each.resolved(self).dictionaryValue?.int(CosName("ExtensionLevel"), resolver: self) {
+                    highest = level.max(other: highest ?? level)
+                }
+            }
+
+            return highest
         }
     }
 }

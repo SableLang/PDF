@@ -728,3 +728,18 @@ fn groupsOfOtherFilesStayHiddenOrShown() {
         expect(!output.catalog!.contains(CosName("OCProperties")))
     }
 }
+
+@test
+fn aPageInItsParentItselfGetsALayer() {
+    let target = "%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages<</Type/Pages/Kids[<</Type/Pages/Kids[<</Type/Page/MediaBox[0 0 100 100]>>3 0 R]/Count 2>>]/Count 2>>>>\nendobj\n3 0 obj\n<</Type/Page/MediaBox[0 0 200 100]>>\nendobj\ntrailer\n<</Root 1 0 R>>\n"
+    let output = parsed(try! DocumentOperation.load(data: target.utf8.toArray()).overlayFile(LayerConfiguration(data: file(50, 1), repeatSourcePages: "1")))
+    expect(widths(output) == [100, 200])
+    for page in output.pages {
+        expect(page.reference != none && content(page, output).contains("/Layer0 Do"), content(page, output))
+        expect(page.dictionary.get(CosName("Parent")) != none || page.mediaBox[2].intValue == 200)
+    }
+
+    // And resources, where nothing is drawn on it.
+    let plain = parsed(.load(data: target.utf8.toArray()))
+    expect(plain.pages.allSatisfy { $0.reference != none && $0.resources != none })
+}

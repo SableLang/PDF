@@ -471,7 +471,6 @@ fn paintingWithNoPathWritesNothing() {
     try! writer.fill(.NonZero)
     try! writer.stroke()
     try! writer.fillAndStroke(.NonZero)
-    try! writer.clip(.NonZero)
     writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
     writer.endPath()
     try! writer.fill(.NonZero)
@@ -1266,4 +1265,60 @@ fn aFormAndAShadingArePaintedWithTheBlendModeAndAnAlphaOfTheirOwn() {
     try! writer.shading(CosName("S0"), alpha: 0.5)
     expect(text(writer) == "0 1 0 rg/G0 gs 0 0 10 10 re f\n/G1 gs/G2 gs/X0 Do\n/G0 gs/S0 sh\n", text(writer))
     expect(writer.resources.object(named: CosName("G1"), as: .ExtGState) == .Dictionary(PdfBlendMode.Multiply.graphicsState))
+}
+
+@test
+fn anErrorInAnOperatorIsThrownAgainAtTheEnd() {
+    let writer = ContentWriter()
+    expectThrows(saying: "a number is NaN or infinite, which PDF cannot write") {
+        try writer.image(CosName("I0"), in: RectF(x: 0, y: .nan, width: 10, height: 10))
+    }
+
+    writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
+    try! writer.fill(.NonZero)
+    expectThrows(saying: "a number is NaN or infinite, which PDF cannot write") {
+        _ = try writer.finish()
+    }
+
+    // One refused before it is begun leaves the stream whole.
+    let other = ContentWriter()
+    expectThrows(ContentError.self) {
+        try other.restore()
+    }
+
+    expect(try! other.finish().isEmpty)
+}
+
+@test
+fn aCodeThatDoesNotFitItsLengthIsRefused() {
+    for (length, code, message) in [(1, U16(256), "the code 256 does not fit in a byte"), (0, U16(1), "a code of 0 bytes, not 1 or 2"), (3, U16(1), "a code of 3 bytes, not 1 or 2")] {
+        let writer = ContentWriter()
+        writer.setFont(CosName("F0"), size: 10)
+        expectThrows(saying: message) {
+            try writer.showGlyphs(ContentGlyphRun(origin: .zero, glyphs: [glyph(1, 0, "a"), glyph(code, 5, "b")], codeLength: length))
+        }
+
+        expect(try! writer.finish().isEmpty)
+    }
+
+    let writer = ContentWriter()
+    writer.setFont(CosName("F0"), size: 10)
+    try! writer.showGlyphs(ContentGlyphRun(origin: .zero, glyphs: [glyph(255, 0, "a")], codeLength: 1))
+    expect(text(writer).contains("[<FF>]TJ"))
+}
+
+@test
+fn anEmptyPathPaintsNothingAndClipsAll() {
+    let writer = ContentWriter()
+    writer.path(Path2D())
+    try! writer.fill(.NonZero)
+    writer.path(Path2D())
+    try! writer.stroke()
+    writer.path(Path2D())
+    try! writer.fillAndStroke(.EvenOdd)
+    expect(text(writer) == "")
+    let clipped = ContentWriter()
+    clipped.path(Path2D())
+    try! clipped.clip(.NonZero)
+    expect(text(clipped) == "0 0 0 0 re W n\n")
 }

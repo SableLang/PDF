@@ -107,7 +107,8 @@ public final class RasterBackEnd {
     }
 
     static fn pixels(_ side: F32, dpi: F32) -> Int {
-        let exact = F64(side) * F64(dpi) / 72
+        // Held to what an Int holds: as large is refused all the same.
+        let exact = (F64(side) * F64(dpi) / 72).min(other: 1e15)
         if !(exact > 0) {
             return 0
         }

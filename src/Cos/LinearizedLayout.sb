@@ -277,7 +277,7 @@ struct LinearizedLayout {
 
         // The hint stream, whose offsets are as if it were not there.
         let tables = hintTables(numbers, writer, front, firstEnd: firstEnd)
-        let (encoded, sharedAt, outlineAt) = tables.encode()
+        let (encoded, sharedAt, outlineAt) = try tables.encode()
         var hintStream = CosStream(data: encoded)
         hintStream.dictionary.set(CosName("S"), .Integer(sharedAt as I64))
         if let at = outlineAt {
@@ -318,7 +318,7 @@ struct LinearizedLayout {
         output.append(contentsOf: LinearizedLayout.parameters(parameters, values))
         output.append(contentsOf: LinearizedLayout.firstHead(parameters, count))
         for index in parameters - 1..<count {
-            output.append(utf8: entries[index]!.tableLine!)
+            output.append(utf8: try entries[index]!.writtenLine())
         }
 
         output.append(contentsOf: LinearizedLayout.firstTail(firstTrailer, previous: table))
@@ -328,7 +328,7 @@ struct LinearizedLayout {
         output.append(utf8: tableHead)
         output.append(utf8: CrossReferenceEntry.Free(next: 0, generation: 65535).tableLine!)
         for index in 0..<parameters - 1 {
-            output.append(utf8: entries[index]!.tableLine!)
+            output.append(utf8: try entries[index]!.writtenLine())
         }
 
         output.append(contentsOf: LinearizedLayout.lastTail(lastTrailer, start: header + parametersLength))

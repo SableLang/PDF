@@ -53,3 +53,18 @@ fn drawsAFillOfWhatItTakes() {
     block.draw(Size(width: 100, height: 100))
     expect(canvas.descriptions[0].hasPrefix("DrawRectangle (0.000, 0.000) 50.000 × 100.000"))
 }
+
+@test
+fn aHeightThatIsNearlyThePagesFits() {
+    let space = Size(width: 100, height: 100)
+    let one = ContinuousBlock(width: 50, height: 100.005)
+    expect(one.measure(space) == SpacePlan.fullRender(width: 50, height: 100))
+    one.draw(space)
+    expect(one.drawnHeight == 0)
+    let two = ContinuousBlock(width: 50, height: 200.005)
+    expect(two.measure(space) == SpacePlan.partialRender(width: 50, height: 100))
+    two.draw(space)
+    expect(two.measure(space) == SpacePlan.fullRender(width: 50, height: 100))
+    two.draw(space)
+    expect(two.drawnHeight == 0)
+}

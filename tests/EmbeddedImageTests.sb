@@ -55,8 +55,8 @@ fn aTurnedImageIsDrawnInsideItsOwnSave() throws {
     try image.draw(on: writer, named: CosName("I1"), in: RectF(x: 0, y: 0, width: 4, height: 2), alpha: 0.5)
     expect(writer.depth == 0)
     let text = String.fromUtf8Lossy(try writer.finish())
-    expect(text.hasPrefix("q -1 0 0 -1 4 2 cm"))
-    expect(text.contains("/I1 Do Q"))
+    expect(text.hasPrefix("q -4 0 0 2 4 0 cm"))
+    expect(text.contains("/I1 Do\nQ"))
     expect(text.hasSuffix("Q"))
 }
 
@@ -90,4 +90,13 @@ fn itsResourceIsItsReference() {
     let image = EmbeddedImage(reference: ObjectReference(number: 7), softMask: ObjectReference(number: 8), width: 1, height: 1)
     expect(image.resource == CosObject.Reference(ObjectReference(number: 7)))
     expect(image.softMask == ObjectReference(number: 8) && image.profile == none && !image.isJpeg)
+}
+
+@test
+fn aTurnedImageTooNarrowToDivideByIsDrawn() {
+    let writer = ContentWriter()
+    let photo = EmbeddedImage(reference: ObjectReference(number: 3), width: 4, height: 3, orientation: .Rotated90)
+    try! photo.draw(on: writer, named: CosName("I0"), in: RectF(x: 1, y: 2, width: 1e-39, height: 40))
+    expect(writer.depth == 0)
+    expect(String.fromUtf8Lossy(try! writer.finish()) == "q 0 40 0 0 1 2 cm/I0 Do\nQ")
 }

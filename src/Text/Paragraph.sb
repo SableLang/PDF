@@ -209,16 +209,16 @@ package final class Paragraph {
         }
 
         var baselines: F32[] = []
-        var tops: F32[] = []
-        var y: F32 = 0
+        var tops: F64[] = []
+        var y: F64 = 0
         for k in 0..<count {
             if k > 0 && endsParagraph[k - 1] {
-                y += options.paragraphSpacing
+                y += F64(options.paragraphSpacing)
             }
 
             tops.append(y)
-            baselines.append(y + above[k])
-            y += above[k] + below[k]
+            baselines.append(F32(y + F64(above[k])))
+            y += F64(above[k]) + F64(below[k])
             ends[k] = contentEnd(ends[k])
         }
 
@@ -254,10 +254,10 @@ package final class Paragraph {
         for k in 0..<count {
             let width = rights[k] > lefts[k] ? rights[k] - lefts[k] : 0
             widest = widest.max(other: width)
-            lines.append(ParagraphLine(top: tops[k], bottom: tops[k] + above[k] + below[k], baseline: baselines[k], left: lefts[k].isFinite ? lefts[k] : 0, width: width))
+            lines.append(ParagraphLine(top: tops[k], bottom: tops[k] + F64(above[k]) + F64(below[k]), baseline: baselines[k], left: lefts[k].isFinite ? lefts[k] : 0, width: width))
         }
 
-        size = Size(width: widest, height: y)
+        size = Size(width: widest, height: F32(y))
     }
 
     // The pieces of text, each span's lines laid out at their places.
@@ -412,7 +412,7 @@ package final class Paragraph {
             }
         }
 
-        return found.map { RectF(x: $0.left, y: lines[$0.line].top, width: $0.right - $0.left, height: lines[$0.line].height) }
+        return found.map { RectF(x: $0.left, y: F32(lines[$0.line].top), width: $0.right - $0.left, height: lines[$0.line].height) }
     }
 
     // ---- Painting ------------------------------------------------------------
@@ -428,7 +428,7 @@ package final class Paragraph {
 
                 Paragraph.draw(piece, on: canvas, owner) {
                     for stretch in piece.stretches() {
-                        canvas.drawRectangle(at: PointF(x: stretch.left, y: lines[k].top), size: SizeF(width: stretch.right - stretch.left, height: lines[k].height), paint: CanvasPaint(color: color))
+                        canvas.drawRectangle(at: PointF(x: stretch.left, y: F32(lines[k].top)), size: SizeF(width: stretch.right - stretch.left, height: lines[k].height), paint: CanvasPaint(color: color))
                     }
                 }
             }

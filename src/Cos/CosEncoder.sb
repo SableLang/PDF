@@ -32,6 +32,11 @@ import Sable.Text
 /// assert(encoder.text == "<</Type/Page/MediaBox[0 0 595.5 842]/Parent 2 0 R>>")
 /// ```
 public struct CosEncoder: Sendable {
+    /// How deep arrays and dictionaries may nest in one object: 512. One
+    /// nested deeper is refused (`CosError.Invalid`), by all that writes
+    /// objects, before it uses up the stack.
+    public static let maximumDepth: Int = 512
+
     /// What has been written.
     public var bytes: U8[]
 
@@ -55,6 +60,11 @@ public struct CosEncoder: Sendable {
     /// Any object but a stream, which only an indirect object can be
     /// (`CosError.StreamNotIndirect`).
     public mutating fn object(_ object: CosObject) throws(CosError) {
+        try self.object(object, depth: 0)
+    }
+
+    // `depth` arrays and dictionaries are around it.
+    mutating fn object(_ object: CosObject, depth: Int) throws(CosError) {
         match object {
             case .Null                  => keyword("null")
             case .Boolean(let value)    => keyword(value ? "true" : "false")
@@ -62,8 +72,8 @@ public struct CosEncoder: Sendable {
             case .Real(let value)       => try real(value)
             case .String(let value)     => try string(value)
             case .Name(let value)       => try name(value)
-            case .Array(let value)      => try array(value)
-            case .Dictionary(let value) => try dictionary(value)
+            case .Array(let value)      => try array(value, depth: depth)
+            case .Dictionary(let value) => try dictionary(value, depth: depth)
             case .Stream(_)             => throw .StreamNotIndirect
             case .Reference(let value)  => reference(value)
         }
@@ -237,10 +247,15 @@ public struct CosEncoder: Sendable {
 
     /// An array, `[ … ]`.
     public mutating fn array(_ array: CosArray) throws(CosError) {
+        try self.array(array, depth: 0)
+    }
+
+    mutating fn array(_ array: CosArray, depth: Int) throws(CosError) {
+        try CosEncoder.checkDepth(depth + 1)
         bytes.append(0x5B)
         regular = false
         for element in array.elements {
-            try object(element)
+            try object(element, depth: depth + 1)
         }
 
         bytes.append(0x5D)
@@ -250,6 +265,11 @@ public struct CosEncoder: Sendable {
     /// A dictionary, `<< … >>`, its entries in order and those whose value
     /// is `null` left out (7.3.7).
     public mutating fn dictionary(_ dictionary: CosDictionary) throws(CosError) {
+        try self.dictionary(dictionary, depth: 0)
+    }
+
+    mutating fn dictionary(_ dictionary: CosDictionary, depth: Int) throws(CosError) {
+        try CosEncoder.checkDepth(depth + 1)
         bytes.append(0x3C)
         bytes.append(0x3C)
         regular = false
@@ -259,12 +279,19 @@ public struct CosEncoder: Sendable {
             }
 
             try name(entry.key)
-            try object(entry.value)
+            try object(entry.value, depth: depth + 1)
         }
 
         bytes.append(0x3E)
         bytes.append(0x3E)
         regular = false
+    }
+
+    // Throws where so many arrays and dictionaries are one in another.
+    static fn checkDepth(_ depth: Int) throws(CosError) {
+        if depth > maximumDepth {
+            throw .Invalid(what: "an object is nested deeper than \(maximumDepth)")
+        }
     }
 
     mutating fn separate() {

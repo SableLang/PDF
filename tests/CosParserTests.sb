@@ -1739,3 +1739,40 @@ fn aCrossReferenceStreamOfVastRowsIsRead() {
     let document = try! CosDocument.parse(builder.data)
     expect(document.catalog != none)
 }
+
+@test(arguments: [
+    ("90.0", 90, "/Rotate is 90.0, which is no integer; 90 is taken"),
+    ("90.5", 0, "/Rotate is 90.5, which is no integer; 0 is taken"),
+    ("/A", 0, "/Rotate is not a number, which is no integer; 0 is taken"),
+])
+fn aRotationThatIsNoIntegerIsWarnedOf(_ value: String, _ rotate: Int, _ message: String) throws {
+    let document = try CosDocument.parse(replaced(plain().data, "/Parent 2 0 R/MediaBox", "/Parent 2 0 R/Rotate \(value)/MediaBox"))
+    expect(document.pages[0].rotate == rotate)
+    expect(messages(document).filter { $0.contains("/Rotate") } == [message])
+}
+
+@test
+fn aCountWrittenAsARealIsWarnedOfAndCorrected() throws {
+    for (value, said) in [("1.0", "1.0"), ("1.5", "1.5"), ("(a)", "not a number")] {
+        let document = try CosDocument.parse(replaced(plain().data, "/Count 1", "/Count \(value)"))
+        expect(document.pages.count == 1)
+        expect(messages(document).contains("/Count is \(said), but 1 pages are under the node; corrected"), "\(messages(document))")
+        expect(document.catalog!.dictionary(.Pages, resolver: document)!.int(.Count) == 1)
+    }
+}
+
+@test
+fn theHighestNumberIsReadFromATableAndAStream() throws {
+    var table = plain()
+    table.object(2147483647, "(last)")
+    let at = table.data.count
+    let offset = table.offsets[2147483647]!
+    table.raw("xref\n2147483647 1\n\(offset:010) 00000 n\r\ntrailer\n<</Size 5/Root 1 0 R/Prev \(table.lastSection)>>\nstartxref\n\(at)\n%%EOF\n")
+    var stream = plain()
+    stream.object(2147483647, "(last)")
+    stream.xrefStream(5, [(1, stream.offsets[2147483647]!, 0)], trailer: "/Size 5/Root 1 0 R", first: 2147483647)
+    for builder in [table, stream] {
+        let document = try CosDocument.parse(builder.data, options: strict())
+        expect(document.resolve(reference(2147483647))?.stringValue?.textValue == "last", "\(messages(document))")
+    }
+}

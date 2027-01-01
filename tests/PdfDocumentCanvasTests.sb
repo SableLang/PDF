@@ -607,3 +607,21 @@ fn aClaimAndAnExtensionAreWrittenWithNoInformation() {
         _ = try file(PdfDocumentOptions(compress: false, xmpExtensions: ["<not:closed>"]))
     }
 }
+
+@test
+fn afterAPageThatFailsTheDocumentEndsWithNothingMore() {
+    let pdf = document()
+    pdf.beginPage(size: SizeF(width: 100, height: 100))
+    try! pdf.endPage()
+    pdf.beginPage(size: SizeF(width: 100, height: 100))
+    let conic = ConicGradient(center: PointF(x: 2, y: 2), stops: [GradientStop(0, .red), GradientStop(1, .blue)])
+    pdf.drawingCanvas.drawRectangle(at: .zero, size: SizeF(width: 10, height: 10), paint: CanvasPaint(.Conic(conic)))
+    let failed = expectThrows(ContentError.self) {
+        try pdf.endPage()
+    }
+
+    expect(failed != none)
+    let written = pdf.sink.bytes.count
+    try! pdf.endDocument()
+    expect(pdf.sink.bytes.count == written && pdf.pageCount == 1)
+}

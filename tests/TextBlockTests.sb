@@ -452,3 +452,23 @@ fn aLongTextIsDrawnPageAfterPage() {
 
     expect(seen == lines && links == (0..<20).map { "https://example.com/\($0 * 100 + 7)" }, "\(links)")
 }
+
+@test
+fn theLinesOfALongTextFillTheirPages() {
+    let lines = "word" + "\nword".repeated(3999)
+    let text = block { $0.span(lines).fontSize(10).lineHeight(1.21) }
+    let page = Size(width: 100, height: 121)
+    DocumentGenerator.injectDependencies(text, canvas: OperationRecordingCanvas(), context: text.pageContext)
+    var pages = 0
+    while true {
+        let plan = text.measure(page)
+        pages += 1
+        expect((plan.height - 121).abs() < 0.02, "page \(pages) is \(plan.height)")
+        text.draw(page)
+        if plan.type != .PartialRender || pages > 500 {
+            break
+        }
+    }
+
+    expect(pages == 400)
+}

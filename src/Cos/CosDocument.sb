@@ -186,9 +186,9 @@ public struct CosDocument: CosResolver, Sendable {
                 }
             }
 
-            let stated = dictionary.int(.Count, resolver: self)
-            if stated != count {
-                let said = stated == none ? "missing" : "\(stated!)"
+            let stated = dictionary.get(.Count)?.resolved(self)
+            if stated?.intValue != count {
+                let said = CosDocument.said(stated)
                 warnings.append(ParseWarning(offset: 0, objectNumber: number, message: "/Count is \(said), but \(count) pages are under the node; corrected"))
                 if let reference = reference {
                     corrections.append((reference, count))
@@ -204,9 +204,29 @@ public struct CosDocument: CosResolver, Sendable {
             mediaBox = PageView.letter
         }
 
-        let rotate = attributes.int(.Rotate, resolver: self) ?? 0
+        let turned = attributes.get(.Rotate)?.resolved(self)
+        var rotate = turned?.intValue ?? 0
+        if let value = turned, value.intValue == none && value != .Null {
+            // A real that is a whole number says what is meant.
+            if case .Real(let real) = value, real == real.rounded(.TowardZero) && real.abs() < 1e9 {
+                rotate = Int(real)
+            }
+
+            warnings.append(ParseWarning(offset: 0, objectNumber: number, message: "/Rotate is \(CosDocument.said(value)), which is no integer; \(rotate) is taken"))
+        }
+
         views.append(PageView(reference: reference, dictionary: dictionary, resources: attributes.dictionary(.Resources, resolver: self), resourcesReference: attributes.get(.Resources)?.referenceValue, mediaBox: mediaBox!, cropBox: attributes.array(.CropBox, resolver: self), rotate: rotate))
         return 1
+    }
+
+    // What a value that should be an integer is, for a warning.
+    static fn said(_ value: CosObject?) -> String {
+        return match value ?? .Null {
+            case .Null               => "missing"
+            case .Integer(let value) => "\(value)"
+            case .Real(let value)    => value == value.rounded(.TowardZero) && value.abs() < 1e9 ? "\(value as I64).0" : "\(value)"
+            case _                   => "not a number"
+        }
     }
 
     /// The document written whole through a `CosWriter`, its objects
@@ -286,8 +306,8 @@ public struct CosDocument: CosResolver, Sendable {
     // unless they give one, or a handler that has the identifier.
     fn settings(_ options: CosWriteOptions) -> CosWriteOptions {
         var settings = options.forDocument(of: version)
-        if settings.fileIdentifier == none && settings.security == none, let identifier = trailer.array(.ID, resolver: self), identifier.count == 2 {
-            settings.fileIdentifier = identifier[0].stringValue?.bytes
+        if settings.fileIdentifier == none && settings.security == none {
+            settings.fileIdentifier = fileIdentifier?.0
         }
 
         return settings
@@ -333,12 +353,18 @@ public struct CosDocument: CosResolver, Sendable {
         var catalogObject = objects[root]!
         if let security = settings.security, let level = security.extensionLevel, settings.headerVersion < .V2_0, var dictionary = catalogObject.dictionaryValue {
             var extensions = dictionary.dictionary(.Extensions, resolver: self) ?? CosDictionary()
-            let adobe = extensions.dictionary(CosName("ADBE"), resolver: self)
-            if (adobe?.int(CosName("ExtensionLevel"), resolver: self) ?? 0) < level {
+            if (adobeExtensionLevel ?? 0) < level {
                 var stated = CosDictionary()
                 stated.set(CosName("BaseVersion"), .name("1.7"))
                 stated.set(CosName("ExtensionLevel"), .Integer(level as I64))
-                extensions.set(CosName("ADBE"), .Dictionary(stated))
+                // Where several are stated (PDF 2.0), one more.
+                if var several = extensions.array(CosName("ADBE"), resolver: self) {
+                    several.append(.Dictionary(stated))
+                    extensions.set(CosName("ADBE"), .Array(several))
+                } else {
+                    extensions.set(CosName("ADBE"), .Dictionary(stated))
+                }
+
                 dictionary.set(.Extensions, .Dictionary(extensions))
                 catalogObject = .Dictionary(dictionary)
             }
@@ -348,10 +374,10 @@ public struct CosDocument: CosResolver, Sendable {
     }
 
     // Each reference to an existing object not yet numbered is numbered,
-    // and kept to be walked in its turn. Objects deeper than 512 are not
-    // walked; `renumbered` refuses them.
+    // and kept to be walked in its turn. What is nested
+    // deeper than can be written is not walked; `renumbered` refuses it.
     static fn reach(_ object: CosObject, depth: Int, objects: [ObjectReference: CosObject], numbers: inout [ObjectReference: Int], order: inout ObjectReference[]) {
-        if depth > 512 {
+        if depth > CosEncoder.maximumDepth {
             return
         }
 
@@ -384,9 +410,7 @@ public struct CosDocument: CosResolver, Sendable {
     // The object with each reference changed to its new number, or to null
     // where its object does not exist.
     static fn renumbered(_ object: CosObject, depth: Int, numbers: [ObjectReference: Int]) throws(CosError) -> CosObject {
-        if depth > 512 {
-            throw .Invalid(what: "an object is nested deeper than 512")
-        }
+        try CosEncoder.checkDepth(depth)
 
         match object {
             case .Reference(let reference) => {

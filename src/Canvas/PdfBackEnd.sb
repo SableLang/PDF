@@ -359,13 +359,7 @@ public final class PdfBackEnd<W: Writer> {
             match targets[at].scope[index] {
                 case .Transform(let transform) => try writer.concat(transform)
                 case .Clip(let path, let rule) => {
-                    if path.isEmpty {
-                        // Nothing is inside an empty path.
-                        writer.rect(.zero)
-                    } else {
-                        shape(path, list, on: writer)
-                    }
-
+                    shape(path, list, on: writer)
                     try writer.clip(rule)
                 }
             }
@@ -736,7 +730,7 @@ public final class PdfBackEnd<W: Writer> {
             return
         }
 
-        let texts = PdfBackEnd.clusterTexts(run, text, list)
+        let texts = PdfBackEnd.clusterTexts(run, text, list, hidesMissing: resolver.hidesMissingGlyphs)
         var origin = list.glyph(at: run.first).position
         var glyphs: ContentGlyph[] = []
         glyphs.reserveCapacity(run.count)
@@ -905,11 +899,12 @@ public final class PdfBackEnd<W: Writer> {
     }
 
     /// Each glyph's text: its cluster's, on the cluster's first glyph in the
-    /// run's order, and nothing on the others; and whether it is written as
+    /// run's order that is drawn (`.notdef` is not, where the resolver hides
+    /// it), and nothing on the others; and whether it is written as
     /// `/ActualText`: where the cluster has more than one glyph, or its one
     /// glyph stands for more than one character (a ligature). A run with no
     /// text has none.
-    static fn clusterTexts(_ run: DrawSlice, _ index: Int?, _ list: DrawList) -> ClusterTexts {
+    static fn clusterTexts(_ run: DrawSlice, _ index: Int?, _ list: DrawList, hidesMissing: Bool) -> ClusterTexts {
         var texts = ClusterTexts(count: run.count)
         guard let at = index else {
             return texts
@@ -917,12 +912,13 @@ public final class PdfBackEnd<W: Writer> {
 
         let bytes = list.text(at: at).utf8.toArray()
         let clusters = list.clusters(at: at)
-        // Each cluster's glyphs, and the first of them.
-        var known: [Int: (first: Int, count: Int)] = [:]
+        // Each cluster's glyphs, and the first of them drawn.
+        var known: [Int: (first: Int?, count: Int)] = [:]
         for offset in 0..<run.count {
             let start = list.cluster(at: clusters.first + offset)
-            let seen = known[start] ?? (first: offset, count: 0)
-            known[start] = (first: seen.first, count: seen.count + 1)
+            let seen = known[start] ?? (first: none, count: 0)
+            let isDrawn = !hidesMissing || list.glyph(at: run.first + offset).id != 0
+            known[start] = (first: seen.first ?? (isDrawn ? offset : none), count: seen.count + 1)
         }
 
         // Where each starts, in the text's order, whichever way it is read.

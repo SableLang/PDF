@@ -43,7 +43,8 @@ import Pdf.Tagging.{ SemanticTreeNode }
 /// or `endDocument` it happened in, and nothing more is written after it: a
 /// later `endPage` throws it again, and `endDocument` does nothing. Errors of
 /// the content (a gradient PDF cannot draw, a `q` nested too deep) and of
-/// images are thrown as they are.
+/// images are thrown as they are, and after one of them too `endDocument`
+/// does nothing.
 ///
 /// **Output.** The same pages with the same options give the same bytes:
 /// nothing depends on the clock or on the order of a hash map, and the
@@ -217,7 +218,8 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
     }
 
     /// The page tree, the destinations, the catalog and the cross-reference
-    /// section written: once, and not after the sink failed. A document
+    /// section written: once, and not after the sink or a page failed, which
+    /// leaves the file as far as it came and of no use. A document
     /// that has had no page is closed with nothing written, as SkPDF closes
     /// one.
     public fn endDocument() throws {
@@ -469,6 +471,8 @@ public final class PdfDocumentCanvas<W: Writer>: DocumentCanvas {
     // or any other as it is. Whether the sink failed is the writer's to
     // say: once it has, it throws the sink's error from every call.
     fn fail(_ original: any Error) throws {
+        // What the page had begun is missing, so that the file has no end.
+        closed = true
         var raised: IoError? = none
         do {
             try back!.writer.flush()

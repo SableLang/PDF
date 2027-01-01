@@ -122,3 +122,16 @@ fn randomTextNeverTraps() {
         readAny("<svg xmlns='http://www.w3.org/2000/svg'><path d='\(String.fromUtf8Lossy(data))'/></svg>")
     }
 }
+
+@test
+fn aPipeIsNotRead() throws {
+    let directory = try Temp.directory()
+    defer {
+        try? directory.remove()
+    }
+
+    try Fifo.create(directory.path.appending("pipe.png"))
+    try File.writeBytes(directory.path.appending("file.png"), [1, 2, 3])
+    expect(SvgResources.read("pipe.png", in: directory.path) == none)
+    expect(SvgResources.read("file.png", in: directory.path) == [1, 2, 3])
+}

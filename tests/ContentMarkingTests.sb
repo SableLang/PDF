@@ -149,6 +149,32 @@ fn aLinkToNoSectionIsAnErrorWithDetailedErrors() {
     }
 }
 
+// In a tagged document an artifact has no links, and so none that is dead.
+@test
+fn aLinkInAnArtifactIsNoDeadOne() {
+    for isTagged in [true, false] {
+        for isSpan in [true, false] {
+            let content = Container.detached()
+            let ignored = content.semanticIgnore()
+            if isSpan {
+                ignored.text { text in text.sectionLink("Never", sectionName: "never") }
+            } else {
+                ignored.sectionLink("never").text("Never")
+            }
+
+            var options = GenerationOptions()
+            options.enableDetailedLayoutErrors = true
+            options.semantics = isTagged ? .Everything : .None
+            do {
+                _ = try DocumentGenerator.renderDocument(content, to: DiscardDocumentCanvas(), options: options)
+                expect(isTagged, "a span: \(isSpan)")
+            } catch {
+                expect(!isTagged && error.description().contains("'never'"), error.description())
+            }
+        }
+    }
+}
+
 @test
 fn aFooterLinksOnItsFirstPageOnly() {
     let read = file { content in

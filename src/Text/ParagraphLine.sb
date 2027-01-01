@@ -9,9 +9,10 @@ module Pdf.Text
 /// ```
 @derive(Equatable, Debug)
 package struct ParagraphLine {
-    /// Where it starts and ends, down.
-    package let top: F32
-    package let bottom: F32
+    /// Where it starts and ends, down: to more digits than a place on a page,
+    /// since a paragraph may be thousands of pages long.
+    package let top: F64
+    package let bottom: F64
 
     /// Where its letters stand.
     package let baseline: F32
@@ -21,7 +22,7 @@ package struct ParagraphLine {
     package let left: F32
     package let width: F32
 
-    package init(top: F32, bottom: F32, baseline: F32, left: F32, width: F32) {
+    package init(top: F64, bottom: F64, baseline: F32, left: F32, width: F32) {
         self.top = top
         self.bottom = bottom
         self.baseline = baseline
@@ -30,5 +31,5 @@ package struct ParagraphLine {
     }
 
     /// How tall it is.
-    package var height: F32 => bottom - top
+    package var height: F32 => F32(bottom - top)
 }

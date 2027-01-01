@@ -91,7 +91,8 @@ public struct FilterChain: Sendable {
     /// `/F` and `/DP` and abbreviate the filters' names (`AHx`, `A85`,
     /// `LZW`, `Fl`, `RL`, `CCF`, `DCT`): only there, where the
     /// content-stream parser asks with `inlineImage`. A stream with `/F` is
-    /// external.
+    /// external. With no filters, `/DecodeParms` has nothing to say and is
+    /// taken as absent.
     ///
     /// ```sable
     /// var image = CosDictionary()
@@ -134,7 +135,7 @@ public struct FilterChain: Sendable {
         }
 
         var parameters: CosDictionary?[] = []
-        match parametersValue ?? .Null {
+        match names.isEmpty ? .Null : parametersValue ?? .Null {
             case .Null => { }
             case .Dictionary(let value) => {
                 if names.count != 1 {
@@ -236,11 +237,15 @@ public struct FilterChain: Sendable {
     }
 
     /// The data encoded, by each filter from the last to the first: Flate at
-    /// the compression level given (3 by default), after its predictor if it
-    /// has one. CCITT fax, JBIG2, JPEG 2000 and DCT cannot be encoded here
+    /// the compression level given (0 to 9, 3 by default; any other is
+    /// `FilterError.BadParameters`), after its predictor if it has one. CCITT fax, JBIG2, JPEG 2000 and DCT cannot be encoded here
     /// (`FilterError.Unsupported`): a JPEG is made by
     /// `Sable.Drawing.Jpeg.encode` and written as an encoded stream.
     public fn encode(_ decoded: U8[:], compressionLevel: Int = 3, security: (any SecurityHandler)? = none) throws(FilterError) -> U8[] {
+        if compressionLevel < 0 || compressionLevel > 9 {
+            throw .BadParameters("a compression level of \(compressionLevel), not 0 to 9")
+        }
+
         var data = decoded.toArray()
         var i = stages.count - 1
         while i >= 0 {

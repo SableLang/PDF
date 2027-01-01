@@ -2,6 +2,8 @@ module ParseOptionsTests
 
 // ParseOptions: repair, and the limits untrusted input is read within.
 
+import Sable.IO
+import Sable.Concurrency
 import Sable.Testing
 import Pdf.Cos
 
@@ -50,4 +52,47 @@ fn theFilterLimitsBoundObjectStreams() throws {
 
     let document = try CosDocument.parse(file)
     expect(document.catalog != none)
+}
+
+// A file with an object of so many arrays, one in another.
+fn nested(_ depth: Int) -> U8[] {
+    return "%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R/Deep 3 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[]/Count 0>>\nendobj\n3 0 obj\n\("[".repeated(depth))\("]".repeated(depth))\nendobj\ntrailer\n<</Root 1 0 R>>\n".utf8.toArray()
+}
+
+fn depth(of document: CosDocument) -> Int {
+    var at = document.catalog!.get(CosName("Deep"))!.resolved(document)
+    var found = 0
+    while let array = at.arrayValue {
+        found += 1
+        if array.isEmpty {
+            break
+        }
+
+        at = array[0]
+    }
+
+    return found
+}
+
+@test
+fn anObjectAsDeepAsAnyMayBeIsReadAndWritten() {
+    let options = ParseOptions(maximumDepth: 500)
+    // On threads of small stacks: a main thread has 8 MiB, or 1 on Windows.
+    let read = Thread.spawn(stackSize: 1 << 20) { depth(of: try! CosDocument.parse(nested(500), options: options)) }
+    expect(read.join() == 500)
+    let written = Thread.spawn(stackSize: 2 << 20) {
+        var sink = MemoryStream()
+        try! CosDocument.parse(nested(500), options: options).write(to: &sink, options: CosWriteOptions(compress: false, objectStreams: false))
+        return depth(of: try! CosDocument.parse(sink.bytes, options: options))
+    }
+
+    expect(written.join() == 500)
+    expect(depth(of: try! CosDocument.parse(nested(501), options: options)) == 0)
+}
+
+// One past either end ends the program, so only what is allowed is made.
+@test
+fn theLimitsReachFromNoneToTheMost() {
+    expect(ParseOptions(maximumDepth: 0, maximumObjects: 0).maximumObjects == 0)
+    expect(ParseOptions(maximumDepth: 500).maximumDepth < CosEncoder.maximumDepth)
 }

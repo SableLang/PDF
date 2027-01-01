@@ -9,6 +9,7 @@ module CosWriterTests
 // streams are inflated again, and `qpdf --check` reads the files where it
 // is installed.
 
+import Pdf.Security
 import Sable.Testing
 import Sable.IO
 import Sable.IO.Compression
@@ -1150,4 +1151,70 @@ fn flushThrowsTheSinksErrorAndAgainAfter() {
     }
 
     expect(sink.callsAfterFailure == 0)
+}
+
+@test
+fn anObjectNestedWithoutEndIsRefused() throws {
+    var deep = CosObject.Integer(1)
+    for _ in 0..<100_000 {
+        deep = .Array(CosArray([deep]))
+    }
+
+    let message = "an object is nested deeper than 512"
+    let writer = CosWriter(sink: MemoryStream())
+    let reference = try writer.reserve()
+    expectThrows(saying: message) {
+        try writer.write(deep, as: reference)
+    }
+
+    var dictionary = CosDictionary()
+    dictionary.set(CosName("A"), deep)
+    expectThrows(saying: message) {
+        try writer.writeStream(CosStream(dictionary: dictionary, data: []), as: reference)
+    }
+
+    // As deep as is allowed is written.
+    var most = CosObject.Integer(1)
+    for _ in 0..<CosEncoder.maximumDepth {
+        most = .Array(CosArray([most]))
+    }
+
+    try writer.write(most, as: reference)
+}
+
+@test
+fn finishWritesNothingBeforeAllIsWritten() throws {
+    let encryption = try StandardSecurityHandler.standard(revision: .R4, fileIdentifier: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
+    for packed in [false, true] {
+        let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compress: false, crossReference: packed ? .Stream : .Table, objectStreams: packed, security: encryption))
+        let root = try writer.reserve()
+        let other = try writer.reserve()
+        try writer.write(.Dictionary(CosDictionary()), as: root)
+        expectThrows(saying: "object 2 was reserved and never written") {
+            try writer.finish(root: root, info: none)
+        }
+
+        try writer.write(.Integer(7), as: other)
+        try writer.finish(root: root, info: none)
+        let file = writer.sink.bytes
+        let first = find("/Standard", in: file)
+        require(first != none)
+        expect(find("/Standard", in: file, from: first! + 1) == none)
+    }
+}
+
+@test
+fn theTrailerNamesOnlyWhatIsInTheFile() throws {
+    let writer = CosWriter(sink: MemoryStream())
+    let root = try writer.reserve()
+    try writer.write(.Dictionary(CosDictionary()), as: root)
+    expectThrows(saying: "the document catalog, object 9 0, was not written") {
+        try writer.finish(root: ObjectReference(number: 9), info: none)
+    }
+
+    expectThrows(saying: "the information dictionary, object 1 2, was not written") {
+        try writer.finish(root: root, info: ObjectReference(number: 1, generation: 2))
+    }
+
+    try writer.finish(root: root, info: none)
 }

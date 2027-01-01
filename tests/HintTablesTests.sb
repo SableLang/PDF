@@ -12,7 +12,7 @@ fn tables(_ pages: HintTables.Page[], _ shared: Int[], first: Int = 1) -> HintTa
 
 @test
 fn theTablesAreAsTheStandardLaysThemOut() {
-    let written = tables([HintTables.Page(objectCount: 3, length: 100, shared: []), HintTables.Page(objectCount: 1, length: 107, shared: [0, 2])], [10, 11, 13]).encode().bytes
+    let written = try! tables([HintTables.Page(objectCount: 3, length: 100, shared: []), HintTables.Page(objectCount: 1, length: 107, shared: [0, 2])], [10, 11, 13]).encode().bytes
     let pageTable: U8[] = [
         0, 0, 0, 1, 0, 0, 0x12, 0x34, 0, 2, // the fewest objects, the first page, bits for a count
         0, 0, 0, 100, 0, 3, // the shortest page, bits for a length
@@ -37,7 +37,7 @@ fn whatIsWrittenIsRead() {
         tables([page, page, page], []),
         tables([page, HintTables.Page(objectCount: 90, length: 70_000, shared: [0, 1]), page], [5, 900]),
     ] {
-        let (bytes, at, _) = given.encode()
+        let (bytes, at, _) = try! given.encode()
         expect(HintTables.decode(bytes, sharedAt: at, pageCount: given.pages.count) == given)
     }
 }
@@ -45,7 +45,7 @@ fn whatIsWrittenIsRead() {
 @test
 fn whatIsNoTableIsNone() {
     let given = tables([HintTables.Page(objectCount: 1, length: 9, shared: [0])], [9])
-    let (bytes, at, _) = given.encode()
+    let (bytes, at, _) = try! given.encode()
     expect(HintTables.decode(bytes, sharedAt: -1, pageCount: 1) == none)
     expect(HintTables.decode(bytes, sharedAt: bytes.count + 1, pageCount: 1) == none)
     expect(HintTables.decode(bytes, sharedAt: at, pageCount: 0) == none)
@@ -58,10 +58,10 @@ fn whatIsNoTableIsNone() {
 @test
 fn theOutlinesTableComesLast() {
     var given = tables([HintTables.Page(objectCount: 1, length: 9, shared: [])], [9])
-    let (before, _, without) = given.encode()
+    let (before, _, without) = try! given.encode()
     expect(without == none)
     given.outline = HintTables.Run(firstNumber: 5, firstOffset: 0x1234, objectCount: 2, length: 300)
-    let (bytes, sharedAt, outlineAt) = given.encode()
+    let (bytes, sharedAt, outlineAt) = try! given.encode()
     let at = require(outlineAt)
     expect(at == before.count && bytes[0..<at].toArray() == before)
     let run: U8[] = [0, 0, 0, 5, 0, 0, 0x12, 0x34, 0, 0, 0, 2, 0, 0, 1, 44]
@@ -69,5 +69,30 @@ fn theOutlinesTableComesLast() {
     expect(HintTables.decode(bytes, sharedAt: sharedAt, outlineAt: at, pageCount: 1) == given)
     for wrong in [-1, at + 1, bytes.count + 1] {
         expect(HintTables.decode(bytes, sharedAt: sharedAt, outlineAt: wrong, pageCount: 1) == none)
+    }
+}
+
+@test
+fn whatDoesNotFitIn32BitsIsRefused() throws {
+    let most = 4294967295
+    let page = HintTables.Page(objectCount: 1, length: 10, shared: [])
+    let far = HintTables(firstPageOffset: most, pages: [page], firstSharedNumber: 0, firstSharedOffset: 0, firstPageShared: 0, sharedLengths: [])
+    let (bytes, at, _) = try far.encode()
+    expect(HintTables.decode(bytes, sharedAt: at, pageCount: 1) == far)
+    let message = "the file is too large to be linearized: an offset or a length of 4294967296 bytes, past 4294967295"
+    for index in 0..<6 {
+        var given = far
+        match index {
+            case 0 => given.firstPageOffset = most + 1
+            case 1 => given.firstSharedOffset = most + 1
+            case 2 => given.pages[0].length = most + 1
+            case 3 => given.sharedLengths = [most + 1]
+            case 4 => given.outline = HintTables.Run(firstNumber: 1, firstOffset: most + 1, objectCount: 1, length: 1)
+            case _ => given.outline = HintTables.Run(firstNumber: 1, firstOffset: 1, objectCount: 1, length: most + 1)
+        }
+
+        expectThrows(saying: message) {
+            _ = try given.encode()
+        }
     }
 }

@@ -70,6 +70,9 @@ public final class ContentWriter {
 
     var inText: Bool
 
+    // The first error that left an operator without all its operands.
+    var failure: ContentError?
+
     /// Whether anything drawn so far uses transparency: an alpha below 1, a
     /// blend mode other than `Normal`, a soft mask. A page whose content
     /// does gets `TransparencyGroup.page` as its `/Group` (11.6.6; ISO
@@ -104,6 +107,7 @@ public final class ContentWriter {
         self.saved = []
         self.marked = []
         self.inText = false
+        self.failure = none
         self.usesTransparency = false
         wanted.miterLimit = 4
         if let height = pageHeight {
@@ -128,8 +132,14 @@ public final class ContentWriter {
     /// The stream, finished: an open text object is closed. A `q` opened by
     /// `save()` and not restored is `ContentError.UnbalancedSaveRestore`;
     /// a marked-content sequence left open,
-    /// `ContentError.UnbalancedMarkedContent`.
+    /// `ContentError.UnbalancedMarkedContent`. Where an operand could not be
+    /// written, its error is thrown here again, whatever was done since: what
+    /// it left of its operator cannot be read.
     public fn finish() throws(ContentError) -> U8[] {
+        if let error = failure {
+            throw error
+        }
+
         if !marked.isEmpty {
             throw .UnbalancedMarkedContent(what: "\(marked.count) sequence(s) left open")
         }
@@ -267,9 +277,12 @@ public final class ContentWriter {
     // ---- Paths (8.5) --------------------------------------------------------
 
     /// A path appended to the one being built: `m`, `l`, `c` and `h`, each
-    /// quadratic raised to the cubic that draws it (PDF has none).
+    /// quadratic raised to the cubic that draws it (PDF has none). One with
+    /// no elements adds nothing.
     public fn path(_ p: Path2D) {
-        pending.append(.Path(p))
+        if !p.elements.isEmpty {
+            pending.append(.Path(p))
+        }
     }
 
     /// A rectangle appended to the path being built: `re`.
@@ -328,10 +341,11 @@ public final class ContentWriter {
     }
 
     /// `W n` or `W* n`: the clip narrowed by the path (8.5.4), until the
-    /// enclosing `restore()`.
+    /// enclosing `restore()`. With no path, or an empty one, it is empty:
+    /// nothing drawn is seen.
     public fn clip(_ rule: FillRule) throws(ContentError) {
         if !hasPath {
-            return
+            rect(.zero)
         }
 
         endText()
@@ -445,7 +459,8 @@ public final class ContentWriter {
     /// baseline is shown with a `Tm` of its own; one shown as `ActualText`
     /// is wrapped in `/Span<</ActualText(…)>>BDC … EMC` with a `TJ` of its
     /// own (14.9.4). Hidden glyphs, the zero-width line-break hints, are not
-    /// shown.
+    /// shown. A code that does not fit the run's `codeLength`, or a length
+    /// other than 1 and 2, is an error, with nothing written.
     ///
     /// ```sable
     /// import Sable.Text
@@ -461,12 +476,21 @@ public final class ContentWriter {
     /// assert(text == "BT/F0 10 Tf 1 0 0 -1 5 20 Tm[<01020003>-100<0004>]TJ ET\n")
     /// ```
     public fn showGlyphs(_ run: ContentGlyphRun) throws(ContentError) {
+        if run.codeLength != 1 && run.codeLength != 2 {
+            throw .Cos(.Invalid(what: "a code of \(run.codeLength) bytes, not 1 or 2"))
+        }
+
         var shown = false
         for glyph in run.glyphs {
-            if !glyph.isHidden {
-                shown = true
-                break
+            if glyph.isHidden {
+                continue
             }
+
+            if run.codeLength == 1 && glyph.code > 0xFF {
+                throw .Cos(.Invalid(what: "the code \(glyph.code) does not fit in a byte"))
+            }
+
+            shown = true
         }
 
         if !shown {
@@ -937,11 +961,17 @@ public final class ContentWriter {
         try number(p.y)
     }
 
+    // The error, kept: what was written before it cannot be read as meant.
+    fn failed(_ error: ContentError) -> ContentError {
+        failure = failure ?? error
+        return error
+    }
+
     fn number(_ value: F32) throws(ContentError) {
         do {
             try stream.real(value)
         } catch {
-            throw .from(error)
+            throw failed(.from(error))
         }
     }
 
@@ -949,7 +979,7 @@ public final class ContentWriter {
         do {
             try stream.integer(value)
         } catch {
-            throw .from(error)
+            throw failed(.from(error))
         }
     }
 
@@ -957,7 +987,7 @@ public final class ContentWriter {
         do {
             try stream.name(name)
         } catch {
-            throw .from(error)
+            throw failed(.from(error))
         }
     }
 
@@ -965,7 +995,7 @@ public final class ContentWriter {
         do {
             try stream.dictionary(dictionary)
         } catch {
-            throw .from(error)
+            throw failed(.from(error))
         }
     }
 
@@ -973,7 +1003,7 @@ public final class ContentWriter {
         do {
             try stream.array(array)
         } catch {
-            throw .from(error)
+            throw failed(.from(error))
         }
     }
 

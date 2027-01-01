@@ -5,6 +5,9 @@ module SettingsTests
 // other test sees it changed.
 
 import Sable.Testing
+import Pdf.Layout
+import Sable.Text
+import Pdf.Text
 import Pdf
 
 @test(collection: "settings")
@@ -28,4 +31,28 @@ fn theGeneratorIsToldTheSettings() {
     Settings.pageLimit = limit
     expect(!options.enableCaching && options.enableDetailedLayoutErrors && options.pageLimit == 7)
     expect(options.contentDirection == none)
+}
+
+// Under PDF/A a missing glyph is not drawn, and its text is that of the
+// accent on it, which is.
+@test(collection: "settings")
+fn anAccentOnAMissingCharacterHasItsText() throws {
+    let isStrict = Settings.throwOnMissingTextGlyphs
+    Settings.throwOnMissingTextGlyphs = false
+    defer {
+        Settings.throwOnMissingTextGlyphs = isStrict
+    }
+
+    let settings = DocumentSettings()
+    settings.compressDocument = false
+    settings.pdfAConformance = .PdfA2U
+    let document = Document.create { container in
+        container.page { page in
+            page.size(300, 100)
+            page.content().text("x\u{E123}\u{301}y")
+        }
+    }.withSettings(settings)
+
+    let text = String.fromUtf8Lossy(try document.generatePdf())
+    expect(text.contains("/Span<</ActualText<FEFFE1230301>>>BDC") && !text.contains("/ActualText()"))
 }

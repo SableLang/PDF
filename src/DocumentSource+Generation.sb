@@ -111,6 +111,7 @@ extension DocumentSource {
     // How the file is written, once what can be known before the document
     // is laid out is found right.
     private fn pdfOptions(_ settings: DocumentSettings) throws(DocumentError) -> PdfDocumentOptions {
+        try checkResolution(settings.imageRasterDpi)
         let information = metadata.information
         let profile = settings.profile
         var attachments = settings.attachments
@@ -200,9 +201,7 @@ extension DocumentSource {
     /// assert(images.count == 1 && page.width == 200 && page.height == 100)
     /// ```
     public fn generateImages(settings: ImageGenerationSettings = ImageGenerationSettings()) throws(DocumentError) -> U8[][] {
-        if settings.rasterDpi <= 0 {
-            throw .Initialization(message: "The raster DPI must be greater than zero.", cause: none)
-        }
+        try checkResolution(settings.rasterDpi)
 
         let documentSettings = self.settings.copy()
         documentSettings.imageRasterDpi = settings.rasterDpi
@@ -285,10 +284,17 @@ extension DocumentSource {
     /// assert(pages.count == 1 && pages[0].hasPrefix("<svg ") && pages[0].contains("width=\"100\" height=\"50\""))
     /// ```
     public fn generateSvg() throws(DocumentError) -> String[] {
+        try checkResolution(settings.imageRasterDpi)
         let container = DocumentContainer()
         let canvas = SvgDocumentCanvas(images: container.images, fonts: container.fonts)
         try render(to: canvas, settings: settings, container: container, isPicture: true)
         return canvas.pages
+    }
+
+    private fn checkResolution(_ dpi: Int) throws(DocumentError) {
+        if dpi <= 0 {
+            throw .Initialization(message: "The raster DPI must be greater than zero.", cause: none)
+        }
     }
 
     // A page too large to draw, as an error naming the page (counted from

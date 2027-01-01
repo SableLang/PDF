@@ -431,3 +431,28 @@ fn randomAndDamagedBytesNeverTrap() {
         }
     }
 }
+
+@test
+fn withNoFilterTheParametersSayNothing() throws {
+    for parameters in [CosObject.Dictionary(CosDictionary()), .Array(CosArray()), .Dictionary(predictor(12, columns: 3)), .Array(CosArray([.Null]))] {
+        var stream = CosDictionary()
+        stream.set(.DecodeParms, parameters)
+        let chain = try FilterChain(dictionary: stream)
+        expect(chain.filters.isEmpty && (try chain.decode([1, 2])) == [1, 2])
+        stream.set(.Filter, .Array(CosArray()))
+        expect(try FilterChain(dictionary: stream).filters.isEmpty)
+    }
+}
+
+@test(arguments: [-1, 10])
+fn aCompressionLevelZlibHasNoneOfIsRefused(_ level: Int) throws {
+    let chain = try FilterChain([.Flate])
+    expectThrows(saying: FilterError.BadParameters("a compression level of \(level), not 0 to 9").description()) {
+        _ = try chain.encode([1, 2, 3], compressionLevel: level)
+    }
+
+    let writer = CosWriter(sink: MemoryStream(), options: CosWriteOptions(compressionLevel: level))
+    expectThrows(saying: "a compression level of \(level), not 0 to 9") {
+        _ = try writer.reserve()
+    }
+}

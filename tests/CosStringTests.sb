@@ -81,3 +81,12 @@ fn aYearOutsideFourDigitsIsClamped() {
     let late = OffsetDateTime.of(year: 12000, month: 1, day: 1, offset: .utc)!
     expect(CosString.date(late).bytes[0..<6].toArray() == "D:9999".utf8.toArray())
 }
+
+@test(arguments: ["þÿa", "ï»¿a", "þÿ"])
+fn aTextThatWouldBeginWithAMarkIsReadBack(_ text: String) {
+    let string = CosString.text(text)
+    expect(string.bytes[0] == 0xFE && string.bytes[1] == 0xFF && string.bytes[2] == 0)
+    expect(string.textValue == text)
+    // One of its letters alone is no mark.
+    expect(CosString.text("þa").bytes == [0xFE, 0x61])
+}

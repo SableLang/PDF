@@ -37,7 +37,9 @@ public struct CosString: Sendable, Equatable, Hashable {
     }
 
     /// A text string (7.9.2.2): PDFDocEncoding when every character has a
-    /// code in it, otherwise UTF-16BE after the byte order mark FE FF. The
+    /// code in it, otherwise UTF-16BE after the byte order mark FE FF; and
+    /// that too for a text whose codes would begin with a mark (`þÿ`, `ï»¿`)
+    /// and be read as what it is not. The
     /// UTF-8 form PDF 2.0 adds is never written: the files are PDF 1.7.
     ///
     /// ```sable
@@ -45,7 +47,7 @@ public struct CosString: Sendable, Equatable, Hashable {
     /// assert(CosString.text("😀").bytes == [0xFE, 0xFF, 0xD8, 0x3D, 0xDE, 0x00])
     /// ```
     public static fn text(_ value: String) -> CosString {
-        if let encoded = PdfDocEncoding.encode(value) {
+        if let encoded = PdfDocEncoding.encode(value), !encoded.starts(with: [0xFE, 0xFF]) && !encoded.starts(with: [0xEF, 0xBB, 0xBF]) {
             return CosString(bytes: encoded)
         }
 

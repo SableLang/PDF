@@ -4,6 +4,7 @@ import Pdf.Cos
 import Pdf.Interactive.{ EmbeddedFiles }
 import Pdf.Metadata.{ XmpPacket }
 import Pdf.Security.{ StandardSecurityHandler }
+import Sable.Collections.{ Set }
 import Sable.Crypto.{ Insecure }
 import Sable.IO
 
@@ -370,6 +371,7 @@ public final class DocumentOperation {
     /// Everything done, and the document's bytes (#3, row 50).
     public fn save() throws(DocumentOperationError) -> U8[] {
         var document = try assembled()
+        DocumentOperation.separatePages(of: &document)
         try PageLayers(layers: underlays).draw(on: &document)
         try PageLayers(layers: overlays).draw(on: &document)
         for attachment in attachments {
@@ -435,6 +437,53 @@ public final class DocumentOperation {
         }
 
         return PageAssembler(documents: documents, views: views, chosen: chosen).assembled()
+    }
+
+    // Each page of the tree made an object of its own, as it must be
+    // (7.7.3.2), where a file has one in its parent's `/Kids`: only so is it
+    // changed where it is.
+    static fn separatePages(of document: inout CosDocument) {
+        guard let root = document.trailer.get(.Root)?.referenceValue, var catalog = document.catalog, let tree = catalog.get(.Pages) else {
+            return
+        }
+
+        if document.pages.contains(where: { $0.reference == none }) {
+            var seen: Set<ObjectReference> = Set()
+            let node = separated(tree, parent: none, depth: 0, seen: &seen, in: &document)
+            if node != tree {
+                catalog.set(.Pages, node)
+                document.set(.Dictionary(catalog), at: root)
+            }
+        }
+    }
+
+    // A reference to the node, whose kids are references too; or what is no
+    // node, and what was reached already, as it is.
+    static fn separated(_ node: CosObject, parent: ObjectReference?, depth: Int, seen: inout Set<ObjectReference>, in document: inout CosDocument) -> CosObject {
+        guard depth <= 256, var dictionary = node.resolved(document).dictionaryValue else {
+            return node
+        }
+
+        if let known = node.referenceValue, !seen.insert(known) {
+            return node
+        }
+
+        let reference = node.referenceValue ?? document.add(node)
+        if let above = parent, node.referenceValue == none {
+            dictionary.set(CosName("Parent"), .Reference(above))
+        }
+
+        if dictionary.name(.Type, resolver: document) != .Page, let kids = dictionary.array(.Kids, resolver: document) {
+            var own = CosArray()
+            for kid in kids.elements {
+                own.append(separated(kid, parent: reference, depth: depth + 1, seen: &seen, in: &document))
+            }
+
+            dictionary.set(.Kids, .Array(own))
+        }
+
+        document.set(.Dictionary(dictionary), at: reference)
+        return .Reference(reference)
     }
 
     // A page must have resources, its own or inherited, empty where it needs

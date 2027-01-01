@@ -376,33 +376,60 @@ public final class RecordingCanvas: DrawingCanvas {
 
     public fn drawOverflowArea(_ rect: RectF) {
         let at = drawing()
+        // What is off the page needs no stripes, and may be far larger than it.
+        var seen = rect
+        if let back = layers[at].matrix.inverted() {
+            seen = rect.intersection(back.transform(RectF(x: 0, y: 0, width: width, height: height))) ?? .zero
+        }
+
         layers[at].recorder.pushClip(rect: rect)
-        layers[at].recorder.fill(RecordingCanvas.stripes(rect), with: .Solid(RecordingCanvas.overflowColor), rule: .NonZero)
+        layers[at].recorder.fill(RecordingCanvas.stripes(seen, from: rect), with: .Solid(RecordingCanvas.overflowColor), rule: .NonZero)
         layers[at].recorder.popClip()
     }
 
     /// Bands of `overflowStripe` across, as wide apart, running down and to
-    /// the right at 45 degrees, covering the rectangle (which clips them).
-    static fn stripes(_ rect: RectF) -> Path2D {
+    /// the right at 45 degrees, covering what is seen of the rectangle (which
+    /// clips them), each where it is in the whole of it. None where a side is
+    /// not finite; where there would be more than `mostStripes`, each is as
+    /// much wider as makes them so many.
+    package static fn stripes(_ seen: RectF, from rect: RectF) -> Path2D {
         var path = Path2D()
-        let across = RecordingCanvas.overflowStripe * 1.4142135
+        let top = F64(seen.minY)
+        let bottom = F64(seen.maxY)
+        let length = F64(seen.maxX) - F64(seen.minX) + bottom - top
+        if !(length > 0 && length.isFinite) {
+            return path
+        }
+
+        var across = F64(RecordingCanvas.overflowStripe) * 1.4142135
+        across = across.max(other: length / F64(2 * RecordingCanvas.mostStripes))
         let step = 2 * across
-        let top = rect.minY
-        let bottom = rect.maxY
-        // A band is where x − y lies between c and c + across.
-        var c = rect.minX - bottom - across
-        let last = rect.maxX - top
-        while c < last {
-            path.moveTo(PointF(x: c + top, y: top))
-            path.lineTo(PointF(x: c + across + top, y: top))
-            path.lineTo(PointF(x: c + across + bottom, y: bottom))
-            path.lineTo(PointF(x: c + bottom, y: bottom))
+        // A band is where x − y lies between c and c + across, the first of
+        // them at the whole's lower left corner.
+        let origin = F64(rect.minX) - F64(rect.maxY) - across
+        let start = F64(seen.minX) - bottom - across
+        let last = F64(seen.maxX) - top
+        // Past what an F64 is exact to, where it is matters to nobody.
+        let first = origin.abs() < 1e12 ? origin + ((start - origin) / step).rounded(.Down) * step : start
+        // Counted, since a sum may be too large for a step to change it.
+        for index in 0..<RecordingCanvas.mostStripes + 3 {
+            let c = first + F64(index) * step
+            if c >= last {
+                break
+            }
+
+            path.moveTo(PointF(x: F32(c + top), y: F32(top)))
+            path.lineTo(PointF(x: F32(c + across + top), y: F32(top)))
+            path.lineTo(PointF(x: F32(c + across + bottom), y: F32(bottom)))
+            path.lineTo(PointF(x: F32(c + bottom), y: F32(bottom)))
             path.close()
-            c += step
         }
 
         return path
     }
+
+    /// The most stripes drawn: more than a page of the largest size has.
+    package static let mostStripes: Int = 4096
 
     // ---- Clips --------------------------------------------------------------
 

@@ -26,7 +26,7 @@ import Sable.Math.Geometry
 /// let writer = ContentWriter()
 /// try! photo.draw(on: writer, named: CosName("I0"), in: RectF(x: 0, y: 0, width: 30, height: 40))
 /// let text = String.fromUtf8Lossy(try! writer.finish())
-/// assert(text == "q 0 1.3333334 -0.75 0 30 0 cm q 30 0 0 -40 0 40 cm/I0 Do Q\nQ")
+/// assert(text == "q 0 40 30 0 0 0 cm/I0 Do\nQ")
 /// ```
 @derive(Equatable, Debug)
 public struct EmbeddedImage: Sendable {
@@ -75,7 +75,7 @@ public struct EmbeddedImage: Sendable {
     /// canvas's y-down coordinates (#16): the unit square its samples fill
     /// (8.9.4, its first row at the top) scaled to the rectangle, turned
     /// and mirrored as its orientation says. This is what `draw` writes
-    /// with `cm`, as one matrix or as two.
+    /// with `cm`.
     ///
     /// ```sable
     /// let image = EmbeddedImage(reference: ObjectReference(number: 1), width: 4, height: 2)
@@ -91,10 +91,9 @@ public struct EmbeddedImage: Sendable {
         return unit * EmbeddedImage.turn(orientation) * EmbeddedImage.frame(rect)
     }
 
-    /// The image painted into the rectangle by `ContentWriter.image`, under
-    /// the name the caller's resources give `resource`: `q`, the matrix,
-    /// `Do`, `Q`. A turned or mirrored image is drawn inside a `q` with the
-    /// orientation about the rectangle concatenated first. An empty or
+    /// The image painted into the rectangle, under
+    /// the name the caller's resources give `resource`: `q`, the matrix
+    /// (`placement(in:)`), `Do`, `Q`. An empty or
     /// non-finite rectangle draws nothing. One with a soft mask makes the
     /// content one that uses transparency (`ContentWriter.usesTransparency`).
     public fn draw(on writer: ContentWriter, named name: CosName, in rect: RectF, alpha: F32 = 1) throws(ContentError) {
@@ -111,13 +110,9 @@ public struct EmbeddedImage: Sendable {
             return
         }
 
-        // The orientation in the rectangle's own coordinates: from the
-        // canvas to (s, t), turned, and back.
-        let frame = EmbeddedImage.frame(rect)
-        let back = Matrix3x2(1 / rect.width, 0, 0, 1 / rect.height, -rect.x / rect.width, -rect.y / rect.height)
         try writer.save()
-        try writer.concat(back * EmbeddedImage.turn(orientation) * frame)
-        try writer.image(name, in: rect, alpha: alpha)
+        try writer.concat(placement(in: rect))
+        try writer.xobject(name, alpha: alpha)
         try writer.restore()
     }
 

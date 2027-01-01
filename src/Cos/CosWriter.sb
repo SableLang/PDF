@@ -282,7 +282,8 @@ public final class CosWriter<W: Writer> {
     /// The objects still held in an object stream written, then the
     /// cross-reference section, and the sink flushed. Every reserved number
     /// must have been written (`CosError.UnwrittenObject` names the first
-    /// that was not).
+    /// that was not), and so must the objects the trailer names. Nothing is
+    /// written where one was not.
     ///
     /// The section is the table (7.5.4) and the trailer (7.5.5), or a
     /// cross-reference stream (7.5.8) whose dictionary is the trailer, as
@@ -300,6 +301,24 @@ public final class CosWriter<W: Writer> {
     public fn finish(root: ObjectReference, info: ObjectReference?, encrypt: ObjectReference? = none) throws(CosError) {
         try usable()
         try start()
+        // All checked before anything is written, so that what is missing may
+        // be written and the file finished then. The object stream's own
+        // number is written here.
+        for index in 0..<entries.count {
+            if entries[index] == none && index + 1 != packer.number {
+                throw .UnwrittenObject(number: index + 1)
+            }
+        }
+
+        try checkWritten(root, "the document catalog")
+        if let reference = info {
+            try checkWritten(reference, "the information dictionary")
+        }
+
+        if let reference = encrypt {
+            try checkWritten(reference, "the encryption dictionary")
+        }
+
         var encryption = encrypt
         if let security = options.security {
             if encryption != none {
@@ -315,20 +334,7 @@ public final class CosWriter<W: Writer> {
             try flushObjectStream()
         }
 
-        var i = 0
-        while i < entries.count {
-            if entries[i] == none {
-                throw .UnwrittenObject(number: i + 1)
-            }
-
-            i += 1
-        }
-
         if let encrypt = encryption {
-            if encrypt.number < 1 || encrypt.number > entries.count || encrypt.generation != 0 {
-                throw .Invalid(what: "the encryption dictionary, object \(encrypt.number) \(encrypt.generation), was not written")
-            }
-
             if case .Some(.Compressed(_, _)) = entries[encrypt.number - 1] {
                 throw .Invalid(what: "the encryption dictionary, object \(encrypt.number), is in an object stream")
             }
@@ -344,6 +350,13 @@ public final class CosWriter<W: Writer> {
         finished = true
     }
 
+    // Throws where the trailer would name an object that is not in the file.
+    fn checkWritten(_ reference: ObjectReference, _ what: String) throws(CosError) {
+        if reference.number < 1 || reference.number > entries.count || reference.generation != 0 || reference.number == packer.number {
+            throw .Invalid(what: "\(what), object \(reference.number) \(reference.generation), was not written")
+        }
+    }
+
     // One subsection from 0; each entry 20 bytes, its end of line CR LF
     // (7.5.4). Entry 0 heads the (empty) list of free objects. Then the
     // trailer, `startxref` and `%%EOF`.
@@ -353,13 +366,7 @@ public final class CosWriter<W: Writer> {
         xref.append(utf8: "xref\n0 \(entries.count + 1)\n")
         xref.append(utf8: CrossReferenceEntry.Free(next: 0, generation: 65535).tableLine!)
         for entry in entries {
-            // Only a cross-reference stream can list a packed object, and
-            // the options refuse object streams without one.
-            guard let line = entry!.tableLine else {
-                throw .Invalid(what: "a cross-reference table cannot list an object in an object stream")
-            }
-
-            xref.append(utf8: line)
+            xref.append(utf8: try entry!.writtenLine())
         }
 
         try emit(xref)
@@ -460,9 +467,7 @@ public final class CosWriter<W: Writer> {
     // The object with every string encrypted by the handler, to the depth
     // the encoder allows.
     static fn encrypted(_ object: CosObject, _ cipher: any SecurityHandler, _ filter: CosName, depth: Int) throws(CosError) -> CosObject {
-        if depth > 1000 {
-            throw .Invalid(what: "an object nests deeper than 1000 arrays and dictionaries")
-        }
+        try CosEncoder.checkDepth(depth)
 
         match object {
             case .String(let string) => {
@@ -603,6 +608,10 @@ public final class CosWriter<W: Writer> {
 
         if finished {
             throw .Invalid(what: "the file is finished")
+        }
+
+        if options.compressionLevel < 0 || options.compressionLevel > 9 {
+            throw .Invalid(what: "a compression level of \(options.compressionLevel), not 0 to 9")
         }
     }
 

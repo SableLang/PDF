@@ -541,3 +541,18 @@ fn theResizedImagesKeptAreNoMoreThanTheyMayBe() {
     // The logo is there yet: no more is kept for it, and fewer than twenty.
     expect(back.resizedBytes == logo + 16 * 4_000_000, "\(back.resizedBytes)")
 }
+
+@test
+fn aResolutionPastAnyImageIsTooLarge() {
+    let page = RecordingCanvas(width: 10, height: 10).snapshot()
+    for dpi in [F32(1e20), 3e38] {
+        do {
+            _ = try RasterBackEnd().render(page, size: SizeF(width: 10, height: 10), dpi: dpi)
+            expect(false, "\(dpi)")
+        } catch {
+            if case .TooLarge(_, _) = error { } else {
+                expect(false, "\(error)")
+            }
+        }
+    }
+}
