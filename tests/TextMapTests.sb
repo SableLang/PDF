@@ -25,3 +25,34 @@ fn leavesOutWhatIsNoMapping() {
     let map = TextMap("<41> <0061>\n1 beginbfchar\n<41>\nnonsense\n<> <0061>\n<010203> <0061>\nendbfchar\n1 beginbfrange\n<41> <42> <>\n<43> <42> <0061>\nendbfrange\n")
     expect(map.text(of: [0x41, 0x42, 0x43]) == "")
 }
+
+// White space parts the entries and means nothing else (#224).
+@test
+fn theLinesMeanNothing() {
+    let lines = ["1 begincodespacerange", "<00> <FF>", "endcodespacerange", "2 beginbfchar", "<41> <0061>", "<42> <0062>", "endbfchar", "1 beginbfrange", "<43> <44> <0063>", "endbfrange"]
+    let crlf = "\r\n"
+    for text in [lines.joined(separator: "\n"), lines.joined(separator: crlf), lines.joined(separator: "\r"), lines.joined(separator: " \n "), lines.joined(separator: " "), lines.joined(separator: "\n").replacing("<0061>\n", with: "<0061> "), lines.joined(separator: "").replacing("begincodespacerange", with: " begincodespacerange").replacing("beginbf", with: " beginbf")] {
+        expect(TextMap(text).text(of: [0x41, 0x42, 0x43, 0x44]) == "abcd", "\(text:?)")
+    }
+}
+
+@test
+fn aRangeMayListItsTexts() {
+    let map = TextMap("begincodespacerange <00> <FF> endcodespacerange /Name (a \\) <41> (b)) def % <41> <0078>\n<< /A <42> >> beginbfrange <41> <43> [<0061> <00620062>] <44> <44> [<0064> <0065>] endbfrange")
+    expect(map.text(of: [0x41, 0x42, 0x43, 0x44, 0x45]) == "abbd")
+}
+
+@test
+fn theLaterEntryCounts() {
+    let map = TextMap("begincodespacerange <00> <FF> endcodespacerange beginbfrange <41> <46> <0061> <43> <44> <0078> endbfrange beginbfchar <44> <0021> endbfchar")
+    expect(map.text(of: [0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47]) == "abx!ef")
+}
+
+// The work is that of the map's bytes and not of the codes its ranges name:
+// here 1.3 billion (#225).
+@test
+fn manyFullRangesAreReadAtOnce() {
+    let map = TextMap("begincodespacerange <0000> <FFFF> endcodespacerange beginbfrange " + "<0000> <FFFF> <0000>\n".repeated(20_000) + "endbfrange")
+    expect(map.entries.count == 20_000 && map.stretches.count == 2)
+    expect(map.text(of: [0, 0x41, 0x26, 0x3A]) == "A☺")
+}

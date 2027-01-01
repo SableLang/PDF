@@ -1,0 +1,17 @@
+module PageTextFontTests
+
+// PageTextFont: codes of one byte and of two, and their widths.
+
+import Sable.Testing
+import Pdf.Testing
+
+@test
+fn codesAreOfOneByteOrOfTwo() {
+    var font = PageTextFont()
+    expect(font.codes([1, 2, 3]) == [1, 2, 3] && font.width(of: 1) == 0)
+    font.isComposite = true
+    font.widths = [0x0102: 250]
+    font.defaultWidth = 700
+    expect(font.codes([1, 2, 3]) == [0x0102] && font.codes([]).isEmpty)
+    expect(font.width(of: 0x0102) == 250 && font.width(of: 3) == 700)
+}

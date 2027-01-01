@@ -6,7 +6,7 @@ import Sable.Math
 public struct OrderItem {
     public let name: String
 
-    /// What one costs.
+    /// What one costs, in fractions of a cent where it has to be.
     public let price: Decimal
     public let quantity: Int
 
@@ -16,6 +16,7 @@ public struct OrderItem {
         self.quantity = quantity
     }
 
-    /// What all of them cost.
-    public var total: Decimal => price * Decimal(quantity)
+    /// What all of them cost, in whole cents: what is written on the line is
+    /// what the invoice's total adds up (EN 16931's BR-CO-10).
+    public var total: Decimal => (price * Decimal(quantity)).quantized(scale: 2, .ToNearestOrAwayFromZero)
 }

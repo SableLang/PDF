@@ -173,24 +173,25 @@ package struct DocumentGenerator {
     /// `endDocument()`. Each part's sections are its own
     /// (`PageContext.setDocumentId`).
     ///
-    /// With `continuousPageNumbers` the parts share one page context and are
-    /// numbered 1 to N over the whole; otherwise each has its own, numbered
-    /// from 1 with its own total (the default). Answers the page context of
-    /// each part, in order: the same one for every part when they are numbered
-    /// continuously.
+    /// `numbering` has a number for each part: parts next to each other with
+    /// the same one share one page context and are numbered 1 to N over all of
+    /// them; otherwise each has its own, numbered from 1 with its own total,
+    /// as all have where nothing is given. Answers the page context of each
+    /// part, in order: the same one for parts that are numbered on.
     ///
     /// ```sable
     /// let parts: Element[] = [Container.detached(), Container.detached()]
-    /// let contexts = try! DocumentGenerator.renderMergedDocument(parts, to: DiscardDocumentCanvas(), continuousPageNumbers: true)
+    /// let contexts = try! DocumentGenerator.renderMergedDocument(parts, to: DiscardDocumentCanvas(), numbering: [1, 1])
     /// assert(contexts[0] === contexts[1] && contexts[0].documentLength == 2)
     /// ```
-    package static fn renderMergedDocument(_ parts: Element[], to canvas: any DocumentCanvas, options: GenerationOptions = GenerationOptions(), continuousPageNumbers: Bool = false) throws(DocumentError) -> PageContext[] {
+    package static fn renderMergedDocument(_ parts: Element[], to canvas: any DocumentCanvas, options: GenerationOptions = GenerationOptions(), numbering: Int[] = []) throws(DocumentError) -> PageContext[] {
+        precondition(numbering.isEmpty || numbering.count == parts.count, "\(numbering.count) numbers for \(parts.count) parts")
         var roots: Element[] = []
         var contexts: PageContext[] = []
-        let shared = PageContext()
-        for part in parts {
-            roots.append(configureContent(part, options: options))
-            contexts.append(continuousPageNumbers ? shared : PageContext())
+        for index in 0..<parts.count {
+            roots.append(configureContent(parts[index], options: options))
+            let goesOn = index > 0 && !numbering.isEmpty && numbering[index] == numbering[index - 1]
+            contexts.append(goesOn ? contexts[index - 1] : PageContext())
         }
 
         let tree = semanticTree(options)

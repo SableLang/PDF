@@ -1,41 +1,36 @@
 module Pdf.Testing
 
 import Pdf.Cos
-import Sable.Collections
+import Sable.Text
 
 /// What the codes of a font stand for, read from its `/ToUnicode` CMap
-/// (ISO 32000-2 9.10.3): single codes and ranges, as `ToUnicodeCMap` and
-/// most writers have them, a line each.
+/// (ISO 32000-2 9.10.3): single codes and ranges, however the map is laid out
+/// in lines. Of two entries for a code the later one counts.
+///
+/// A range is kept as it is and not as its codes: a line of a few bytes may
+/// name 65,536 of them.
 ///
 /// ```sable
-/// let map = TextMap("1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n1 beginbfchar\n<0001> <00660069>\nendbfchar\n")
+/// let map = TextMap("1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfchar <0001> <00660069> endbfchar")
 /// assert(map.text(of: [0, 1, 0, 2]) == "fi")
 /// ```
 public struct TextMap {
-    var texts: [Int: String] = [:]
-    var codeLength = 1
+    // Codes from `first` up to the next stretch's, and the entry they are of;
+    // in order, none for codes with no text.
+    package private(set) var stretches: (first: Int, entry: Int?)[] = []
+    package private(set) var entries: TextMapEntry[] = []
+
+    /// How many bytes a code has: 1 or 2.
+    package private(set) var codeLength = 1
 
     /// The map a CMap file's text describes; what is not understood is left
     /// out.
     public init(_ cmap: String) {
-        var section = ""
-        for line in cmap.split(separator: '\n') {
-            if line.hasSuffix("begincodespacerange") || line.hasSuffix("beginbfchar") || line.hasSuffix("beginbfrange") {
-                section = line.hasSuffix("char") ? "char" : line.hasSuffix("bfrange") ? "range" : "codes"
-                continue
-            }
-
-            if line.hasPrefix("end") {
-                section = ""
-                continue
-            }
-
-            if section.isEmpty {
-                continue
-            }
-
-            read(TextMap.strings(line), in: section)
-        }
+        var reader = TextMapReader(cmap.utf8.toArray())
+        reader.read()
+        codeLength = reader.codeLength
+        entries = reader.entries
+        stretches = TextMap.stretches(entries)
     }
 
     /// The text the bytes of a string shown in the font stand for, a code
@@ -44,59 +39,230 @@ public struct TextMap {
         var text = ""
         var at = 0
         while at + codeLength <= bytes.count {
-            text += texts[TextMap.number(bytes[at..<at + codeLength].toArray())] ?? ""
+            let code = codeLength == 1 ? Int(bytes[at]) : Int(bytes[at]) << 8 | Int(bytes[at + 1])
+            if let entry = entry(of: code) {
+                text += entries[entry].text(of: code)
+            }
+
             at += codeLength
         }
 
         return text
     }
 
-    mutating fn read(_ values: U8[][], in section: String) {
-        guard values.count >= 2 && values[0].count <= 2 && !values[0].isEmpty else {
-            return
+    fn entry(of code: Int) -> Int? {
+        var low = 0
+        var high = stretches.count
+        while low < high {
+            let middle = (low + high) / 2
+            if stretches[middle].first <= code {
+                low = middle + 1
+            } else {
+                high = middle
+            }
         }
 
-        let first = TextMap.number(values[0])
-        if section == "codes" {
-            codeLength = values[0].count
-        } else if section == "char" {
-            texts[first] = TextMap.utf16(values[1])
-        } else if values.count >= 3 && values[2].count >= 2 {
-            let last = TextMap.number(values[1]).min(0xFFFF)
-            var code = first
-            while code <= last {
-                var value = values[2]
-                let unit = Int(value[value.count - 2]) * 256 + Int(value[value.count - 1]) + code - first
-                value[value.count - 2] = U8((unit >> 8) & 0xFF)
-                value[value.count - 1] = U8(unit & 0xFF)
-                texts[code] = TextMap.utf16(value)
-                code += 1
+        return low == 0 ? none : stretches[low - 1].entry
+    }
+
+    // The codes parted where an entry begins or ends, each part given to the
+    // last entry that has it.
+    static fn stretches(_ entries: TextMapEntry[]) -> (first: Int, entry: Int?)[] {
+        var edges: Int[] = []
+        for entry in entries {
+            edges.append(entry.first)
+            edges.append(entry.last + 1)
+        }
+
+        edges.sort()
+        var firsts: Int[] = []
+        for edge in edges {
+            if firsts.last != edge {
+                firsts.append(edge)
+            }
+        }
+
+        fn place(_ code: Int) -> Int {
+            var low = 0
+            var high = firsts.count
+            while low < high {
+                let middle = (low + high) / 2
+                if firsts[middle] < code {
+                    low = middle + 1
+                } else {
+                    high = middle
+                }
+            }
+
+            return low
+        }
+
+        // From the last entry to the first, each takes what is left; `next`
+        // leads past what is taken.
+        var owners = Int?[](repeating: none, count: firsts.count)
+        var next = (0..<firsts.count + 1).toArray()
+        for index in (0..<entries.count).reversed() {
+            let end = place(entries[index].last + 1)
+            var at = place(entries[index].first)
+            while true {
+                // To the first that is free, and what was passed points at it.
+                var free = at
+                while next[free] != free {
+                    next[free] = next[next[free]]
+                    free = next[free]
+                }
+
+                if free >= end {
+                    break
+                }
+
+                owners[free] = index
+                next[free] = free + 1
+                at = free + 1
+            }
+        }
+
+        var found: (first: Int, entry: Int?)[] = []
+        for index in 0..<firsts.count {
+            found.append((first: firsts[index], entry: owners[index]))
+        }
+
+        return found
+    }
+}
+
+// Codes one after another, and the text of the first in UTF-16; its last unit
+// goes up with the code.
+package struct TextMapEntry {
+    let first: Int
+    let last: Int
+    let units: U8[]
+
+    fn text(of code: Int) -> String {
+        var bytes: U8[] = [0xFE, 0xFF]
+        bytes.append(contentsOf: units)
+        if code > first {
+            let unit = Int(bytes[bytes.count - 2]) * 256 + Int(bytes[bytes.count - 1]) + code - first
+            bytes[bytes.count - 2] = U8((unit >> 8) & 0xFF)
+            bytes[bytes.count - 1] = U8(unit & 0xFF)
+        }
+
+        return CosString(bytes: bytes).textValue
+    }
+}
+
+// Reads a CMap by its tokens, as PostScript has them: white space parts them
+// and has no other meaning.
+struct TextMapReader {
+    let bytes: U8[]
+    var at = 0
+    var entries: TextMapEntry[] = []
+    var codeLength = 1
+
+    // The section, by the word that began it, and the strings of its entry
+    // read so far; in a list, how many of its strings were.
+    var section = ""
+    var values: U8[][] = []
+    var listed: Int? = none
+
+    init(_ bytes: U8[]) {
+        self.bytes = bytes
+    }
+
+    mutating fn read() {
+        while at < bytes.count {
+            let byte = bytes[at]
+            at += 1
+            switch byte {
+                case 0x3C:
+                    if at < bytes.count && bytes[at] == 0x3C {
+                        at += 1
+                        values = []
+                    } else {
+                        take(string())
+                    }
+                case 0x5B:
+                    listed = section == "beginbfrange" && values.count == 2 ? 0 : none
+                case 0x5D:
+                    listed = none
+                    values = []
+                case 0x28:
+                    skipText()
+                case 0x25:
+                    while at < bytes.count && bytes[at] != 0x0A && bytes[at] != 0x0D {
+                        at += 1
+                    }
+                default:
+                    if TextMapReader.isRegular(byte) {
+                        word()
+                    }
             }
         }
     }
 
-    // The hexadecimal strings of a line, each its bytes.
-    static fn strings(_ line: String) -> U8[][] {
-        var all: U8[][] = []
-        var bytes: U8[] = []
+    static fn isRegular(_ byte: U8) -> Bool {
+        return match byte {
+            case 0x3C, 0x3E, 0x5B, 0x5D, 0x28, 0x29, 0x25 => false
+            default                                       => byte > 0x20
+        }
+    }
+
+    // A word: what begins or ends a section does, and any other parts the
+    // strings before it from those after.
+    mutating fn word() {
+        let start = at - 1
+        while at < bytes.count && TextMapReader.isRegular(bytes[at]) {
+            at += 1
+        }
+
+        values = []
+        listed = none
+        let word = String.fromUtf8Lossy(bytes[start..<at])
+        if word.hasPrefix("begin") {
+            section = word
+        } else if word.hasPrefix("end") {
+            section = ""
+        }
+    }
+
+    // A hexadecimal string, its bytes; what is no digit is passed over.
+    mutating fn string() -> U8[] {
+        var found: U8[] = []
         var high: U8? = none
-        for byte in line.utf8 {
-            if byte == 0x3C {
-                bytes = []
-                high = none
-            } else if byte == 0x3E {
-                all.append(bytes)
-            } else if let digit = digit(byte) {
+        while at < bytes.count && bytes[at] != 0x3E {
+            if let digit = TextMapReader.digit(bytes[at]) {
                 if let first = high {
-                    bytes.append(first * 16 + digit)
+                    found.append(first * 16 + digit)
                     high = none
                 } else {
                     high = digit
                 }
             }
+
+            at += 1
         }
 
-        return all
+        at += 1
+        // A digit alone is followed by a 0 (7.3.4.3).
+        if let last = high {
+            found.append(last * 16)
+        }
+
+        return found
+    }
+
+    mutating fn skipText() {
+        var depth = 1
+        while at < bytes.count && depth > 0 {
+            switch bytes[at] {
+                case 0x5C: at += 1
+                case 0x28: depth += 1
+                case 0x29: depth -= 1
+                default: break
+            }
+
+            at += 1
+        }
     }
 
     static fn digit(_ byte: U8) -> U8? {
@@ -109,18 +275,48 @@ public struct TextMap {
         return letter >= 0x61 && letter <= 0x66 ? letter - 0x57 : none
     }
 
-    static fn utf16(_ units: U8[]) -> String {
-        var bytes: U8[] = [0xFE, 0xFF]
-        bytes.append(contentsOf: units)
-        return CosString(bytes: bytes).textValue
+    // A code of one byte or two.
+    static fn code(_ bytes: U8[]) -> Int? {
+        return match bytes.count {
+            case 1  => Int(bytes[0])
+            case 2  => Int(bytes[0]) << 8 | Int(bytes[1])
+            default => none
+        }
     }
 
-    static fn number(_ bytes: U8[]) -> Int {
-        var value = 0
-        for byte in bytes {
-            value = value * 256 + Int(byte)
+    mutating fn take(_ string: U8[]) {
+        // A list has the text of each code of the range.
+        if let index = listed {
+            if let first = TextMapReader.code(values[0]), let last = TextMapReader.code(values[1]), first + index <= last {
+                entries.append(TextMapEntry(first: first + index, last: first + index, units: string))
+            }
+
+            listed = index + 1
+            return
         }
 
-        return value
+        values.append(string)
+        if values.count < (section == "beginbfrange" ? 3 : 2) {
+            return
+        }
+
+        let given = values
+        values = []
+        guard let first = TextMapReader.code(given[0]) else {
+            return
+        }
+
+        switch section {
+            case "begincodespacerange":
+                codeLength = given[0].count
+            case "beginbfchar":
+                entries.append(TextMapEntry(first: first, last: first, units: given[1]))
+            case "beginbfrange":
+                if let last = TextMapReader.code(given[1]), last >= first && given[2].count >= 2 {
+                    entries.append(TextMapEntry(first: first, last: last, units: given[2]))
+                }
+            default:
+                break
+        }
     }
 }

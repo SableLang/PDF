@@ -1,0 +1,46 @@
+module Pdf.Testing
+
+/// What reading a page's text needs of a font.
+///
+/// ```sable
+/// var font = PageTextFont()
+/// font.isComposite = true
+/// font.widths = [1: 500]
+/// font.defaultWidth = 1000
+/// assert(font.codes([0, 1, 0, 2]) == [1, 2] && font.width(of: 1) == 500 && font.width(of: 2) == 1000)
+/// ```
+package struct PageTextFont {
+    /// What its codes stand for, where it says so.
+    package var map: TextMap? = none
+
+    /// Whether its codes are of two bytes, each a CID, as those of the
+    /// composite fonts written here are; else of one.
+    package var isComposite = false
+
+    /// The widths of the CIDs, in thousandths of an em (ISO 32000-2 9.7.4.3).
+    package var widths: [Int: F64] = [:]
+
+    /// The width of one that `widths` does not name.
+    package var defaultWidth: F64 = 0
+
+    package init() { }
+
+    /// The codes of a string shown in it; half of one at the end is none.
+    package fn codes(_ bytes: U8[]) -> Int[] {
+        if !isComposite {
+            return bytes.map { Int($0) }
+        }
+
+        var found: Int[] = []
+        var at = 0
+        while at + 1 < bytes.count {
+            found.append(Int(bytes[at]) << 8 | Int(bytes[at + 1]))
+            at += 2
+        }
+
+        return found
+    }
+
+    /// The width of the code, in thousandths of an em.
+    package fn width(of code: Int) -> F64 => widths[code] ?? defaultWidth
+}

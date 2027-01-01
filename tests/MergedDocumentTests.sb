@@ -9,6 +9,8 @@ import Pdf
 import Pdf.Cos
 import Pdf.Interactive
 import Pdf.Layout
+import Pdf.Testing
+import Pdf.Text
 import Sable.Text
 
 // Records the page number and total it is drawn on, in the second pass.
@@ -128,4 +130,49 @@ fn aLinkLeadsToTheSectionOfItsOwnPart(_ isContinuous: Bool) throws {
         let goal = destinations.value(of: name)?.resolved(file).arrayValue
         expect(goal?[0].referenceValue == pages[to].reference, "page \(from) by \(name)")
     }
+}
+
+// A document of one's own over a merged one.
+struct Wrapped: DocumentSource {
+    let inner: MergedDocument
+
+    fn compose(_ document: DocumentContainer) {
+        inner.compose(document)
+    }
+}
+
+fn numbered(_ document: some DocumentSource) -> String[] {
+    return PdfInspector(bytes: try! document.generatePdf()).pages.map { $0.text }
+}
+
+// "current of total", on a page of its own size.
+fn counting() -> Document => .create { container in
+    container.page { page in
+        page.size(PageSizes.a6)
+        page.content().text { text in
+            text.currentPageNumber()
+            text.span(" of ")
+            text.totalPages()
+        }
+    }
+}
+
+// #209.
+@test
+fn aMergedDocumentMayBeMerged() {
+    let inner = Document.merge(counting(), counting())
+    let merged = Document.merge(inner, counting())
+    let sizes = PdfInspector(bytes: try! merged.generatePdf()).pages.map { $0.width }
+    expect(sizes.count == 3 && sizes.allSatisfy { ($0 - 298).abs() < 1 }, "\(sizes)")
+    expect(numbered(merged) == ["1 of 1\n", "1 of 1\n", "1 of 1\n"])
+    inner.useContinuousPageNumbers()
+    expect(numbered(merged) == ["1 of 2\n", "2 of 2\n", "1 of 1\n"])
+    expect(numbered(merged.useContinuousPageNumbers()) == ["1 of 3\n", "2 of 3\n", "3 of 3\n"])
+}
+
+// #212.
+@test
+fn aDocumentThatComposesAMergedOneHasItsParts() {
+    expect(numbered(Wrapped(inner: Document.merge(counting(), counting()))) == ["1 of 1\n", "1 of 1\n"])
+    expect(numbered(Wrapped(inner: Document.merge(counting(), counting()).useContinuousPageNumbers())) == ["1 of 2\n", "2 of 2\n"])
 }

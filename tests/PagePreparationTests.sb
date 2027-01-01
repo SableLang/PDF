@@ -1,0 +1,32 @@
+module PagePreparationTests
+
+// PagePreparation: what a page inherits, and the compose errors.
+
+import Sable.Testing
+import Pdf
+import Pdf.Layout
+import Pdf.Text
+
+@test
+fn aPageGetsItsDirectionAndTheDocuments() {
+    let settings = DocumentSettings()
+    settings.contentDirection = .RightToLeft
+    let pages = (0..<2).map { _ in Container.detached() }
+    let rows = pages.map { page in
+        page.row { row in
+            _ = row.fixedItem(10)
+        }
+
+        return page.child as! Row
+    }
+
+    try! PagePreparation(settings: settings).prepare([(content: pages[0], direction: none), (content: pages[1], direction: .LeftToRight)], errors: ComposeErrors())
+    expect(rows[0].contentDirection == .RightToLeft && rows[1].contentDirection == .LeftToRight)
+}
+
+@test
+fn aComposeErrorIsThrown() {
+    let errors = ComposeErrors()
+    errors.record("two children")
+    expectThrows(saying: "two children") { try PagePreparation(settings: DocumentSettings()).prepare([], errors: errors) }
+}

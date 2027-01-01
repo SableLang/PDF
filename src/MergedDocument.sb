@@ -10,6 +10,11 @@ module Pdf
 /// them across the whole. The merged document's metadata and settings are
 /// its own: the parts' are not read.
 ///
+/// A part may be a merged document: its parts are then parts of this one. They
+/// are numbered as it says, unless this one numbers its pages across the
+/// whole, which counts for all of them: merging a document of two pages with
+/// continuous numbers and one of a page gives "1 of 2", "2 of 2" and "1 of 1".
+///
 /// ```sable
 /// import Sable.Text
 ///
@@ -96,9 +101,6 @@ public final class MergedDocument: DocumentSource {
     /// Composes every part into the container, in order, each as a part
     /// of its own.
     public fn compose(_ document: DocumentContainer) {
-        for part in documents {
-            document.beginPart()
-            part.compose(document)
-        }
+        document.merge(documents, continuous: continuousPageNumbers)
     }
 }

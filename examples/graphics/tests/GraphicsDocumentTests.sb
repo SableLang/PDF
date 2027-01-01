@@ -25,7 +25,7 @@ fn drawsABarForEachOfASymbols() {
 
 @test
 fn drawsBoth() throws {
-    let document = GraphicsDocument(code: "PDF-1")
+    let document = try GraphicsDocument(code: "PDF-1")
     let bytes = try document.generatePdf()
     let inspector = PdfInspector(bytes: bytes)
     expect(inspector.pageCount == 1 && inspector.page(0).text.contains("PDF-1"))
@@ -44,5 +44,12 @@ fn passesQpdf() throws {
 // again.
 @test
 fn looksAsItDid() throws {
-    try VisualTest.verifyPages(GraphicsDocument(code: "PDF-1"), named: "graphics", rasterDpi: 72)
+    try VisualTest.verifyPages(try GraphicsDocument(code: "PDF-1"), named: "graphics", rasterDpi: 72)
+}
+
+@test
+fn aCodeWithoutABarcodeIsRefused() {
+    for code in ["é", "", "Müller-1"] {
+        expectThrows(saying: "'\(code)' has no barcode: a code is one or more printable ASCII characters.") { _ = try GraphicsDocument(code: code) }
+    }
 }

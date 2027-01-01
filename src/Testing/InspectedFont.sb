@@ -22,16 +22,21 @@ public struct InspectedFont: Sendable {
     /// The width `/W` gives each CID (9.7.4.3), in thousandths of an em.
     public let widths: [Int: F64]
 
+    /// The width of a CID `widths` does not name, `/DW`: 1000 where the file
+    /// says none (9.7.4.3), and 0 for a font that is not composite.
+    public let defaultWidth: F64
+
     /// How many glyphs the font's program has: those its `maxp` table counts,
     /// or a Type 3 font's procedures; none where neither says.
     public let glyphCount: Int?
 
     /// A font of these parts.
-    public init(baseFont: String, subtype: String, isEmbedded: Bool, widths: [Int: F64] = [:], glyphCount: Int? = none) {
+    public init(baseFont: String, subtype: String, isEmbedded: Bool, widths: [Int: F64] = [:], defaultWidth: F64 = 0, glyphCount: Int? = none) {
         self.baseFont = baseFont
         self.subtype = subtype
         self.isEmbedded = isEmbedded
         self.widths = widths
+        self.defaultWidth = defaultWidth
         self.glyphCount = glyphCount
     }
 

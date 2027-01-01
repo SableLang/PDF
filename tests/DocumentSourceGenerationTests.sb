@@ -279,6 +279,8 @@ fn thePreviewIsWrittenAndOpenedAndOldOnesAreTakenAway() {
     expect(path.hasPrefix(place) && path.contains(TemporaryStorage.previewPrefix) && path.hasSuffix(".pdf"))
     expect(try! File.readBytes(path) == try! document.generatePdf())
     expect(!File.exists(old) && File.exists(kept))
+    let metadata = try! File.metadata(path)
+    expect(metadata.uid == none || metadata.permissions.mode == 0o600)
     try! directory.remove()
 }
 
@@ -518,4 +520,59 @@ fn jpeg(_ bytes: U8[:]) throws(ImageError) -> Image<Rgba8> {
 
 fn webp(_ bytes: U8[:]) throws(ImageError) -> Image<Rgba8> {
     return try WebP.decode(bytes)
+}
+
+// WebP has fewer pixels a side than an image may have (#213).
+@test
+fn aPageTooLargeForWebPIsADrawingError() {
+    fn generate(_ width: F32, _ format: Pdf.ImageFormat) -> String {
+        let document = Document.create { container in
+            container.page { page in page.size(width, 3) }
+        }
+
+        do {
+            _ = try document.generateImages(settings: imageSettings(format, dpi: 144))
+            return ""
+        } catch {
+            return error.description()
+        }
+    }
+
+    expect(generate(8_192, .Webp) == "" && generate(8_192.5, .Png) == "")
+    expect(generate(8_192.5, .Webp) == "Page 1 would be an image of 16385 by 6 pixels at 144 DPI, larger than an image may be.")
+}
+
+// Nothing can be made in a folder that is not to be written to, so the file
+// fails; were it emptied first it would not (#210).
+@test
+fn aFileThatCannotBeReplacedStaysAsItWas() throws {
+    let directory = try Temp.directory()
+    let path = directory.path.appending("old.pdf")
+    try File.writeBytes(path, [1, 2, 3])
+    try File.setPermissions(directory.path, FilePermissions(mode: 0o500))
+    let isHeld = (try? Temp.file(in: directory.path)) == none
+    let document = Document.create { container in
+        container.page { page in page.size(10, 10) }
+    }
+
+    var failures = 0
+    if isHeld {
+        do {
+            try document.generatePdf(to: path)
+        } catch {
+            failures += 1
+        }
+
+        do {
+            try document.generateImages(path: { _ in "\(path)" }, settings: imageSettings())
+        } catch {
+            failures += 1
+        }
+    }
+
+    let kept = try File.readBytes(path)
+    try File.setPermissions(directory.path, FilePermissions(mode: 0o700))
+    try directory.remove()
+    try skip(if: !isHeld, "this user may write to any folder")
+    expect(failures == 2 && kept == [1, 2, 3])
 }

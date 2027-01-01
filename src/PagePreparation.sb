@@ -1,0 +1,49 @@
+module Pdf
+
+import Pdf.Canvas.{ DocumentImages, FontTable }
+import Pdf.Layout
+import Pdf.Text.{ DefaultTextStyle, DocumentFonts }
+
+/// What is done to a document's content before it is laid out: the compose
+/// errors looked at, and each page given what it inherits. It is the same for
+/// a document that is generated and for the content of a layout test.
+///
+/// ```sable
+/// import Pdf.Layout
+/// import Pdf.Text
+///
+/// let content = Container.detached()
+/// content.defaultTextStyle { $0.fontSize(20) }.text("Hello")
+/// let preparation = PagePreparation(settings: DocumentSettings())
+/// try! preparation.prepare([(content: content, direction: none)], errors: content.composeErrors)
+/// assert(content.measure(Size(width: 200, height: 100)).height > 20)
+/// ```
+package struct PagePreparation {
+    let direction: ContentDirection
+    let isTagged: Bool
+    let fonts: DocumentFonts
+    let images: ImageDefaults
+
+    /// What the settings say, for content that draws the images and fonts of
+    /// the tables. Output that is pixels draws every image from its original.
+    package init(settings: DocumentSettings, isTagged: Bool = false, rasterOutput: Bool = false, images: DocumentImages = DocumentImages(), fonts: FontTable = FontTable()) {
+        direction = settings.contentDirection
+        self.isTagged = isTagged
+        self.fonts = DocumentFonts(fonts)
+        self.images = ImageDefaults(images: images, rasterDpi: settings.imageRasterDpi, quality: settings.imageCompressionQuality, isRasterOutput: rasterOutput)
+    }
+
+    /// Prepares the pages, each with the direction of its own if it has one;
+    /// the first compose error is thrown.
+    package fn prepare(_ pages: (content: Element, direction: ContentDirection?)[], errors: ComposeErrors) throws(DocumentError) {
+        try errors.check()
+        for page in pages {
+            DocumentGenerator.applyContentDirection(page.content, page.direction ?? direction)
+            DefaultTextStyle.apply(to: page.content, inherited: .default, fonts: fonts)
+            images.apply(to: page.content)
+            if isTagged {
+                SemanticParagraphs.All.apply(to: page.content)
+            }
+        }
+    }
+}

@@ -1,0 +1,76 @@
+module PageTextReaderTests
+
+// PageTextReader: the text state and the two matrices of ISO 32000-2 9.3 and
+// 9.4, in content other programs write.
+
+import Sable.Testing
+import Sable.Text
+import Pdf.Content
+import Pdf.Testing
+
+// A composite font whose code 1 is "A", 500 wide.
+fn read(_ content: String) -> PageTextReader {
+    var font = PageTextFont()
+    font.isComposite = true
+    font.widths = [1: 500]
+    font.map = TextMap("begincodespacerange <0000> <FFFF> endcodespacerange beginbfchar <0001> <0041> endbfchar")
+    var simple = PageTextFont()
+    simple.map = TextMap("begincodespacerange <00> <FF> endcodespacerange beginbfrange <20> <7E> <0020> endbfrange")
+    var reader = PageTextReader(fonts: ["FA": font, "FB": simple])
+    var parser = ContentParser()
+    reader.read(try! parser.parse(content.utf8.toArray()))
+    return reader
+}
+
+fn places(_ content: String) -> (F64[], F64[]) {
+    let runs = read(content).runs
+    return (runs.map { $0.x }, runs.map { $0.y })
+}
+
+// #220.
+@test
+fn aLineStartsWhereTheLastOneDid() {
+    let (x, y) = places("BT /FA 10 Tf 1 0 0 1 100 700 Tm <0001> Tj 0 -12 Td <0001> Tj ET")
+    expect(x == [100, 100] && y == [700, 688])
+}
+
+// #221.
+@test
+fn textShownOnTheNextLineIsRead() {
+    let content = "BT /FA 10 Tf 12 TL 1 0 0 1 100 700 Tm <0001> Tj <0001> ' 0 0 <0001> \" T* <0001> Tj ET"
+    let (x, y) = places(content)
+    expect(x == [100, 100, 100, 100] && y == [700, 688, 676, 664] && read(content).text == "AAAA\n")
+    // `TD` sets the leading.
+    expect(places("BT /FA 10 Tf 0 100 Td 0 -7 TD <0001> Tj T* <0001> Tj ET").1 == [93, 86])
+}
+
+@test
+fn spacingAndScaleMoveWhatFollows() {
+    let start = "BT /FA 10 Tf 1 0 0 1 100 700 Tm "
+    expect(places(start + "5 Tc 200 Tz <0001> Tj <0001> Tj ET").0 == [100, 120])
+    expect(places(start + "[<0001> -500 <0001>] TJ <0001> Tj ET").0 == [100, 115])
+    expect(places(start + "3 5 <0001> \" <0001> Tj ET").0 == [100, 110])
+    // Only a code of one byte is a space.
+    expect(places("BT /FB 10 Tf 4 Tw 1 Tc ( a ) Tj (a) Tj ET").0 == [0, 11])
+    expect(places("BT /FA 10 Tf 4 Tw <0020> Tj <0001> Tj ET").0 == [0, 0])
+}
+
+// #216.
+@test
+fn theFontComesBackWithTheMatrix() {
+    let reader = read("/FA 10 Tf 12 TL q 2 0 0 2 0 0 cm /FB 30 Tf 1 TL BT (x) Tj ET Q BT 0 50 Td T* <0001> Tj ET Q BT <0001> Tj ET")
+    expect(reader.runs.map { $0.fontName } == ["FB", "FA", "FA"] && reader.runs.map { $0.size } == [30, 10, 10])
+    expect(reader.runs.map { $0.y } == [0, 38, 0] && reader.text == "x\nA\nA\n")
+}
+
+@test
+fn actualTextStandsForWhatIsInIt() {
+    let reader = read("BT /FA 10 Tf /Span <</ActualText (fi)>> BDC <0001> Tj /P BMC <0001> Tj EMC EMC <0001> Tj ET")
+    expect(reader.text == "fiA\n" && reader.runs.map { $0.text } == ["fi", "fi", "A"])
+}
+
+@test
+fn whatIsNotUnderstoodIsPassedOver() {
+    let reader = read("1 0 cm BT /No 10 Tf 1 2 3 Td <0001> Tj (a) \" /X gs Tf TL Tc Tw Tz ET")
+    expect(reader.text == "" && reader.runs.map { $0.x } == [0])
+}

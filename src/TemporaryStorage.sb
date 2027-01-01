@@ -11,6 +11,12 @@ import Sable.Time.{ UtcDateTime }
 /// 2. `SablePdf/temp` in the system's temporary directory;
 /// 3. `SablePdf/temp` in the user's application data directory.
 ///
+/// The directories of 2 and 3 are made for their owner alone, and one that
+/// is there is used only if it belongs to the user and no one else can write
+/// to it: the system's temporary directory may be one that all users share.
+/// That of the setting is the caller's choice and is taken as it is; what is
+/// not there is made for its owner alone.
+///
 /// A directory is tried by making it and then a file in it, and taking the
 /// file away. The machine's shared application data has no counterpart in
 /// `KnownFolder` and is not tried.
@@ -64,7 +70,7 @@ package struct TemporaryStorage {
         }
 
         for place in candidates() {
-            if isWritable(place) {
+            if isWritable(place) && (place == setting || isOwn(place)) {
                 found.withLock { $0 = (setting: setting, directory: place) }
                 return place
             }
@@ -81,9 +87,36 @@ package struct TemporaryStorage {
     /// ```
     package static fn isWritable(_ directory: String) -> Bool {
         do {
-            try Directory.create(directory, recursive: true)
+            try Directory.create(directory, recursive: true, permissions: FilePermissions(mode: 0o700))
             let probe = try Temp.file(startingWith: "probe-", in: FilePath(directory))
             try File.remove(probe.path)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Whether the directory and the one it is in, which are both this
+    /// library's, belong to the user alone: they are of the user's, lead
+    /// nowhere else, and no one else may write to them. Where the system does
+    /// not say whose a file is, they are taken to be.
+    package static fn isOwn(_ directory: String) -> Bool {
+        let path = FilePath(directory)
+        do {
+            let probe = try Temp.file(startingWith: "probe-", in: path)
+            let user = try File.metadata(probe.path).uid
+            try File.remove(probe.path)
+            guard let own = user, let outer = path.parent else {
+                return true
+            }
+
+            for place in [path, outer] {
+                let found = try File.metadata(place, followLinks: false)
+                if !found.isDirectory || found.uid != own || (found.permissions.mode & 0o022) != 0 {
+                    return false
+                }
+            }
+
             return true
         } catch {
             return false

@@ -5,7 +5,8 @@ import Pdf.Layout
 import Pdf.Text
 
 /// A grey box where something is still to come, with a picture's icon or a
-/// text in its middle.
+/// text in its middle. In a space too small for them they are made smaller,
+/// so that it can stand for something small as well.
 ///
 /// ```sable
 /// import Pdf.Layout
@@ -23,7 +24,7 @@ package struct Placeholder: Component {
     }
 
     package fn compose(_ container: Container) {
-        let middle = container.background(Colors.Grey.lighten2).padding(5).alignMiddle().alignCenter()
+        let middle = container.background(Colors.Grey.lighten2).alignMiddle().alignCenter().scaleToFit().padding(5)
         if text.trimmed().isEmpty {
             _ = middle.width(24).height(24).attach(SvgPath(Placeholder.icon, color: Colors.black))
         } else {

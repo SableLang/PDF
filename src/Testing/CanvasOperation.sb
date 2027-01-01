@@ -12,8 +12,8 @@ import Pdf.Content.{ BoxShadow }
 ///
 /// Two operations are the same when their descriptions are: the command
 /// and its arguments, numbers to three decimals. Arguments a description
-/// cannot say in full (a glyph run, a shadow, a snapshot, an image) are
-/// told by what identifies them.
+/// cannot say in full are told by what identifies them: an image by its
+/// handle, a snapshot by how many layers it has, and an SVG by its size alone.
 ///
 /// ```sable
 /// let step = CanvasOperation.Translate(PointF(x: 10, y: 20))
@@ -104,32 +104,32 @@ public union CanvasOperation {
     public var description: String {
         get {
             return match self {
-                case .Snapshot                                           => "Snapshot"
-                case .DrawSnapshot(let snapshot)                         => "DrawSnapshot \(snapshot.layers.count) layer(s)"
-                case .Save                                               => "Save"
-                case .Restore                                            => "Restore"
-                case .SetZIndex(let z)                                   => "SetZIndex \(z)"
-                case .SetMatrix(let m)                                   => "SetMatrix [\(m.m11:,.3f) \(m.m12:,.3f) \(m.m21:,.3f) \(m.m22:,.3f) \(m.m31:,.3f) \(m.m32:,.3f)]"
-                case .Translate(let offset)                              => "Translate \(CanvasOperation.point(offset))"
-                case .Scale(let x, let y)                                => "Scale (\(x:,.3f), \(y:,.3f))"
-                case .Rotate(let degrees)                                => "Rotate \(degrees:,.3f)"
-                case .DrawLine(let from, let to, let paint)              => "DrawLine \(CanvasOperation.point(from)) \(CanvasOperation.point(to)) \(CanvasOperation.paint(paint))"
-                case .DrawRectangle(let at, let size, let paint)         => "DrawRectangle \(CanvasOperation.point(at)) \(CanvasOperation.size(size)) \(CanvasOperation.paint(paint))"
-                case .DrawComplexBorder(let inner, let outer, let paint) => "DrawComplexBorder \(CanvasOperation.rect(inner.rect)) \(CanvasOperation.rect(outer.rect)) \(CanvasOperation.paint(paint))"
-                case .DrawShadow(_)                                      => "DrawShadow"
-                case .DrawGlyphRun(_)                                    => "DrawGlyphRun"
-                case .DrawImage(let image, let size)                     => "DrawImage \(image.id) \(CanvasOperation.size(size))"
-                case .DrawPath(let path, let paint)                      => "DrawPath \(CanvasOperation.rect(path.bounds)) \(CanvasOperation.paint(paint))"
-                case .DrawSvg(let size)                                  => "DrawSvg \(CanvasOperation.size(size))"
-                case .DrawSvgPath(let data, let color)                   => "DrawSvgPath \(data) \(color.description)"
-                case .DrawOverflowArea(let rect)                         => "DrawOverflowArea \(CanvasOperation.rect(rect))"
-                case .ClipOverflowArea(let given, let needed)            => "ClipOverflowArea \(CanvasOperation.rect(given)) \(CanvasOperation.rect(needed))"
-                case .ClipRectangle(let rect)                            => "ClipRectangle \(CanvasOperation.rect(rect))"
-                case .ClipRoundedRectangle(let rounded)                  => "ClipRoundedRectangle \(CanvasOperation.rect(rounded.rect))"
-                case .DrawHyperlink(let size, let url, _)                => "DrawHyperlink \(CanvasOperation.size(size)) \(url)"
-                case .DrawSectionLink(let size, let name, _)             => "DrawSectionLink \(CanvasOperation.size(size)) \(name)"
-                case .DrawSection(let name)                              => "DrawSection \(name)"
-                case .SetSemanticNodeId(let id)                          => "SetSemanticNodeId \(id)"
+                case .Snapshot                                             => "Snapshot"
+                case .DrawSnapshot(let snapshot)                           => "DrawSnapshot \(snapshot.layers.count) layer(s)"
+                case .Save                                                 => "Save"
+                case .Restore                                              => "Restore"
+                case .SetZIndex(let z)                                     => "SetZIndex \(z)"
+                case .SetMatrix(let m)                                     => "SetMatrix [\(m.m11:,.3f) \(m.m12:,.3f) \(m.m21:,.3f) \(m.m22:,.3f) \(m.m31:,.3f) \(m.m32:,.3f)]"
+                case .Translate(let offset)                                => "Translate \(CanvasOperation.point(offset))"
+                case .Scale(let x, let y)                                  => "Scale (\(x:,.3f), \(y:,.3f))"
+                case .Rotate(let degrees)                                  => "Rotate \(degrees:,.3f)"
+                case .DrawLine(let from, let to, let paint)                => "DrawLine \(CanvasOperation.point(from)) \(CanvasOperation.point(to)) \(CanvasOperation.paint(paint))"
+                case .DrawRectangle(let at, let size, let paint)           => "DrawRectangle \(CanvasOperation.point(at)) \(CanvasOperation.size(size)) \(CanvasOperation.paint(paint))"
+                case .DrawComplexBorder(let inner, let outer, let paint)   => "DrawComplexBorder \(CanvasOperation.rounded(inner)) \(CanvasOperation.rounded(outer)) \(CanvasOperation.paint(paint))"
+                case .DrawShadow(let shadow)                               => "DrawShadow \(CanvasOperation.rounded(RoundedRect(shadow.box, radii: shadow.radii))) offset (\(shadow.offsetX:,.3f), \(shadow.offsetY:,.3f)) spread \(shadow.spread:,.3f) blur \(shadow.blur:,.3f) \(shadow.color.description)"
+                case .DrawGlyphRun(let run)                                => "DrawGlyphRun \(CanvasOperation.glyphs(run))"
+                case .DrawImage(let image, let size)                       => "DrawImage \(image.id) \(CanvasOperation.size(size))"
+                case .DrawPath(let path, let paint)                        => "DrawPath \(CanvasOperation.path(path)) \(CanvasOperation.paint(paint))"
+                case .DrawSvg(let size)                                    => "DrawSvg \(CanvasOperation.size(size))"
+                case .DrawSvgPath(let data, let color)                     => "DrawSvgPath \(data) \(color.description)"
+                case .DrawOverflowArea(let rect)                           => "DrawOverflowArea \(CanvasOperation.rect(rect))"
+                case .ClipOverflowArea(let given, let needed)              => "ClipOverflowArea \(CanvasOperation.rect(given)) \(CanvasOperation.rect(needed))"
+                case .ClipRectangle(let rect)                              => "ClipRectangle \(CanvasOperation.rect(rect))"
+                case .ClipRoundedRectangle(let rounded)                    => "ClipRoundedRectangle \(CanvasOperation.rounded(rounded))"
+                case .DrawHyperlink(let size, let url, let description)    => "DrawHyperlink \(CanvasOperation.size(size)) \(url)\(CanvasOperation.described(description))"
+                case .DrawSectionLink(let size, let name, let description) => "DrawSectionLink \(CanvasOperation.size(size)) \(name)\(CanvasOperation.described(description))"
+                case .DrawSection(let name)                                => "DrawSection \(name)"
+                case .SetSemanticNodeId(let id)                            => "SetSemanticNodeId \(id)"
             }
         }
     }
@@ -144,11 +144,58 @@ public union CanvasOperation {
 
     static fn rect(_ r: RectF) -> String => "(\(r.x:,.3f), \(r.y:,.3f), \(r.width:,.3f) × \(r.height:,.3f))"
 
-    static fn paint(_ paint: CanvasPaint) -> String {
-        if case .Solid(let color) = paint.fill {
-            return color.description
+    // The radii only where there are any, from the top left on.
+    static fn rounded(_ r: RoundedRect) -> String {
+        if r.isRectangle {
+            return rect(r.rect)
         }
 
-        return "a paint"
+        let corners = [r.radii.topLeft, r.radii.topRight, r.radii.bottomRight, r.radii.bottomLeft]
+        return "\(rect(r.rect)) radii \(corners.map { size($0) }.joined(separator: ", "))"
+    }
+
+    static fn described(_ description: String?) -> String => description.map { " \($0:?)" } ?? ""
+
+    static fn paint(_ paint: CanvasPaint) -> String {
+        var text = fill(paint.fill)
+        if let width = paint.strokeWidth {
+            text += " stroke \(width:,.3f)"
+        }
+
+        if !paint.dash.isEmpty {
+            text += " dash [\(paint.dash.map { "\($0:,.3f)" }.joined(separator: " "))]"
+        }
+
+        return text
+    }
+
+    static fn fill(_ paint: Paint) -> String {
+        return match paint {
+            case .Solid(let color)     => color.description
+            case .Linear(let gradient) => "linear \(point(gradient.start)) \(point(gradient.end)) [\(gradient.stops.map { "\($0.offset:,.3f) \($0.color.description)" }.joined(separator: ", "))] \(gradient.spread) \(gradient.interpolation)"
+            default                    => "\(paint:?)"
+        }
+    }
+
+    // The font and size, each glyph with its place, and the text.
+    static fn glyphs(_ run: CanvasGlyphRun) -> String {
+        let glyphs = run.glyphs.map { "\($0.id) \(point($0.position))" }.joined(separator: ", ")
+        let text = run.text.map { " \("\($0)":?)" } ?? ""
+        return "\(run.font:?) \(run.size:,.3f) [\(glyphs)] \(fill(run.paint))\(text)"
+    }
+
+    static fn path(_ path: Path2D) -> String {
+        var parts: String[] = []
+        for step in path.steps {
+            parts.append(match step {
+                case .MoveTo(let p)                => "M \(point(p))"
+                case .LineTo(let p)                => "L \(point(p))"
+                case .QuadTo(let c, let p)         => "Q \(point(c)) \(point(p))"
+                case .CubicTo(let a, let b, let p) => "C \(point(a)) \(point(b)) \(point(p))"
+                case .Close                        => "Z"
+            })
+        }
+
+        return "\(rect(path.bounds)) [\(parts.joined(separator: " "))]"
     }
 }

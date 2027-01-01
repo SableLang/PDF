@@ -42,8 +42,15 @@ public final class DocumentContainer {
     /// document is then a `Part` of it.
     package var isTagged = false
 
-    // The index of the first page set of each part of a merged document.
-    var partStarts: Int[] = []
+    // The page sets of each part of a merged document, and the run its pages
+    // are numbered in: as many runs as there are numberings that start from 1.
+    var ranges: (pages: Range<Int>, run: Int)[] = []
+    var run = 0
+
+    // How many page sets are in those, and whether the merged document that
+    // is composing numbers its pages across the whole.
+    var settled = 0
+    var isContinuous = false
 
     /// An empty container: made only by generation.
     package init() { }
@@ -68,27 +75,72 @@ public final class DocumentContainer {
         return self
     }
 
-    /// Starts the next part of a merged document: the page sets added from
-    /// now on are its own.
-    package fn beginPart() {
-        partStarts.append(pages.count)
+    /// Composes the documents of a merged one, each as a part of its own, or
+    /// as its own parts where it is a merged one too, itself or by what it
+    /// composes. With `continuous` the pages of all of them are numbered in
+    /// one run, whatever those within say.
+    ///
+    /// ```sable
+    /// let one = Document.create { container in container.page { _ in } }
+    /// let container = DocumentContainer()
+    /// container.merge([one, Document.merge(one, one).useContinuousPageNumbers()], continuous: false)
+    /// assert(container.parts.map { $0.run } == [1, 2, 2])
+    /// ```
+    package fn merge(_ documents: (any DocumentSource)[], continuous: Bool) {
+        if pages.count > settled {
+            endPart()
+        }
+
+        let outer = isContinuous
+        if continuous && !outer {
+            run += 1
+            isContinuous = true
+        }
+
+        for document in documents {
+            let known = ranges.count
+            document.compose(self)
+            if pages.count > settled || ranges.count == known {
+                endPart()
+            }
+        }
+
+        isContinuous = outer
     }
+
+    // The page sets added since the last part are one.
+    fn endPart() {
+        if !isContinuous {
+            run += 1
+        }
+
+        ranges.append((pages: settled..<pages.count, run: run))
+        settled = pages.count
+    }
+
+    /// Whether the document has parts that are laid out one by one.
+    package var isMerged: Bool => !ranges.isEmpty
 
     /// The whole document as one element.
     package var content: DocumentContent => DocumentContent(elements(0, pages.count))
 
-    /// The parts of a merged document, each as one element; the whole
-    /// document as the one part when no part was begun.
-    package var parts: DocumentContent[] {
+    /// The parts of a merged document, each as one element with the run its
+    /// pages are numbered in: parts next to each other with the same number
+    /// are numbered on. The whole document is the one part where none was
+    /// merged, and page sets added after the merged ones are another.
+    package var parts: (content: DocumentContent, run: Int)[] {
         get {
-            if partStarts.isEmpty {
-                return [content]
+            if ranges.isEmpty {
+                return [(content: content, run: 1)]
             }
 
-            var found: DocumentContent[] = []
-            for index in 0..<partStarts.count {
-                let end = index + 1 < partStarts.count ? partStarts[index + 1] : pages.count
-                found.append(DocumentContent(elements(partStarts[index], end)))
+            var found: (content: DocumentContent, run: Int)[] = []
+            for range in ranges {
+                found.append((content: DocumentContent(elements(range.pages.lowerBound, range.pages.upperBound)), run: range.run))
+            }
+
+            if pages.count > settled {
+                found.append((content: DocumentContent(elements(settled, pages.count)), run: run + 1))
             }
 
             return found

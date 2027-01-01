@@ -17,25 +17,57 @@ fn pageSetsAreAddedInOrderAndShareTheErrors() {
     expect(container.content.children().count == 2)
 }
 
+// A document that composes so many page sets.
+fn sets(_ count: Int) -> Document {
+    return .create { container in
+        for _ in 0..<count {
+            container.page { _ in }
+        }
+    }
+}
+
+// The page sets of each part, and its run of numbers.
+fn parts(_ container: DocumentContainer) -> (Int[], Int[]) {
+    let parts = container.parts
+    return (parts.map { $0.content.children().count }, parts.map { $0.run })
+}
+
 @test
 fn partsSplitThePageSets() {
     let container = DocumentContainer()
-    expect(container.parts.count == 1)
-    container.beginPart()
-    container.page { _ in }
-    container.page { _ in }
-    container.beginPart()
-    container.page { _ in }
-    let parts = container.parts
-    expect(parts.count == 2 && parts[0].children().count == 2 && parts[1].children().count == 1)
+    expect(!container.isMerged && container.parts.count == 1)
+    container.merge([sets(2), sets(1)], continuous: false)
+    let (counts, runs) = parts(container)
+    expect(container.isMerged && counts == [2, 1] && runs == [1, 2])
 }
 
 @test
 fn aPartWithoutAPageSetIsAnEmptyPage() {
     let container = DocumentContainer()
     expect(container.pages.isEmpty && container.content.measure(.max) == .fullRender(width: 595, height: 842))
-    container.beginPart()
-    container.beginPart()
+    container.merge([sets(0), sets(1)], continuous: false)
+    expect(parts(container).0 == [1, 1])
+}
+
+@test
+fn partsWithinPartsAreNumberedAsTheOutermostSays() {
+    let inner = Document.merge(sets(1), sets(2)).useContinuousPageNumbers()
+    let plain = DocumentContainer()
+    plain.merge([sets(1), inner, Document.merge(sets(1), sets(1))], continuous: false)
+    let (counts, runs) = parts(plain)
+    expect(counts == [1, 1, 2, 1, 1] && runs == [1, 2, 2, 3, 4])
+    let whole = DocumentContainer()
+    whole.merge([sets(1), inner, Document.merge(sets(1), sets(1))], continuous: true)
+    expect(parts(whole).1 == [1, 1, 1, 1, 1])
+}
+
+@test
+fn pageSetsBesideTheMergedOnesAreParts() {
+    let container = DocumentContainer()
     container.page { _ in }
-    expect(container.parts.map { $0.children().count } == [1, 1])
+    container.merge([sets(1)], continuous: true)
+    container.page { _ in }
+    container.page { _ in }
+    let (counts, runs) = parts(container)
+    expect(counts == [1, 1, 2] && runs == [1, 2, 3])
 }

@@ -53,3 +53,23 @@ fn itsTextIsDrawnWhereThereIsOne() {
 
     expect(fonts("box") == 1 && fonts(" ") == 0)
 }
+
+// What stands for something small is small (#214).
+@test
+fn aPlaceholderFitsASmallSpace() {
+    for (width, height) in [(20, 20), (4, 4), (33, 60), (80, 12), (1, 1)] {
+        for text in ["", "chart"] {
+            let drawn = pixels(page { $0.width(F32(width)).height(F32(height)).placeholder(text) })
+            // In a single pixel what is in the box is over all of it.
+            expect(drawn[0, 0].r < 255, "\(width) \(height) \(text)")
+            expect(width == 1 || drawn[0, 0] == Colors.Grey.lighten2.rgba8, "\(width) \(height) \(text)")
+        }
+    }
+}
+
+@test
+fn aPlaceholderWithoutASizeIsAsLargeAsWhatIsInIt() {
+    let container = Container.detached()
+    container.placeholder()
+    expect(container.measure(Size(width: 100, height: 100)) == .fullRender(width: 34, height: 34))
+}

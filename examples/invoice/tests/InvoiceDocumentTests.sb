@@ -6,6 +6,7 @@ module InvoiceDocumentTests
 import InvoiceExample
 import Pdf
 import Pdf.Testing
+import Sable.Math
 import Sable.Testing
 
 let invoice: InvoiceModel = InvoiceDocumentDataSource.invoiceDetails()
@@ -51,4 +52,28 @@ fn passesQpdf() throws {
 @test
 fn looksAsItDid() throws {
     try VisualTest.verifyPages(InvoiceDocument(model: invoice), named: "invoice", rasterDpi: 72)
+}
+
+// What is written on the lines adds up to what is written below them, and a
+// price is written in full.
+@test
+fn whatIsWrittenAddsUp() throws {
+    fn of(_ items: OrderItem[]) -> InvoiceModel {
+        return InvoiceModel(invoiceNumber: 1, issueDate: invoice.issueDate, dueDate: invoice.dueDate, deliveryDate: invoice.deliveryDate, sellerIdentifier: invoice.sellerIdentifier, sellerTaxNumber: invoice.sellerTaxNumber, vatExemptionReason: invoice.vatExemptionReason, sellerAddress: invoice.sellerAddress, customerAddress: invoice.customerAddress, items: items, comments: "")
+    }
+
+    let items = ["Screw", "Nut", "Washer"].map { OrderItem(name: $0, price: Decimal(125, scale: 3), quantity: 1) }
+    let model = of(items)
+    var sum = Decimal.zero
+    for item in items {
+        expect(Money.amount(item.total) == "0.13")
+        sum += item.total
+    }
+
+    expect(Money.amount(model.total) == "0.39" && sum == model.total)
+    let text = PdfInspector(bytes: try InvoiceDocument(model: model).generatePdf()).page(0).text
+    expect(text.contains("Grand total: €0.39") && text.split("€0.125").count == 4)
+    // Eight of them are a euro.
+    expect(Money.amount(OrderItem(name: "Screw", price: Decimal(125, scale: 3), quantity: 8).total) == "1.00")
+    expect(Money.unitPrice(Decimal(5)) == "5.00" && Money.unitPrice(Decimal(125, scale: 3)) == "0.125")
 }

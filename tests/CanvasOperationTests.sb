@@ -1,11 +1,13 @@
 module CanvasOperationTests
 
-// CanvasOperation: the same when described the same; a paint that is not a
-// solid colour.
+// CanvasOperation: the same when described the same, and different in each
+// argument.
 
 import Sable.Testing
-import Sable.Drawing.{ Color, PointF, SizeF }
+import Anbu.Draw.{ FontHandle, PositionedGlyph }
+import Sable.Drawing
 import Pdf.Canvas
+import Pdf.Content.{ BoxShadow, CornerRadii }
 import Pdf.Testing
 
 @test
@@ -15,9 +17,62 @@ fn sameByDescription() {
     expect(!CanvasOperation.Save.isSame(as: CanvasOperation.Restore))
 }
 
+// Commands that differ in one argument alone are not the same (#219).
 @test
-fn aGradientIsAPaint() {
-    let gradient = CanvasPaint(CanvasPaint.linearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 1, y: 0), colors: [Color.black, Color.white]))
-    let operation = CanvasOperation.DrawRectangle(position: PointF(x: 0, y: 0), size: SizeF(width: 1, height: 1), paint: gradient)
-    expect(operation.description == "DrawRectangle (0.000, 0.000) 1.000 × 1.000 a paint")
+fn eachArgumentTells() {
+    let origin = PointF(x: 0, y: 0)
+    let unit = SizeF(width: 1, height: 1)
+    let box = RectF(x: 0, y: 0, width: 10, height: 10)
+    fn different(_ name: String, _ operations: CanvasOperation[]) {
+        for index in 0..<operations.count {
+            for other in 0..<operations.count {
+                expect(operations[index].isSame(as: operations[other]) == (index == other), "\(name) \(index) \(other): \(operations[index].description)")
+            }
+        }
+    }
+
+    different("shadow", [
+        .DrawShadow(BoxShadow(box: box, color: .black)),
+        .DrawShadow(BoxShadow(box: RectF(x: 1, y: 0, width: 10, height: 10), color: .black)),
+        .DrawShadow(BoxShadow(box: box, color: .blue)),
+        .DrawShadow(BoxShadow(box: box, radii: CornerRadii(all: 2), color: .black)),
+        .DrawShadow(BoxShadow(box: box, color: .black, offsetX: 1)),
+        .DrawShadow(BoxShadow(box: box, color: .black, offsetY: 1)),
+        .DrawShadow(BoxShadow(box: box, color: .black, spread: 1)),
+        .DrawShadow(BoxShadow(box: box, color: .black, blur: 1)),
+    ])
+    fn run(_ font: U64 = 1, size: F32 = 10, glyph: U32 = 5, x: F32 = 0, color: Color = .black, text: String = "a") -> CanvasOperation {
+        return .DrawGlyphRun(CanvasGlyphRun(font: FontHandle(font), size: size, glyphs: [PositionedGlyph(id: glyph, at: PointF(x: x, y: 0))], paint: .Solid(color), text: text[text.startIndex..<text.endIndex]))
+    }
+
+    different("glyphs", [run(), run(2), run(size: 11), run(glyph: 6), run(x: 1), run(color: .blue), run(text: "b")])
+    fn gradient(_ colors: Color[], to end: F32 = 1) -> Paint => CanvasPaint.linearGradient(from: origin, to: PointF(x: end, y: 0), colors: colors)
+    let radial = Paint.Radial(RadialGradient(center: origin, radius: 1, stops: [GradientStop(0, .black), GradientStop(1, .white)]))
+    different("paint", [
+        CanvasPaint(color: .black), CanvasPaint(color: .blue), CanvasPaint(color: .black, strokeWidth: 1), CanvasPaint(color: .black, strokeWidth: 2), CanvasPaint(color: .black, strokeWidth: 1, dash: [1, 2]),
+        CanvasPaint(gradient([.black, .white])), CanvasPaint(gradient([.black, .blue])), CanvasPaint(gradient([.black, .white], to: 2)), CanvasPaint(radial),
+    ].map { CanvasOperation.DrawRectangle(position: origin, size: unit, paint: $0) })
+    let plain = RoundedRect(box)
+    let round = RoundedRect(box, radii: CornerRadii(all: 2))
+    let black = CanvasPaint(color: .black)
+    different("border", [.DrawComplexBorder(inner: plain, outer: plain, paint: black), .DrawComplexBorder(inner: round, outer: plain, paint: black), .DrawComplexBorder(inner: plain, outer: round, paint: black)])
+    different("clip", [.ClipRoundedRectangle(plain), .ClipRoundedRectangle(round)])
+    different("link", [.DrawHyperlink(size: unit, url: "u", description: none), .DrawHyperlink(size: unit, url: "u", description: "a"), .DrawHyperlink(size: unit, url: "u", description: "b")])
+    different("section link", [.DrawSectionLink(size: unit, name: "n", description: none), .DrawSectionLink(size: unit, name: "n", description: "a"), .DrawSectionLink(size: unit, name: "n", description: "b")])
+    // Of the same bounds.
+    fn path(_ points: (F32, F32)[], isClosed: Bool = false) -> CanvasOperation {
+        var made = Path2D()
+        made.moveTo(origin)
+        for (x, y) in points {
+            made.lineTo(PointF(x: x, y: y))
+        }
+
+        if isClosed {
+            made.close()
+        }
+
+        return .DrawPath(made, paint: black)
+    }
+
+    different("path", [path([(1, 0), (1, 1)]), path([(0, 1), (1, 1)]), path([(1, 0), (1, 1)], isClosed: true)])
 }

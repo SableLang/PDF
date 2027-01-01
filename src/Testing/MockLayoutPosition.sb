@@ -38,7 +38,9 @@ package struct MockLayoutPosition {
     }
 
     /// Whether `actual` is this row: the same id, position and size within
-    /// `Size.epsilon`, and, where this row gives a state, the same state.
+    /// `Size.epsilon`, and, where this row gives a state, the same state. Two
+    /// states of a type `describe(_:)` does not know cannot be compared, and
+    /// are not the same.
     package fn matches(_ actual: MockLayoutPosition) -> Bool {
         if mockId != actual.mockId || position != actual.position || !Size.equal(size, actual.size) {
             return false
@@ -52,7 +54,11 @@ package struct MockLayoutPosition {
             return false
         }
 
-        return MockLayoutPosition.describe(expected) == MockLayoutPosition.describe(found)
+        guard let wanted = MockLayoutPosition.describe(expected), let got = MockLayoutPosition.describe(found) else {
+            return false
+        }
+
+        return wanted == got
     }
 
     /// The row as the mismatch report writes it: id, position and size,
@@ -61,7 +67,7 @@ package struct MockLayoutPosition {
         get {
             var text = "\(mockId)  \(position.description)  \(size.description)"
             if let value = state {
-                text += "  state \(MockLayoutPosition.describe(value))"
+                text += "  state \(MockLayoutPosition.describe(value) ?? "of the type \(type(of: value).name), which cannot be compared")"
             }
 
             return text
@@ -69,10 +75,14 @@ package struct MockLayoutPosition {
     }
 
     /// A state as text, for comparing and for the report: numbers, flags,
-    /// text and lists of flags or whole numbers, and anything else by its
-    /// type.
-    package static fn describe(_ value: any Any) -> String {
+    /// text, lists of flags or whole numbers, and a row's; none for anything
+    /// else.
+    package static fn describe(_ value: any Any) -> String? {
         if let number = value as? F32 {
+            return "\(number:,.3f)"
+        }
+
+        if let number = value as? F64 {
             return "\(number:,.3f)"
         }
 
@@ -89,23 +99,17 @@ package struct MockLayoutPosition {
         }
 
         if let flags = value as? Bool[] {
-            var parts: String[] = []
-            for flag in flags {
-                parts.append(flag ? "true" : "false")
-            }
-
-            return "[" + parts.joined(separator: ", ") + "]"
+            return "[" + flags.map { $0 ? "true" : "false" }.joined(separator: ", ") + "]"
         }
 
         if let numbers = value as? Int[] {
-            var parts: String[] = []
-            for number in numbers {
-                parts.append("\(number)")
-            }
-
-            return "[" + parts.joined(separator: ", ") + "]"
+            return "[" + numbers.map { "\($0)" }.joined(separator: ", ") + "]"
         }
 
-        return "a \(type(of: value).name)"
+        if let row = value as? RowState {
+            return "\(describe(row.isRendered)!) sizes [" + row.sizes.map { "\($0:,.3f)" }.joined(separator: ", ") + "]"
+        }
+
+        return none
     }
 }

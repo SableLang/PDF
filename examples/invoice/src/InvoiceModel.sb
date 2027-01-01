@@ -3,20 +3,38 @@ module InvoiceExample
 import Sable.Math
 import Sable.Time.{ Date }
 
-/// An invoice, with nothing of how it looks.
+/// An invoice without VAT, with nothing of how it looks.
 public struct InvoiceModel {
     public let invoiceNumber: Int
     public let issueDate: Date
     public let dueDate: Date
+
+    /// When the goods were handed over.
+    public let deliveryDate: Date
+
+    /// What the buyer knows the seller by (EN 16931's BT-29). The seller must
+    /// have this, a registration or a VAT number (BR-CO-26); a tax number is
+    /// none of them.
+    public let sellerIdentifier: String
+
+    /// The seller's number with the tax office, which is no VAT number.
+    public let sellerTaxNumber: String
+
+    /// Why no VAT is charged: an invoice without any has to say (BR-E-10).
+    public let vatExemptionReason: String
     public let sellerAddress: Address
     public let customerAddress: Address
     public let items: OrderItem[]
     public let comments: String
 
-    public init(invoiceNumber: Int, issueDate: Date, dueDate: Date, sellerAddress: Address, customerAddress: Address, items: OrderItem[], comments: String) {
+    public init(invoiceNumber: Int, issueDate: Date, dueDate: Date, deliveryDate: Date, sellerIdentifier: String, sellerTaxNumber: String, vatExemptionReason: String, sellerAddress: Address, customerAddress: Address, items: OrderItem[], comments: String) {
         self.invoiceNumber = invoiceNumber
         self.issueDate = issueDate
         self.dueDate = dueDate
+        self.deliveryDate = deliveryDate
+        self.sellerIdentifier = sellerIdentifier
+        self.sellerTaxNumber = sellerTaxNumber
+        self.vatExemptionReason = vatExemptionReason
         self.sellerAddress = sellerAddress
         self.customerAddress = customerAddress
         self.items = items

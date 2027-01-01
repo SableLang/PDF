@@ -5,12 +5,20 @@ import Pdf.Svg
 import Pdf.Text
 import Sable.Time.{ OffsetDateTime }
 
-/// A page with a barcode and a chart on it.
+/// A page with a barcode and a chart on it. Without its barcode a label is of
+/// no use, so there is none for a code that has no barcode.
 public struct GraphicsDocument: DocumentSource {
     let code: String
+    let barcode: Code128
 
-    public init(code: String) {
+    /// The label of the code, which has to be printable ASCII.
+    public init(code: String) throws(BarcodeError) {
+        guard let barcode = Code128.encode(code) else {
+            throw BarcodeError(code: code)
+        }
+
         self.code = code
+        self.barcode = barcode
     }
 
     public var metadata: DocumentMetadata {
@@ -31,11 +39,8 @@ public struct GraphicsDocument: DocumentSource {
             page.content().column { column in
                 column.spacing(20)
                 column.item().text("Parcel label").fontSize(16).semiBold()
-                if let barcode = Code128.encode(code) {
-                    column.item().height(50).svg(barcode.svg(height: 40)).fitArea()
-                    column.item().text(code)
-                }
-
+                column.item().height(50).svg(barcode.svg(height: 40)).fitArea()
+                column.item().text(code)
                 column.item().text("Parcels a month").fontSize(16).semiBold()
                 column.item().svg(SalesChart.svg(width: 340, height: 220)).fitArea()
             }

@@ -50,7 +50,7 @@ extension PdfInspector {
             return InspectedFont(baseFont: base, subtype: kind, isEmbedded: kind == "Type3" || hasProgram(font, read), glyphCount: glyphCount(font, read))
         }
 
-        return InspectedFont(baseFont: base, subtype: within.name(.Subtype, resolver: read)?.text ?? "", isEmbedded: hasProgram(within, read), widths: widths(within, read), glyphCount: glyphCount(within, read))
+        return InspectedFont(baseFont: base, subtype: within.name(.Subtype, resolver: read)?.text ?? "", isEmbedded: hasProgram(within, read), widths: widths(within, read), defaultWidth: defaultWidth(within, read), glyphCount: glyphCount(within, read))
     }
 
     static fn hasProgram(_ font: CosDictionary, _ read: CosDocument) -> Bool {
@@ -106,12 +106,14 @@ extension PdfInspector {
     }
 
     // `/W`: `c [w w …]`, or `first last w` (9.7.4.3). A CID that is none, as
-    // it is not of two bytes, ends the reading.
+    // it is not of two bytes, ends the reading, and so do more widths than
+    // there are CIDs: a range of three numbers may name them all.
     static fn widths(_ font: CosDictionary, _ read: CosDocument) -> [Int: F64] {
         var widths: [Int: F64] = [:]
         let parts = (font.array(CosName("W"), resolver: read)?.elements ?? []).map { $0.resolved(read) }
         var at = 0
-        while at + 1 < parts.count {
+        var given = 0
+        while at + 1 < parts.count && given <= 0xFFFF {
             guard let first = parts[at].intValue, first >= 0 && first <= 0xFFFF else {
                 return widths
             }
@@ -125,6 +127,7 @@ extension PdfInspector {
                     widths[first + offset] = width.resolved(read).numberValue ?? 0
                 }
 
+                given += each.count
                 at += 2
                 continue
             }
@@ -137,10 +140,15 @@ extension PdfInspector {
                 widths[cid] = width
             }
 
+            given += last - first + 1
             at += 3
         }
 
         return widths
+    }
+
+    static fn defaultWidth(_ font: CosDictionary, _ read: CosDocument) -> F64 {
+        return font.resolved(CosName("DW"), resolver: read)?.numberValue ?? 1000
     }
 
     /// The images, in the order of their numbers in the file, soft masks

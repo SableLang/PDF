@@ -36,6 +36,10 @@ public final class ImageDocumentCanvas: DocumentCanvas {
     /// Whether what nothing covers is left transparent instead of white.
     public let transparentBackground: Bool
 
+    /// How many pixels a side of a page may have for `encode`, where that is
+    /// fewer than `ImageLimits` says.
+    public let largestSide: Int?
+
     /// What makes a page's pixels into the bytes kept for it.
     public let encode: (Image<Rgba8>) -> U8[]
 
@@ -60,10 +64,12 @@ public final class ImageDocumentCanvas: DocumentCanvas {
         transparentBackground: Bool = false,
         images: (any ImageResolver)? = none,
         fonts: FontTable = FontTable(),
+        largestSide: Int? = none,
         encode: @escaping (Image<Rgba8>) -> U8[] = { Png.encode($0) }
     ) {
         self.rasterDpi = rasterDpi
         self.transparentBackground = transparentBackground
+        self.largestSide = largestSide
         self.encode = encode
         self.fonts = fonts
         self.backEnd = RasterBackEnd(images: images)
@@ -101,6 +107,11 @@ public final class ImageDocumentCanvas: DocumentCanvas {
         // Fonts are added as pages are laid out.
         if backEnd.fonts.count != fonts.fonts.count {
             backEnd.fonts = fonts.fonts
+        }
+
+        let side = RasterBackEnd.pixelSize(of: size, dpi: rasterDpi)
+        if let most = largestSide, side.width > most || side.height > most {
+            throw ImageError.TooLarge(width: side.width, height: side.height)
         }
 
         let snapshot = page.snapshot()

@@ -38,5 +38,17 @@ fn describesItself() {
     expect(MockLayoutPosition.describe("text") == "text")
     expect(MockLayoutPosition.describe([true, false]) == "[true, false]")
     expect(MockLayoutPosition.describe([1, 2]) == "[1, 2]")
-    expect(MockLayoutPosition.describe(Size.zero) == "a Pdf.Layout.Size")
+    expect(MockLayoutPosition.describe(1.5 as F64) == "1.500")
+    expect(MockLayoutPosition.describe(RowState(isRendered: [true], sizes: [2])) == "[true] sizes [2.000]")
+    expect(MockLayoutPosition.describe(Size.zero) == none)
+}
+
+// #218.
+@test
+fn aStateThatCannotBeComparedDoesNotMatch() {
+    fn row(_ state: any Any) -> MockLayoutPosition => MockLayoutPosition(mockId: "a", position: Position(x: 0, y: 0), size: Size(width: 1, height: 1), state: state)
+    let first = row(Size(width: 1, height: 1))
+    expect(!first.matches(row(Size(width: 2, height: 2))) && !first.matches(first))
+    expect(first.description.hasSuffix("  state of the type Pdf.Layout.Size, which cannot be compared"), first.description)
+    expect(row(30 as F64).matches(row(30 as F64)) && !row(30 as F64).matches(row(31 as F64)))
 }

@@ -54,15 +54,13 @@ public struct InvoiceDocument: DocumentSource {
     fn composeHeader(_ container: Container) {
         container.row { row in
             row.flexItem().column { column in
-                column.item().text("Invoice #\(model.invoiceNumber)").fontSize(20).semiBold().fontColor(Colors.Blue.medium)
-                column.item().text { text in
-                    text.span("Issue date: ").semiBold()
-                    text.span("\(model.issueDate)")
-                }
-
-                column.item().text { text in
-                    text.span("Due date: ").semiBold()
-                    text.span("\(model.dueDate)")
+                column.item().semanticHeading1().text("Invoice #\(model.invoiceNumber)").fontSize(20).semiBold().fontColor(Colors.Blue.medium)
+                let facts = [("Issue date", "\(model.issueDate)"), ("Delivery date", "\(model.deliveryDate)"), ("Due date", "\(model.dueDate)"), ("Supplier", model.sellerIdentifier), ("Tax number", model.sellerTaxNumber)]
+                for (name, value) in facts {
+                    column.item().text { text in
+                        text.span("\(name): ").semiBold()
+                        text.span(value)
+                    }
                 }
             }
 
@@ -80,11 +78,12 @@ public struct InvoiceDocument: DocumentSource {
             }
 
             composeTable(column.item())
+            column.item().alignRight().text("No VAT is charged: \(model.vatExemptionReason)")
             column.item().alignRight().text("Grand total: \(Money.euros(model.total))").fontSize(14).semiBold()
             if !model.comments.isEmpty {
                 column.item().background(Colors.Grey.lighten3).padding(10).column { comments in
                     comments.spacing(5)
-                    comments.item().text("Comments").fontSize(14).semiBold()
+                    comments.item().semanticHeading2().text("Comments").fontSize(14).semiBold()
                     comments.item().text(model.comments)
                 }
             }
@@ -92,7 +91,7 @@ public struct InvoiceDocument: DocumentSource {
     }
 
     fn composeTable(_ container: Container) {
-        container.table { table in
+        container.semanticTable().table { table in
             table.columns { columns in
                 columns.fixed(25)
                 columns.flex(3)
@@ -114,7 +113,7 @@ public struct InvoiceDocument: DocumentSource {
                 let cell = { table.cell().borderBottom(1).borderColor(Colors.Grey.lighten2).paddingVertical(5) }
                 cell().text("\(index + 1)")
                 cell().text(item.name)
-                cell().alignRight().text(Money.euros(item.price))
+                cell().alignRight().text("€\(Money.unitPrice(item.price))")
                 cell().alignRight().text("\(item.quantity)")
                 cell().alignRight().text(Money.euros(item.total))
             }

@@ -23,6 +23,7 @@ fn writesTheInvoice() throws {
     expect(xml.contains("<ram:GrandTotalAmount>\(total)</ram:GrandTotalAmount>"))
     // The seller has an identifier, first of its elements (BR-CO-26).
     expect(xml.contains("<ram:SellerTradeParty><ram:ID>SUPPLIER-1042</ram:ID><ram:Name>"))
+    expect(xml.contains("<ram:OccurrenceDateTime><udt:DateTimeString format=\"102\">20260227<"))
     expect(xml.split("<ram:IncludedSupplyChainTradeLineItem>").count == invoice.items.count + 1)
 }
 
@@ -87,4 +88,26 @@ fn passesQpdf() throws {
     try ExternalValidator.qpdf.require()
     let path = try ExternalValidator.file(FacturXDocument(invoice).generateInSteps(), named: "qpdf.pdf", suite: "examples")
     try ExternalValidator.qpdf.validate(path, ["--check"]).expectPassed()
+}
+
+// The person and the accounting system read the same.
+@test
+fn thePageSaysWhatTheXmlSaysOfTheTax() throws {
+    let xml = String.fromUtf8Lossy(try CrossIndustryInvoice.write(invoice))
+    let text = PdfInspector(bytes: try FacturXDocument(invoice).generate()).pages.map { $0.text }.joined(separator: "")
+    for fact in [invoice.sellerTaxNumber, invoice.sellerIdentifier, invoice.vatExemptionReason] {
+        expect(xml.contains(">\(fact)<") && text.contains(fact), fact)
+    }
+
+    expect(text.contains("Delivery date: \(invoice.deliveryDate)"))
+}
+
+// What a screen reader is told: the parts under headings, and of each amount
+// which column it is in (ISO 14289-1 7.1).
+@test
+fn theStructureIsThatOfAnInvoice() throws {
+    let tree = require(PdfInspector(bytes: try FacturXDocument(invoice).generate(pdfUa: .PdfUa1)).structureTree)
+    expect(tree.all("H1").count == 1 && tree.all("H2").count == 3)
+    expect(tree.all("Table").count == 1 && tree.all("TH").count == 5)
+    expect(tree.all("TR").count == invoice.items.count + 1 && tree.all("TD").count == invoice.items.count * 5)
 }

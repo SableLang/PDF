@@ -6,7 +6,6 @@ import Pdf.Conformance.{ ConformanceProfile }
 import Pdf.Interactive.{ EmbeddedFile }
 import Pdf.Layout
 import Pdf.Metadata.{ DocumentInformation, XmpPacket }
-import Pdf.Text.{ DefaultTextStyle, DocumentFonts }
 import Pdf.Canvas.{ DocumentCanvas, ImageDocumentCanvas, PdfDocumentCanvas, PdfDocumentOptions, SvgDocumentCanvas }
 
 /// The ways to generate a document.
@@ -55,8 +54,9 @@ extension DocumentSource {
     }
 
     /// The document written as a PDF file at the path, replacing a file
-    /// already there. The file is written once the whole document is laid
-    /// out, so a failure leaves no half-written file.
+    /// already there. The new file takes the place of the old one at once,
+    /// when all of it is written: whatever fails, the old one stays as it was.
+    /// A link at the path is replaced, and not the file it leads to.
     ///
     /// ```sable
     /// let directory = try! Temp.directory()
@@ -71,7 +71,7 @@ extension DocumentSource {
     public fn generatePdf(to path: some PathLike) throws(DocumentError) {
         let bytes = try generatePdf()
         do {
-            try File.writeBytes(path, bytes)
+            try File.replaceBytes(path, bytes)
         } catch {
             throw .Io(error)
         }
@@ -140,7 +140,8 @@ extension DocumentSource {
 
     /// The document written to a preview file and opened with the
     /// system's default program for PDF. The file is
-    /// "Sable PDF Preview <number>.pdf" in `TemporaryStorage`; the first
+    /// "Sable PDF Preview <number>.pdf" in `TemporaryStorage`, which no other
+    /// user may read; the first
     /// time this is used in a run, previews there older than an hour are
     /// taken away.
     public fn generatePdfAndShow() throws(DocumentError) {
@@ -154,8 +155,9 @@ extension DocumentSource {
         TemporaryStorage.removeOldPreviewsOnce(in: directory)
         let number = U64.random(in: U64.min...U64.max)
         let path = FilePath(directory).appending("\(TemporaryStorage.previewPrefix)\(number).pdf")
-        try generatePdf(to: path)
+        let bytes = try generatePdf()
         do {
+            try File.replaceBytes(path, bytes, permissions: FilePermissions(mode: 0o600))
             try DefaultProgram.opener.open(path.string ?? "")
         } catch {
             throw .Io(error)
@@ -179,8 +181,8 @@ extension DocumentSource {
     /// The whole document is generated before the images are returned. A
     /// `rasterDpi` that is not above 0 is an `Initialization` error, "The
     /// raster DPI must be greater than zero."; a page whose image would be
-    /// over 65,535 pixels a side or a GiB is a `Drawing` error naming the
-    /// page and its size in pixels. Text is drawn once fonts are (#18).
+    /// over 65,535 pixels a side, 16,384 in WebP, or a GiB is a `Drawing`
+    /// error naming the page and its size in pixels. Text is drawn once fonts are (#18).
     ///
     /// ```sable
     /// import Pdf
@@ -212,6 +214,7 @@ extension DocumentSource {
             transparentBackground: settings.useTransparentBackground && format != .Jpeg,
             images: container.images,
             fonts: container.fonts,
+            largestSide: format == .Webp ? 16_384 : none,
             encode: { pixels in
                 return match format {
                     case .Jpeg => Jpeg.encode(pixels, quality: quality)
@@ -232,8 +235,9 @@ extension DocumentSource {
 
     /// The document as images written to files, one a page, in page order: the
     /// function gives each page's path from its index, **starting at 0**, and
-    /// a file already there is replaced. The files are written once the whole
-    /// document is drawn; a file that cannot be written is an `Io` error.
+    /// a file already there is replaced, as `generatePdf(to:)` does. The files
+    /// are written once the whole document is drawn; one that cannot be written
+    /// is an `Io` error, and those before it are there.
     ///
     /// ```sable
     /// let directory = try! Temp.directory()
@@ -252,7 +256,7 @@ extension DocumentSource {
         let images = try generateImages(settings: settings)
         for index in 0..<images.count {
             do {
-                try File.writeBytes(path(index), images[index])
+                try File.replaceBytes(path(index), images[index])
             } catch {
                 throw .Io(error)
             }
@@ -305,30 +309,18 @@ extension DocumentSource {
     /// draws every image from its original.
     package fn render(to canvas: any DocumentCanvas, settings: DocumentSettings, container: DocumentContainer, rasterOutput: Bool = false, isPicture: Bool = false) throws(DocumentError) {
         compose(container)
-        try container.composeErrors.check()
         // Only a file has a structure.
         let isTagged = settings.isTagged && !isPicture
         container.isTagged = isTagged
-        let fonts = DocumentFonts(container.fonts)
-        let images = ImageDefaults(images: container.images, rasterDpi: settings.imageRasterDpi, quality: settings.imageCompressionQuality, isRasterOutput: rasterOutput)
-        for page in container.pages {
-            DocumentGenerator.applyContentDirection(page, page.contentDirection ?? settings.contentDirection)
-            DefaultTextStyle.apply(to: page, inherited: .default, fonts: fonts)
-            images.apply(to: page)
-            if isTagged {
-                SemanticParagraphs.All.apply(to: page)
-            }
-        }
+        let preparation = PagePreparation(settings: settings, isTagged: isTagged, rasterOutput: rasterOutput, images: container.images, fonts: container.fonts)
+        try preparation.prepare(container.pages.map { (content: $0 as Element, direction: $0.contentDirection) }, errors: container.composeErrors)
 
         var options = Settings.generationOptions()
         options.semantics = isPicture ? .None : (isTagged ? .Everything : .Headings)
-        if let merged = self as? MergedDocument {
-            var parts: Element[] = []
-            for part in container.parts {
-                parts.append(DebugPointer.over(part, .DocumentStructure, "Document"))
-            }
-
-            _ = try DocumentGenerator.renderMergedDocument(parts, to: canvas, options: options, continuousPageNumbers: merged.continuousPageNumbers)
+        if container.isMerged {
+            let parts = container.parts
+            let contents: Element[] = parts.map { DebugPointer.over($0.content, .DocumentStructure, "Document") }
+            _ = try DocumentGenerator.renderMergedDocument(contents, to: canvas, options: options, numbering: parts.map { $0.run })
             return
         }
 

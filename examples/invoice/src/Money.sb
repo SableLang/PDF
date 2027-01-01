@@ -8,6 +8,10 @@ public enum Money {
     /// The amount alone: `1240.00`.
     public static fn amount(_ value: Decimal) -> String => "\(value.quantized(scale: 2, .ToNearestOrAwayFromZero))"
 
+    /// What one of something costs: with more places than two where it has
+    /// them, as of screws or paper: `0.125`.
+    public static fn unitPrice(_ value: Decimal) -> String => "\(value.quantized(scale: value.scale.max(other: 2)))"
+
     /// The amount in euros: `€1240.00`.
     public static fn euros(_ value: Decimal) -> String => "€\(amount(value))"
 }

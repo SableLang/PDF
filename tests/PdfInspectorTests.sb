@@ -8,7 +8,9 @@ module PdfInspectorTests
 import Sable.IO
 import Sable.Testing
 import Pdf
+import Pdf.Cos
 import Pdf.Layout
+import Pdf.Operations
 import Pdf.Text
 import Pdf.Testing
 import ConformanceDocuments
@@ -302,4 +304,83 @@ fn widthsOfNoCharacterAreNotRead(_ widths: String) {
     let file = written("", [(10, "<</Type/Font/Subtype/Type0/BaseFont/F/DescendantFonts[<</Subtype/CIDFontType2/W[\(widths)]>>]>>")])
     let read = file.fonts[0].widths
     expect(read.isEmpty || read == [65535: 500], "\(read)")
+}
+
+@test
+fn readsTheTextAfterATurnedLine() throws {
+    let bytes = try Document.create { container in
+        container.page { page in
+            page.size(300, 300)
+            page.content().column { column in
+                column.item().text("Hello")
+                column.item().height(40).rotate(5).text("Wxyz").bold().fontSize(30)
+                column.item().text("World")
+            }
+        }
+    }.generatePdf()
+
+    let page = PdfInspector(bytes: bytes).page(0)
+    expect(page.text == "Hello\nWxyz\nWorld\n", page.text)
+    let last = page.glyphRuns.last!
+    expect(last.fontName == "F0" && last.size == 12 && last.text == "World")
+}
+
+// A page for each of `pages` with one composite font, which has the entries,
+// and the content.
+fn composite(_ entries: String, _ content: String, pages: Int = 1, map: String = "") -> U8[] {
+    var document = CosDocument()
+    fn add(_ text: String) -> ObjectReference {
+        return document.add(try! CosDocument.parse("%PDF-1.7\n1 0 obj\n\(text)\nendobj\n2 0 obj\n<</Type/Catalog/Pages<</Kids[]/Count 0>>>>\nendobj\ntrailer\n<</Root 2 0 R>>\n".utf8.toArray()).objects[ObjectReference(number: 1)]!)
+    }
+
+    let within = add("<</Type/Font/Subtype/CIDFontType2/BaseFont/T \(entries)>>")
+    let unicode = document.add(.Stream(CosStream(data: map.utf8.toArray())))
+    let font = add("<</Type/Font/Subtype/Type0/BaseFont/T/DescendantFonts[\(within.number) 0 R]/ToUnicode \(unicode.number) 0 R>>")
+    let shown = document.add(.Stream(CosStream(data: content.utf8.toArray())))
+    var kids: String[] = []
+    for _ in 0..<pages {
+        kids.append("\(add("<</Type/Page/MediaBox[0 0 200 800]/Resources<</Font<</FB \(font.number) 0 R>>>>/Contents \(shown.number) 0 R>>").number) 0 R")
+    }
+
+    let root = add("<</Type/Pages/Kids[\(kids.joined(separator: " "))]/Count \(pages)>>")
+    document.trailer.set(.Root, .Reference(add("<</Type/Catalog/Pages \(root.number) 0 R>>")))
+    var sink = MemoryStream()
+    try! document.write(to: &sink)
+    return sink.bytes
+}
+
+// #222.
+@test
+fn aGlyphWithoutAWidthHasTheDefault() {
+    let content = "BT /FB 10 Tf 1 0 0 1 100 700 Tm <0001> Tj <0001> Tj ET"
+    for (entries, x) in [("/DW 500", 105), ("", 110), ("/DW 300/W[1[500]]", 105)] {
+        let inspector = PdfInspector(bytes: composite(entries, content))
+        expect(inspector.page(0).glyphRuns.map { $0.x } == [100, F64(x)], entries)
+        expect(inspector.fonts[0].defaultWidth == (entries.isEmpty ? 1000 : entries.hasPrefix("/DW 5") ? 500 : 300))
+    }
+}
+
+// #225.
+@test
+fn aFontIsReadOnceForAllItsPages() {
+    let map = "begincodespacerange <0000> <FFFF> endcodespacerange beginbfrange " + "<0000> <FFFF> <0000>\n".repeated(2000) + "endbfrange"
+    let widths = "/W[" + "0 65535 500 ".repeated(2000) + "]"
+    let inspector = PdfInspector(bytes: composite(widths, "BT /FB 10 Tf <0041> Tj ET", pages: 20, map: map))
+    expect(inspector.pages.map { $0.text } == String[](repeating: "A\n", count: 20) && inspector.fontsRead == 1)
+}
+
+// #223.
+@test
+fn readsAnEncryptedFile() throws {
+    let bytes = try Document.create { container in
+        container.page { page in page.content().text("Secret") }
+    }.generatePdf()
+
+    for password in ["", "user"] {
+        let file = try DocumentOperation.load(data: bytes).encrypt(Encryption256Bit(userPassword: password, ownerPassword: "owner")).save()
+        for given in [password, "owner"] {
+            let inspector = PdfInspector(bytes: file, password: given)
+            expect(inspector.isEncrypted && inspector.page(0).text == "Secret\n")
+        }
+    }
 }

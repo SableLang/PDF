@@ -1,0 +1,191 @@
+module Pdf.Testing
+
+import Pdf.Content
+import Pdf.Cos
+import Sable.Drawing.{ PointF }
+import Sable.Math.Geometry.{ Matrix3x2 }
+import Sable.Text
+
+/// Reads what the operations of a page show: a string's codes by the font
+/// that is set, a span's `/ActualText` in place of what is within it
+/// (ISO 32000-2 14.9.4), and where each run starts by the text state
+/// (9.3, 9.4).
+///
+/// ```sable
+/// import Pdf.Content
+///
+/// var font = PageTextFont()
+/// font.map = TextMap("1 beginbfchar <41> <0061> endbfchar")
+/// var parser = ContentParser()
+/// var reader = PageTextReader(fonts: ["F0": font])
+/// reader.read(try! parser.parse("BT /F0 10 Tf 12 TL 5 50 Td (A) Tj (A) ' ET".utf8.toArray()))
+/// assert(reader.text == "aa\n" && reader.runs[1].y == 38)
+/// ```
+package struct PageTextReader {
+    /// The text read so far.
+    package private(set) var text = ""
+
+    /// A run for each operator that shows text.
+    package private(set) var runs: InspectedGlyphRun[] = []
+
+    let fonts: [String: PageTextFont]
+    var state = PageTextState()
+    var saved: PageTextState[] = []
+
+    // The text matrix, which showing text moves, and that of the line, which
+    // it does not (9.4.1).
+    var pen: Matrix3x2 = .identity
+    var line: Matrix3x2 = .identity
+
+    // For each marked content open, what stands for what is in it.
+    var actual: String?[] = []
+
+    /// Nothing read yet, with the page's fonts by name.
+    package init(fonts: [String: PageTextFont]) {
+        self.fonts = fonts
+    }
+
+    /// Reads the operations on.
+    package mutating fn read(_ operations: ContentOperation[]) {
+        for operation in operations {
+            read(operation)
+        }
+    }
+
+    mutating fn read(_ operation: ContentOperation) {
+        let operands = operation.operands
+        let numbers = operands.map { $0.numberValue ?? 0 }
+        switch operation.operatorName {
+            case "q":
+                saved.append(state)
+            case "Q":
+                // One too many is passed over, as readers do.
+                state = saved.popLast() ?? state
+            case "cm":
+                if let matrix = PageTextReader.matrix(numbers) {
+                    state.matrix = matrix * state.matrix
+                }
+            case "BT":
+                begin(at: .identity)
+            case "Tm":
+                if let matrix = PageTextReader.matrix(numbers) {
+                    begin(at: matrix)
+                }
+            case "Td", "TD":
+                if numbers.count == 2 {
+                    if operation.operatorName == "TD" {
+                        state.leading = -numbers[1]
+                    }
+
+                    move(numbers[0], numbers[1])
+                }
+            case "T*":
+                move(0, -state.leading)
+            case "ET":
+                if !text.isEmpty && !text.hasSuffix("\n") {
+                    text += "\n"
+                }
+            case "Tf":
+                state.font = operands.first?.nameValue?.text ?? ""
+                state.size = numbers.last ?? 0
+            case "TL":
+                state.leading = numbers.first ?? 0
+            case "Tc":
+                state.characterSpacing = numbers.first ?? 0
+            case "Tw":
+                state.wordSpacing = numbers.first ?? 0
+            case "Tz":
+                state.scale = (numbers.first ?? 100) / 100
+            case "BMC":
+                actual.append(actual.last ?? none)
+            case "BDC":
+                let outer = actual.last ?? none
+                let own = operands.last?.dictionaryValue?.string(CosName("ActualText"))?.textValue
+                if let instead = own, outer == none {
+                    text += instead
+                }
+
+                actual.append(outer ?? own)
+            case "EMC":
+                actual.popLast()
+            case "Tj", "TJ":
+                show(operands)
+            case "'":
+                move(0, -state.leading)
+                show(operands)
+            case "\"":
+                if operands.count == 3 {
+                    state.wordSpacing = numbers[0]
+                    state.characterSpacing = numbers[1]
+                    move(0, -state.leading)
+                    show([operands[2]])
+                }
+            default:
+                break
+        }
+    }
+
+    static fn matrix(_ numbers: F64[]) -> Matrix3x2? {
+        if numbers.count != 6 {
+            return none
+        }
+
+        let n = numbers.map { F32($0) }
+        return Matrix3x2(n[0], n[1], n[2], n[3], n[4], n[5])
+    }
+
+    mutating fn begin(at matrix: Matrix3x2) {
+        pen = matrix
+        line = matrix
+    }
+
+    // The start of a line, so far from that of the last one (9.4.2).
+    mutating fn move(_ x: F64, _ y: F64) {
+        begin(at: Matrix3x2(1, 0, 0, 1, F32(x), F32(y)) * line)
+    }
+
+    // Strings, and numbers that move what follows back (9.4.4).
+    mutating fn show(_ operands: CosObject[]) {
+        let font = fonts[state.font] ?? PageTextFont()
+        var shown = ""
+        var advance: F64 = 0
+        for operand in operands {
+            for part in operand.arrayValue?.elements ?? [operand] {
+                guard let string = part.stringValue else {
+                    advance -= (part.numberValue ?? 0) / 1000 * state.size
+                    continue
+                }
+
+                shown += font.map?.text(of: string.bytes) ?? ""
+                for code in font.codes(string.bytes) {
+                    advance += font.width(of: code) / 1000 * state.size + state.characterSpacing
+                    // A space of one byte alone (9.3.3).
+                    if code == 32 && !font.isComposite {
+                        advance += state.wordSpacing
+                    }
+                }
+            }
+        }
+
+        let instead = actual.last ?? none
+        if instead == none {
+            text += shown
+        }
+
+        let at = (pen * state.matrix).transform(PointF(x: 0, y: 0))
+        runs.append(InspectedGlyphRun(fontName: state.font, size: state.size, x: at.x as F64, y: at.y as F64, text: instead ?? shown))
+        pen = Matrix3x2(1, 0, 0, 1, F32(advance * state.scale), 0) * pen
+    }
+}
+
+// What `q` keeps and `Q` brings back: the matrix and the text state (8.4.1,
+// 9.3.1).
+struct PageTextState {
+    var matrix: Matrix3x2 = .identity
+    var font = ""
+    var size: F64 = 0
+    var leading: F64 = 0
+    var characterSpacing: F64 = 0
+    var wordSpacing: F64 = 0
+    var scale: F64 = 1
+}

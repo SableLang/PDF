@@ -1,7 +1,10 @@
 module Pdf
 
-public import Pdf.Canvas.{ Colors }
+public import Pdf.Canvas.{ ColorParseError, Colors }
+public import Pdf.Conformance.{ ConformanceWarning }
 public import Pdf.Images.{ ImageCompressionQuality }
+public import Pdf.Interactive.{ EmbeddedFile }
+public import Pdf.Layout.{ ContentDirection, DocumentError }
 public import Sable.Drawing.{ Color }
 
 // The composing API: what a program writes to make a document. A Document is
@@ -16,6 +19,13 @@ public import Sable.Drawing.{ Color }
 // What does not belong here: the elements themselves and the page loop
 // (Pdf.Layout), text (Pdf.Text), drawing (Pdf.Canvas) and the file format
 // (Pdf.Cos and the modules beside it).
+//
+// What of other modules is imported publicly here is what generating a
+// document and its settings take or give: the error, the types of the
+// settings, and colours, so that a program with `import Pdf` alone can name
+// them all. Container and TextStyle, which the slots of a page are and take,
+// are of no use without the methods of Pdf.Layout and Pdf.Text, and come with
+// those.
 //
 // The colour type is Sable.Drawing's Color, with hex and integer forms as its
 // extension in Pdf.Canvas, beside Colors (the palette) and ColorParseError;

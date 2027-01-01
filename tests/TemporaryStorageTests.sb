@@ -54,3 +54,24 @@ fn aDirectoryThatCannotBeMadeIsNotWritable() {
     expect(TemporaryStorage.isWritable(directory.path.appending("made").string!))
     try! directory.remove()
 }
+
+// #211.
+@test
+fn aDirectoryIsMadeForItsOwnerAlone() throws {
+    let directory = try Temp.directory()
+    let place = directory.path.appending("SablePdf/temp")
+    expect(TemporaryStorage.isWritable("\(place)") && TemporaryStorage.isOwn("\(place)"))
+    let outer = directory.path.appending("SablePdf")
+    try skip(if: File.metadata(place).uid == none, "the system does not say whose a file is")
+    expect(try File.metadata(place).permissions.mode == 0o700 && File.metadata(outer).permissions.mode == 0o700)
+    // One that others may write to, or take away, is not the user's alone.
+    for shared in [place, outer] {
+        try File.setPermissions(shared, FilePermissions(mode: 0o777))
+        expect(!TemporaryStorage.isOwn("\(place)"), "\(shared)")
+        try File.setPermissions(shared, FilePermissions(mode: 0o755))
+        expect(TemporaryStorage.isOwn("\(place)"), "\(shared)")
+    }
+
+    try directory.remove()
+    expect(!TemporaryStorage.isOwn("\(place)"))
+}

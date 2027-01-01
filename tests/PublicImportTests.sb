@@ -1,0 +1,49 @@
+module PublicImportTests
+
+// What `import Pdf` reaches of other modules: every type that generating a
+// document and its settings take or give (#215). It is the only import of this
+// library here, so that the file does not compile without one of them.
+
+import Sable.Testing
+import Pdf
+
+@test
+fn aProgramCanNameWhatItCatchesAndSets() {
+    let settings = DocumentSettings()
+    let quality: ImageCompressionQuality = .Low
+    let direction: ContentDirection = .RightToLeft
+    let attachments: EmbeddedFile[] = []
+    var warnings: ConformanceWarning[] = []
+    settings.imageCompressionQuality = quality
+    settings.contentDirection = direction
+    settings.attachments = attachments
+    settings.onConformanceWarning = { warnings.append($0) }
+    settings.pdfUaConformance = .PdfUa1
+    let color = Colors.Red.medium
+    let document = Document.create { container in
+        container.page { page in page.pageColor(color) }
+    }
+
+    var message = ""
+    do {
+        _ = try document.withSettings(settings).generatePdf()
+    } catch let error as DocumentError {
+        message = error.description()
+    } catch {
+        message = "another error"
+    }
+
+    expect(message.contains("no title") && warnings.isEmpty, message)
+}
+
+@test
+fn aProgramCanNameAColorsError() {
+    var found: ColorParseError? = none
+    do {
+        _ = try Color.fromHex("#nothing")
+    } catch let error as ColorParseError {
+        found = error
+    } catch { }
+
+    expect(found != none)
+}
