@@ -217,10 +217,13 @@ public final class ContentWriter {
     }
 
     /// The dash pattern (8.4.3.6): dash and gap lengths in turn, from the
-    /// phase. No intervals is a solid line.
+    /// phase. No intervals is a solid line, as are intervals all 0; a
+    /// negative one, which the format does not allow either, is an error once
+    /// a stroke is drawn with it.
     public fn setDash(_ intervals: F32[:], phase: F32) {
-        wanted.dash = intervals.toArray()
-        wanted.phase = phase
+        let isSolid = intervals.allSatisfy { $0 == 0 }
+        wanted.dash = isSolid ? [] : intervals.toArray()
+        wanted.phase = isSolid ? 0 : phase
     }
 
     /// `gs`: a named external graphics state applied now (8.4.5): a soft
@@ -358,7 +361,7 @@ public final class ContentWriter {
     /// alpha and the blend mode set.
     public fn shading(_ name: CosName, alpha: F32 = 1) throws(ContentError) {
         endText()
-        try useAlpha(fill: ContentWriter.unit(alpha), stroke: knownStrokeAlpha)
+        try useAlpha(fill: alpha, stroke: knownStrokeAlpha)
         try nameOperand(name)
         stream.keyword("sh")
         stream.raw([0x0A])
@@ -377,7 +380,7 @@ public final class ContentWriter {
     /// ```
     public fn xobject(_ name: CosName, alpha: F32 = 1) throws(ContentError) {
         endText()
-        try useAlpha(fill: ContentWriter.unit(alpha), stroke: knownStrokeAlpha)
+        try useAlpha(fill: alpha, stroke: knownStrokeAlpha)
         try nameOperand(name)
         stream.keyword("Do")
         stream.raw([0x0A])
@@ -840,7 +843,11 @@ public final class ContentWriter {
         if inEffect.dash != wanted.dash || inEffect.phase != wanted.phase {
             var intervals = CosArray()
             for interval in wanted.dash {
-                intervals.append(.Real(F64(interval)))
+                if interval < 0 {
+                    throw failed(.Unsupported(what: "a dash of the length \(interval)"))
+                }
+
+                intervals.append(ContentWriter.real(interval))
             }
 
             try arrayOperand(intervals)
@@ -858,7 +865,13 @@ public final class ContentWriter {
 
     // `gs` with an ExtGState for the alpha pair (8.4.5, Table 57), when
     // either differs from what is in effect.
-    fn useAlpha(fill: F32, stroke: F32) throws(ContentError) {
+    fn useAlpha(fill given: F32, stroke wantedStroke: F32) throws(ContentError) {
+        let fill = ContentWriter.unit(given)
+        let stroke = ContentWriter.unit(wantedStroke)
+        if fill.isNaN || stroke.isNaN {
+            throw failed(.NonFiniteNumber)
+        }
+
         try useBlend()
         if inEffect.fillAlpha == fill && inEffect.strokeAlpha == stroke {
             return
@@ -870,8 +883,8 @@ public final class ContentWriter {
 
         var state = CosDictionary()
         state.set(.Type, .Name(.ExtGState))
-        state.set(CosName("ca"), .Real(F64(ContentWriter.unit(fill))))
-        state.set(CosName("CA"), .Real(F64(ContentWriter.unit(stroke))))
+        state.set(CosName("ca"), ContentWriter.real(fill))
+        state.set(CosName("CA"), ContentWriter.real(stroke))
         let name = resources.name(for: .Dictionary(state), as: .ExtGState)
         try nameOperand(name)
         stream.keyword("gs")

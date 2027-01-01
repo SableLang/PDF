@@ -41,7 +41,7 @@ fn everyOperatorOfAnnexAIsRead() {
         }
     }
 
-    expect(ContentParser.known.count == 73)
+    expect(ContentParser.known.count == 73 && !ContentParser.isKnown("foo") && !ContentParser.isKnown(""))
 }
 
 @test
@@ -64,7 +64,8 @@ fn operandsAreReadAsTheirObjects() {
     ("123456789012345678901", CosObject.Integer(.max)),
 ])
 fn numbersAreReadAsReadersReadThem(_ text: String, _ value: CosObject) {
-    let operations = parsed("\(text) w")
+    var parser = ContentParser()
+    let operations = try! parser.parse(bytes("\(text) w"))
     expect(operations[0].operands == [value])
 }
 
@@ -279,5 +280,34 @@ fn theLengthAnInlineImageGivesIsTaken() {
     for length in ["3", "13", "500", "-1", "/x"] {
         let operations = parsed("BI /W 4 /H 4 /CS /G /BPC 8 /F /Fl /L \(length) ID abcd EI Q")
         expect(operations.count == 2 && operations[0].operands[1].stringValue!.bytes == bytes("abcd"), length)
+    }
+}
+
+@test
+fn whatIsLostIsToldWithItsPlace() {
+    for (text, count, warnings) in [
+        ("10w 5 0 0 1 0 0 RG", 1, ["'10w' is a number with something behind it, which is left out, at offset 0"]),
+        ("1 2 BI /W 1 /H 1 /CS /G /BPC 8 ID x EI Q", 2, ["2 operand(s) before BI at offset 4"]),
+        ("q 1.2.3 w", 2, ["'1.2.3' is no number; read as far as it is one at offset 2"]),
+        ("BX 1 foo EX", 3, []),
+    ] as (String, Int, String[])[] {
+        var parser = ContentParser()
+        expect(try! parser.parse(bytes(text)).count == count, text)
+        expect(parser.warnings == warnings, "\(parser.warnings)")
+    }
+}
+
+@test
+fn aNumberPastTheLargestIsTheLargestAndIsWrittenAgain() {
+    for zeros in [30, 400] {
+        var parser = ContentParser()
+        let operations = try! parser.parse(bytes("1" + "0".repeated(zeros) + ".0 w"))
+        var encoder = CosEncoder()
+        for operand in operations[0].operands {
+            try! encoder.object(operand)
+        }
+
+        expect(parser.warnings.isEmpty == (zeros == 30), "\(parser.warnings)")
+        expect(!encoder.text.contains("inf"))
     }
 }

@@ -35,7 +35,7 @@ public struct BoxShadow: Sendable {
     public var offsetY: F32
 
     /// How far it grows past the box on every side, its radii with it (CSS
-    /// Backgrounds 3, 7.1.1); a negative spread shrinks it.
+    /// Backgrounds 3, 6.1.1); a negative spread shrinks it.
     public var spread: F32
 
     /// How far it is blurred: 0 for a sharp edge.
@@ -108,15 +108,18 @@ public struct BoxShadow: Sendable {
         }
     }
 
-    /// Its outline, unblurred: the shape with the radii grown by the
-    /// spread, a square corner staying square.
+    /// Its outline, unblurred: the shape with the radii the box has room for
+    /// grown by the spread, one smaller than it by less, so that a square
+    /// corner stays square and a nearly square one nearly so (CSS
+    /// Backgrounds 3, 6.1.1).
     public var path: Path2D {
         get {
+            let scale = radii.fitting(box)
             let grown = CornerRadii(
-                topLeft: BoxShadow.grown(radii.topLeft, spread),
-                topRight: BoxShadow.grown(radii.topRight, spread),
-                bottomRight: BoxShadow.grown(radii.bottomRight, spread),
-                bottomLeft: BoxShadow.grown(radii.bottomLeft, spread),
+                topLeft: BoxShadow.grown(radii.topLeft, by: spread, scale: scale),
+                topRight: BoxShadow.grown(radii.topRight, by: spread, scale: scale),
+                bottomRight: BoxShadow.grown(radii.bottomRight, by: spread, scale: scale),
+                bottomLeft: BoxShadow.grown(radii.bottomLeft, by: spread, scale: scale),
             )
             return grown.path(in: shape)
         }
@@ -215,13 +218,20 @@ public struct BoxShadow: Sendable {
         return mask.gaussianBlurred(sigma: sigma, space: .Srgb)
     }
 
-    static fn grown(_ radius: SizeF, _ by: F32) -> SizeF {
+    static fn grown(_ radius: SizeF, by spread: F32, scale: F32) -> SizeF {
         if radius.width <= 0 || radius.height <= 0 {
             return .zero
         }
 
-        let width = radius.width + by
-        let height = radius.height + by
-        return SizeF(width: width > 0 ? width : 0, height: height > 0 ? height : 0)
+        return SizeF(width: BoxShadow.grown(radius.width * scale, by: spread), height: BoxShadow.grown(radius.height * scale, by: spread))
+    }
+
+    static fn grown(_ radius: F32, by spread: F32) -> F32 {
+        if radius >= spread {
+            return (radius + spread).maximum(0)
+        }
+
+        let ratio = radius / spread - 1
+        return radius + spread * (1 + ratio * ratio * ratio)
     }
 }

@@ -259,3 +259,65 @@ fn theInterpolationIsTheGradients() {
     radial.interpolation = .Straight
     expect(Shading.linear(linear, covering: area).function == darkened && Shading.radial(radial, covering: area).function == darkened)
 }
+
+// ---- What is beyond the ends -------------------------------------------------
+
+fn flat(_ value: F32[]) -> PdfFunction => .Exponential(c0: value, c1: value, exponent: 1)
+
+// Several stops at an end: the outermost is what goes on beyond it, in a piece
+// put there for /Extend to hold.
+@test
+fn anEdgeAtAnEndHasTheOuterColourBeyondIt() {
+    let red: Color = .rgba(1, 0, 0, 0.25)
+    let blue: Color = .rgba(0, 0, 1, 0.75)
+    let area = RectF(x: 0, y: 0, width: 30, height: 1)
+    let line = (PointF(x: 0, y: 0), PointF(x: 10, y: 0))
+    let after = LinearGradient(from: line.0, to: line.1, stops: [GradientStop(0, red), GradientStop(1, red), GradientStop(1, blue)])
+    let end = Shading.linear(after, covering: area)
+    expect(end.domain == [0, 2] && end.coords == [0, 0, 20, 0], "\(end)")
+    expect(end.function == .Stitching(from: 0, to: 2, functions: [flat([1, 0, 0]), flat([0, 0, 1])], bounds: [1], encode: [0, 1, 0, 1]))
+    let alphas = Shading.linear(after, covering: area, alpha: true)
+    expect(alphas.function == .Stitching(from: 0, to: 2, functions: [flat([0.25]), flat([0.75])], bounds: [1], encode: [0, 1, 0, 1]))
+    let before = Shading.linear(LinearGradient(from: line.0, to: line.1, stops: [GradientStop(0, red), GradientStop(0, blue), GradientStop(1, blue)]), covering: area)
+    expect(before.domain == [-1, 1] && before.coords == [-10, 0, 10, 0], "\(before)")
+    expect(before.function == .Stitching(from: -1, to: 1, functions: [flat([1, 0, 0]), flat([0, 0, 1])], bounds: [0], encode: [0, 1, 0, 1]))
+    // One colour at the end, in two stops, is what it ends with.
+    let same = Shading.linear(LinearGradient(from: line.0, to: line.1, stops: [GradientStop(0, red), GradientStop(1, blue), GradientStop(1, blue)]), covering: area)
+    expect(same.domain == [0, 1])
+}
+
+@test
+fn anEdgeAtTheEndOfARadialGradientIsInACircleBeyondIt() {
+    let area = RectF(x: 0, y: 0, width: 100, height: 100)
+    let edges = [GradientStop(0, .rgba(1, 0, 0)), GradientStop(0, .rgba(0, 0, 1)), GradientStop(1, .rgba(0, 0, 1)), GradientStop(1, .rgba(1, 0, 0))]
+    // No circle is within a point.
+    let outward = Shading.radial(RadialGradient(center: PointF(x: 50, y: 50), radius: 10, stops: edges), covering: area)
+    expect(outward.domain == [0, 2] && outward.coords == [50, 50, 0, 50, 50, 20], "\(outward)")
+    let ring = Shading.radial(RadialGradient(center: PointF(x: 50, y: 50), radius: 10, focalRadius: 5, stops: edges), covering: area)
+    expect(ring.domain == [-1, 2] && ring.coords == [50, 50, 0, 50, 50, 15], "\(ring)")
+    let inward = Shading.radial(RadialGradient(center: PointF(x: 50, y: 50), radius: 5, focalRadius: 10, stops: edges), covering: area)
+    expect(inward.domain == [-1, 2] && inward.coords == [50, 50, 15, 50, 50, 0], "\(inward)")
+}
+
+@test
+fn aGradientOfNoExtentIsItsLastStopEverywhere() {
+    let edges = [GradientStop(0, .rgba(1, 0, 0)), GradientStop(1, .rgba(1, 0, 0)), GradientStop(1, .rgba(0, 0, 1))]
+    let area = RectF(x: 0, y: 0, width: 100, height: 100)
+    let middle = PointF(x: 50, y: 50)
+    let linear = LinearGradient(from: middle, to: middle, stops: edges)
+    expect(Shading.linear(linear, covering: area).function == flat([0, 0, 1]))
+    for gradient in [RadialGradient(center: middle, radius: 0, focus: PointF(x: 10, y: 50), stops: edges), RadialGradient(center: middle, radius: 10, focalRadius: 10, stops: edges), RadialGradient(center: middle, radius: 10, focalRadius: 10, stops: edges, spread: .Repeat)] {
+        let shading = Shading.radial(gradient, covering: area)
+        // Two circles about one point, which cover the plane.
+        expect(shading.coords == [50, 50, 0, 50, 50, 1] && shading.function == flat([0, 0, 1]), "\(shading)")
+    }
+}
+
+@test
+fn circlesThatShrinkHaveNoRadiusBelowZero() {
+    for spread in [Spread.Repeat, .Reflect] {
+        let gradient = RadialGradient(center: PointF(x: 50, y: 50), radius: 5, focalRadius: 10, stops: stops(), spread: spread)
+        let shading = Shading.radial(gradient, covering: RectF(x: 0, y: 0, width: 100, height: 100))
+        expect(shading.coords == [50, 50, 10, 50, 50, 0] && shading.domain == [0, 2], "\(shading)")
+    }
+}

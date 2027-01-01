@@ -117,14 +117,17 @@ struct PageLayers {
         dictionary.set(.Resources, .Dictionary(resources))
         // Content that cannot be decoded is taken as balanced.
         let own = (try? FormXObject.joinedContent(of: page, in: document)) ?? []
-        let missing = FormXObject.unbalanced(own)
-        under.append(utf8: "\nq\n" + "q\n".repeated(missing.before))
+        let (kept, open) = FormXObject.restoring(own)
+        under.append(utf8: "\nq\n")
         var streams: CosObject[] = [.Reference(document.add(.Stream(CosStream(data: under))))]
-        if let contents = page.dictionary.get(.Contents) {
+        if kept.count < own.count {
+            // A `Q` that closes none would end the `q` before it.
+            streams.append(.Reference(document.add(.Stream(CosStream(data: kept)))))
+        } else if let contents = page.dictionary.get(.Contents) {
             streams.append(contentsOf: contents.resolved(document).arrayValue?.elements ?? [contents])
         }
 
-        var after = ("\nQ\n" + "Q\n".repeated(missing.after)).utf8.toArray()
+        var after = ("\nQ\n" + "Q\n".repeated(open)).utf8.toArray()
         after.append(contentsOf: over)
         streams.append(.Reference(document.add(.Stream(CosStream(data: after)))))
         dictionary.set(.Contents, .Array(CosArray(streams)))

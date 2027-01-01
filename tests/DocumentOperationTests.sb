@@ -743,3 +743,16 @@ fn aPageInItsParentItselfGetsALayer() {
     let plain = parsed(.load(data: target.utf8.toArray()))
     expect(plain.pages.allSatisfy { $0.reference != none && $0.resources != none })
 }
+
+// What a page sets before a `Q` that closes nothing stays set under a layer.
+@test
+fn aPageWithAStrayRestoreKeepsItsColourUnderALayer() {
+    let base = file(200, 1, page: "/Contents 20 0 R", objects: stream(20, "1 0 0 rg Q 5 5 10 10 re f"))
+    let output = parsed(try! DocumentOperation.load(data: base).overlayFile(LayerConfiguration(data: file(100, 1))))
+    var parser = ContentParser()
+    let operations = try! parser.parse(content(output.pages[0], output).utf8.toArray())
+    expect(ContentParser.isSaveRestoreBalanced(operations))
+    let names = operations.map { $0.operatorName }
+    let colour = names.firstIndex(of: "rg")!
+    expect(names[(colour + 1)..<(colour + 3)].toArray() == ["re", "f"], "\(names)")
+}

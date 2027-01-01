@@ -1,12 +1,13 @@
 module PdfFunctionTests
 
 // PdfFunction: a gradient's stops as Type 2 functions stitched by a Type 3
-// (ISO 32000-2 7.10): sorted, clamped, held to the ends, hard edges with no
+// (ISO 32000-2 7.10): in order, clamped, held to the ends, hard edges with no
 // zero-width piece; spreads repeated and reflected over periods; each
 // function written once per document.
 
 import Sable.Testing
 import Sable.Drawing
+import Sable.Math.Geometry
 import Pdf.Cos
 import Pdf.Content
 
@@ -53,8 +54,8 @@ fn evenlySpacedStopsAreStitchedAtTheInnerOffsets(count: Int) {
 }
 
 @test
-fn stopsAreSortedStablyAndClamped() {
-    let f = PdfFunction.gradient([GradientStop(1.5, blue), GradientStop(-1, red), GradientStop(0.5, green)])
+fn stopsAreInOrderAndClamped() {
+    let f = PdfFunction.gradient([GradientStop(-1, red), GradientStop(0.5, green), GradientStop(1.5, blue)])
     expect(f == PdfFunction.Stitching(from: 0, to: 1, functions: [exponential([1, 0, 0], [0, 1, 0]), exponential([0, 1, 0], [0, 0, 1])], bounds: [0.5], encode: [0, 1, 0, 1]))
 }
 
@@ -88,7 +89,7 @@ fn aHardEdgeHasNoZeroWidthPiece() {
 @test
 fn degenerateStopsAreOneColour() {
     expect(PdfFunction.gradient([]) == exponential([0, 0, 0], [0, 0, 0]))
-    expect(PdfFunction.alphas([]) == exponential([1], [1]))
+    expect(PdfFunction.alphas([]) == exponential([0], [0]))
     expect(PdfFunction.gradient([GradientStop(0.3, green)]) == PdfFunction.Stitching(from: 0, to: 1, functions: [exponential([0, 1, 0], [0, 1, 0]), exponential([0, 1, 0], [0, 1, 0])], bounds: [0.3], encode: [0, 1, 0, 1]))
     expect(PdfFunction.gradient([GradientStop(0, red), GradientStop(0, blue)]) == exponential([0, 0, 1], [0, 0, 1]))
     expect(PdfFunction.gradient([GradientStop(1, red)]) == exponential([1, 0, 0], [1, 0, 0]))
@@ -231,4 +232,23 @@ fn aRepeatedFunctionNamesItsPieceOnce() {
     expect(pool.count == 2)
     expect(text(pool.document.resolve(reference)!) == "<</FunctionType 3/Domain[0 3]/Functions[1 0 R 1 0 R 1 0 R]/Bounds[1 2]/Encode[0 1 1 0 0 1]>>")
     expect(text(pool.document.resolve(ObjectReference(number: 1))!) == "<</FunctionType 2/Domain[0 1]/C0[0.1]/C1[0.9]/N 1>>")
+}
+
+// Out of order, equal, at the ends and past them, and no numbers: each is the
+// colour `Sable.Drawing` has.
+@test(arguments: [[0.0 as F32, 0.8, 0.4, 1], [0.5, 0.5, 0.5, 0.5], [0, 0, 1, 1], [0.9, 0.1, 0.2, 0.3], [-1, 0.25, 2, 0.5], [0, .nan, 0.5, .nan]])
+fn stopsAreReadAsDrawingReadsThem(_ offsets: F32[]) {
+    let colours = [red, green, .white, blue]
+    var stops: GradientStop[] = []
+    for index in 0..<4 {
+        stops.append(GradientStop(offsets[index], colours[index]))
+    }
+
+    let drawn = LinearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 1, y: 0), stops: stops)
+    let f = PdfFunction.gradient(stops)
+    for t in [0.05 as F32, 0.15, 0.27, 0.41, 0.6, 0.77, 0.95] {
+        let colour = drawn.color(at: PointF(x: t, y: 0))
+        let found = value(f, at: t)
+        expect((found[0] - colour.r).abs() < 0.001 && (found[1] - colour.g).abs() < 0.001 && (found[2] - colour.b).abs() < 0.001, "\(t): \(found) \(colour)")
+    }
 }

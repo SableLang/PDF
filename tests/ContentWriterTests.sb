@@ -760,6 +760,15 @@ fn axial() -> CosDictionary {
 
 // ---- Gradients, patterns, masks, forms and shadows (#17) --------------------
 
+// Red stripes of the width, as far apart, turned by 45 degrees.
+fn stripes(_ width: F32) -> TilingPattern {
+    let cell = ContentWriter()
+    cell.setFillColor(.rgba(1, 0, 0, 0.5))
+    cell.rect(RectF(x: 0, y: 0, width: width, height: width * 2))
+    try! cell.fill(.NonZero)
+    return try! TilingPattern(cell: cell, bounds: RectF(x: 0, y: 0, width: width * 2, height: width * 2), matrix: Matrix3x2(rotation: F32.pi / 4))
+}
+
 fn stops(_ count: Int, alpha: F32 = 1) -> GradientStop[] {
     let colours = [Color.rgba(1, 0, 0, alpha), Color.rgba(0, 1, 0, alpha), Color.rgba(0, 0, 1, alpha), Color.rgba(1, 1, 0, alpha), Color.rgba(0, 1, 1, alpha)]
     var result: GradientStop[] = []
@@ -967,18 +976,18 @@ fn nothingIsPaintedWithNoPath() {
     let gradient = Paint.Linear(LinearGradient(from: PointF(x: 0, y: 0), to: PointF(x: 1, y: 0), stops: stops(2)))
     try! writer.fill(gradient, rule: .NonZero, pool: &pool)
     try! writer.stroke(gradient, pool: &pool)
-    try! writer.fill(.stripes(color: .black, width: 1, gap: 1), rule: .NonZero, pool: &pool)
+    try! writer.fill(stripes(1), rule: .NonZero, pool: &pool)
     expect(text(writer) == "")
     expect(pool.count == 0)
 }
 
 @test
-fn theOverflowStripesAreATilingPatternUnderTheMatrixInEffect() {
+fn aTilingPatternIsUnderTheMatrixInEffect() {
     let writer = ContentWriter(pageHeight: 100)
     var pool = ResourcePool()
     try! writer.concat(Matrix3x2(translation: Vector2(10, 10)))
     writer.rect(RectF(x: 0, y: 0, width: 50, height: 20))
-    try! writer.fill(.stripes(color: .rgba(1, 0, 0, 0.5), width: 2, gap: 2), rule: .NonZero, pool: &pool)
+    try! writer.fill(stripes(2), rule: .NonZero, pool: &pool)
     writer.setFillColor(.black)
     writer.rect(RectF(x: 0, y: 0, width: 1, height: 1))
     try! writer.fill(.NonZero)
@@ -986,7 +995,7 @@ fn theOverflowStripesAreATilingPatternUnderTheMatrixInEffect() {
     expect(count("cs", in: ops) == 1 && count("scn", in: ops) == 1)
     let pattern = resource(writer, "P0", as: .Pattern, in: pool)!.streamValue!
     expect(pattern.dictionary.int(CosName("PatternType")) == 1 && pattern.dictionary.int(CosName("PaintType")) == 1)
-    let expected = TilingPattern.stripes(color: .rgba(1, 0, 0, 0.5), width: 2, gap: 2).matrix * Matrix3x2(1, 0, 0, -1, 10, 90)
+    let expected = stripes(2).matrix * Matrix3x2(1, 0, 0, -1, 10, 90)
     var encoder = CosEncoder()
     try! encoder.array(pattern.dictionary.array(CosName("Matrix"))!)
     var wanted = CosEncoder()
@@ -1123,7 +1132,7 @@ fn transparencyDocument() throws -> CosDocument {
     writer.rect(RectF(x: 20, y: 130, width: 100, height: 50))
     try writer.fill(.Radial(RadialGradient(center: PointF(x: 70, y: 155), radius: 10, stops: stops(2), spread: .Reflect)), rule: .NonZero, pool: &pool)
     writer.rect(RectF(x: 140, y: 130, width: 140, height: 50))
-    try writer.fill(.stripes(color: .rgba(1, 0, 0, 0.5), width: 3, gap: 3), rule: .NonZero, pool: &pool)
+    try writer.fill(stripes(3), rule: .NonZero, pool: &pool)
     try writer.drawShadow(BoxShadow(box: RectF(x: 30, y: 200, width: 80, height: 60), radii: CornerRadii(all: 8), color: .rgba(0, 0, 0, 0.6), offsetX: 4, offsetY: 4, blur: 6), pool: &pool, dpi: 72)
     let group = ContentWriter()
     group.setFillColor(.rgba(0, 0.5, 0))
@@ -1333,4 +1342,114 @@ fn theNestingIsHeldToTheLimitsGiven() throws {
     expectThrows(saying: "q is nested 3 deep, past the limit of 2") {
         try writer.save()
     }
+}
+
+// ---- What PDF has no number for, or does not allow -----------------------------
+
+@test
+fn alphasAndDashesAreWrittenInTheirShortestDigits() {
+    let writer = ContentWriter()
+    writer.setStrokeColor(.rgba(0, 0, 0, 0.3))
+    writer.setLineWidth(0.1)
+    writer.setDash([0.1, 0.7], phase: 0.1)
+    writer.rect(RectF(x: 0, y: 0, width: 10, height: 10))
+    try! writer.stroke()
+    expect(text(writer) == "/G0 gs 0.1 w 4 M[0.1 0.7]0.1 d 0 0 10 10 re S\n")
+    expect(objectText(.Dictionary(writer.resources.dictionary)) == "<</ExtGState<</G0<</Type/ExtGState/ca 1/CA 0.3>>>>>>")
+}
+
+// The numbers of a dash are not negative and not all 0 (ISO 32000-2 8.4.3.6).
+@test
+fn aDashOfZerosIsNoneAndANegativeOneAnError() {
+    let writer = ContentWriter()
+    writer.setDash([0, 0], phase: 3)
+    writer.rect(RectF(x: 0, y: 0, width: 10, height: 10))
+    try! writer.stroke()
+    expect(!text(writer).contains(" d "))
+    let refused = ContentWriter()
+    refused.setDash([2, -1], phase: 0)
+    refused.rect(RectF(x: 0, y: 0, width: 10, height: 10))
+    expectThrows(saying: "a dash of the length -1.0 cannot be written as content") {
+        try refused.stroke()
+    }
+}
+
+@test
+fn anAlphaIsHeldToOneAndRefusedWhereItIsNoNumber() {
+    let writer = ContentWriter()
+    try! writer.image(CosName("I0"), in: RectF(x: 0, y: 0, width: 10, height: 10), alpha: 2)
+    writer.rect(RectF(x: 0, y: 0, width: 10, height: 10))
+    try! writer.fill(.NonZero)
+    expect(!text(writer).contains("gs") && writer.resources.isEmpty)
+    let refused = ContentWriter()
+    refused.setFillColor(.rgba(1, 0, 0, .nan))
+    refused.rect(RectF(x: 0, y: 0, width: 10, height: 10))
+    expectThrows(saying: "a number is NaN or infinite, which PDF cannot write") {
+        try refused.fill(.NonZero)
+    }
+}
+
+@test
+fn theNestingErrorNamesTheLimitThatWasGiven() {
+    var limits = CosLimits.Pdf
+    limits.maxGraphicsStateNesting = 2
+    let writer = ContentWriter(limits: limits)
+    try! writer.save()
+    try! writer.save()
+    expectThrows(saying: "q is nested 3 deep, past the limit of 2") {
+        try writer.save()
+    }
+}
+
+@test
+fn aCoordinateAtTheEdgeOf32BitsIsWritten() {
+    for width in [2147483520.0 as F32, 2147483648.0, 2147483904.0] {
+        for x in [0.0 as F32, -2147483648.0] {
+            let form = FormXObject(bounds: RectF(x: x, y: 0, width: width, height: 10), content: [])
+            expect(objectText(.Dictionary(form.stream.dictionary)).contains("/BBox["))
+        }
+    }
+}
+
+// A step of 0 is not allowed (ISO 32000-2 Table 74).
+@test
+fn aPatternWithoutAStepPaintsNothing() {
+    let writer = ContentWriter()
+    var pool = ResourcePool()
+    for bounds in [RectF(x: 0, y: 0, width: 0, height: 5), RectF(x: 0, y: 0, width: 5, height: 0)] {
+        writer.rect(RectF(x: 0, y: 0, width: 10, height: 10))
+        try! writer.fill(TilingPattern(bounds: bounds, content: []), rule: .NonZero, pool: &pool)
+    }
+
+    expect(text(writer) == "" && pool.count == 0)
+    writer.rect(RectF(x: 0, y: 0, width: 10, height: 10))
+    expectThrows(saying: "a number is NaN or infinite, which PDF cannot write") {
+        try writer.fill(TilingPattern(bounds: RectF(x: 0, y: 0, width: 5, height: 5), content: [], xStep: .nan), rule: .NonZero, pool: &pool)
+    }
+}
+
+@test
+fn aShadowShrunkToNothingIsNotPainted() {
+    let writer = ContentWriter()
+    var pool = ResourcePool()
+    for blur in [0.0 as F32, 2] {
+        try! writer.drawShadow(BoxShadow(box: RectF(x: 0, y: 0, width: 4, height: 10), color: .black, spread: -3, blur: blur), pool: &pool)
+        try! writer.drawShadow(BoxShadow(box: RectF(x: 0, y: 0, width: 10, height: 4), color: .black, spread: -3, blur: blur), pool: &pool)
+    }
+
+    expect(text(writer) == "" && pool.count == 0)
+}
+
+@test
+fn aGradientOfNoStopsPaintsNothing() {
+    let writer = ContentWriter()
+    var pool = ResourcePool()
+    for paint in [Paint.Linear(LinearGradient(from: .zero, to: PointF(x: 9, y: 0), stops: [])), .Radial(RadialGradient(center: .zero, radius: 9, stops: []))] {
+        writer.rect(RectF(x: 0, y: 0, width: 10, height: 10))
+        try! writer.fill(paint, rule: .NonZero, pool: &pool)
+        writer.rect(RectF(x: 0, y: 0, width: 10, height: 10))
+        try! writer.stroke(paint, pool: &pool)
+    }
+
+    expect(text(writer) == "" && pool.count == 0)
 }

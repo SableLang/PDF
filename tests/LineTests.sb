@@ -225,3 +225,26 @@ fn aLineOfNoThicknessIsSeenInEachOutput() throws {
     let image: Image<Rgba8> = try Png.decode(try document.generateImages(settings: settingsOfImage)[0])
     expect(image.pixels.contains { $0 != Rgba8(r: 255, g: 255, b: 255) })
 }
+
+@test
+fn lineDashPatternCannotHaveNegativeLengths() {
+    let container = Container.detached()
+    _ = container.lineVertical(1).lineDashPattern([2, -1])
+    expect(container.composeErrors.messages == ["The dash pattern's elements cannot be negative."])
+    expect(line(container).dashPattern.isEmpty)
+}
+
+// Without a length there is nothing to leave out: a solid line, in each output.
+@test
+fn aDashPatternOfZerosIsASolidLine() throws {
+    let document = Document.create { container in
+        container.page { page in
+            page.size(40, 20)
+            _ = page.content().lineHorizontal(4).lineDashPattern([0, 0])
+        }
+    }
+
+    expect(try document.generatePdf().count > 0)
+    let image: Image<Rgba8> = try Png.decode(document.generateImages()[0])
+    expect(image[2, 1] == image[image.width / 2, 1])
+}

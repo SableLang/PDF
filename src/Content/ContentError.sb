@@ -29,10 +29,6 @@ public union ContentError: Error {
     /// the writer pushed itself (ISO 32000-2 8.4.2).
     UnbalancedSaveRestore(what: String)
 
-    /// A text object (`BT`) left open, or an operator that is not allowed
-    /// inside one used there (ISO 32000-2 9.4.1).
-    TextObjectNotClosed
-
     /// A number that is NaN or infinite: PDF has no spelling for one.
     NonFiniteNumber
 
@@ -69,7 +65,6 @@ public union ContentError: Error {
             case .NestingTooDeep(let depth, let limit) => "q is nested \(depth) deep, past the limit of \(limit)"
             case .UnbalancedMarkedContent(let what)    => "marked content is unbalanced: \(what)"
             case .UnbalancedSaveRestore(let what)      => "q and Q are unbalanced: \(what)"
-            case .TextObjectNotClosed                  => "a text object is not closed"
             case .NonFiniteNumber                      => "a number is NaN or infinite, which PDF cannot write"
             case .Malformed(let what, let offset)      => "\(what) at offset \(offset)"
             case .Cos(let error)                       => error.description()

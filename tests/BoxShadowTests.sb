@@ -8,6 +8,7 @@ import Sable.Testing
 import Sable.Drawing
 import Sable.Math.Geometry
 import Pdf.Content
+import Anbu.Draw as Draw
 
 @test
 fn theShapeIsTheBoxMovedAndGrown() {
@@ -148,4 +149,26 @@ fn fewerPixelsLookTheSame() {
     }
 
     expect(furthest <= 3, "\(furthest) levels")
+}
+
+// CSS Backgrounds 3, 6.1.1: a radius r below the spread s grows by
+// s × (1 + (r ÷ s − 1)³).
+@test
+fn aRadiusSmallerThanTheSpreadGrowsByLess() {
+    fn corner(_ radius: F32) -> F32 {
+        let shadow = BoxShadow(box: RectF(x: 0, y: 0, width: 100, height: 100), radii: CornerRadii(all: radius), color: .black, spread: 10)
+        guard case .MoveTo(let point) = shadow.path.elements[0] else {
+            return -1
+        }
+
+        return point.x - shadow.shape.x
+    }
+
+    expect((corner(1) - 3.71).abs() < 0.001, "\(corner(1))")
+    expect(corner(0) == 0 && corner(0.1) < 0.5 && corner(10) == 20 && corner(20) == 30)
+    // As the back ends that draw through Anbu have it.
+    expect((corner(4) - Draw.CornerRadii(uniform: 4).spread(by: 10).topLeft.width).abs() < 0.001)
+    // A radius the box has no room for is that of the box before it grows.
+    let pill = BoxShadow(box: RectF(x: 0, y: 0, width: 100, height: 10), radii: CornerRadii(all: 9999), color: .black, spread: 5)
+    expect(pill.path == CornerRadii(all: 10).path(in: pill.shape))
 }

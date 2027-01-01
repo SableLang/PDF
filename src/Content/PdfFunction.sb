@@ -50,18 +50,21 @@ public union PdfFunction: Sendable {
     /// stop that is transparent takes its neighbour's colour, and two that are
     /// not are cut into straight pieces within half a level of the curve.
     ///
-    /// The stops are sorted by offset, keeping the order of equal ones;
-    /// offsets are clamped to 0 to 1, and the colour of the first stop is
-    /// held from 0 to it, the last's from it to 1. Two stops at the same
+    /// The stops are read as `Sable.Drawing` and SVG read them: in the order
+    /// given, each offset clamped to 0 to 1 and raised to the one before it
+    /// where it is less. The colour of the first stop is held from 0 to it,
+    /// the last's from it to 1. Two stops at the same
     /// offset are a hard edge: the functions either side meet there, and
     /// the zero-width piece between them, which some readers reject, is
-    /// not written. No stop is black; one stop is its colour throughout.
+    /// not written. An edge at 0 or 1 is not in it: `Shading` has the colour
+    /// beyond. No stop is black, which the writer does not paint; one stop is
+    /// its colour throughout.
     ///
     /// ```sable
     /// let f = PdfFunction.gradient([
-    ///     GradientStop(1, Color.rgba(0, 0, 1)),
     ///     GradientStop(0, Color.rgba(1, 0, 0)),
     ///     GradientStop(0.5, Color.rgba(0, 1, 0)),
+    ///     GradientStop(1, Color.rgba(0, 0, 1)),
     /// ])
     /// let pieces: PdfFunction[] = [
     ///     .Exponential(c0: [1, 0, 0], c1: [0, 1, 0], exponent: 1),
@@ -213,28 +216,28 @@ public union PdfFunction: Sendable {
     // The stops' colours or alphas, interpolated piece by piece.
     static fn interpolating(_ stops: GradientStop[:], alpha: Bool, _ interpolation: GradientInterpolation) -> PdfFunction {
         // The stops with the first's colour held from 0 and the last's to 1.
-        var sorted = PdfFunction.sorted(stops)
-        if sorted.isEmpty {
-            let black: F32[] = alpha ? [1] : [0, 0, 0]
+        var ordered = PdfFunction.ordered(stops)
+        if ordered.isEmpty {
+            let black: F32[] = alpha ? [0] : [0, 0, 0]
             return .Exponential(c0: black, c1: black, exponent: 1)
         }
 
-        if sorted[0].offset > 0 {
-            sorted.insert(GradientStop(0, sorted[0].color), at: 0)
+        if ordered[0].offset > 0 {
+            ordered.insert(GradientStop(0, ordered[0].color), at: 0)
         }
 
-        let end = sorted[sorted.count - 1]
+        let end = ordered[ordered.count - 1]
         if end.offset < 1 {
-            sorted.append(GradientStop(1, end.color))
+            ordered.append(GradientStop(1, end.color))
         }
 
         // A piece per pair of adjacent stops, but none of zero width: the
         // hard edge is where the pieces either side of it meet.
         var functions: PdfFunction[] = []
         var starts: F32[] = []
-        for index in 0..<(sorted.count - 1) {
-            let from = sorted[index]
-            let to = sorted[index + 1]
+        for index in 0..<(ordered.count - 1) {
+            let from = ordered[index]
+            let to = ordered[index + 1]
             if !(to.offset > from.offset) {
                 continue
             }
@@ -247,12 +250,6 @@ public union PdfFunction: Sendable {
                     starts.append(start)
                 }
             }
-        }
-
-        if functions.isEmpty {
-            // Every stop at one offset: the last colour throughout.
-            let last = PdfFunction.components(end.color, alpha: alpha)
-            return .Exponential(c0: last, c1: last, exponent: 1)
         }
 
         if functions.count == 1 {
@@ -343,29 +340,70 @@ public union PdfFunction: Sendable {
     // `b` is the second's, mixed premultiplied.
     static fn share(_ t: F64, _ a: F64, _ b: F64) -> F64 => t * b / ((1 - t) * a + t * b)
 
-    // The stops with their offsets clamped to 0 to 1, sorted by offset,
-    // equal ones in the order given (an insertion sort: stops are few).
-    static fn sorted(_ stops: GradientStop[:]) -> GradientStop[] {
+    // The stops in the order given, their offsets clamped to 0 to 1 and none
+    // less than the one before; one that is no number is that one.
+    static fn ordered(_ stops: GradientStop[:]) -> GradientStop[] {
         var result: GradientStop[] = []
+        var before: F32 = 0
         for stop in stops {
-            var offset = stop.offset
-            if !(offset >= 0) {
-                offset = 0
-            } else if offset > 1 {
-                offset = 1
+            if stop.offset > before {
+                before = stop.offset.minimum(1)
             }
 
-            let clamped = GradientStop(offset, stop.color)
-            var position = result.count
-            while position > 0 && result[position - 1].offset > offset {
-                position -= 1
-            }
-
-            result.insert(clamped, at: position)
+            result.append(GradientStop(before, stop.color))
         }
 
         return result
     }
+
+    // The function with what is beyond its ends where several stops are at 0
+    // or at 1: the first's colour down to `-low`, the last's up to
+    // `1 + high`, as far as there may be any. Itself where that is what it
+    // ends with.
+    fn padded(_ stops: GradientStop[:], alpha: Bool, low: F32, high: F32) -> PdfFunction {
+        let values = PdfFunction.ordered(stops).map { (at: $0.offset, value: PdfFunction.components($0.color, alpha: alpha)) }
+        let start = values.lastIndex { $0.at <= 0 } ?? 0
+        let end = values.firstIndex { $0.at >= 1 } ?? values.count - 1
+        var functions = [self]
+        var bounds: F32[] = []
+        var from: F32 = 0
+        var to: F32 = 1
+        if low > 0 && !values.isEmpty && values[start].value != values[0].value {
+            functions.insert(.constant(values[0].value), at: 0)
+            bounds.append(0)
+            from = -low
+        }
+
+        if high > 0 && !values.isEmpty && values[end].value != values[values.count - 1].value {
+            functions.append(.constant(values[values.count - 1].value))
+            bounds.append(1)
+            to = 1 + high
+        }
+
+        if bounds.isEmpty {
+            return self
+        }
+
+        var encode: F32[] = []
+        for _ in functions {
+            encode.append(0)
+            encode.append(1)
+        }
+
+        return .Stitching(from: from, to: to, functions: functions, bounds: bounds, encode: encode)
+    }
+
+    // The last stop's colour or alpha throughout; of none, as of a gradient
+    // of none.
+    static fn last(of stops: GradientStop[:], alpha: Bool) -> PdfFunction {
+        guard let stop = stops.last else {
+            return .interpolating(stops, alpha: alpha, .Straight)
+        }
+
+        return .constant(PdfFunction.components(stop.color, alpha: alpha))
+    }
+
+    static fn constant(_ value: F32[]) -> PdfFunction => .Exponential(c0: value, c1: value, exponent: 1)
 
     static fn components(_ color: Color, alpha: Bool) -> F32[] {
         if alpha {

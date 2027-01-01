@@ -61,8 +61,10 @@ public struct FormXObject: Sendable {
     /// makes one for `--overlay` and `--underlay`:
     ///
     /// - its content streams, their filters undone, joined with a line feed
-    ///   between (a comment ends there, 7.2.4), and wrapped in `q … Q` with as many `q` before and `Q`
-    ///   after as balance it where its own `q` and `Q` do not (8.4.2);
+    ///   between (a comment ends there, 7.2.4). A `Q` that closes no `q`,
+    ///   which changes nothing on the page, is left out, and where a `q` is
+    ///   left open the content is wrapped in `q … Q` with as many `Q` more
+    ///   (8.4.2);
     /// - its resources as it has them, inherited ones included: their
     ///   references are the document's, and copying them into another is
     ///   the object copier's (#27);
@@ -207,53 +209,45 @@ public struct FormXObject: Sendable {
         }
     }
 
-    /// How many `q` before the content and how many `Q` after it balance its
-    /// own: one before for each `Q` that closes none, one after for each `q`
-    /// left open. None for content the parser cannot read.
-    package static fn unbalanced(_ content: U8[]) -> (before: Int, after: Int) {
-        var depth = 0
-        var lowest = 0
-        if let names = try? ContentParser.operators(content) {
-            for name in names {
-                if name == "q" {
-                    depth += 1
-                } else if name == "Q" {
-                    depth -= 1
-                    if depth < lowest {
-                        lowest = depth
-                    }
+    /// The content without each `Q` that closes no `q`, which viewers pass
+    /// over, and how many `q` are left open at its end. Content the parser
+    /// cannot read is as it is, with none open.
+    package static fn restoring(_ content: U8[]) -> (content: U8[], open: Int) {
+        var parser = ContentParser()
+        var balance = OperatorBalance.saves
+        var kept: U8[] = []
+        var from = 0
+        do {
+            try parser.walk(content) { name, _, offset in
+                if balance.isStray(name) {
+                    kept.append(contentsOf: content[from..<offset])
+                    from = offset + 1
                 }
             }
+        } catch {
+            return (content: content, open: 0)
         }
 
-        return (before: -lowest, after: depth - lowest)
+        if from == 0 {
+            return (content: content, open: balance.open)
+        }
+
+        kept.append(contentsOf: content[from...])
+        return (content: kept, open: balance.open)
     }
 
-    // The content as it is where its `q` and `Q` balance; otherwise wrapped
-    // in `q … Q`, with a `q` before for each `Q` that closes none and a `Q`
-    // after for each `q` left open, the first on a line of its own, where no
-    // comment at the content's end reaches. Content the parser cannot read is
-    // taken as balanced.
+    // The content without a `Q` that closes none, and where a `q` is left
+    // open wrapped in `q … Q` with a `Q` more for each, the first on a line
+    // of its own, where no comment at the content's end reaches.
     static fn balanced(_ content: U8[]) -> U8[] {
-        if content.isEmpty {
-            return content
+        let (kept, open) = restoring(content)
+        if open == 0 {
+            return kept
         }
 
-        let (before, after) = unbalanced(content)
-        if before == 0 && after == 0 {
-            return content
-        }
-
-        var result: U8[] = []
-        for _ in 0..<(1 + before) {
-            result.append(contentsOf: "q ".utf8)
-        }
-
-        result.append(contentsOf: content)
-        for index in 0..<(1 + after) {
-            result.append(contentsOf: (index == 0 ? "\nQ" : " Q").utf8)
-        }
-
+        var result = "q ".utf8.toArray()
+        result.append(contentsOf: kept)
+        result.append(utf8: "\nQ" + " Q".repeated(open))
         return result
     }
 

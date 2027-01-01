@@ -1,6 +1,7 @@
 module Pdf.Content
 
 import Pdf.Cos
+import Sable.Crypto.{ Digest }
 
 /// The names a content stream gives the resources it uses, and what each
 /// names: the stream's resource dictionary (ISO 32000-2 7.8.3).
@@ -33,11 +34,22 @@ public struct ResourceNames: Sendable {
     var names: CosName[]
     var objects: CosObject[]
 
+    // Where each is among them: a reference by itself, another object by
+    // what it is written as. Only finding uses them.
+    var references: [ResourceKey<ObjectReference>: Int]
+    var digests: [ResourceKey<Digest>: Int]
+
+    // How many names of each kind were given.
+    var given: [ResourceKind: Int]
+
     /// No names given.
     public init() {
         self.kinds = []
         self.names = []
         self.objects = []
+        self.references = [:]
+        self.digests = [:]
+        self.given = [:]
     }
 
     /// How many names have been given.
@@ -49,18 +61,26 @@ public struct ResourceNames: Sendable {
     /// The name of the object as a resource of the kind: the one it was
     /// given before, or the next of the kind.
     public mutating fn name(for object: CosObject, as kind: ResourceKind) -> CosName {
-        var given = 0
-        for index in 0..<names.count {
-            if kinds[index] == kind {
-                if objects[index] == object {
-                    return names[index]
-                }
-
-                given += 1
+        // What cannot be written has no digest, and a name of its own.
+        if let reference = object.referenceValue {
+            let key = ResourceKey(kind: kind, of: reference)
+            if let index = references[key] {
+                return names[index]
             }
+
+            references[key] = names.count
+        } else if let digest = ResourcePool.digest(object) {
+            let key = ResourceKey(kind: kind, of: digest)
+            if let index = digests[key] {
+                return names[index]
+            }
+
+            digests[key] = names.count
         }
 
-        let name = CosName("\(kind.namePrefix)\(given)")
+        let number = given[kind] ?? 0
+        given[kind] = number + 1
+        let name = CosName("\(kind.namePrefix)\(number)")
         kinds.append(kind)
         names.append(name)
         objects.append(object)
@@ -99,4 +119,11 @@ public struct ResourceNames: Sendable {
             return resources
         }
     }
+}
+
+// What a resource is found by: its kind, and its reference or its digest.
+@derive(Equatable, Hashable)
+struct ResourceKey<Value: Hashable & Sendable>: Sendable {
+    let kind: ResourceKind
+    let of: Value
 }

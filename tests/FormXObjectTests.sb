@@ -126,12 +126,12 @@ fn anUnclosedSaveIsClosed() {
 }
 
 @test
-fn aRestoreOfNothingIsMatched() {
+fn aRestoreOfNothingIsLeftOut() {
     var document = CosDocument()
     let contents = document.add(.Stream(CosStream(data: "0 0 1 1 re f Q Q q".utf8.toArray())))
     let form = try! FormXObject.fromPage(page(contents: .Reference(contents)), in: document)
     let text = String.fromUtf8Lossy(form.content)
-    expect(text == "q q q 0 0 1 1 re f Q Q q\nQ Q", text)
+    expect(text == "q 0 0 1 1 re f   q\nQ Q", text)
     var parser = ContentParser()
     expect(ContentParser.isSaveRestoreBalanced(try! parser.parse(form.content)))
 }
@@ -261,11 +261,21 @@ fn aPagesGroupIsTheForms() {
     expect(text(form.stream.dictionary).contains("/Group<</Type/Group/S/Transparency/CS \(space.number) 0 R/I true/K true>>"), text(form.stream.dictionary))
 }
 
-// How much is open before content, and how much after it (#207).
+// What closes nothing changes nothing on the page (#267).
 @test
-fn contentTellsHowItIsUnbalanced() {
-    for (text, before, after) in [("q Q", 0, 0), ("q q Q", 0, 1), ("Q", 1, 0), ("Q q q", 1, 2), ("q Q Q Q q", 2, 1), ("", 0, 0)] {
-        let found = FormXObject.unbalanced(text.utf8.toArray())
-        expect(found.before == before && found.after == after, "\(text): \(found.before) \(found.after)")
+fn aStrayRestoreIsLeftOutAndTheStateKept() {
+    for (text, kept, open) in [
+        ("q Q", "q Q", 0),
+        ("q q Q", "q q Q", 1),
+        ("Q", "", 0),
+        ("Q q q", " q q", 2),
+        ("q Q Q Q q", "q Q   q", 1),
+        ("1 0 0 rg Q 5 5 10 10 re f", "1 0 0 rg  5 5 10 10 re f", 0),
+        ("(Q)Tj[(Q)]TJ % Q\nQ", "(Q)Tj[(Q)]TJ % Q\n", 0),
+        ("Q ) Q", "Q ) Q", 0),
+        ("", "", 0),
+    ] {
+        let found = FormXObject.restoring(text.utf8.toArray())
+        expect(String.fromUtf8Lossy(found.content) == kept && found.open == open, "\(text): \(String.fromUtf8Lossy(found.content)) \(found.open)")
     }
 }

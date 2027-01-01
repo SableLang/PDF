@@ -170,8 +170,8 @@ extension ContentWriter {
     }
 
     /// The path being built, filled with the tiling pattern (8.7.3.2), the
-    /// pattern placed under the matrix in effect: the overflow debugger's
-    /// stripes (#53), an SVG `<pattern>` (#36).
+    /// pattern placed under the matrix in effect. One whose cells are 0 apart
+    /// paints nothing.
     ///
     /// ```sable
     /// import Sable.Text
@@ -179,11 +179,22 @@ extension ContentWriter {
     /// let writer = ContentWriter()
     /// var pool = ResourcePool()
     /// writer.rect(RectF(x: 0, y: 0, width: 50, height: 20))
-    /// try! writer.fill(TilingPattern.stripes(color: Color.rgba(1, 0, 0), width: 2, gap: 2), rule: .NonZero, pool: &pool)
+    /// let cell = "1 0 0 rg 0 0 2 4 re f".utf8.toArray()
+    /// try! writer.fill(TilingPattern(bounds: RectF(x: 0, y: 0, width: 4, height: 4), content: cell), rule: .NonZero, pool: &pool)
     /// assert(String.fromUtf8Lossy(try! writer.finish()) == "/Pattern cs/P0 scn 0 0 50 20 re f\n")
     /// ```
     public fn fill(_ pattern: TilingPattern, rule: FillRule, pool: inout ResourcePool) throws(ContentError) {
         if !hasPath {
+            return
+        }
+
+        if !pattern.xStep.isFinite || !pattern.yStep.isFinite {
+            discardPath()
+            throw failed(.NonFiniteNumber)
+        }
+
+        if pattern.xStep == 0 || pattern.yStep == 0 {
+            discardPath()
             return
         }
 
@@ -219,7 +230,8 @@ extension ContentWriter {
     /// The shadow (#17 §7): without blur, its path filled with its colour;
     /// with one, its blurred coverage (`BoxShadow.coverage(dpi:)`) as the
     /// soft mask (`/SMask`, 11.6.5.3) of an image of one pixel of its colour,
-    /// drawn over its extent. The colour's alpha scales the coverage.
+    /// drawn over its extent. The colour's alpha scales the coverage. One that
+    /// a negative spread leaves no width or height is not drawn.
     ///
     /// ```sable
     /// import Sable.Text
@@ -232,6 +244,10 @@ extension ContentWriter {
     /// assert(pool.count == 2)
     /// ```
     public fn drawShadow(_ shadow: BoxShadow, pool: inout ResourcePool, dpi: F32 = 288) throws(ContentError) {
+        if shadow.shape.width == 0 || shadow.shape.height == 0 {
+            return
+        }
+
         if !shadow.isBlurred {
             let before = wanted.fill
             setFillColor(shadow.color)
@@ -291,6 +307,17 @@ extension ContentWriter {
     // The shading, the transform and the alpha treatment of a gradient
     // paint, or none (and the path dropped) where it is nothing to draw.
     fn gradientParts(_ paint: Paint, covering area: RectF) throws(ContentError) -> GradientParts? {
+        let stops = match paint {
+            case .Linear(let g) => g.stops
+            case .Radial(let g) => g.stops
+            case _              => [GradientStop(0, .black)]
+        }
+
+        if stops.isEmpty {
+            discardPath()
+            return none
+        }
+
         match paint {
             case .Linear(let g) => {
                 return GradientParts(shading: .linear(g, covering: area), mask: .linear(g, covering: area, alpha: true), transform: g.transform, alpha: ContentWriter.uniformAlpha(g.stops))
@@ -340,10 +367,6 @@ extension ContentWriter {
 
     // The alpha every stop has, or none where they differ.
     static fn uniformAlpha(_ stops: GradientStop[:]) -> F32? {
-        if stops.isEmpty {
-            return 1
-        }
-
         let first = ContentWriter.unit(stops[0].color.a)
         for stop in stops {
             if ContentWriter.unit(stop.color.a) != first {
@@ -380,7 +403,7 @@ extension ContentWriter {
     // real of its shortest F32 digits, so that 0.1 is written 0.1 and not
     // as the F64 nearest the F32.
     static fn real(_ value: F32) -> CosObject {
-        if value == value.rounded(.TowardZero) && value >= -2147483648.0 && value <= 2147483647.0 {
+        if value == value.rounded(.TowardZero) && value >= -2147483648.0 && value < 2147483648.0 {
             return .Integer(value as I64)
         }
 

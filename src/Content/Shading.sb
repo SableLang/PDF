@@ -16,7 +16,9 @@ import Sable.Math.Geometry
 /// (8.7.3.1). A `Sable.Drawing` gradient's own coordinates are moved to the
 /// path's by its `transform`, which the writer concatenates before `sh`.
 ///
-/// `Spread.Pad` is `/Extend [true true]`. `Spread.Repeat` and
+/// `Spread.Pad` is `/Extend [true true]`; where stops of several colours are
+/// at an end, a piece of the outer one is put beyond it, for that to hold.
+/// `Spread.Repeat` and
 /// `Spread.Reflect` have no PDF spelling: the function is repeated over as
 /// many periods as cover the painted area, its domain and coordinates
 /// widened to them (`PdfFunction.spread(_:from:to:)`).
@@ -89,12 +91,7 @@ public struct Shading: Sendable {
         let dy = F64(gradient.end.y) - F64(start.y)
         let squared = dx * dx + dy * dy
         if !(F32(squared) > 0) {
-            return Shading(coords: [start.x, start.y, start.x + 1, start.y], function: Shading.last(base), isGray: alpha)
-        }
-
-        // Padded, the colours at the ends are held by /Extend.
-        if gradient.spread == .Pad {
-            return Shading(coords: [start.x, start.y, gradient.end.x, gradient.end.y], function: base, isGray: alpha)
+            return Shading(coords: [start.x, start.y, start.x + 1, start.y], function: .last(of: gradient.stops, alpha: alpha), isGray: alpha)
         }
 
         // The parameter at each corner of the area, in the gradient's
@@ -108,7 +105,7 @@ public struct Shading: Sendable {
         }
 
         let periods = Shading.periods(from: low, to: high)
-        let function = base.spread(gradient.spread, from: periods.from, to: periods.to)
+        let function = gradient.spread == .Pad ? base.padded(gradient.stops, alpha: alpha, low: 1, high: 1) : base.spread(gradient.spread, from: periods.from, to: periods.to)
         let (from, to) = Shading.domain(of: function, base: base)
         if from == 0 && to == 1 {
             return Shading(coords: [start.x, start.y, gradient.end.x, gradient.end.y], function: function, isGray: alpha)
@@ -116,7 +113,7 @@ public struct Shading: Sendable {
 
         let coords = [F32(F64(start.x) + dx * F64(from)), F32(F64(start.y) + dy * F64(from)), F32(F64(start.x) + dx * F64(to)), F32(F64(start.y) + dy * F64(to))]
         if coords.contains(where: { !$0.isFinite }) {
-            return Shading(coords: [0, 0, 1, 0], function: Shading.last(base), isGray: alpha)
+            return Shading(coords: [0, 0, 1, 0], function: .last(of: gradient.stops, alpha: alpha), isGray: alpha)
         }
 
         return Shading(
@@ -130,7 +127,9 @@ public struct Shading: Sendable {
     /// The radial gradient as a radial shading from its focal circle to its
     /// outer one, as `linear(_:covering:alpha:)` makes an axial one. A
     /// spread repeats outward only: the parameter of a circle within the
-    /// focal one is below 0, where the focal colour is held.
+    /// focal one is below 0, where the focal colour is held. One whose
+    /// circles are both of no size, or are one, is its last stop's colour
+    /// throughout.
     ///
     /// ```sable
     /// let gradient = RadialGradient(center: PointF(x: 50, y: 50), radius: 50,
@@ -144,8 +143,9 @@ public struct Shading: Sendable {
         let center = gradient.center
         let r0 = gradient.focalRadius > 0 ? gradient.focalRadius : 0
         let r1 = gradient.radius > 0 ? gradient.radius : 0
-        if !(r1 > 0) && !(r0 > 0) {
-            return Shading(coords: [focus.x, focus.y, 0, center.x, center.y, 1], function: Shading.last(base), isGray: alpha)
+        if (!(r1 > 0) && !(r0 > 0)) || (r0 == r1 && focus == center) {
+            // Two circles about one point, which cover the plane.
+            return Shading(coords: [center.x, center.y, 0, center.x, center.y, 1], function: .last(of: gradient.stops, alpha: alpha), isGray: alpha)
         }
 
         // The circle at t has its centre t of the way from the focus to the
@@ -176,7 +176,11 @@ public struct Shading: Sendable {
             }
         }
 
-        let function = base.spread(gradient.spread, from: periods.from, to: periods.to)
+        // Beyond an end there is no circle smaller than a point.
+        let widens = r1 - r0
+        let low = widens > 0 ? (r0 / widens).minimum(1) : 1
+        let high = widens < 0 ? (r1 / -widens).minimum(1) : 1
+        let function = gradient.spread == .Pad ? base.padded(gradient.stops, alpha: alpha, low: low, high: high) : base.spread(gradient.spread, from: periods.from, to: periods.to)
         let (from, to) = Shading.domain(of: function, base: base)
         if from == 0 && to == 1 {
             return Shading(coords: [focus.x, focus.y, r0, center.x, center.y, r1], function: function, isGray: alpha)
@@ -187,7 +191,7 @@ public struct Shading: Sendable {
             focus.x + (center.x - focus.x) * to, focus.y + (center.y - focus.y) * to, r0 + (r1 - r0) * to,
         ]
         if coords.contains(where: { !$0.isFinite }) {
-            return Shading(coords: [0, 0, 0, 0, 0, 1], function: Shading.last(base), isGray: alpha)
+            return Shading(coords: [0, 0, 0, 0, 0, 1], function: .last(of: gradient.stops, alpha: alpha), isGray: alpha)
         }
 
         return Shading(
@@ -198,8 +202,9 @@ public struct Shading: Sendable {
         )
     }
 
-    /// The gradient line of a CSS-style angle across the box, as #3 decided
-    /// (row 2) for `StyledBox` gradients (#48): 0° points up, angles turn
+    /// The gradient line of a CSS-style angle across the box, which
+    /// `StyledBox` gives a quarter turn more than its own (#3, row 2), where
+    /// 0° runs left to right: here 0° points up, angles turn
     /// clockwise (90° points right), the line passes through the box's centre,
     /// and its length is the box projected on it, so the first and last stops
     /// fall on the corners (CSS Images 3, 3.1.1). The box is in the canvas's
@@ -261,14 +266,6 @@ public struct Shading: Sendable {
         }
 
         return (0, 1)
-    }
-
-    // The function's value at 1, throughout.
-    static fn last(_ function: PdfFunction) -> PdfFunction {
-        return match function {
-            case .Exponential(_, let c1, _)            => .Exponential(c0: c1, c1: c1, exponent: 1)
-            case .Stitching(_, _, let functions, _, _) => functions.isEmpty ? function : Shading.last(functions[functions.count - 1])
-        }
     }
 
     // The area's corners moved into the gradient's coordinates: by the

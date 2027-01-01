@@ -1,8 +1,8 @@
 module TilingPatternTests
 
 // TilingPattern: a coloured tiling pattern of constant spacing (ISO 32000-2
-// 8.7.3.2): its dictionary, its cell's content and resources, the stripes
-// the overflow debugger fills with, and its matrix placed under another.
+// 8.7.3.2): its dictionary, its cell's content and resources, and its matrix
+// placed under another.
 
 import Sable.Testing
 import Sable.Drawing
@@ -28,15 +28,16 @@ fn theStreamIsAColouredConstantlySpacedPattern() {
 }
 
 @test
-fn theStripesAreTurnedByTheirMatrixAndCarryTheirAlpha() {
-    let stripes = TilingPattern.stripes(color: .rgba(1, 0, 0, 0.5), width: 2, gap: 6, angle: 45)
-    expect(stripes.bounds == RectF(x: 0, y: 0, width: 8, height: 8))
-    expect(stripes.xStep == 8 && stripes.yStep == 8)
-    let expected = Matrix3x2(rotation: F32.pi / 4)
-    expect(stripes.matrix.nearEqual(expected))
-    let written = text(stripes.stream.dictionary)
+fn aCellsResourcesAndTheMatrixAreWritten() {
+    let cell = ContentWriter()
+    cell.setFillColor(.rgba(1, 0, 0, 0.5))
+    cell.rect(RectF(x: 0, y: 0, width: 2, height: 8))
+    try! cell.fill(.NonZero)
+    let pattern = try! TilingPattern(cell: cell, bounds: RectF(x: 0, y: 0, width: 8, height: 8), matrix: Matrix3x2(rotation: F32.pi / 4))
+    expect(pattern.xStep == 8 && pattern.yStep == 8)
+    let written = text(pattern.stream.dictionary)
     expect(written.contains("/Resources<</ExtGState<</G0<</Type/ExtGState/ca 0.5/CA 1>>>>>>"), written)
-    expect(written.contains("/Matrix["), written)
+    expect(written.contains("/Matrix[0.70710"), written)
 }
 
 @test
@@ -56,7 +57,7 @@ fn aCellWriterLeftUnbalancedIsAnError() {
 @test
 fn aPatternIsWrittenOncePerDocument() {
     var pool = ResourcePool()
-    let stripes = TilingPattern.stripes(color: .rgba(1, 0, 0), width: 1, gap: 1)
+    let stripes = TilingPattern(bounds: RectF(x: 0, y: 0, width: 2, height: 2), content: "0 0 1 2 re f".utf8.toArray())
     let first = stripes.reference(in: &pool)
     expect(stripes.reference(in: &pool) == first)
     expect(pool.count == 1)

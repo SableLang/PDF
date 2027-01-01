@@ -52,3 +52,20 @@ fn theDictionaryListsKindsInAFixedOrder() {
     expect(encoder.text == "<</ExtGState<</G0<</Type/ExtGState/ca 1>>>>/ColorSpace<</C0[/ICCBased 7 0 R]>>/Pattern<</P0 6 0 R>>/Shading<</S0 5 0 R>>/XObject<</I0 3 0 R/X0 2 0 R>>/Font<</F0 1 0 R>>/Properties<</M0 4 0 R>>>>")
     expect(ResourceNames().dictionary.isEmpty)
 }
+
+// A name of each kind for the same object, and one of their own for objects
+// that cannot be written.
+@test
+fn manyNamesAreGivenInOrder() {
+    var names = ResourceNames()
+    for turn in 0..<2 {
+        for number in 1...500 {
+            expect(names.name(for: .Reference(ObjectReference(number: number)), as: .Pattern) == CosName("P\(number - 1)"))
+            expect(names.name(for: alpha(F64(number)), as: .ExtGState) == CosName("G\(number - 1)"), "\(turn)")
+        }
+    }
+
+    expect(names.count == 1000)
+    expect(names.dictionary.dictionary(CosName("Pattern"))?.count == 500)
+    expect(names.name(for: alpha(.nan), as: .ExtGState) == CosName("G500") && names.name(for: alpha(.nan), as: .ExtGState) == CosName("G501"))
+}
